@@ -29,6 +29,8 @@ C.ApplicationWindow {
     property bool pending: false
     property bool editing: false
     property bool creating: false
+    property string draftTitleBaseline: ""
+    property string draftBodyBaseline: ""
     property string problem: ""
     property string query: findBox.text.trim().toLocaleLowerCase()
     property string sourceName: online ? qsTr("Local Joplin") : qsTr("Sample library")
@@ -128,15 +130,33 @@ C.ApplicationWindow {
     readonly property bool canEdit: !!current && (online
         ? current.editable === true && current.parent_id === book?.id
         : current.markup_language!==2 && !current.encryption_applied && !current.is_locked)
+    readonly property bool titleChanged: titleInput.text !== draftTitleBaseline
+    readonly property bool bodyChanged: bodyInput.text !== draftBodyBaseline
+    readonly property bool draftChanged: titleChanged || bodyChanged
+    readonly property bool canSave: editing && !pending && (creating || draftChanged)
+        && ((!creating && !titleChanged) || !!titleInput.text.trim())
     function edit(isNew){
         if(pending||!book||(!isNew&&!canEdit))return
         creating=isNew; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
+        draftTitleBaseline=titleInput.text
+        draftBodyBaseline=bodyInput.text
         editing=true;problem=""; if(isNew)titleInput.forceActiveFocus();else bodyInput.forceActiveFocus()
     }
     function save(){
-        if(!editing||pending||!titleInput.text.trim())return
-        if(online){pending=true; service.saveNote(creating?"":current.id,book.id,titleInput.text.trim(),bodyInput.text,creating?0:current.updated_time)}
-        else applySave({id:creating?"local-"+Date.now():current.id,parent_id:book.id,title:titleInput.text.trim(),body:bodyInput.text,updated_time:Date.now(),markup_language:1})
+        if(!canSave)return
+        const changes={}
+        if(creating||titleChanged)changes.title=titleInput.text.trim()
+        if(creating||bodyChanged)changes.body=bodyInput.text
+        const original=creating?{}:current
+        if(online){
+            pending=true
+            service.saveNote(book.id,original,changes)
+        }else{
+            const timestamp=Date.now()
+            const saved=Object.assign({},original,changes,{updated_time:timestamp})
+            if(creating)Object.assign(saved,{id:"local-"+timestamp,parent_id:book.id,markup_language:1})
+            applySave(saved)
+        }
     }
     function applySave(n){
         const rows=notes.slice(), i=rows.findIndex(r=>r.id===n.id)
@@ -146,13 +166,13 @@ C.ApplicationWindow {
     }
     function cancelEdit(){
         if(pending)return
-        if(titleInput.text!==(creating?"":current.title)||bodyInput.text!==(creating?"":current.body)) discard.open()
+        if(draftChanged)discard.open()
         else {editing=false; creating=false}
     }
     property bool quitting: false
     onClosing: event=>{
         if(pending){event.accepted=false;return}
-        if(editing){event.accepted=false;quitting=true;discard.open()}
+        if(editing&&draftChanged){event.accepted=false;quitting=true;discard.open()}
     }
     Connections {
         target: service
@@ -211,7 +231,7 @@ C.ApplicationWindow {
             Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
             C.Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
             Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
-            C.Button {visible:win.editing;enabled:!!titleInput.text.trim()&&!win.pending;text:qsTr("Save");icon.name:"document-save";onClicked:win.save()}
+            C.Button {visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:"document-save";onClicked:win.save()}
         }
         Rule {}
         K.InlineMessage {visible:!!win.problem&&!connection.visible;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}

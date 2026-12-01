@@ -188,17 +188,33 @@ void Api::loadNote(QString id)
                 requestFailed(status);
         });
 }
-void Api::saveNote(QString id, QString folder, QString title, QString body, qint64 version)
+void Api::saveNote(QString folder, QVariantMap original, QVariantMap edits)
 {
-    const bool creating = id.isEmpty();
+    const bool creating = original.isEmpty();
     const auto connection = credentials;
-    QJsonObject change{{u"title"_s, title}, {u"body"_s, body}};
+    auto expected = QJsonObject::fromVariantMap(original);
+    const auto id = expected[u"id"_s].toString();
+    const auto version = expected[u"updated_time"_s].toInteger();
+    QJsonObject change;
+    for (const auto &field : {u"title"_s, u"body"_s}) {
+        if (edits.contains(field)) {
+            const auto value = QJsonValue::fromVariant(edits.value(field));
+            change.insert(field, value);
+            expected.insert(field, value);
+        }
+    }
+    const auto title = expected.value(u"title"_s);
+    const auto body = expected.value(u"body"_s);
+    if ((!creating && id.isEmpty()) || change.isEmpty() || !title.isString() || !body.isString()) {
+        Q_EMIT failed(tr("The draft is missing its original note or edited content."));
+        return;
+    }
     if (creating)
         change.insert(u"parent_id"_s, folder);
     auto matches = [=](const QJsonObject &note, const QString &expectedId) {
         const qint64 savedVersion = note[u"updated_time"_s].toInteger();
-        return note[u"id"_s].toString() == expectedId && note[u"parent_id"_s].toString() == folder && note[u"title"_s] == QJsonValue(title)
-            && note[u"body"_s] == QJsonValue(body) && savedVersion > 0 && savedVersion >= version && note[u"markup_language"_s].toInteger() == 1;
+        return validNoteDetails(note) && note[u"id"_s].toString() == expectedId && note[u"parent_id"_s].toString() == folder && note[u"title"_s] == title
+            && note[u"body"_s] == body && savedVersion >= version && note[u"markup_language"_s].toInteger() == 1;
     };
     auto unconfirmed = [this, creating]() {
         Q_EMIT failed(creating ? tr("Joplin did not confirm the new note. Check its notebook in Joplin before retrying to avoid a duplicate.")

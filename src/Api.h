@@ -13,7 +13,7 @@ public:
     Api();
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void loadNote(QString id);
-    Q_INVOKABLE void saveNote(QString id, QString folder, QString title, QString body, qint64 version);
+    Q_INVOKABLE void saveNote(QString folder, QVariantMap original, QVariantMap edits);
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
     void noteReady(QVariantMap note);
