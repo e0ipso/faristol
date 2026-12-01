@@ -566,7 +566,6 @@ C.ApplicationWindow {
             if (!win.isOpeningNote(requestId))
                 return
             const request = win.openingNote
-            win.recordSearchBody(request.summary)
             win.showNote(request.summary)
             win.problem = reason
             win.openingNote = Object.assign({}, request, {failed: true})
