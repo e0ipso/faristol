@@ -1,0 +1,368 @@
+import QtQuick
+import QtTest
+import "../src" as Folio
+import "../src/Sample.js" as Sample
+
+TestCase {
+    id: test
+    name: "Search"
+    when: windowShown
+
+    property var win
+    readonly property string firstNoteId: "11111111111111111111111111111111"
+    readonly property string secondNoteId: "44444444444444444444444444444444"
+    readonly property string folderId: "22222222222222222222222222222222"
+    readonly property string latePassage: "Schedule the premiere before announcing the release."
+    readonly property string publishingBody: "Check credits and review captions. ".repeat(20) + latePassage
+    readonly property int titleMatchCount: 20
+
+    Component { id: folio; Folio.Main {} }
+    SignalSpy { id: previewReady; target: service; signalName: "notePreviewReady" }
+
+    function cleanup() {
+        if (win) {
+            win.destroy()
+            win = null
+        }
+        fixture.releaseNoteDetails(false)
+    }
+
+    function sampleNote(id, title, body) {
+        return {id: id, parent_id: "foss-procedures", title: title, body: body,
+                updated_time: 1716897780000, markup_language: 1}
+    }
+
+    function openSample() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const extraNotes = [sampleNote("publishing", "Publishing checklist", publishingBody)]
+        for (let index = 0; index < titleMatchCount; ++index)
+            extraNotes.push(sampleNote("run-sheet-" + index, "Premiere run sheet " + (index + 1), "Check the run sheet."))
+        openWindow({books: books, notes: extraNotes.concat(Sample.notes())})
+    }
+
+    function openWindow(properties) {
+        win = folio.createObject(test, properties)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        verify(waitForPolish(win))
+    }
+
+    function control(name) {
+        const item = findChild(win.contentItem, name)
+        verify(item, "Missing control: " + name)
+        return item
+    }
+
+    function visibleItems(root, predicate) {
+        if (!root.visible)
+            return []
+        const items = predicate(root) ? [root] : []
+        for (const child of root.children)
+            items.push(...visibleItems(child, predicate))
+        return items
+    }
+
+    function resultRows() {
+        return visibleItems(control("searchResultsScroll"), item => item.objectName === "searchResultRow")
+    }
+
+    function verifyVisibleText(root, text) {
+        verify(visibleItems(root, item => item.text === text).length > 0, "Missing visible text: " + text)
+    }
+
+    function click(item) {
+        verify(item.visible && item.enabled, "Cannot click: " + item.text)
+        verify(waitForPolish(win))
+        mouseClick(item)
+    }
+
+    function tabTo(item) {
+        verify(item.visible)
+        for (let tabs = 0; tabs < 30 && !item.activeFocus; ++tabs)
+            keyClick(Qt.Key_Tab)
+        verify(item.activeFocus, "Could not tab to " + item.objectName)
+    }
+
+    function startSearch() {
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        tryCompare(control("searchField"), "activeFocus", true)
+    }
+
+    function replaceFocusedText(field, text) {
+        verify(field.activeFocus)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        fixture.clipboard = text
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        tryCompare(field, "text", text)
+    }
+
+    function enterQuery(text) {
+        replaceFocusedText(control("searchField"), text)
+        tryCompare(win, "query", text.trim())
+    }
+
+    function previewText() {
+        const body = control("searchPreviewBody")
+        verify(body.visible)
+        return body.getText(0, body.length)
+    }
+
+    function test_ambiguousNotebookPaths() {
+        openSample()
+        startSearch()
+        enterQuery("Procedures")
+
+        compare(control("searchResultCount").text, "3 results")
+        const rows = resultRows().filter(row => row.modelData.kind === "notebook")
+        const expected = [
+            {id: "proc", path: "🦐 Work  ›  Bravo"},
+            {id: "foss-procedures", path: "FOSS Dev"}
+        ]
+        compare(rows.map(row => row.modelData.id), expected.map(notebook => notebook.id))
+        for (const notebook of expected) {
+            const row = resultRows().find(result => result.modelData.id === notebook.id)
+            const previousBook = win.book?.id
+            verify(row.text.endsWith("Procedures"))
+            verifyVisibleText(row, notebook.path)
+            click(row)
+            tryCompare(control("searchPreviewPath"), "text", notebook.path + "  ›  Procedures")
+            compare(win.book?.id, previousBook)
+            click(control("openSearchSelection"))
+            tryVerify(() => win.book?.id === notebook.id)
+            click(control("backToSearchResults"))
+            tryCompare(control("searchField"), "activeFocus", true)
+            compare(win.selectedSearchResult.id, notebook.id)
+        }
+    }
+
+    function test_queryStates() {
+        openSample()
+        startSearch()
+        enterQuery("   ")
+        verifyVisibleText(control("searchResultsScroll"), "Enter a note title, notebook name, or phrase.")
+        compare(resultRows().length, 0)
+        verify(!control("searchResultCount").visible)
+        verify(!control("openSearchSelection").visible)
+
+        enterQuery("no matching phrase")
+        compare(control("searchResultCount").text, "0 results")
+        verifyVisibleText(control("searchResultsScroll"), "No matches.")
+        compare(resultRows().length, 0)
+        keyClick(Qt.Key_Return)
+        verify(win.searchActive)
+        compare(win.current, null)
+    }
+
+    function test_titleRankingAndPreviewReturn() {
+        openSample()
+        startSearch()
+        enterQuery("premiere")
+        tryCompare(control("searchResultCount"), "text", (titleMatchCount + 1) + " results")
+        const rows = resultRows()
+        compare(rows.length, titleMatchCount + 1)
+        compare(rows.slice(0, titleMatchCount).map(row => row.modelData.id).sort(),
+                Array.from({length: titleMatchCount}, (_, index) => "run-sheet-" + index).sort())
+        const publishing = rows[titleMatchCount]
+        compare(publishing.modelData.id, "publishing")
+        const excerpt = visibleItems(publishing, item => typeof item.text === "string" && item.text.includes("Schedule the")).pop()
+        verify(excerpt, "Publishing checklist needs a result excerpt")
+        verify(excerpt.text.startsWith("…"))
+        verify(/Schedule the <b><u><font color='[^']+'>premiere<\/font><\/u><\/b> before announcing the release\./.test(excerpt.text),
+               "Expected a highlighted premiere in the late passage: " + excerpt.text)
+
+        tryCompare(control("searchPreviewTitle"), "text", rows[0].modelData.title)
+        for (let row = 0; row < titleMatchCount; ++row)
+            keyClick(Qt.Key_Down)
+        tryCompare(control("searchPreviewTitle"), "text", "Publishing checklist")
+        verify(publishing.highlighted)
+        compare(win.searchPreviewNote.id, "publishing")
+        verify(previewText().includes(latePassage))
+        compare(win.current, null)
+
+        const resultsView = control("searchResultsScroll").contentItem
+        const position = resultsView.contentY
+        verify(position > 0, "Scroll before opening so resetting to the top would fail")
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        compare(win.current.id, "publishing")
+        compare(win.book.id, "foss-procedures")
+        verify(control("noteBody").visible)
+
+        click(control("backToSearchResults"))
+        tryCompare(control("searchField"), "activeFocus", true)
+        compare(control("searchField").text, "premiere")
+        compare(win.selectedSearchResult.id, "publishing")
+        compare(win.searchPreviewNote.id, "publishing")
+        verify(resultRows().find(row => row.modelData.id === "publishing").highlighted)
+        tryCompare(resultsView, "contentY", position)
+    }
+
+    function test_narrowPreviewAndFocus() {
+        openSample()
+        startSearch()
+        enterQuery("premiere")
+        const field = control("searchField")
+        const open = control("openSearchSelection")
+        const results = control("searchResultsScroll")
+        const preview = control("searchPreviewScroll")
+        const selectedId = win.selectedSearchResult.id
+        const previewId = win.searchPreviewNote.id
+
+        tabTo(open)
+        win.width = win.minimumWidth
+        tryCompare(win.contentItem, "width", win.minimumWidth)
+        tryCompare(preview, "visible", false)
+        verify(!open.visible)
+        tryCompare(field, "activeFocus", true)
+        verify(results.visible)
+        compare(field.text, "premiere")
+        compare(win.selectedSearchResult.id, selectedId)
+        compare(win.searchPreviewNote.id, previewId)
+
+        keyClick(Qt.Key_Down)
+        tryCompare(control("searchPreviewTitle"), "text", "Premiere run sheet 2")
+        tabTo(control("showSearchPreview"))
+        keyClick(Qt.Key_Space)
+        tryCompare(results, "visible", false)
+        verify(preview.visible)
+        verify(control("searchPreviewTitle").visible)
+        const back = control("backFromSearchPreview")
+        tryCompare(back, "activeFocus", true)
+        keyClick(Qt.Key_Space)
+        tryCompare(results, "visible", true)
+        verify(!preview.visible)
+        tryCompare(field, "activeFocus", true)
+        compare(win.selectedSearchResult.id, "run-sheet-1")
+
+        keyClick(Qt.Key_Down)
+        compare(win.selectedSearchResult.id, "run-sheet-2")
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        compare(win.current.id, "run-sheet-2")
+    }
+
+    function connectedNote(id, title, body) {
+        return {id: id, parent_id: folderId, title: title, body: body,
+                updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+                is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""}
+    }
+
+    function startConnected(first, second) {
+        fixture.reset(first, {}, [], false)
+        fixture.setSecondNote(second)
+        fixture.paginate()
+        openWindow({})
+    }
+
+    function connectFixture() {
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "online", true)
+    }
+
+    function requests(method, path) {
+        return fixture.requests.filter(request => request.method === method && request.path === path)
+    }
+
+    function test_connectedIndexRetryAndConfirmedEdit() {
+        startConnected(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."),
+                       connectedNote(secondNoteId, "Publishing checklist", publishingBody))
+        const laterPath = "/notes/" + secondNoteId
+        fixture.holdNoteDetails(secondNoteId)
+        connectFixture()
+        tryCompare(fixture, "heldDetailCount", 1)
+        compare(requests("GET", "/notes").map(request => request.page), ["1", "2"])
+        startSearch()
+        enterQuery("premiere")
+
+        const count = control("searchResultCount")
+        const message = control("searchLoadMessage")
+        verify(message.visible)
+        compare(message.text, "Loading note contents…")
+        compare(count.text, "1 result so far")
+        compare(resultRows().map(row => row.modelData.id), [firstNoteId])
+
+        fixture.releaseNoteDetails(true)
+        tryCompare(message, "text", "Some note contents could not be loaded.")
+        verify(message.visible)
+        compare(count.text, "1 result so far")
+        compare(resultRows().map(row => row.modelData.id), [firstNoteId])
+        compare(requests("GET", laterPath).length, 1)
+        const retry = visibleItems(message, item => item.text === "Retry" && typeof item.clicked === "function")
+        compare(retry.length, 1)
+        click(retry[0])
+
+        tryCompare(count, "text", "2 results")
+        verify(!message.visible)
+        compare(resultRows().map(row => row.modelData.id), [firstNoteId, secondNoteId])
+        compare(requests("GET", laterPath).length, 2)
+        compare(requests("GET", "/notes").length, 2)
+        click(control("searchField"))
+        keyClick(Qt.Key_Down)
+        tryVerify(() => win.searchPreviewNote?.id === secondNoteId)
+        compare(control("searchPreviewTitle").text, "Publishing checklist")
+        verify(previewText().includes(latePassage))
+
+        // Confirm the old body matches before editing the first-page note.
+        enterQuery("signed off")
+        compare(count.text, "1 result")
+        compare(resultRows().map(row => row.modelData.id), [firstNoteId])
+        keyClick(Qt.Key_Return)
+        tryVerify(() => win.current?.id === firstNoteId && !win.pending)
+        keyClick(Qt.Key_F2)
+        const draft = control("draftBody")
+        tryCompare(draft, "visible", true)
+        const editedBody = "Confirm final handover with the publisher."
+        click(draft)
+        replaceFocusedText(draft, editedBody)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryVerify(() => !win.editing && !win.pending)
+        compare(win.current.id, firstNoteId)
+        compare(win.current.body, editedBody)
+        compare(fixture.storedNote().body, editedBody)
+        compare(requests("PUT", "/notes/" + firstNoteId).length, 1)
+
+        click(control("backToSearchResults"))
+        tryCompare(control("searchField"), "activeFocus", true)
+        compare(control("searchField").text, "signed off")
+        compare(count.text, "0 results")
+        verifyVisibleText(control("searchResultsScroll"), "No matches.")
+        enterQuery("final handover")
+        compare(count.text, "1 result")
+        compare(resultRows().map(row => row.modelData.id), [firstNoteId])
+        compare(fixture.unexpectedConnections, 0)
+    }
+
+    function test_connectedIgnoresLatePreview() {
+        const firstBody = "The original draft."
+        const secondBody = "The revised draft."
+        startConnected(connectedNote(firstNoteId, "Draft one", firstBody),
+                       connectedNote(secondNoteId, "Draft two", secondBody))
+        connectFixture()
+        tryCompare(win, "searchState", "complete")
+        // The second page has the newer summary, so it is initially selected.
+        fixture.holdNoteDetails(secondNoteId)
+        previewReady.clear()
+
+        startSearch()
+        enterQuery("draft")
+        compare(win.selectedSearchResult.id, secondNoteId)
+        tryCompare(fixture, "heldDetailCount", 1)
+        verify(control("searchPreviewLoading").visible)
+
+        keyClick(Qt.Key_Down)
+        tryCompare(previewReady, "count", 1)
+        compare(previewReady.signalArguments[0][1].id, firstNoteId)
+        tryCompare(control("searchPreviewTitle"), "text", "Draft one")
+        compare(previewText(), firstBody)
+        compare(win.searchPreviewNote.id, firstNoteId)
+
+        fixture.releaseNoteDetails(false)
+        tryCompare(previewReady, "count", 2)
+        compare(previewReady.signalArguments[1][1].id, secondNoteId)
+        compare(win.selectedSearchResult.id, firstNoteId)
+        compare(win.searchPreviewNote.id, firstNoteId)
+        compare(control("searchPreviewTitle").text, "Draft one")
+        compare(previewText(), firstBody)
+    }
+}

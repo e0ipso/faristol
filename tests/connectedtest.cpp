@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QMap>
 #include <QNetworkProxy>
+#include <QPointer>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QSettings>
@@ -31,6 +32,7 @@ class ConnectedFixture : public QObject
     Q_PROPERTY(int unexpectedConnections MEMBER unexpectedConnections)
     Q_PROPERTY(int createdNoteCount READ createdNoteCount)
     Q_PROPERTY(QString clipboard READ clipboard WRITE setClipboard)
+    Q_PROPERTY(int heldDetailCount READ heldDetailCount)
 
 public:
     ConnectedFixture()
@@ -70,14 +72,11 @@ public:
                         {u"body"_s, QJsonDocument::fromJson(body).object().toVariantMap()},
                     });
                     const auto [status, response] = respond(method, url, body);
-                    // Finish the connection before the advertised body arrives.
-                    const auto length = status == 0 ? 1 : response.size();
-                    const auto redirect =
-                        status == 302 ? "\r\nLocation: http://127.0.0.1:" + QByteArray::number(unexpectedPort()) + "/redirected" : QByteArray();
-                    socket->write("HTTP/1.1 " + QByteArray::number(status == 0 ? 200 : status) + (status == 200 || status == 0 ? " OK" : " Fixture") + redirect
-                                  + "\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(length) + "\r\nConnection: close\r\n\r\n"
-                                  + response);
-                    socket->disconnectFromHost();
+                    if (method == "GET" && url.path() == heldDetailPath) {
+                        heldDetails.append({socket, status, response});
+                    } else {
+                        sendResponse(socket, status, response);
+                    }
                 });
             }
         });
@@ -113,8 +112,29 @@ public:
         QApplication::clipboard()->setText(text);
     }
 
+    int heldDetailCount() const
+    {
+        return heldDetails.size();
+    }
+
+    Q_INVOKABLE void holdNoteDetails(const QString &noteId)
+    {
+        heldDetailPath = u"/notes/"_s + noteId;
+    }
+
+    Q_INVOKABLE void releaseNoteDetails(bool fail)
+    {
+        heldDetailPath.clear();
+        const auto replies = std::exchange(heldDetails, {});
+        for (const auto &reply : replies) {
+            if (reply.socket)
+                sendResponse(reply.socket, fail ? 503 : reply.status, fail ? R"({"error":"Temporary fixture failure"})" : reply.body);
+        }
+    }
+
     Q_INVOKABLE void reset(QVariantMap note, QVariantMap overrides, QStringList omitted, bool forbidden)
     {
+        releaseNoteDetails(false);
         stored = QJsonObject::fromVariantMap(note);
         secondNote = {};
         unlistedNotebook = {};
@@ -191,6 +211,22 @@ public:
     }
 
 private:
+    struct DetailReply {
+        QPointer<QTcpSocket> socket;
+        int status;
+        QByteArray body;
+    };
+
+    void sendResponse(QTcpSocket *socket, int status, const QByteArray &response)
+    {
+        // Status zero simulates a connection that closes before sending the advertised body.
+        const auto length = status == 0 ? 1 : response.size();
+        const auto redirect = status == 302 ? "\r\nLocation: http://127.0.0.1:" + QByteArray::number(unexpectedPort()) + "/redirected" : QByteArray();
+        socket->write("HTTP/1.1 " + QByteArray::number(status == 0 ? 200 : status) + (status == 200 || status == 0 ? " OK" : " Fixture") + redirect
+                      + "\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(length) + "\r\nConnection: close\r\n\r\n" + response);
+        socket->disconnectFromHost();
+    }
+
     std::pair<int, QByteArray> respond(const QByteArray &method, const QUrl &url, const QByteArray &body)
     {
         const auto path = url.path();
@@ -325,6 +361,8 @@ private:
     QJsonObject detailOverrides;
     QStringList omittedFields;
     QJsonObject written;
+    QString heldDetailPath;
+    QList<DetailReply> heldDetails;
     QMap<QString, QJsonObject> createdNotes;
     QVariantList requests;
     int unexpectedConnections = 0;

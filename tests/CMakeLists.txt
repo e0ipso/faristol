@@ -11,7 +11,8 @@ target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6:
 add_test(NAME folio.connected-reader COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connected.qml")
 add_test(NAME folio.loopback-api COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_loopback_api.qml")
 add_test(NAME folio.notebook-navigation COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_notebook_navigation.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation PROPERTIES
+add_test(NAME folio.search COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_search.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 find_program(APPSTREAMCLI appstreamcli)
