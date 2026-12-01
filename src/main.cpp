@@ -1,6 +1,5 @@
 #include "Api.h"
 #include <QApplication>
-#include <QFontDatabase>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -21,7 +20,6 @@ int main(int argc, char **argv)
     Api api;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"service"_s, &api);
-    engine.rootContext()->setContextProperty(u"mono"_s, QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
     engine.loadFromModule("com.canpicasoft.folio", "Main");
     return engine.rootObjects().isEmpty() ? 1 : app.exec();
 }

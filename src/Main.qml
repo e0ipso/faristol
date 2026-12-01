@@ -17,6 +17,8 @@ C.ApplicationWindow {
     K.Theme.colorSet: K.Theme.Window
     color: K.Theme.backgroundColor
     readonly property real u: K.Units.gridUnit
+    readonly property real textHeight: desktopMetrics.height
+    FontMetrics {id:desktopMetrics;font:win.font}
     property var books: Sample.books
     property var notes: Sample.notes()
     property var book: null
@@ -382,38 +384,67 @@ C.ApplicationWindow {
         selectionColor:K.Theme.highlightColor
         selectedTextColor:K.Theme.highlightedTextColor
     }
-    component Action: C.ToolButton {display:C.AbstractButton.TextBesideIcon; icon.width:17;icon.height:17}
-    component BigTitle: Txt {font.family:"serif";font.pixelSize:Math.round(win.u*3.4);font.weight:Font.Normal}
+    component Action: C.ToolButton {
+        display:C.AbstractButton.TextBesideIcon
+        focusPolicy:Qt.StrongFocus
+        icon.width:K.Units.iconSizes.sizeForLabels
+        icon.height:K.Units.iconSizes.sizeForLabels
+    }
+    component Button: C.Button {
+        icon.width:K.Units.iconSizes.sizeForLabels
+        icon.height:K.Units.iconSizes.sizeForLabels
+    }
+    component BigTitle: Txt {font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal}
     ColumnLayout {
         anchors.fill:parent;spacing:0
-        RowLayout {
-            Layout.fillWidth:true;Layout.preferredHeight:52;Layout.leftMargin:16;Layout.rightMargin:16;spacing:10
-            Action {text:qsTr("Library");icon.name:"folder-home";font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
-            K.Separator {Layout.preferredHeight:20}
-            Breadcrumbs {
-                Layout.fillWidth:true;Layout.minimumWidth:0
-                enabled:!win.pending&&!win.editing
-                trail:win.lineage(win.book)
-                onNavigate: b=>win.openBook(win.byId.get(b.id))
+        GridLayout {
+            id:toolbar
+            readonly property bool stacked:width < navigation.implicitWidth + actions.naturalWidth + columnSpacing
+            columns:stacked ? 1 : 2
+            Layout.fillWidth:true;Layout.margins:K.Units.smallSpacing
+            columnSpacing:K.Units.mediumSpacing
+            rowSpacing:K.Units.smallSpacing
+            RowLayout {
+                id:navigation
+                Layout.fillWidth:true
+                spacing:K.Units.smallSpacing
+                Action {text:qsTr("Library");icon.name:"folder-home";font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
+                K.Separator {visible:!!win.book;Layout.preferredHeight:win.textHeight}
+                Breadcrumbs {
+                    Layout.fillWidth:true;Layout.minimumWidth:0
+                    enabled:!win.pending&&!win.editing
+                    trail:win.lineage(win.book)
+                    onNavigate: b=>win.openBook(win.byId.get(b.id))
+                }
+                K.SearchField {
+                    id:findBox
+                    objectName:"searchField"
+                    autoAccept:false
+                    visible:!win.book;enabled:!win.pending
+                    Layout.preferredWidth:Math.min(findBox.implicitWidth,win.width*.4)
+                    Layout.minimumWidth:Math.min(Layout.preferredWidth,8*win.u)
+                    placeholderText:qsTr("Find a notebook or note…")
+                    onAccepted:win.openSearchResult(win.searchResults.notes[0] || win.searchResults.notebooks[0])
+                }
             }
-            K.SearchField {
-                id:findBox
-                objectName:"searchField"
-                autoAccept:false
-                visible:!win.book;enabled:!win.pending;Layout.preferredWidth:Math.min(win.width*.27,268)
-                placeholderText:qsTr("Find a notebook or note…")
-                onAccepted:win.openSearchResult(win.searchResults.notes[0] || win.searchResults.notebooks[0])
+            Flow {
+                id:actions
+                readonly property real naturalWidth:visibleChildren.reduce(
+                    (total, child) => total + Math.ceil(child.implicitWidth) + spacing, -spacing)
+                spacing:K.Units.mediumSpacing
+                Layout.fillWidth:toolbar.stacked
+                Layout.preferredWidth:Math.max(0,naturalWidth)
+                Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
+                Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
+                Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
+                Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
+                Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
+                Button {visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:"document-save";onClicked:win.save()}
             }
-            Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
-            Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
-            Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
-            C.Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
-            Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
-            C.Button {visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:"document-save";onClicked:win.save()}
         }
         Rule {}
         K.InlineMessage {visible:!!win.problem&&!connection.visible;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
-        C.ProgressBar {visible:win.pending;indeterminate:true;Layout.fillWidth:true;Layout.preferredHeight:3}
+        C.ProgressBar {visible:win.pending;indeterminate:true;Layout.fillWidth:true}
         RowLayout {
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
             Rectangle {
@@ -421,22 +452,29 @@ C.ApplicationWindow {
                 readonly property var artwork:win.book ? NotebookArtwork.forNotebookId(win.book.id) : null
                 readonly property var parentBook:win.byId.get(win.book?.parent_id)
                 visible:!!win.book
-                Layout.preferredWidth:Math.min(win.width*.29,350);Layout.fillHeight:true
+                Layout.preferredWidth:Math.min(win.width*.29,20*win.u);Layout.fillHeight:true
                 K.Theme.colorSet:K.Theme.Window
                 K.Theme.inherit:false
                 color:K.Theme.backgroundColor
                 ColumnLayout {
                     anchors.fill:parent;spacing:0
                     Action {
+                        id:parentAction
+                        readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
                         Layout.margins:K.Units.smallSpacing
-                        Layout.maximumWidth:sidebar.width-2*K.Units.smallSpacing
-                        text:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
+                        Layout.maximumWidth:sidebar.width-2*Layout.margins
+                        text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
+                                                      Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
+                        Accessible.name:parentLabel
+                        C.ToolTip.text:parentLabel
+                        C.ToolTip.visible:hovered && text!==parentLabel
+                        FontMetrics {id:parentMetrics;font:parentAction.font}
                         icon.name:"go-up";enabled:!win.editing&&!win.pending
                         onClicked:win.up()
                     }
                     Jacket {
                         Layout.fillWidth:true
-                        Layout.preferredHeight:110
+                        Layout.preferredHeight:Math.min(6*win.u,sidebar.height*.24)
                         visible:!!sidebar.artwork
                         paper:sidebar.artwork?.paper ?? "transparent"
                         ink:sidebar.artwork?.ink ?? "transparent"
@@ -446,7 +484,8 @@ C.ApplicationWindow {
                     Txt {
                         Layout.fillWidth:true;Layout.margins:K.Units.largeSpacing
                         text:win.book ? win.label(win.book) : ""
-                        font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.65);wrapMode:Text.Wrap
+                        maximumLineCount:2;elide:Text.ElideRight
+                        font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.Wrap
                     }
                     ListView {
                         id:toc
@@ -495,29 +534,35 @@ C.ApplicationWindow {
                     width:shelfScroll.availableWidth; spacing:0
                     ColumnLayout {
                         visible:!win.query
-                        Layout.fillWidth:true;Layout.margins:Math.max(28,win.width*.046);spacing:18
+                        Layout.fillWidth:true;Layout.margins:Math.min(shelfScroll.availableWidth*.12,3*win.u);spacing:K.Units.largeSpacing
                         RowLayout {
-                            Layout.fillWidth:true; spacing:18
+                            Layout.fillWidth:true;spacing:K.Units.largeSpacing
                             BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.book?win.label(win.book):qsTr("Notebooks")}
-                            Item {Layout.fillWidth:true}
-                            C.Button {
+                            Button {
+                                id:resumeAction
                                 visible:!win.book&&!win.query&&!!win.resumeNote
                                 enabled:!win.pending
-                                text:qsTr("Resume · ")+(win.resumeNote?.title||"")
+                                readonly property string resumeLabel:qsTr("Resume · %1").arg(win.resumeNote?.title||"")
+                                text:resumeMetrics.elidedText(resumeLabel,Text.ElideRight,
+                                                              Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
                                 Layout.maximumWidth:win.width*.34
                                 icon.name:"media-playback-start"
+                                Accessible.name:resumeLabel
+                                C.ToolTip.text:resumeLabel
+                                C.ToolTip.visible:hovered && text!==resumeLabel
+                                FontMetrics {id:resumeMetrics;font:resumeAction.font}
                                 onClicked:win.resumeReading()
                             }
                         }
                         RowLayout {
                             Layout.fillWidth:true
                             Txt {text:win.subbooks(win.book).length+" "+(win.subbooks(win.book).length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
-                            Rule {Layout.leftMargin:7}
+                            Rule {Layout.leftMargin:K.Units.smallSpacing}
                         }
                         Grid {
                             id:coverGrid
                             Layout.fillWidth:true;Layout.preferredWidth:1
-                            columns:win.cols;rowSpacing:20;columnSpacing:22
+                            columns:win.cols;rowSpacing:K.Units.largeSpacing;columnSpacing:K.Units.largeSpacing
                             Repeater {
                                 model:win.query ? [] : win.subbooks(win.book)
                                 C.AbstractButton {
@@ -525,34 +570,38 @@ C.ApplicationWindow {
                                     required property var modelData
                                     readonly property var artwork:NotebookArtwork.forNotebookId(modelData.id)
                                     width:(coverGrid.width-(win.cols-1)*coverGrid.columnSpacing)/win.cols
-                                    height:Math.max(180,Math.min(236,win.height*.279));padding:0
+                                    height:Math.max(Math.min(13*win.u,win.height*.279),
+                                                    coverArt.height+coverDetails.implicitHeight+3*K.Units.largeSpacing)
+                                    padding:K.Units.smallSpacing
+                                    focusPolicy:Qt.StrongFocus
                                     hoverEnabled:true;Accessible.name:win.label(modelData)
                                     onClicked:win.openBook(modelData)
                                     background: Rectangle {
                                         color:cover.artwork.paper
-                                        border.width:cover.visualFocus||cover.hovered?2:0
+                                        border.width:cover.visualFocus||cover.hovered ? K.Units.smallSpacing/2 : 0
                                         border.color:cover.visualFocus ? K.Theme.focusColor : K.Theme.hoverColor
                                     }
                                     contentItem: Item {
-                                        anchors.fill:parent;anchors.margins:3
                                         Jacket {
-                                            x:9
-                                            width:parent.width-9
-                                            height:parent.height*.53
+                                            id:coverArt
+                                            x:K.Units.mediumSpacing
+                                            width:parent.width-x
+                                            height:5*win.u
                                             paper:cover.artwork.paper
                                             ink:cover.artwork.ink
                                             spot:cover.artwork.spot
                                             motif:cover.artwork.motif
                                         }
-                                        Rectangle { x:7;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24 }
+                                        Rectangle {x:K.Units.smallSpacing;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24}
                                         ColumnLayout {
-                                            x:23;y:parent.height*.555;width:parent.width-42;height:parent.height*.40;spacing:0
-                                            Txt {text:win.label(cover.modelData);color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
+                                            id:coverDetails
+                                            x:K.Units.largeSpacing;y:coverArt.height+K.Units.mediumSpacing
+                                            width:parent.width-2*x;spacing:K.Units.smallSpacing
+                                            Txt {text:win.label(cover.modelData);color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true
-                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.artwork.ink;font.pixelSize:Math.round(win.u*.70)}
-                                                Item {Layout.fillWidth:true}
-                                                K.Icon {source:"go-next";color:cover.artwork.ink;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
+                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.artwork.ink;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                                K.Icon {source:"go-next";color:cover.artwork.ink;isMask:true;Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
                                             }
                                         }
                                     }
@@ -659,14 +708,14 @@ C.ApplicationWindow {
                 K.Theme.colorSet:K.Theme.View
                 K.Theme.inherit:false
                 color:K.Theme.backgroundColor
-                readonly property real margin:Math.max(28,Math.min(width*.085,86))
+                readonly property real margin:Math.min(width*.10,4*win.u)
                 C.ScrollView {
                     id:readerScroll;anchors.fill:parent;visible:!win.editing
                     contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
                     ColumnLayout {
                         width:readerScroll.availableWidth;spacing:0
                         ColumnLayout {
-                            Layout.fillWidth:true;Layout.margins:page.margin;spacing:18
+                            Layout.fillWidth:true;Layout.margins:page.margin;spacing:K.Units.largeSpacing
                             Txt {
                                 objectName:"noteDate"
                                 text:win.current?.updated_time>0?Qt.formatDate(new Date(win.current.updated_time),"d MMMM yyyy"):win.sourceName
@@ -687,7 +736,7 @@ C.ApplicationWindow {
                                     ReadOnlyText {
                                         objectName:"noteBody"
                                         visible:section.modelData.kind!=="code";Layout.fillWidth:true
-                                        font.family:win.font.family;font.pointSize:win.font.pointSize+1
+                                        font:win.font
                                         textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
                                         readonly property string sourceText:section.modelData.kind==="code" ? "" : section.modelData.text
                                         readonly property color linkColor:K.Theme.linkColor
@@ -717,36 +766,37 @@ C.ApplicationWindow {
                                         onLinkActivated: link=>win.followLink(link)
                                     }
                                     Rectangle {
-                                        visible:section.modelData.kind==="code";Layout.fillWidth:true;implicitHeight:block.implicitHeight+20
+                                        visible:section.modelData.kind==="code";Layout.fillWidth:true
+                                        implicitHeight:block.implicitHeight+2*K.Units.mediumSpacing
                                         color:K.Theme.alternateBackgroundColor
                                         ColumnLayout {
-                                            id:block;x:16;y:8;width:parent.width-32;spacing:4
+                                            id:block;x:K.Units.mediumSpacing;y:K.Units.mediumSpacing
+                                            width:parent.width-2*x;spacing:K.Units.smallSpacing
                                             RowLayout {Layout.fillWidth:true
-                                                Txt {text:section.modelData.lang==="sh"?"Shell":(section.modelData.lang||"Code").toUpperCase();font.bold:true;font.pixelSize:Math.round(win.u*.70)}
-                                                Item {Layout.fillWidth:true}
-                                                C.ToolButton {icon.name:"edit-copy";display:C.AbstractButton.IconOnly;text:qsTr("Copy code");implicitHeight:26;implicitWidth:28;onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
+                                                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:section.modelData.lang==="sh"?qsTr("Shell"):(section.modelData.lang||qsTr("Code")).toUpperCase();font.bold:true}
+                                                Action {icon.name:"edit-copy";display:C.AbstractButton.IconOnly;text:qsTr("Copy code");onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
                                             }
                                             ReadOnlyText {
                                                 id:codeText;Layout.fillWidth:true
-                                                textFormat:TextEdit.PlainText;font.family:mono;text:section.modelData.text
+                                                textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont;text:section.modelData.text
                                                 function copyAll(){selectAll();copy();deselect()}
                                             }
                                         }
                                     }
                                 }
                             }
-                            C.Button {visible:!win.pending&&!win.current;text:qsTr("Write the first note");icon.name:"document-new";onClicked:win.edit(true)}
+                            Button {visible:!win.pending&&!win.current;text:qsTr("Write the first note");icon.name:"document-new";onClicked:win.edit(true)}
                         }
                     }
                 }
                 ColumnLayout {
-                    anchors.fill:parent;anchors.margins:page.margin;visible:win.editing;spacing:16
+                    anchors.fill:parent;anchors.margins:page.margin;visible:win.editing;spacing:K.Units.largeSpacing
                     Txt {text:qsTr("Markdown")}
-                    C.TextField {id:titleInput;objectName:"draftTitle";Layout.fillWidth:true;font.family:"serif";font.pixelSize:Math.round(win.u*1.95);placeholderText:qsTr("Note title");enabled:!win.pending}
+                    C.TextField {id:titleInput;objectName:"draftTitle";Layout.fillWidth:true;font.family:"serif";font.pixelSize:Math.round(win.textHeight*1.95);placeholderText:qsTr("Note title");enabled:!win.pending}
                     C.ScrollView {Layout.fillWidth:true;Layout.fillHeight:true
                         C.TextArea {
                             id:bodyInput;objectName:"draftBody";selectByMouse:true;enabled:!win.pending
-                            wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font.family:mono
+                            wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont
                             placeholderText:qsTr("Write your note…")
                             color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         }
@@ -756,19 +806,20 @@ C.ApplicationWindow {
         }
         Rule {}
         RowLayout {
-            Layout.fillWidth:true;Layout.preferredHeight:30;Layout.leftMargin:18;Layout.rightMargin:18
-            K.Icon {source:win.online?"network-connect":"folder";Layout.preferredWidth:14;Layout.preferredHeight:14}
-            Txt {text:win.sourceName;font.pixelSize:Math.round(win.u*.69)}
+            Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
+            Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
+            K.Icon {source:win.online?"network-connect":"folder";Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
+            Txt {text:win.sourceName;font:K.Theme.smallFont}
             Item {Layout.fillWidth:true}
-            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font.pixelSize:Math.round(win.u*.69)}
+            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
         }
     }
     C.Dialog {
-        id:connection;modal:true;anchors.centerIn:parent;width:Math.min(450,win.width-40);title:qsTr("Connect to local Joplin")
+        id:connection;modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
         property string problem: ""
         closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
         contentItem:ColumnLayout {
-            spacing:13
+            spacing:K.Units.mediumSpacing
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service and copy its authorization token.")}
             C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText}
             RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing}}

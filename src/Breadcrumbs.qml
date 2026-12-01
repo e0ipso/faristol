@@ -1,23 +1,36 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as C
-import QtQuick.Layouts
+import QtQuick.Window
+import org.kde.kirigami as K
 
 Item {
     id: bar
     required property var trail
     signal navigate(var notebook)
-    implicitHeight: 40
-    readonly property real labelLimit: Math.min(196, Math.max(75, width - 58))
+    implicitWidth: trail.length ? 9 * K.Units.gridUnit : 0
+    implicitHeight: trail.length ? overflow.implicitHeight : 0
+    readonly property real labelLimit: 12 * K.Units.gridUnit
+    readonly property real labelPadding: 2 * K.Units.mediumSpacing
+    readonly property real separatorWidth: Math.ceil(metrics.advanceWidth("›")) + 2 * K.Units.smallSpacing
+    readonly property real overflowWidth: overflow.implicitWidth + separatorWidth
+    readonly property var hostWindow: Window.window
+
+    function labelWidth(label) {
+        return Math.min(labelLimit, Math.ceil(metrics.advanceWidth(label)) + labelPadding)
+    }
+
     readonly property var segments: {
-        const labels = trail.map(book => Math.min(labelLimit, metrics.advanceWidth(book.label) + 24))
-        const full = labels.reduce((sum, w) => sum + w + 17, -17)
+        const labels = trail.map(book => labelWidth(book.label))
+        const full = labels.reduce((sum, w) => sum + w + separatorWidth, -separatorWidth)
         if (full <= width || trail.length < 2)
             return trail
         let first = trail.length - 1
-        let space = width - 49 - labels[first]
-        while (first > 1 && space >= labels[first-1] + 17) {
+        let space = width - overflowWidth - labels[first]
+        while (first > 1 && space >= labels[first-1] + separatorWidth) {
             --first
-            space -= labels[first] + 17
+            space -= labels[first] + separatorWidth
         }
         return [null].concat(trail.slice(first))
     }
@@ -28,9 +41,10 @@ Item {
         C.ToolButton {
             id: overflow
             visible: bar.segments[0] === null
-            width: visible ? 32 : 0
             anchors.verticalCenter: parent.verticalCenter
             text: "…"
+            font.bold: true
+            focusPolicy: Qt.StrongFocus
             Accessible.name: qsTr("Show notebook path")
             C.ToolTip.text: Accessible.name
             C.ToolTip.visible: hovered
@@ -39,31 +53,33 @@ Item {
         Repeater {
             model: bar.segments.filter(segment => segment !== null)
             Row {
+                id: segment
                 required property var modelData
                 required property int index
+                readonly property real labelSpace: Math.max(0, Math.min(bar.labelWidth(modelData.label),
+                    bar.width - (overflow.visible ? bar.overflowWidth : 0)))
                 height: strip.height
                 C.Label {
-                    visible: index > 0 || overflow.visible
-                    width: visible ? 17 : 0
+                    visible: segment.index > 0 || overflow.visible
+                    width: bar.separatorWidth
                     anchors.verticalCenter: parent.verticalCenter
                     text: "›"
                     horizontalAlignment: Text.AlignHCenter
                 }
                 C.ToolButton {
-                    width: Math.min(bar.labelLimit,metrics.advanceWidth(text)+24)
+                    id: crumb
+                    readonly property string label: segment.modelData.label
+                    width: segment.labelSpace
                     anchors.verticalCenter: parent.verticalCenter
-                    text: modelData.label
-                    Accessible.name: text
-                    contentItem: C.Label {
-                        text: parent.text
-                        elide: Text.ElideRight
-                        font.bold: modelData.id === bar.trail[bar.trail.length-1]?.id
-                        verticalAlignment: Text.AlignVCenter
-                        horizontalAlignment: Text.AlignHCenter
-                    }
-                    C.ToolTip.text: text
-                    C.ToolTip.visible: hovered && contentItem.truncated
-                    onClicked: bar.navigate(modelData)
+                    focusPolicy: Qt.StrongFocus
+                    font.bold: segment.modelData.id === bar.trail[bar.trail.length-1]?.id
+                    text: crumbMetrics.elidedText(label, Text.ElideRight,
+                                                 Math.max(0, segment.labelSpace - bar.labelPadding))
+                    FontMetrics {id: crumbMetrics; font: crumb.font}
+                    Accessible.name: label
+                    C.ToolTip.text: label
+                    C.ToolTip.visible: hovered && text !== label
+                    onClicked: bar.navigate(segment.modelData)
                 }
             }
         }
@@ -71,8 +87,9 @@ Item {
     C.Popup {
         id: ancestors
         y: bar.height
-        width: Math.min(380,bar.Window.window.width-40)
-        height: Math.min(list.contentHeight+topPadding+bottomPadding,bar.Window.window.height*.60)
+        margins: K.Units.largeSpacing
+        width: Math.min(22*K.Units.gridUnit,(bar.hostWindow?.width ?? bar.width)-2*margins)
+        height: Math.min(list.contentHeight+topPadding+bottomPadding,(bar.hostWindow?.height ?? 0)*.60)
         focus: true
         onOpened: {
             list.currentIndex = bar.trail.length-1
