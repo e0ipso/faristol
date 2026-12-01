@@ -20,6 +20,18 @@ C.ApplicationWindow {
     readonly property real u: K.Units.gridUnit
     readonly property real textHeight: desktopMetrics.height
     FontMetrics {id:desktopMetrics;font:win.font}
+    property bool refreshingIcons: false
+
+    function themedIcon(name: string): string {
+        return refreshingIcons ? "" : name
+    }
+
+    function refreshIcons() {
+        // Qt Quick keeps the resolved image until the icon name changes.
+        refreshingIcons = true
+        refreshingIcons = false
+    }
+
     property var books: Sample.books
     property var notes: Sample.notes()
     property var book: null
@@ -668,7 +680,7 @@ C.ApplicationWindow {
                 id:navigation
                 Layout.fillWidth:true
                 spacing:K.Units.smallSpacing
-                Action {visible:!win.searchActive;text:qsTr("Library");icon.name:"folder-home";font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
+                Action {visible:!win.searchActive;text:qsTr("Library");icon.name:win.themedIcon("folder-home");font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
                 K.Separator {visible:!!win.book&&!win.searchActive;Layout.preferredHeight:win.textHeight}
                 Breadcrumbs {
                     visible:!win.searchActive
@@ -703,10 +715,10 @@ C.ApplicationWindow {
                     objectName:"showSearchPreview"
                     visible:win.searchActive && searchPanes.narrow && !searchPanes.previewOnly && !!win.selectedSearchResult
                     text:qsTr("Preview")
-                    icon.name:"document-preview"
+                    icon.name:win.themedIcon("document-preview")
                     onClicked:win.showSearchPreview(visualFocus ? focusReason : Qt.OtherFocusReason)
                 }
-                Action {visible:win.searchActive;text:qsTr("Close search");icon.name:"dialog-close";onClicked:win.closeSearch()}
+                Action {visible:win.searchActive;text:qsTr("Close search");icon.name:win.themedIcon("dialog-close");onClicked:win.closeSearch()}
             }
             Flow {
                 id:actions
@@ -721,22 +733,22 @@ C.ApplicationWindow {
                     visible:win.searchOpened
                     enabled:!win.editing&&!win.pending
                     text:qsTr("Back to results")
-                    icon.name:"go-previous"
+                    icon.name:win.themedIcon("go-previous")
                     onClicked:win.returnToSearch()
                 }
                 Action {
                     visible:!win.searchOpened && (!!win.book || !!win.readerNote)
                     enabled:!win.editing&&!win.pending
                     text:qsTr("Search")
-                    icon.name:"search"
+                    icon.name:win.themedIcon("search")
                     onClicked:win.startSearch()
                 }
-                Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
-                Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
-                Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
-                Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
+                Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.themedIcon(win.online?"network-connect":"network-server");onClicked:connection.open()}
+                Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
+                Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
+                Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
                 Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
-                Button {visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:"document-save";onClicked:win.save()}
+                Button {visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
             }
         }
         Rule {}
@@ -767,7 +779,7 @@ C.ApplicationWindow {
                         C.ToolTip.text:parentLabel
                         C.ToolTip.visible:hovered && text!==parentLabel
                         FontMetrics {id:parentMetrics;font:parentAction.font}
-                        icon.name:"go-up";enabled:!win.editing&&!win.pending
+                        icon.name:win.themedIcon("go-up");enabled:!win.editing&&!win.pending
                         onClicked:win.up()
                     }
                     Jacket {
@@ -811,7 +823,7 @@ C.ApplicationWindow {
                                 C.ItemDelegate {
                                     readonly property var row:sidebarRow.modelData
                                     text:row.folder ? win.label(row.folder) : row.note.title
-                                    icon.name:row.folder ? "folder" : "document-open"
+                                    icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
                                     enabled:!win.editing&&!win.pending
                                     highlighted:enabled && !!row.note && win.current?.id===row.note.id
                                     onClicked:row.folder ? win.openBook(row.folder) : win.openNote(row.note)
@@ -843,7 +855,7 @@ C.ApplicationWindow {
                                 text:resumeMetrics.elidedText(resumeLabel,Text.ElideRight,
                                                               Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
                                 Layout.maximumWidth:win.width*.34
-                                icon.name:"media-playback-start"
+                                icon.name:win.themedIcon("media-playback-start")
                                 Accessible.name:resumeLabel
                                 C.ToolTip.text:resumeLabel
                                 C.ToolTip.visible:hovered && text!==resumeLabel
@@ -910,7 +922,7 @@ C.ApplicationWindow {
                             Rule {}
                         }
                         Repeater {model:win.contents
-                            C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title;icon.name:"document-open";onClicked:win.openBook(win.byId.get(modelData.parent_id),modelData)}
+                            C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title;icon.name:win.themedIcon("document-open");onClicked:win.openBook(win.byId.get(modelData.parent_id),modelData)}
                         }
                         Txt {visible:!win.subbooks(win.book).length;text:qsTr("This library has no notebooks.")}
                     }
@@ -955,7 +967,7 @@ C.ApplicationWindow {
                                 id:retryOpen
                                 objectName:"noteOpenRetry"
                                 visible:win.noteOpenFailed;enabled:!win.pending
-                                text:qsTr("Retry");icon.name:"view-refresh"
+                                text:qsTr("Retry");icon.name:win.themedIcon("view-refresh")
                                 onClicked:win.retryNoteOpen()
                             }
                             Txt {
@@ -986,7 +998,7 @@ C.ApplicationWindow {
                                             width:parent.width-2*x;spacing:K.Units.smallSpacing
                                             RowLayout {Layout.fillWidth:true
                                                 Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:section.modelData.lang==="sh"?qsTr("Shell"):(section.modelData.lang||qsTr("Code")).toUpperCase();font.bold:true}
-                                                Action {icon.name:"edit-copy";display:C.AbstractButton.IconOnly;text:qsTr("Copy code");onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
+                                                Action {icon.name:win.themedIcon("edit-copy");display:C.AbstractButton.IconOnly;text:qsTr("Copy code");onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
                                             }
                                             ReadOnlyText {
                                                 id:codeText;Layout.fillWidth:true
@@ -997,7 +1009,7 @@ C.ApplicationWindow {
                                     }
                                 }
                             }
-                            Button {visible:win.emptyNotebook&&!win.pending&&!win.readerNote;text:qsTr("Write the first note");icon.name:"document-new";onClicked:win.edit(true)}
+                            Button {visible:win.emptyNotebook&&!win.pending&&!win.readerNote;text:qsTr("Write the first note");icon.name:win.themedIcon("document-new");onClicked:win.edit(true)}
                         }
                     }
                 }
@@ -1076,7 +1088,7 @@ C.ApplicationWindow {
                         actions: [
                             K.Action {
                                 text:qsTr("Retry")
-                                icon.name:"view-refresh"
+                                icon.name:win.themedIcon("view-refresh")
                                 visible:win.searchState === "failed"
                                 onTriggered:win.retrySearch()
                             }
@@ -1186,7 +1198,7 @@ C.ApplicationWindow {
                             objectName:"backFromSearchPreview"
                             visible:searchPanes.narrow
                             text:qsTr("Results")
-                            icon.name:"go-previous"
+                            icon.name:win.themedIcon("go-previous")
                             onClicked: {
                                 win.searchPreviewRequested = false
                                 findBox.forceActiveFocus(Qt.OtherFocusReason)
@@ -1204,7 +1216,7 @@ C.ApplicationWindow {
                             objectName:"openSearchSelection"
                             visible:!!win.selectedSearchResult
                             text:win.selectedSearchResult?.kind === "notebook" ? qsTr("Open notebook") : qsTr("Open note")
-                            icon.name:"document-open"
+                            icon.name:win.themedIcon("document-open")
                             onClicked:win.openSearchResult(win.selectedSearchResult)
                         }
                     }
@@ -1267,7 +1279,7 @@ C.ApplicationWindow {
                                 objectName:"searchPreviewRetry"
                                 visible:!!win.searchPreviewError
                                 text:qsTr("Retry")
-                                icon.name:"view-refresh"
+                                icon.name:win.themedIcon("view-refresh")
                                 onClicked:win.loadSearchPreview(win.selectedSearchResult)
                             }
                             Txt {
@@ -1303,7 +1315,7 @@ C.ApplicationWindow {
                                         required property var modelData
                                         Layout.fillWidth:true
                                         text:win.label(modelData)
-                                        icon.name:"folder"
+                                        icon.name:win.themedIcon("folder")
                                         onClicked:win.openSearchResult({kind:"notebook", id:modelData.id})
                                     }
                                 }
@@ -1313,7 +1325,7 @@ C.ApplicationWindow {
                                         required property var modelData
                                         Layout.fillWidth:true
                                         text:modelData.title
-                                        icon.name:"document-open"
+                                        icon.name:win.themedIcon("document-open")
                                         onClicked:win.openSearchResult({kind:"note", id:modelData.id})
                                     }
                                 }

@@ -1,6 +1,6 @@
 qt_add_executable(joplin-folio main.cpp Api.cpp Api.h)
 target_link_libraries(joplin-folio PRIVATE
-    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network KF6::Kirigami
+    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus KF6::Kirigami
 )
 set_target_properties(joplin-folio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 

@@ -1,11 +1,41 @@
 #include "Api.h"
 #include <QApplication>
+#include <QDBusConnection>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QTimer>
 
 using namespace Qt::StringLiterals;
+
+namespace
+{
+class IconThemeUpdates final : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit IconThemeUpdates(QObject *window)
+    {
+        m_refresh.setSingleShot(true);
+        connect(&m_refresh, &QTimer::timeout, window, [window] {
+            QMetaObject::invokeMethod(window, "refreshIcons");
+        });
+        QDBusConnection::sessionBus().connect({}, u"/KIconLoader"_s, u"org.kde.KIconLoader"_s, u"iconChanged"_s, this, SLOT(scheduleRefresh()));
+    }
+
+private Q_SLOTS:
+    void scheduleRefresh()
+    {
+        // Defer the redraw until the KDE platform theme has processed the notification.
+        m_refresh.start();
+    }
+
+private:
+    QTimer m_refresh;
+};
+}
 
 int main(int argc, char **argv)
 {
@@ -21,5 +51,10 @@ int main(int argc, char **argv)
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"service"_s, &api);
     engine.loadFromModule("com.canpicasoft.folio", "Main");
-    return engine.rootObjects().isEmpty() ? 1 : app.exec();
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    IconThemeUpdates iconThemeUpdates(engine.rootObjects().constFirst());
+    return app.exec();
 }
+
+#include "main.moc"
