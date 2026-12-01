@@ -5,6 +5,7 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QUrlQuery>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -17,34 +18,45 @@ Api::Api()
 {
     network.setProxy(QNetworkProxy::NoProxy);
 }
-void Api::connectLibrary(QString secret, int selectedPort)
+void Api::connectLibrary(QString secret, int selectedPort, QString draftFolder, QString draftNote)
 {
-    token = secret.trimmed();
-    port = selectedPort;
-    folders.clear();
-    notes.clear();
-    QNetworkRequest req(QUrl(QStringLiteral("http://127.0.0.1:%1/ping").arg(port)));
+    if (!draftFolder.isEmpty() && selectedPort != credentials.port) {
+        Q_EMIT failed(tr("Use the original Joplin port while this draft is open."));
+        return;
+    }
+    auto library = std::make_shared<LibraryLoad>();
+    library->credentials = {secret.trimmed(), selectedPort};
+    library->draftFolder = draftFolder;
+    library->draftNote = draftNote;
+    QNetworkRequest req(QUrl(QStringLiteral("http://127.0.0.1:%1/ping").arg(selectedPort)));
     req.setTransferTimeout(5000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     auto reply = network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, library]() {
         reply->deleteLater();
         if (reply->error() || reply->readAll().trimmed() != "JoplinClipperServer") {
             Q_EMIT failed(tr("Joplin’s Web Clipper service did not answer on this port."));
             return;
         }
-        pages(true, 1);
+        pages(library, true, 1);
     });
 }
-void Api::request(QString path, QString fields, int page, QByteArray method, QJsonObject data, Callback done, RequestFailure onFailure)
+void Api::request(const Credentials &connection,
+                  QString path,
+                  QString fields,
+                  int page,
+                  QByteArray method,
+                  QJsonObject data,
+                  Callback done,
+                  RequestFailure onFailure)
 {
     QUrl url;
     url.setScheme(u"http"_s);
     url.setHost(u"127.0.0.1"_s);
-    url.setPort(port);
+    url.setPort(connection.port);
     url.setPath(u"/"_s + path);
     QUrlQuery query;
-    query.addQueryItem(u"token"_s, token);
+    query.addQueryItem(u"token"_s, connection.token);
     if (!fields.isEmpty())
         query.addQueryItem(u"fields"_s, fields);
     if (page) {
@@ -82,35 +94,60 @@ void Api::requestFailed(int status)
     else
         Q_EMIT failed(tr("Cannot reach Joplin. Check the Web Clipper service and port."));
 }
-void Api::pages(bool fetchingFolders, int page)
+void Api::pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page)
 {
     const QString fields = fetchingFolders ? u"id,parent_id,title,icon"_s : u"id,parent_id,title,updated_time,is_todo,deleted_time"_s;
-    request(fetchingFolders ? u"folders"_s : u"notes"_s, fields, page, "GET", {}, [this, fetchingFolders, page](QJsonObject obj) {
-        if (!obj[u"items"_s].isArray()) {
-            Q_EMIT failed(tr("Unexpected response from the Joplin service."));
+    request(library->credentials,
+            fetchingFolders ? u"folders"_s : u"notes"_s,
+            fields,
+            page,
+            "GET",
+            {},
+            [this, library, fetchingFolders, page](QJsonObject obj) {
+                if (!obj[u"items"_s].isArray()) {
+                    Q_EMIT failed(tr("Unexpected response from the Joplin service."));
+                    return;
+                }
+                auto &rows = fetchingFolders ? library->folders : library->notes;
+                for (auto v : obj[u"items"_s].toArray())
+                    if (!v.toObject()[u"deleted_time"_s].toInteger())
+                        rows.append(v.toObject().toVariantMap());
+                if (obj[u"has_more"_s].toBool())
+                    pages(library, fetchingFolders, page + 1);
+                else if (fetchingFolders)
+                    pages(library, false, 1);
+                else
+                    activateLibrary(*library);
+            });
+}
+void Api::activateLibrary(const LibraryLoad &library)
+{
+    if (!library.draftFolder.isEmpty()) {
+        const bool hasFolder = std::any_of(library.folders.cbegin(), library.folders.cend(), [&library](const QVariant &row) {
+            return row.toMap().value(u"id"_s).toString() == library.draftFolder;
+        });
+        const bool hasNote = library.draftNote.isEmpty() || std::any_of(library.notes.cbegin(), library.notes.cend(), [&library](const QVariant &row) {
+                                 const auto note = row.toMap();
+                                 return note.value(u"id"_s).toString() == library.draftNote && note.value(u"parent_id"_s).toString() == library.draftFolder;
+                             });
+        if (!hasFolder || !hasNote) {
+            Q_EMIT failed(tr("The draft’s original note or notebook is missing from this Joplin library. Open the original profile in Joplin and try again."));
             return;
         }
-        auto &rows = fetchingFolders ? folders : notes;
-        for (auto v : obj[u"items"_s].toArray())
-            if (!v.toObject()[u"deleted_time"_s].toInteger())
-                rows.append(v.toObject().toVariantMap());
-        if (obj[u"has_more"_s].toBool())
-            pages(fetchingFolders, page + 1);
-        else if (fetchingFolders)
-            pages(false, 1);
-        else
-            Q_EMIT libraryReady(folders, notes);
-    });
+    }
+    credentials = library.credentials;
+    Q_EMIT libraryReady(library.folders, library.notes);
 }
 void Api::loadNote(QString id)
 {
-    request(u"notes/"_s + id, noteFields, 0, "GET", {}, [this](QJsonObject obj) {
+    request(credentials, u"notes/"_s + id, noteFields, 0, "GET", {}, [this](QJsonObject obj) {
         Q_EMIT noteReady(obj.toVariantMap());
     });
 }
 void Api::saveNote(QString id, QString folder, QString title, QString body, qint64 version)
 {
     const bool creating = id.isEmpty();
+    const auto connection = credentials;
     QJsonObject change{{u"title"_s, title}, {u"body"_s, body}};
     if (creating)
         change.insert(u"parent_id"_s, folder);
@@ -123,8 +160,9 @@ void Api::saveNote(QString id, QString folder, QString title, QString body, qint
         Q_EMIT failed(creating ? tr("Joplin did not confirm the new note. Check its notebook in Joplin before retrying to avoid a duplicate.")
                                : tr("Joplin did not confirm the save. Check the note in Joplin before retrying."));
     };
-    auto confirmByReading = [this, matches, unconfirmed, version](const QString &expectedId) {
+    auto confirmByReading = [this, connection, matches, unconfirmed, version](const QString &expectedId) {
         request(
+            connection,
             u"notes/"_s + expectedId,
             noteFields,
             0,
@@ -142,6 +180,7 @@ void Api::saveNote(QString id, QString folder, QString title, QString body, qint
     };
     auto write = [=, this]() {
         request(
+            connection,
             creating ? u"notes"_s : u"notes/"_s + id,
             {},
             0,
@@ -167,11 +206,21 @@ void Api::saveNote(QString id, QString folder, QString title, QString body, qint
             });
     };
     if (creating) {
-        write();
+        request(connection, u"folders/"_s + folder, u"id,deleted_time"_s, 0, "GET", {}, [this, folder, write](QJsonObject head) {
+            if (folder.isEmpty() || head[u"id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0) {
+                Q_EMIT failed(tr("The draft’s original notebook could not be verified in Joplin."));
+                return;
+            }
+            write();
+        });
         return;
     }
-    request(u"notes/"_s + id, u"id,updated_time"_s, 0, "GET", {}, [=, this](QJsonObject head) {
-        if (head[u"id"_s].toString() != id || version <= 0 || head[u"updated_time"_s].toInteger() != version) {
+    request(connection, u"notes/"_s + id, u"id,parent_id,updated_time,deleted_time"_s, 0, "GET", {}, [=, this](QJsonObject head) {
+        if (folder.isEmpty() || head[u"id"_s].toString() != id || head[u"parent_id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0) {
+            Q_EMIT failed(tr("The draft’s original note could not be verified in its notebook."));
+            return;
+        }
+        if (version <= 0 || head[u"updated_time"_s].toInteger() != version) {
             Q_EMIT failed(tr("This note changed in Joplin. Copy your draft before reopening the note."));
             return;
         }

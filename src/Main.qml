@@ -24,6 +24,7 @@ C.ApplicationWindow {
     property var current: null
     property var recent: notes.length ? notes[0] : null
     property bool online: false
+    property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
     property bool creating: false
@@ -143,14 +144,24 @@ C.ApplicationWindow {
     Connections {
         target: service
         function onLibraryReady(f,n){
-            win.pending=false;win.online=true;win.book=null;win.current=null;win.problem=""
+            win.online=true;win.connectedPort=portBox.value;win.problem=""
             win.books=f.slice().sort((a,b)=>a.title.localeCompare(b.title))
             win.notes=n.slice().sort((a,b)=>b.updated_time-a.updated_time)
-            win.recent=win.notes[0] || null;findBox.clear();token.clear();connection.close()
+            if(win.editing) {
+                win.book=win.byId.get(win.book.id)
+            } else {
+                win.book=null;win.current=null;win.recent=win.notes[0] || null;findBox.clear()
+            }
+            win.pending=false
+            connection.close()
         }
         function onNoteReady(n){win.pending=false;win.select(n)}
         function onSaved(n){win.pending=false;win.applySave(n)}
-        function onFailed(reason){win.pending=false;win.problem=reason}
+        function onFailed(reason){
+            win.pending=false
+            if(connection.visible)connection.problem=reason
+            else win.problem=reason
+        }
     }
     Shortcut {sequence:"Ctrl+K";enabled:!win.editing&&!win.pending;onActivated:{win.home();findBox.forceActiveFocus()}}
     Shortcut {sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending;onActivated:win.up()}
@@ -178,7 +189,7 @@ C.ApplicationWindow {
                 if(win.found.length){const n=win.found[0];win.openBook(win.books.find(b=>b.id===n.parent_id),n)}
                 else if(win.shownBooks.length)win.openBook(win.shownBooks[0])
             }}
-            Action {visible:!win.book;enabled:!win.pending&&!win.online;text:win.online?qsTr("Connected"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:{win.problem="";connection.open()}}
+            Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
             Action {visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(win.current.id))}
             Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
             C.Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
@@ -370,21 +381,32 @@ C.ApplicationWindow {
     }
     C.Dialog {
         id:connection;modal:true;anchors.centerIn:parent;width:Math.min(450,win.width-40);title:qsTr("Connect to local Joplin")
+        property string problem: ""
         closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
         contentItem:ColumnLayout {
             spacing:13
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service and copy its authorization token.")}
             C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText}
-            RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;value:41184;editable:true;enabled:!win.pending}}
+            RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing}}
             Txt {text:qsTr("The token is kept for this session.");color:win.muted}
-            K.InlineMessage {visible:!!win.problem;text:win.problem;type:K.MessageType.Error;Layout.fillWidth:true}
+            K.InlineMessage {visible:!!connection.problem;text:connection.problem;type:K.MessageType.Error;Layout.fillWidth:true}
             RowLayout {Layout.alignment:Qt.AlignRight
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
-                C.Button {text:win.pending?qsTr("Connecting…"):qsTr("Connect");enabled:!!token.text.trim()&&!win.pending;onClicked:{win.problem="";win.pending=true;service.connectLibrary(token.text,portBox.value)}}
+                C.Button {
+                    text:win.pending?qsTr("Connecting…"):qsTr("Connect")
+                    enabled:!!token.text.trim()&&!win.pending
+                    onClicked:{
+                        connection.problem=""
+                        win.pending=true
+                        service.connectLibrary(token.text, portBox.value, win.editing ? win.book.id : "",
+                                               win.editing && !win.creating ? win.current.id : "")
+                    }
+                }
             }
         }
+        onAboutToShow:portBox.value=win.connectedPort
         onOpened:token.forceActiveFocus()
-        onClosed:{token.clear();win.problem=""}
+        onClosed:{token.clear();connection.problem=""}
     }
     C.Dialog {
         id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")
