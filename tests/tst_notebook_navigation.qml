@@ -1,0 +1,229 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtTest
+import "../src" as Folio
+import "../src/Sample.js" as Sample
+
+TestCase {
+    id: test
+    name: "NotebookNavigation"
+    when: windowShown
+
+    property var win
+    Component { id: folio; Folio.Main {} }
+
+    function openWindow(properties) {
+        win = folio.createObject(test, properties)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+    }
+
+    function cleanup() {
+        if (win) {
+            win.destroy()
+            win = null
+        }
+    }
+
+    function findVisibleItem(item, matches) {
+        if (!item.visible)
+            return null
+        if (matches(item))
+            return item
+        for (const child of item.children) {
+            const match = findVisibleItem(child, matches)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    function visibleItem(matches, description, root = win.contentItem) {
+        let item
+        tryVerify(() => !!(item = findVisibleItem(root, matches)), 5000, description)
+        verify(waitForPolish(win), description)
+        return item
+    }
+
+    function sidebarEntry(id, view) {
+        return visibleItem(item => item.row?.folder?.id === id || item.row?.note?.id === id, id, view)
+    }
+
+    function test_mixedBravo() {
+        const notes = Sample.notes()
+        // Keep the sample notes and give the Procedures sidebar enough rows to scroll.
+        const extra = Array.from({length: 24}, (_, index) => ({
+            id: "procedure-" + index, parent_id: "proc", title: "Procedure " + index,
+            body: "Additional procedure.", markup_language: 1
+        }))
+        notes.splice(1, 0, ...extra)
+        openWindow({height: 510, notes: notes})
+
+        mouseClick(visibleItem(item => item.modelData?.id === "work" && item.artwork,
+                               "Work notebook cover"))
+        tryVerify(() => win.book?.id === "work")
+        const sidebar = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        mouseClick(sidebarEntry("bravo", sidebar))
+        tryVerify(() => win.book?.id === "bravo")
+        compare(sidebarEntry("proc", sidebar).text, "Procedures")
+        compare(sidebarEntry("tickets", sidebar).text, "Tickets")
+        const handoff = sidebarEntry("handoff", sidebar)
+        compare(handoff.text, "Project handoff")
+        mouseClick(handoff)
+        tryVerify(() => win.current?.id === "handoff")
+        compare(win.book.id, "bravo")
+        verify(handoff.highlighted)
+
+        mouseClick(sidebarEntry("proc", sidebar))
+        tryVerify(() => win.book?.id === "proc" && win.current?.id === "gate")
+        verify(sidebarEntry("gate", sidebar).highlighted)
+        const scrollBar = sidebar.Controls.ScrollBar.vertical
+        tryCompare(scrollBar, "visible", true)
+        const trackHeight = scrollBar.height - scrollBar.topPadding - scrollBar.bottomPadding
+        const thumbY = scrollBar.topPadding + trackHeight * scrollBar.visualSize / 2
+        mouseDrag(scrollBar, scrollBar.width / 2, thumbY, 0, scrollBar.height - thumbY - 1)
+        tryVerify(() => sidebar.atYEnd)
+        verify(sidebar.contentY > sidebar.originY)
+        const scrolled = sidebar.contentY
+        const sso = sidebarEntry("sso", sidebar)
+        const cache = sidebarEntry("cache", sidebar)
+        mouseClick(sso)
+        tryVerify(() => win.current?.id === "sso")
+        verify(sso.highlighted)
+        verify(!cache.highlighted)
+        fuzzyCompare(sidebar.contentY, scrolled, 1)
+        mouseClick(cache)
+        tryVerify(() => win.current?.id === "cache")
+        verify(!sso.highlighted)
+        verify(cache.highlighted)
+        fuzzyCompare(sidebar.contentY, scrolled, 1)
+
+        keyClick(Qt.Key_Up, Qt.AltModifier)
+        tryVerify(() => win.book?.id === "bravo")
+        compare(win.current, null)
+        tryVerify(() => sidebar.atYBeginning)
+        mouseClick(sidebarEntry("tickets", sidebar))
+        tryVerify(() => win.book?.id === "tickets")
+        compare(win.current, null)
+    }
+
+    function focusedList() {
+        for (let item = win.activeFocusItem; item; item = item.parent) {
+            if (item instanceof ListView)
+                return item
+        }
+        return null
+    }
+
+    function openAncestorMenu() {
+        const overflow = visibleItem(item => item.text === "…" && item.clicked !== undefined,
+                                     "Show notebook path")
+        for (let step = 0; step < 20 && !overflow.activeFocus; ++step)
+            keyClick(Qt.Key_Tab)
+        verify(overflow.activeFocus, "The breadcrumb overflow button is in the tab order")
+        keyClick(Qt.Key_Space)
+        tryVerify(() => focusedList()?.visible === true)
+        const list = focusedList()
+        tryCompare(list, "currentIndex", list.count - 1)
+        tryVerify(() => {
+            const row = list.currentItem
+            const centerY = row?.mapToItem(list, 0, row.height / 2).y
+            return list.contentY > list.originY && centerY >= 0 && centerY < list.height
+        }, 5000, "Opening the menu scrolls to the current notebook")
+        return list
+    }
+
+    function expectAncestor(list, notebooks, index) {
+        tryCompare(list, "currentIndex", index)
+        tryVerify(() => list.currentItem?.modelData.id === notebooks[index].id)
+        compare(list.currentItem.text, notebooks[index].title)
+        verify(list.currentItem.highlighted)
+        verify(list.activeFocus)
+    }
+
+    function test_deepBreadcrumbs() {
+        const id = (prefix, index) => prefix + String(index).padStart(31, "0")
+        const notebooks = Array.from({length: 120}, (_, index) => ({
+            id: id("a", index), parent_id: index > 0 ? id("a", index - 1) : "",
+            title: "Repeated notebook"
+        }))
+        const matchingNote = {
+            id: id("b", 1), parent_id: notebooks[0].id, title: "Depth marker decoy",
+            body: "Decoy for the search selection.", markup_language: 1, updated_time: 1711972800000,
+            encryption_applied: 0, is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }
+        const deepestNote = Object.assign({}, matchingNote, {
+            id: id("b", 2), parent_id: notebooks[119].id, title: "Depth marker leaf",
+            body: "The deepest note's preview.", updated_time: 1690000000000
+        })
+        fixture.reset(matchingNote, {}, [], false)
+        fixture.setSecondNote(deepestNote)
+        fixture.setNotebookList(notebooks)
+        openWindow({width: 1240})
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "online", true)
+        tryCompare(win, "searchState", "complete")
+        compare(win.books.length, 120)
+
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const field = visibleItem(item => item.objectName === "searchField", "Search field")
+        tryCompare(field, "activeFocus", true)
+        for (const letter of "depth")
+            keyClick(letter)
+        compare(win.query, "depth")
+        const results = visibleItem(item => item.objectName === "searchResultsScroll", "Search results")
+        const preview = visibleItem(item => item.objectName === "searchPreviewScroll", "Search preview")
+        verify(results.x < preview.mapToItem(results.parent, 0, 0).x)
+        compare(win.selectedSearchResult.id, matchingNote.id)
+        keyClick(Qt.Key_Down)
+        const selected = visibleItem(item => item.objectName === "searchResultRow"
+            && item.modelData.id === deepestNote.id, "Deepest note result", results)
+        verify(selected.highlighted)
+        compare(win.selectedSearchResult.id, deepestNote.id)
+        tryVerify(() => win.searchPreviewNote?.id === deepestNote.id)
+        compare(win.current, null)
+        mouseClick(visibleItem(item => item.objectName === "openSearchSelection", "Open note"))
+        tryVerify(() => win.current?.id === deepestNote.id)
+        compare(win.book.id, notebooks[119].id)
+
+        keyClick(Qt.Key_Up, Qt.AltModifier)
+        tryVerify(() => win.book?.id === notebooks[118].id)
+        compare(win.current, null)
+        win.width = win.minimumWidth
+        verify(waitForPolish(win))
+
+        let list = openAncestorMenu()
+        compare(list.count, 119)
+        expectAncestor(list, notebooks, 118)
+        keyClick(Qt.Key_Home)
+        expectAncestor(list, notebooks, 0)
+        keyClick(Qt.Key_Down)
+        expectAncestor(list, notebooks, 1)
+        keyClick(Qt.Key_End)
+        expectAncestor(list, notebooks, 118)
+        for (let index = 117; index >= 0; --index) {
+            keyClick(Qt.Key_Up)
+            expectAncestor(list, notebooks, index)
+        }
+        keyClick(Qt.Key_Escape)
+        tryCompare(list, "visible", false)
+        compare(win.book.id, notebooks[118].id)
+
+        list = openAncestorMenu()
+        keyClick(Qt.Key_Up)
+        expectAncestor(list, notebooks, 117)
+        keyClick(Qt.Key_Enter)
+        tryCompare(list, "visible", false)
+        tryVerify(() => win.book?.id === notebooks[117].id)
+
+        list = openAncestorMenu()
+        compare(list.count, 118)
+        keyClick(Qt.Key_Home)
+        expectAncestor(list, notebooks, 0)
+        keyClick(Qt.Key_Return)
+        tryCompare(list, "visible", false)
+        tryVerify(() => win.book?.id === notebooks[0].id)
+        compare(win.current, null)
+    }
+}

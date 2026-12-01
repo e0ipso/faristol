@@ -118,6 +118,7 @@ public:
         stored = QJsonObject::fromVariantMap(note);
         secondNote = {};
         unlistedNotebook = {};
+        notebookList = {};
         notebookTitle = u"Fixture notebook"_s;
         detailOverrides = QJsonObject::fromVariantMap(overrides);
         omittedFields = omitted;
@@ -169,6 +170,11 @@ public:
         secondNote = QJsonObject::fromVariantMap(note);
     }
 
+    Q_INVOKABLE void setNotebookList(const QVariantList &notebooks)
+    {
+        notebookList = QJsonArray::fromVariantList(notebooks);
+    }
+
     Q_INVOKABLE void renameNotebook(const QString &title)
     {
         notebookTitle = title;
@@ -201,7 +207,14 @@ private:
         const auto parent = stored.value(u"parent_id"_s).toString();
         const auto otherParent = u"33333333333333333333333333333333"_s;
         QJsonObject response;
-        if (path == u"/folders") {
+        if (path == u"/folders" && !notebookList.isEmpty()) {
+            constexpr qsizetype pageSize = 100;
+            const qsizetype start = page > 1 ? (page - 1) * pageSize : 0;
+            QJsonArray folders;
+            for (qsizetype i = start; i < start + pageSize && i < notebookList.size(); ++i)
+                folders.append(notebookList.at(i));
+            response = {{u"items"_s, folders}, {u"has_more"_s, start + pageSize < notebookList.size()}};
+        } else if (path == u"/folders") {
             QJsonArray folders;
             if (!paginated || page == 1)
                 folders.append(QJsonObject{{u"id"_s, parent}, {u"title"_s, notebookTitle}, {u"parent_id"_s, QString()}});
@@ -307,6 +320,7 @@ private:
     QJsonObject stored;
     QJsonObject secondNote;
     QJsonObject unlistedNotebook;
+    QJsonArray notebookList;
     QString notebookTitle;
     QJsonObject detailOverrides;
     QStringList omittedFields;
