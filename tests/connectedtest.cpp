@@ -65,11 +65,23 @@ public:
     Q_INVOKABLE void reset(QVariantMap note, QVariantMap overrides, QStringList omitted, bool forbidden)
     {
         stored = QJsonObject::fromVariantMap(note);
+        secondNote = {};
+        notebookTitle = u"Fixture notebook"_s;
         detailOverrides = QJsonObject::fromVariantMap(overrides);
         omittedFields = omitted;
         denyDetails = forbidden;
         written = {};
         handoff.clear();
+    }
+
+    Q_INVOKABLE void setSecondNote(QVariantMap note)
+    {
+        secondNote = QJsonObject::fromVariantMap(note);
+    }
+
+    Q_INVOKABLE void renameNotebook(const QString &title)
+    {
+        notebookTitle = title;
     }
 
     void setHandoff(const QUrl &url)
@@ -88,7 +100,7 @@ private:
         QJsonObject response;
         if (path == u"/folders") {
             const QJsonArray folders{
-                QJsonObject{{u"id"_s, parent}, {u"title"_s, u"Fixture notebook"_s}, {u"parent_id"_s, QString()}},
+                QJsonObject{{u"id"_s, parent}, {u"title"_s, notebookTitle}, {u"parent_id"_s, QString()}},
                 QJsonObject{{u"id"_s, u"33333333333333333333333333333333"_s}, {u"title"_s, u"Unused notebook"_s}, {u"parent_id"_s, QString()}},
             };
             response = {{u"items"_s, folders}, {u"has_more"_s, false}};
@@ -96,7 +108,10 @@ private:
             auto summary = selectedFields(stored, fields);
             // The list and the detail carry distinct versions so a save using the list version fails.
             summary.insert(u"updated_time"_s, 1700000000000LL);
-            response = {{u"items"_s, QJsonArray{summary}}, {u"has_more"_s, false}};
+            QJsonArray notes{summary};
+            if (!secondNote.isEmpty())
+                notes.append(selectedFields(secondNote, fields));
+            response = {{u"items"_s, notes}, {u"has_more"_s, false}};
         } else if (path == u"/notes/"_s + stored.value(u"id"_s).toString()) {
             if (method == "PUT") {
                 written = QJsonDocument::fromJson(body).object();
@@ -115,6 +130,8 @@ private:
                         response.remove(field);
                 }
             }
+        } else if (method == "GET" && !secondNote.isEmpty() && path == u"/notes/"_s + secondNote.value(u"id"_s).toString()) {
+            response = selectedFields(secondNote, fields);
         } else {
             return {403, R"({"error":"Unexpected fixture route"})"};
         }
@@ -133,6 +150,8 @@ private:
 
     QTcpServer server;
     QJsonObject stored;
+    QJsonObject secondNote;
+    QString notebookTitle;
     QJsonObject detailOverrides;
     QStringList omittedFields;
     QJsonObject written;

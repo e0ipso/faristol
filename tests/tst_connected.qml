@@ -41,23 +41,28 @@ TestCase {
         compare(win.current.id, noteId)
     }
 
-    function findVisibleText(item, text) {
+    function findVisibleItem(item, matches) {
         if (!item.visible)
             return null
-        if (item.text === text)
+        if (matches(item))
             return item
         for (const child of item.children) {
-            const match = findVisibleText(child, text)
+            const match = findVisibleItem(child, matches)
             if (match)
                 return match
         }
         return null
     }
 
-    function clickVisibleText(text) {
+    function findVisibleText(item, text) {
+        return findVisibleItem(item, child => child.text === text)
+    }
+
+    function clickVisibleText(text, propertyName = "text") {
         let item
-        tryVerify(() => !!(item = findVisibleText(win.contentItem, text)), 5000, text)
-        verify(waitForRendering(item), text)
+        tryVerify(() => !!(item = findVisibleItem(win.contentItem, child =>
+            child[propertyName] === text)), 5000, text)
+        verify(waitForPolish(win), text)
         mouseClick(item)
     }
 
@@ -95,6 +100,70 @@ TestCase {
         open("")
         compare(win.current.body, "")
         editAndSave("Added to an empty note")
+    }
+
+    function visibleArtwork(title) {
+        let jacket
+        tryVerify(() => !!(jacket = findVisibleItem(win.contentItem, item =>
+            item instanceof Folio.Jacket && !!findVisibleText(item.parent, title))), 5000, title)
+        return [jacket.motif, String(jacket.paper), String(jacket.ink), String(jacket.spot)]
+    }
+
+    function test_notebookArtworkFollowsId() {
+        const title = "Fixture notebook"
+        const renamed = "Zebra notebook"
+        resetFixture("Notebook content")
+        connectFixture()
+
+        compare(win.books[0].id, folderId)
+        const artwork = visibleArtwork(title)
+        verify(artwork[0] !== visibleArtwork("Unused notebook")[0])
+        clickVisibleText(title)
+        tryCompare(win, "pending", false)
+        compare(win.book.id, folderId)
+        verify(!win.onShelf)
+        compare(visibleArtwork(title), artwork)
+
+        fixture.renameNotebook(renamed)
+        service.connectLibrary("fixture", fixture.port)
+        tryVerify(() => win.onShelf && win.books[1]?.title === renamed)
+        compare(win.books[1].id, folderId)
+        compare(visibleArtwork(renamed), artwork)
+        clickVisibleText(renamed)
+        tryCompare(win, "pending", false)
+        compare(win.book.id, folderId)
+        verify(!win.onShelf)
+        compare(visibleArtwork(renamed), artwork)
+    }
+
+    function test_resumeUsesLastReadNote() {
+        const newerId = "44444444444444444444444444444444"
+        const olderBody = "Text of the older note"
+        resetFixture(olderBody)
+        fixture.setSecondNote({
+            id: newerId, parent_id: folderId, title: "Newer note", body: "Text of the newer note",
+            updated_time: detailTime + 1, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        })
+        connectFixture()
+
+        compare(win.notes.map(note => note.id), [newerId, noteId])
+        compare(win.resumeNote, null)
+        verify(!findVisibleItem(win.contentItem, item => item.resumeLabel !== undefined))
+
+        clickVisibleText("Fixture notebook")
+        tryCompare(win, "pending", false)
+        compare(win.current.id, newerId)
+        clickVisibleText("Known title")
+        tryCompare(win, "pending", false)
+        compare(win.current.id, noteId)
+        clickVisibleText("Library", "parentLabel")
+        tryCompare(win, "onShelf", true)
+        clickVisibleText("Resume · Known title", "resumeLabel")
+        tryCompare(win, "pending", false)
+        compare(win.book.id, folderId)
+        compare(win.current.id, noteId)
+        compare(win.current.body, olderBody)
     }
 
     function test_noteOpenRetry() {
