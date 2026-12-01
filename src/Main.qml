@@ -22,6 +22,7 @@ C.ApplicationWindow {
     property var notes: Sample.notes()
     property var book: null
     property var current: null
+    property var openingNote: null
     property var recent: notes.length ? notes[0] : null
     property bool online: false
     property int connectedPort: 41184
@@ -101,7 +102,12 @@ C.ApplicationWindow {
     function openNote(n){
         if(editing||pending||!n)return
         problem=""
-        if(online){pending=true;service.loadNote(n.id)}
+        if(online){
+            openingNote={id:n.id,parent_id:n.parent_id,title:n.title,updated_time:n.updated_time}
+            current=null
+            pending=true
+            service.loadNote(n.id)
+        }
         else select(n)
     }
     function select(n){current=n;recent=n;if(!online)prefs.last=n.id;readerScroll.contentItem.contentY=0;toc.forceActiveFocus()}
@@ -119,7 +125,9 @@ C.ApplicationWindow {
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
     }
     function home(){if(editing||pending)return; book=null;current=null;findBox.clear();problem="";shelfScroll.contentItem.contentY=0}
-    readonly property bool canEdit: !!current && current.markup_language!==2 && !current.encryption_applied && !current.is_locked
+    readonly property bool canEdit: !!current && (online
+        ? current.editable === true && current.parent_id === book?.id
+        : current.markup_language!==2 && !current.encryption_applied && !current.is_locked)
     function edit(isNew){
         if(pending||!book||(!isNew&&!canEdit))return
         creating=isNew; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
@@ -160,9 +168,13 @@ C.ApplicationWindow {
             win.pending=false
             connection.close()
         }
-        function onNoteReady(n){win.pending=false;win.select(n)}
+        function onNoteReady(n){win.openingNote=null;win.pending=false;win.select(n)}
         function onSaved(n){win.pending=false;win.applySave(n)}
         function onFailed(reason){
+            if(win.openingNote){
+                win.select(win.openingNote)
+                win.openingNote=null
+            }
             win.pending=false
             if(connection.visible)connection.problem=reason
             else win.problem=reason
@@ -172,7 +184,7 @@ C.ApplicationWindow {
     Shortcut {sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending;onActivated:win.up()}
     Shortcut {sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
     Shortcut {sequence:StandardKey.New;enabled:!!win.book&&!win.editing;onActivated:win.edit(true)}
-    Shortcut {sequence:"F2";enabled:!!win.current&&!win.editing;onActivated:win.edit(false)}
+    Shortcut {sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending;onActivated:win.edit(false)}
     Shortcut {sequence:"Escape";enabled:!discard.visible&&!connection.visible&&!win.pending;onActivated:{if(win.editing)win.cancelEdit();else win.home()}}
     component Rule: Rectangle {color:win.line; implicitHeight:1; Layout.fillWidth:true}
     component Txt: C.Label {color:win.ink;textFormat:Text.PlainText}
@@ -195,7 +207,7 @@ C.ApplicationWindow {
                 else if(win.shownBooks.length)win.openBook(win.shownBooks[0])
             }}
             Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
-            Action {visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
+            Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
             Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
             C.Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
             Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
@@ -324,16 +336,26 @@ C.ApplicationWindow {
                         width:readerScroll.availableWidth;spacing:0
                         ColumnLayout {
                             Layout.fillWidth:true;Layout.margins:page.margin;spacing:18
-                            Txt {text:win.current?Qt.formatDate(new Date(win.current.updated_time),"d MMMM yyyy"):win.sourceName;color:win.muted}
+                            Txt {
+                                objectName:"noteDate"
+                                text:win.current?.updated_time>0?Qt.formatDate(new Date(win.current.updated_time),"d MMMM yyyy"):win.sourceName
+                                color:win.muted
+                            }
                             BigTitle {Layout.fillWidth:true;wrapMode:Text.Wrap;text:win.current?.title || (win.pending?qsTr("Opening note…"):qsTr("Empty notebook"));color:page.textInk}
                             Rule {}
+                            Txt {
+                                visible:!!win.current && typeof win.current.body !== "string" && !win.problem
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
+                                text:qsTr("This note’s content is unavailable in Folio.")
+                            }
                             Repeater {
-                                model:win.current?Sample.sections(win.current.body,win.current.markup_language):[]
+                                model:typeof win.current?.body === "string"?Sample.sections(win.current.body,win.current.markup_language):[]
                                 delegate:ColumnLayout {
                                     id:section
                                     required property var modelData
                                     Layout.fillWidth:true;spacing:0
                                     TextEdit {
+                                        objectName:"noteBody"
                                         visible:section.modelData.kind!=="code";Layout.fillWidth:true;readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
                                         color:page.textInk;selectedTextColor:K.Theme.highlightedTextColor;selectionColor:win.accent
                                         font.family:win.font.family;font.pointSize:win.font.pointSize+1
@@ -368,9 +390,9 @@ C.ApplicationWindow {
                 ColumnLayout {
                     anchors.fill:parent;anchors.margins:page.margin;visible:win.editing;spacing:16
                     Txt {text:qsTr("Markdown");color:win.muted}
-                    C.TextField {id:titleInput;Layout.fillWidth:true;font.family:"serif";font.pixelSize:Math.round(win.u*1.95);placeholderText:qsTr("Note title");enabled:!win.pending}
+                    C.TextField {id:titleInput;objectName:"draftTitle";Layout.fillWidth:true;font.family:"serif";font.pixelSize:Math.round(win.u*1.95);placeholderText:qsTr("Note title");enabled:!win.pending}
                     C.ScrollView {Layout.fillWidth:true;Layout.fillHeight:true
-                        C.TextArea {id:bodyInput;selectByMouse:true;enabled:!win.pending;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font.family:mono;placeholderText:qsTr("Write your note…")}
+                        C.TextArea {id:bodyInput;objectName:"draftBody";selectByMouse:true;enabled:!win.pending;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font.family:mono;placeholderText:qsTr("Write your note…")}
                     }
                 }
             }
@@ -381,7 +403,7 @@ C.ApplicationWindow {
             K.Icon {source:win.online?"network-connect":"folder";Layout.preferredWidth:14;Layout.preferredHeight:14}
             Txt {text:win.sourceName;color:win.muted;font.pixelSize:Math.round(win.u*.69)}
             Item {Layout.fillWidth:true}
-            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.current?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");color:win.muted;font.pixelSize:Math.round(win.u*.69)}
+            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");color:win.muted;font.pixelSize:Math.round(win.u*.69)}
         }
     }
     C.Dialog {

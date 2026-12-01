@@ -11,7 +11,34 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-const auto noteFields = u"id,parent_id,title,body,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time"_s;
+const auto noteFields = u"id,parent_id,title,body,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time,share_id"_s;
+
+bool validFlag(QJsonValue value)
+{
+    const auto flag = value.toInteger(-1);
+    return flag == 0 || flag == 1;
+}
+
+bool validNoteDetails(const QJsonObject &note)
+{
+    const auto version = note[u"updated_time"_s].toInteger();
+    return !note[u"id"_s].toString().isEmpty() && !note[u"parent_id"_s].toString().isEmpty() && note[u"title"_s].isString() && note[u"body"_s].isString()
+        && version > 0 && version <= 8640000000000000LL && note[u"markup_language"_s].toInteger(-1) >= 0 && validFlag(note[u"encryption_applied"_s])
+        && validFlag(note[u"is_locked"_s]) && note[u"deleted_time"_s].toInteger(-1) >= 0 && note[u"share_id"_s].isString();
+}
+
+QVariantMap noteForReader(const QJsonObject &note)
+{
+    const bool valid = validNoteDetails(note);
+    const auto markup = note[u"markup_language"_s].toInteger();
+    const bool readable = valid && note[u"is_locked"_s].toInteger() == 0 && note[u"encryption_applied"_s].toInteger() == 0 && (markup == 1 || markup == 2);
+    auto result = note.toVariantMap();
+    if (!readable)
+        result.remove(u"body"_s);
+    // The REST API exposes the share ID, but share write permissions live in Joplin's state.
+    result.insert(u"editable"_s, readable && markup == 1 && note[u"deleted_time"_s].toInteger() == 0 && note[u"share_id"_s].toString().isEmpty());
+    return result;
+}
 }
 
 Api::Api()
@@ -140,9 +167,26 @@ void Api::activateLibrary(const LibraryLoad &library)
 }
 void Api::loadNote(QString id)
 {
-    request(credentials, u"notes/"_s + id, noteFields, 0, "GET", {}, [this](QJsonObject obj) {
-        Q_EMIT noteReady(obj.toVariantMap());
-    });
+    request(
+        credentials,
+        u"notes/"_s + id,
+        noteFields,
+        0,
+        "GET",
+        {},
+        [this, id](QJsonObject note) {
+            if (note[u"id"_s] != QJsonValue(id) || !validNoteDetails(note)) {
+                Q_EMIT failed(tr("Joplin did not return valid details for this note."));
+                return;
+            }
+            Q_EMIT noteReady(noteForReader(note));
+        },
+        [this](int status) {
+            if (status == 403)
+                Q_EMIT failed(tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
+            else
+                requestFailed(status);
+        });
 }
 void Api::saveNote(QString id, QString folder, QString title, QString body, qint64 version)
 {
@@ -170,7 +214,7 @@ void Api::saveNote(QString id, QString folder, QString title, QString body, qint
             {},
             [this, expectedId, matches, unconfirmed, version](QJsonObject note) {
                 if (matches(note, expectedId) && note[u"updated_time"_s].toInteger() > version)
-                    Q_EMIT saved(note.toVariantMap());
+                    Q_EMIT saved(noteForReader(note));
                 else
                     unconfirmed();
             },
@@ -192,7 +236,7 @@ void Api::saveNote(QString id, QString folder, QString title, QString body, qint
                 if (creating && !joplinId.match(expectedId).hasMatch())
                     unconfirmed();
                 else if (matches(note, expectedId))
-                    Q_EMIT saved(note.toVariantMap());
+                    Q_EMIT saved(noteForReader(note));
                 else
                     confirmByReading(expectedId);
             },
