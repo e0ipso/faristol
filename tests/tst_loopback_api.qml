@@ -47,9 +47,16 @@ TestCase {
         return rows
     }
 
+    function loadDetail(id) {
+        const requestId = 1
+        service.loadNote(id, requestId)
+        const [responseRequestId, note] = waitForSignal(opened)
+        compare(responseRequestId, requestId)
+        return note
+    }
+
     function loadOriginal() {
-        service.loadNote(noteId)
-        const note = waitForSignal(opened)[0]
+        const note = loadDetail(noteId)
         compare(note.body, originalBody)
         compare(note.updated_time, detailTime)
         return note
@@ -73,8 +80,7 @@ TestCase {
         for (const path of ["/folders", "/notes"])
             compare(requests("GET", path).map(request => request.page), ["1", "2"])
 
-        service.loadNote(otherNoteId)
-        const detail = waitForSignal(opened)[0]
+        const detail = loadDetail(otherNoteId)
         compare(detail.id, otherNoteId)
         compare(detail.body, "Later body")
         compare(detail.updated_time, detailTime)
