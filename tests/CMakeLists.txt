@@ -1,0 +1,17 @@
+find_package(Qt6 REQUIRED COMPONENTS QuickTest)
+qt_add_executable(folio-qml-tests quicktest.cpp)
+target_link_libraries(folio-qml-tests PRIVATE Qt6::QuickTest)
+add_test(NAME folio.sample-library COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}")
+set_tests_properties(folio.sample-library PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+find_program(APPSTREAMCLI appstreamcli)
+if(APPSTREAMCLI)
+    add_test(NAME folio.metainfo COMMAND "${APPSTREAMCLI}" validate --no-net
+        "${PROJECT_SOURCE_DIR}/data/${folio_id}.metainfo.xml")
+endif()
+find_program(DESKTOP_FILE_VALIDATE desktop-file-validate)
+if(DESKTOP_FILE_VALIDATE)
+    add_test(NAME folio.desktop-entry COMMAND "${DESKTOP_FILE_VALIDATE}"
+        "${PROJECT_SOURCE_DIR}/data/${folio_id}.desktop")
+endif()

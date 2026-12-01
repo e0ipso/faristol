@@ -1,0 +1,395 @@
+import QtQuick
+import QtQuick.Controls as C
+import QtQuick.Layouts
+import QtCore
+import org.kde.kirigami as K
+import "Sample.js" as Sample
+
+C.ApplicationWindow {
+    id: win
+    visible: true
+    width: 1240; height: 812
+    minimumWidth: 720; minimumHeight: 510
+    title: (book ? (current ? current.title : book.title) : qsTr("Notebooks")) + " — Joplin Folio"
+    readonly property color ink: K.Theme.textColor
+    readonly property color ground: K.Theme.backgroundColor
+    readonly property color accent: K.Theme.highlightColor
+    readonly property color line: mix(ground,ink,.19)
+    readonly property color muted: mix(ground,ink,.72)
+    readonly property real u: K.Units.gridUnit
+    readonly property bool dark: ground.hslLightness < .48
+    property var books: Sample.books
+    property var notes: Sample.notes()
+    property var book: null
+    property var current: null
+    property var recent: notes.length ? notes[0] : null
+    property bool online: false
+    property bool pending: false
+    property bool editing: false
+    property bool creating: false
+    property string problem: ""
+    property string query: findBox.text.trim().toLocaleLowerCase()
+    property string sourceName: online ? qsTr("Local Joplin") : qsTr("Sample library")
+    property int cols: width > 1040 ? 3 : 2
+    Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
+    Component.onCompleted: {
+        if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
+        recent=notes.find(n=>n.id===prefs.last) || notes[0] || null
+    }
+    function mix(a,b,t){return Qt.rgba(a.r*(1-t)+b.r*t,a.g*(1-t)+b.g*t,a.b*(1-t)+b.b*t,1)}
+    // The illustrations use print colors. The active desktop palette alters the inks and the stock.
+    function inks(i){
+        const swatches=[
+            ["#f1a08a","#5b2435","#cf4d36"],["#b9d1f6","#202f62","#607aba"],
+            ["#ded4f1","#523262","#9b6fb3"],["#b5d3ba","#254c41","#639785"],
+            ["#f4cd83","#653a20","#cc7744"],["#b9d7d4","#204a52","#599398"]]
+        const s=swatches[i%6].map(v=>Qt.color(v))
+        return {paper:mix(s[0],ground,dark?.28:.07),ink:mix(s[1],dark?ground:ink,.13),spot:mix(s[2],accent,.10),type:mix(s[1],Qt.color("black"),.44)}
+    }
+    function styleId(b) {
+        if (!b) return 0
+        if (!online) return Math.max(0,books.findIndex(f=>f.id===b.id))%6
+        let h=0; for(let x of b.id) h=(31*h+x.charCodeAt(0))|0
+        return (h>>>0)%6
+    }
+    function emoji(b) {
+        if (!b) return ""
+        if (b.emoji) return b.emoji
+        try { const icon=typeof b.icon==="string"?JSON.parse(b.icon):b.icon; return icon?.emoji||"" } catch(e){ return "" }
+    }
+    readonly property var byId: new Map(books.map(b=>[b.id,b]))
+    readonly property var byParent: {
+        const groups=new Map()
+        for (const b of books) {
+            const parent=byId.has(b.parent_id) ? b.parent_id : ""
+            if (!groups.has(parent)) groups.set(parent,[])
+            groups.get(parent).push(b)
+        }
+        return groups
+    }
+    function label(b){ const mark=emoji(b); return (mark?mark+" ":"")+b.title }
+    function lineage(b){
+        const trail=[], seen=new Set()
+        while(b&&!seen.has(b.id)){
+            trail.push({id:b.id,label:label(b)})
+            seen.add(b.id)
+            b=byId.get(b.parent_id)
+        }
+        return trail.reverse()
+    }
+    function path(b){return lineage(b).map(p=>p.label).join("  ›  ")}
+    function subbooks(b){return byParent.get(b?b.id:"")||[]}
+    function children(b){return b ? notes.filter(n=>n.parent_id===b.id) : []}
+    readonly property var contents: children(book)
+    readonly property bool onShelf: !editing && (!book || (!current && !pending && subbooks(book).length>0))
+    readonly property var found: query ? notes.filter(n=>n.title.toLocaleLowerCase().includes(query)) : []
+    readonly property var shownBooks: query ? books.filter(b=>b.title.toLocaleLowerCase().includes(query)) : subbooks(book)
+    readonly property var shelfNotes: query ? found : contents
+    function openBook(b,n){
+        if(editing||pending||!b)return
+        book=b;findBox.clear();problem="";current=null
+        shelfScroll.contentItem.contentY=0
+        const first=n || (!subbooks(b).length && children(b)[0])
+        if(first) openNote(first)
+    }
+    function up(){
+        if(!book||pending||editing)return
+        const parent=byId.get(book.parent_id)
+        if(parent)openBook(parent);else home()
+    }
+    function openNote(n){
+        if(editing||pending||!n)return
+        problem=""
+        if(online){pending=true;service.loadNote(n.id)}
+        else select(n)
+    }
+    function select(n){current=n;recent=n;if(!online)prefs.last=n.id;readerScroll.contentItem.contentY=0;toc.forceActiveFocus()}
+    function followLink(href){
+        const id=String(href).match(/(?:^:|^qrc:)\/([0-9a-f]{32})(?:#.*)?$/i)
+        if(id){
+            const n=notes.find(row=>row.id===id[1])
+            if(n)openBook(books.find(b=>b.id===n.parent_id),n)
+            else if(online&&current)Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(current.id))
+        }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
+    }
+    function home(){if(editing||pending)return; book=null;current=null;findBox.clear();problem="";shelfScroll.contentItem.contentY=0}
+    readonly property bool canEdit: !!current && current.markup_language!==2 && !current.encryption_applied && !current.is_locked
+    function edit(isNew){
+        if(pending||!book||(!isNew&&!canEdit))return
+        creating=isNew; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
+        editing=true;problem=""; if(isNew)titleInput.forceActiveFocus();else bodyInput.forceActiveFocus()
+    }
+    function save(){
+        if(!editing||pending||!titleInput.text.trim())return
+        if(online){pending=true; service.saveNote(creating?"":current.id,book.id,titleInput.text.trim(),bodyInput.text,creating?0:current.updated_time)}
+        else applySave({id:creating?"local-"+Date.now():current.id,parent_id:book.id,title:titleInput.text.trim(),body:bodyInput.text,updated_time:Date.now(),markup_language:1})
+    }
+    function applySave(n){
+        const rows=notes.slice(), i=rows.findIndex(r=>r.id===n.id)
+        if(i<0)rows.unshift(n);else rows[i]=n
+        notes=rows; if(!online)prefs.stored=JSON.stringify(notes)
+        editing=false;creating=false;problem="";select(n)
+    }
+    function cancelEdit(){
+        if(pending)return
+        if(titleInput.text!==(creating?"":current.title)||bodyInput.text!==(creating?"":current.body)) discard.open()
+        else {editing=false; creating=false}
+    }
+    property bool quitting: false
+    onClosing: event=>{
+        if(pending){event.accepted=false;return}
+        if(editing){event.accepted=false;quitting=true;discard.open()}
+    }
+    Connections {
+        target: service
+        function onLibraryReady(f,n){
+            win.pending=false;win.online=true;win.book=null;win.current=null;win.problem=""
+            win.books=f.slice().sort((a,b)=>a.title.localeCompare(b.title))
+            win.notes=n.slice().sort((a,b)=>b.updated_time-a.updated_time)
+            win.recent=win.notes[0] || null;findBox.clear();token.clear();connection.close()
+        }
+        function onNoteReady(n){win.pending=false;win.select(n)}
+        function onSaved(n){win.pending=false;win.applySave(n)}
+        function onFailed(reason){win.pending=false;win.problem=reason}
+    }
+    Shortcut {sequence:"Ctrl+K";enabled:!win.editing&&!win.pending;onActivated:{win.home();findBox.forceActiveFocus()}}
+    Shortcut {sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending;onActivated:win.up()}
+    Shortcut {sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
+    Shortcut {sequence:StandardKey.New;enabled:!!win.book&&!win.editing;onActivated:win.edit(true)}
+    Shortcut {sequence:"F2";enabled:!!win.current&&!win.editing;onActivated:win.edit(false)}
+    Shortcut {sequence:"Escape";enabled:!discard.visible&&!connection.visible&&!win.pending;onActivated:{if(win.editing)win.cancelEdit();else win.home()}}
+    component Rule: Rectangle {color:win.line; implicitHeight:1; Layout.fillWidth:true}
+    component Txt: C.Label {color:win.ink;textFormat:Text.PlainText}
+    component Action: C.ToolButton {display:C.AbstractButton.TextBesideIcon; icon.width:17;icon.height:17}
+    component BigTitle: Txt {font.family:"serif";font.pixelSize:Math.round(win.u*3.4);font.weight:Font.Normal}
+    ColumnLayout {
+        anchors.fill:parent;spacing:0
+        RowLayout {
+            Layout.fillWidth:true;Layout.preferredHeight:52;Layout.leftMargin:16;Layout.rightMargin:16;spacing:10
+            Action {text:qsTr("Library");icon.name:"folder-home";font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
+            K.Separator {Layout.preferredHeight:20}
+            Breadcrumbs {
+                Layout.fillWidth:true;Layout.minimumWidth:0
+                enabled:!win.pending&&!win.editing
+                trail:win.lineage(win.book)
+                onNavigate: b=>win.openBook(win.byId.get(b.id))
+            }
+            K.SearchField {id:findBox;visible:!win.book;enabled:!win.pending;Layout.preferredWidth:Math.min(win.width*.27,268);placeholderText:qsTr("Find a notebook or note…");onAccepted:{
+                if(win.found.length){const n=win.found[0];win.openBook(win.books.find(b=>b.id===n.parent_id),n)}
+                else if(win.shownBooks.length)win.openBook(win.shownBooks[0])
+            }}
+            Action {visible:!win.book;enabled:!win.pending&&!win.online;text:win.online?qsTr("Connected"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:{win.problem="";connection.open()}}
+            Action {visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(win.current.id))}
+            Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
+            C.Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
+            Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
+            C.Button {visible:win.editing;enabled:!!titleInput.text.trim()&&!win.pending;text:qsTr("Save");icon.name:"document-save";onClicked:win.save()}
+        }
+        Rule {}
+        K.InlineMessage {visible:!!win.problem&&!connection.visible;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
+        C.ProgressBar {visible:win.pending;indeterminate:true;Layout.fillWidth:true;Layout.preferredHeight:3}
+        C.ScrollView {
+            id:shelfScroll;visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
+            contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+            ColumnLayout {
+                width:shelfScroll.availableWidth; spacing:0
+                ColumnLayout {
+                    Layout.fillWidth:true;Layout.margins:Math.max(28,win.width*.046);spacing:18
+                    RowLayout {
+                        Layout.fillWidth:true; spacing:18
+                        BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.query?qsTr("Search results"):(win.book?win.label(win.book):qsTr("Notebooks"))}
+                        Item {Layout.fillWidth:true}
+                        C.Button { visible:!win.book&&!win.query&&!!win.recent;text:qsTr("Resume · ")+(win.recent?.title||"");Layout.maximumWidth:win.width*.34
+                            icon.name:"media-playback-start";onClicked:{const n=win.recent;win.openBook(win.books.find(b=>b.id===n.parent_id),n)} }
+                    }
+                    RowLayout {
+                        Layout.fillWidth:true
+                        Txt {text:win.shownBooks.length+" "+(win.shownBooks.length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
+                        Rectangle {Layout.fillWidth:true;Layout.leftMargin:7; height:1;color:win.line}
+                    }
+                    Grid {
+                        id:coverGrid
+                        Layout.fillWidth:true;Layout.preferredWidth:1
+                        columns:win.cols;rowSpacing:20;columnSpacing:22
+                        Repeater {
+                            model:win.shownBooks
+                            C.AbstractButton {
+                                id:cover
+                                required property var modelData
+                                readonly property int indexStyle:win.styleId(modelData)
+                                readonly property var p:win.inks(indexStyle)
+                                readonly property string location:win.query?win.path(win.byId.get(modelData.parent_id)):""
+                                width:(coverGrid.width-(win.cols-1)*coverGrid.columnSpacing)/win.cols
+                                height:Math.max(180,Math.min(236,win.height*.279));padding:0
+                                hoverEnabled:true;Accessible.name:modelData.title
+                                onClicked:win.openBook(modelData)
+                                background: Rectangle {color:cover.p.paper; border.width:cover.visualFocus||cover.hovered?2:0;border.color:win.accent}
+                                contentItem: Item {
+                                    anchors.fill:parent;anchors.margins:3
+                                    Jacket {x:9; width:parent.width-9;height:parent.height*.53;paper:cover.p.paper;ink:cover.p.ink;spot:cover.p.spot;motif:cover.indexStyle}
+                                    Rectangle { x:7;width:1;height:parent.height;color:cover.p.type;opacity:.24 }
+                                    ColumnLayout {
+                                        x:23;y:parent.height*.555;width:parent.width-42;height:parent.height*.40;spacing:0
+                                        Txt {text:cover.location;color:cover.p.type;font.pixelSize:Math.round(win.u*.69);elide:Text.ElideMiddle;Layout.fillWidth:true}
+                                        Txt {text:(win.emoji(cover.modelData)?win.emoji(cover.modelData)+" ":"")+cover.modelData.title;color:cover.p.type;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
+                                        RowLayout {
+                                            Layout.fillWidth:true
+                                            Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.p.type;font.pixelSize:Math.round(win.u*.70)}
+                                            Item {Layout.fillWidth:true}
+                                            K.Icon {source:"go-next";color:cover.p.type;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    RowLayout {visible:!!win.query||!!win.book;Layout.fillWidth:true
+                        Txt {text:qsTr("Notes")+" · "+win.shelfNotes.length;font.bold:true}
+                        Rule {}
+                    }
+                    Repeater {model:win.shelfNotes
+                        C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title+(win.query?"    ·    "+win.path(win.byId.get(modelData.parent_id)):"");icon.name:"document-open";onClicked:win.openBook(win.books.find(b=>b.id===modelData.parent_id),modelData)}
+                    }
+                    Txt {visible:!win.shownBooks.length&&!win.found.length;text:win.query?qsTr("No matching notebooks or notes."):qsTr("This library has no notebooks.")}
+                }
+            }
+        }
+        RowLayout {
+            visible:!win.onShelf;Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
+            Rectangle {
+                id:leaf
+                readonly property int styleId:win.styleId(win.book)
+                readonly property var p:win.inks(styleId)
+                Layout.preferredWidth:Math.min(win.width*.29,350);Layout.fillHeight:true
+                color:win.mix(p.paper,win.ground,win.dark?.84:.88)
+                ColumnLayout {
+                    anchors.fill:parent;spacing:0
+                    Jacket {Layout.fillWidth:true;Layout.preferredHeight:110;paper:leaf.p.paper;ink:leaf.p.ink;spot:leaf.p.spot;motif:leaf.styleId}
+                    ColumnLayout {
+                        Layout.fillWidth:true;Layout.margins:22;spacing:7
+                        Txt {text:win.path(win.byId.get(win.book?.parent_id))||win.sourceName;color:win.muted;Layout.fillWidth:true;elide:Text.ElideMiddle}
+                        Txt {text:(win.emoji(win.book)?win.emoji(win.book)+" ":"")+(win.book?.title||"");font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.65);wrapMode:Text.Wrap;Layout.fillWidth:true}
+                    }
+                    RowLayout {Layout.fillWidth:true;Layout.leftMargin:22;Layout.rightMargin:22;spacing:10
+                        Txt {text:qsTr("Contents");font.bold:true}
+                        Rule {}
+                        Txt {text:win.contents.length;color:win.muted;font.family:mono}
+                    }
+                    Item {Layout.preferredHeight:10}
+                    ListView {
+                        id:toc;Layout.fillHeight:true;Layout.fillWidth:true;clip:true;model:win.contents
+                        C.ScrollBar.vertical:C.ScrollBar {}
+                        delegate:C.ItemDelegate {
+                            id:entry
+                            required property var modelData
+                            width:ListView.view.width;leftPadding:22;rightPadding:20;topPadding:12;bottomPadding:12
+                            enabled:!win.editing&&!win.pending;highlighted:win.current?.id===modelData.id
+                            Accessible.name:modelData.title
+                            contentItem:Txt {text:entry.modelData.title;wrapMode:Text.Wrap;color:entry.highlighted?K.Theme.highlightedTextColor:win.ink;font.bold:entry.highlighted}
+                            onClicked:win.openNote(modelData)
+                        }
+                    }
+                    Action {Layout.margins:14;Layout.maximumWidth:leaf.width-28;text:win.byId.get(win.book?.parent_id)?.title||qsTr("Library");icon.name:"go-up";enabled:!win.editing&&!win.pending;onClicked:win.up()}
+                }
+            }
+            Rectangle {width:1;Layout.fillHeight:true;color:win.line}
+            Rectangle {
+                id:page
+                Layout.fillWidth:true;Layout.fillHeight:true
+                K.Theme.colorSet:K.Theme.View
+                K.Theme.inherit:false
+                color:K.Theme.backgroundColor
+                readonly property color textInk:K.Theme.textColor
+                readonly property real margin:Math.max(28,Math.min(width*.085,86))
+                C.ScrollView {
+                    id:readerScroll;anchors.fill:parent;visible:!win.editing
+                    contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+                    ColumnLayout {
+                        width:readerScroll.availableWidth;spacing:0
+                        ColumnLayout {
+                            Layout.fillWidth:true;Layout.margins:page.margin;spacing:18
+                            Txt {text:win.current?Qt.formatDate(new Date(win.current.updated_time),"d MMMM yyyy"):win.sourceName;color:win.muted}
+                            BigTitle {Layout.fillWidth:true;wrapMode:Text.Wrap;text:win.current?.title || (win.pending?qsTr("Opening note…"):qsTr("Empty notebook"));color:page.textInk}
+                            Rule {}
+                            Repeater {
+                                model:win.current?Sample.sections(win.current.body,win.current.markup_language):[]
+                                delegate:ColumnLayout {
+                                    id:section
+                                    required property var modelData
+                                    Layout.fillWidth:true;spacing:0
+                                    TextEdit {
+                                        visible:section.modelData.kind!=="code";Layout.fillWidth:true;readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
+                                        color:page.textInk;selectedTextColor:K.Theme.highlightedTextColor;selectionColor:win.accent
+                                        font.family:win.font.family;font.pointSize:win.font.pointSize+1
+                                        textFormat: win.current?.markup_language===2?TextEdit.RichText:TextEdit.MarkdownText
+                                        text:visible?section.modelData.text:""
+                                        onLinkActivated: link=>win.followLink(link)
+                                    }
+                                    Rectangle {
+                                        visible:section.modelData.kind==="code";Layout.fillWidth:true;implicitHeight:block.implicitHeight+20
+                                        color:win.mix(page.color,leaf.p.paper,win.dark?.12:.17)
+                                        Rectangle {width:3;height:parent.height;color:leaf.p.spot}
+                                        ColumnLayout {
+                                            id:block;x:16;y:8;width:parent.width-32;spacing:4
+                                            RowLayout {Layout.fillWidth:true
+                                                Txt {text:section.modelData.lang==="sh"?"Shell":(section.modelData.lang||"Code").toUpperCase();font.bold:true;color:win.muted;font.pixelSize:Math.round(win.u*.70)}
+                                                Item {Layout.fillWidth:true}
+                                                C.ToolButton {icon.name:"edit-copy";display:C.AbstractButton.IconOnly;text:qsTr("Copy code");implicitHeight:26;implicitWidth:28;onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
+                                            }
+                                            TextEdit {
+                                                id:codeText;Layout.fillWidth:true;readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
+                                                textFormat:TextEdit.PlainText;font.family:mono;color:page.textInk;text:section.modelData.text
+                                                function copyAll(){selectAll();copy();deselect()}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            C.Button {visible:!win.pending&&!win.current;text:qsTr("Write the first note");icon.name:"document-new";onClicked:win.edit(true)}
+                        }
+                    }
+                }
+                ColumnLayout {
+                    anchors.fill:parent;anchors.margins:page.margin;visible:win.editing;spacing:16
+                    Txt {text:qsTr("Markdown");color:win.muted}
+                    C.TextField {id:titleInput;Layout.fillWidth:true;font.family:"serif";font.pixelSize:Math.round(win.u*1.95);placeholderText:qsTr("Note title");enabled:!win.pending}
+                    C.ScrollView {Layout.fillWidth:true;Layout.fillHeight:true
+                        C.TextArea {id:bodyInput;selectByMouse:true;enabled:!win.pending;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font.family:mono;placeholderText:qsTr("Write your note…")}
+                    }
+                }
+            }
+        }
+        Rule {}
+        RowLayout {
+            Layout.fillWidth:true;Layout.preferredHeight:30;Layout.leftMargin:18;Layout.rightMargin:18
+            K.Icon {source:win.online?"network-connect":"folder";Layout.preferredWidth:14;Layout.preferredHeight:14}
+            Txt {text:win.sourceName;color:win.muted;font.pixelSize:Math.round(win.u*.69)}
+            Item {Layout.fillWidth:true}
+            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.current?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");color:win.muted;font.pixelSize:Math.round(win.u*.69)}
+        }
+    }
+    C.Dialog {
+        id:connection;modal:true;anchors.centerIn:parent;width:Math.min(450,win.width-40);title:qsTr("Connect to local Joplin")
+        closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
+        contentItem:ColumnLayout {
+            spacing:13
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service and copy its authorization token.")}
+            C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText}
+            RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;value:41184;editable:true;enabled:!win.pending}}
+            Txt {text:qsTr("The token is kept for this session.");color:win.muted}
+            K.InlineMessage {visible:!!win.problem;text:win.problem;type:K.MessageType.Error;Layout.fillWidth:true}
+            RowLayout {Layout.alignment:Qt.AlignRight
+                C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
+                C.Button {text:win.pending?qsTr("Connecting…"):qsTr("Connect");enabled:!!token.text.trim()&&!win.pending;onClicked:{win.problem="";win.pending=true;service.connectLibrary(token.text,portBox.value)}}
+            }
+        }
+        onOpened:token.forceActiveFocus()
+        onClosed:{token.clear();win.problem=""}
+    }
+    C.Dialog {
+        id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")
+        standardButtons:C.Dialog.Discard|C.Dialog.Cancel
+        onDiscarded:{const exitApp=win.quitting;win.editing=false;win.creating=false;close();if(exitApp)win.close()}
+        onClosed:win.quitting=false
+    }
+}

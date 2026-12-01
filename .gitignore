@@ -1,0 +1,12 @@
+/build*/
+/out/
+/.cache/
+/node_modules/
+/CMakeUserPresets.json
+/compile_commands.json
+.env
+.env.*
+!.env.example
+*.user
+# ECM creates the KDE formatting configuration at configure time.
+/.clang-format

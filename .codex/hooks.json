@@ -1,0 +1,66 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-capture.cjs; fi'",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-lint-tick.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-lint-tick.cjs; fi'",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-capture.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-capture.cjs; fi'",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-session-start.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-session-start.cjs; fi'",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-proposal-drain.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-proposal-drain.cjs; fi'",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'if [ -f ./.ai/kenkeep/hooks/codex/kk-prompt-context.cjs ]; then exec node ./.ai/kenkeep/hooks/codex/kk-prompt-context.cjs; fi'",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

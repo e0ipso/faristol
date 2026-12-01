@@ -1,0 +1,29 @@
+cmake_minimum_required(VERSION 3.25)
+project(JoplinFolio VERSION 0.1.0 LANGUAGES CXX)
+
+find_package(ECM 6.0 REQUIRED NO_MODULE)
+list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+include(KDEInstallDirs6)
+include(KDECompilerSettings NO_POLICY_SCOPE)
+include(CTest)
+include(KDEClangFormat)
+kde_clang_format(src/Api.h src/Api.cpp src/main.cpp tests/quicktest.cpp)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network)
+find_package(KF6Kirigami 6.0 REQUIRED)
+qt_standard_project_setup(REQUIRES 6.6)
+
+add_subdirectory(src)
+
+set(folio_id "com.canpicasoft.joplin-folio")
+install(TARGETS joplin-folio ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(FILES data/${folio_id}.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+install(FILES data/${folio_id}.svg DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
+install(FILES data/${folio_id}.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODIR})
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

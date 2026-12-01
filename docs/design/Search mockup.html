@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Search · Joplin Folio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif}
+.app{color-scheme:light dark;--paper:#fff;--window:#eff0f1;--panel:#f8f9fa;--ink:#252a30;--muted:#58616b;--line:#cbd0d5;--focus:#1479ac;--select:#d8eaf7;--match:#f2dfa0;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:7px;overflow:hidden}
+@media(prefers-color-scheme:dark){.app{--paper:#25282b;--window:#31353a;--panel:#292d31;--ink:#eff0f1;--muted:#b7c0c8;--line:#484e53;--focus:#7ac8f3;--select:#24485e;--match:#635429}}
+button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.bar{background:var(--window);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:9px 14px}.brand{font-weight:680;white-space:nowrap;display:flex;align-items:center;gap:6px}.brand svg{color:var(--muted)}
+.field{display:flex;min-width:0;align-items:center;gap:7px;max-width:560px;flex:1;background:var(--paper);border:1px solid var(--line);border-radius:5px;padding:0 7px}.field:focus-within{border-color:var(--focus)}input{width:100%;min-width:0;border:0;background:transparent;padding:5px 0;outline:0!important}.clear{background:transparent;border:0;font-size:18px;line-height:1}.clear:disabled{visibility:hidden}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:-3px}
+.workspace{display:grid;grid-template-columns:clamp(280px,41%,430px) minmax(0,1fr);height:535px}
+.left{min-width:0;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line)}.summary{display:flex;align-items:baseline;gap:8px;padding:12px 14px 9px;border-bottom:1px solid var(--line);font-size:13px;font-weight:650}.summary small{font-weight:400;color:var(--muted)}
+.rows{overflow:auto;padding:0 7px 10px}.group{display:flex;gap:9px;align-items:center;margin:14px 7px 5px;color:var(--muted);font-size:12px;font-weight:650}.group:after{content:'';height:1px;flex:1;background:var(--line)}
+.row{display:block;width:100%;text-align:left;background:none;border:1px solid transparent;border-radius:4px;padding:8px 8px 9px}.row:hover{background:var(--window)}.row[aria-current=true]{background:var(--select);border-color:var(--focus)}.row strong,.row small,.row .snippet{display:block}.row strong{font-size:14px}.row small{font-size:11.5px;color:var(--muted);margin:2px 0}.snippet{font-size:12px;line-height:1.4;overflow:hidden;display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2}mark{color:inherit;background:var(--match);border-radius:2px;padding:0 .04em}
+.ct{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 14px;background:var(--panel);border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}.btn{font-size:12px;background:var(--window);border:1px solid var(--line);border-radius:4px;padding:4px 9px;white-space:nowrap}.btn:hover{border-color:var(--focus)}.right{min-width:0;display:flex;flex-direction:column}.page{overflow:auto;flex:1}.reading{margin:25px clamp(15px,3vw,44px);max-width:75ch}.location{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}.swatch{flex:none;width:25px;height:16px;border-radius:2px}.blue{background:repeating-linear-gradient(130deg,#bcd4f0 0 4px,#324d76 4px 7px)}.green{background:repeating-linear-gradient(40deg,#b7d4be 0 6px,#386854 6px 10px)}.purple{background:radial-gradient(circle,#795489 30%,transparent 31%) 0 0/14px 14px,#d7c9e6}
+h1{font:normal clamp(31px,5vw,53px)/1.08 Georgia,serif;margin:13px 0 17px;overflow-wrap:anywhere}article{border-top:1px solid var(--line);padding-top:2px;font-size:14px}article p{margin:16px 0 8px}pre{padding:10px;background:var(--panel);border-left:3px solid #6c91b7;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 monospace;margin:8px 0 15px}.empty{padding:20px 10px;color:var(--muted)}.back-small{display:none}.booknote{width:100%;background:none;color:inherit;text-align:left;border:0;border-bottom:1px solid var(--line);padding:10px 0}
+.workspace.opened{grid-template-columns:1fr}.opened .left{display:none}
+@media(max-width:540px){.workspace{display:block;height:550px}.left,.right{height:100%}.workspace:not(.detail) .right,.workspace.detail .left{display:none}.left{border:0}.back-small{display:inline-block}.detail .ct>span{display:none}.bar{gap:8px;padding:7px}.reading{margin:20px}.row{padding-block:11px}}
+</style></head>
+<body><div class="app">
+<header class="bar"><span class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h5v16H3z M9 4h4v16H9z M15 5l4-1 3 15-4 1z"/></svg> Folio</span><div class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="query" aria-label="Search all notebooks and notes" placeholder="Search all notebooks and notes…" value="gate" autocomplete="off"><button type="button" class="clear" aria-label="Clear search">×</button></div></header>
+<div class="workspace"><aside class="left"><div class="summary"><span id="count" aria-live="polite"></span><small>All notebooks</small></div><div class="rows" aria-label="Matching notes and notebooks"></div></aside>
+<section class="right" aria-label="Selected result"><div class="ct"><button class="btn back-small" id="mobileBack">← Results</button><span id="mode">Preview</span><button class="btn" id="action"></button></div><div class="page"></div></section></div></div>
+<script>
+const folders={
+ bravo:{name:'Procedures',path:['🦐 Work','Bravo'],color:'blue'},
+ foss:{name:'Procedures',path:['FOSS Dev'],color:'green'},
+ gates:{name:'Release gates',path:['FOSS Dev'],color:'purple'}
+};
+const docs=[
+ {id:'video',book:'bravo',title:'Gate a video',parts:[['p','Drop into a console:'],['code','ddev druxh @bravo.ddev core-cli'],['p','Then load the video and set the MPX fields manually:'],['code','use Drupal\\media\\Entity\\Media;\n$v = Media::load(11123129);\n$v->field_mpx_entitlement_tag->target_id = 20238;\n$v->field_mpx_gated_until_date = 1999999999;\n$v->save();']]},
+ {id:'release',book:'foss',title:'Gate a release',parts:[['p','Hold the release until the integration tests pass and a maintainer signs off.'],['p','Record the decision in the release notes.']]},
+ {id:'checklist',book:'bravo',title:'Publishing checklist',parts:[['p','Confirm the video gate is active before scheduling the premiere.'],['p','Check playback with a subscriber account.']]},
+ {id:'smoke',book:'gates',title:'Smoke tests',parts:[['p','Check the packaged application before publishing a release.']]}
+];
+const books=Object.entries(folders).map(([id,f])=>({id,book:id,title:f.name,folder:true,parts:[]}));
+const data=[...docs,...books], $=s=>document.querySelector(s),field=$('#query'),rows=$('.rows'),workspace=$('.workspace');
+let matches=[],selected=null,opened=null;
+function pathOf(x){const f=folders[x.book];return (x.folder?f.path:[...f.path,f.name]).join(' › ')}
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+const query=()=>field.value.trim().toLowerCase();
+function lit(text){
+ const q=query();if(!q)return esc(text);
+ let i=0,html='',j;const lower=text.toLowerCase();
+ while((j=lower.indexOf(q,i))!==-1){html+=esc(text.slice(i,j))+'<mark>'+esc(text.slice(j,j+q.length))+'</mark>';i=j+q.length}
+ return html+esc(text.slice(i))
+}
+function score(x){const q=query();if(x.title.toLowerCase().includes(q))return 2;return x.parts.some(([,s])=>s.toLowerCase().includes(q))?1:0}
+function snippet(x){
+ if(x.folder){const n=docs.filter(d=>d.book===x.id).length;return n+(n===1?' note':' notes')}
+ // Prefer a prose excerpt when the title already explains the match.
+ const matchesTitle=x.title.toLowerCase().includes(query());
+ const part=(!matchesTitle&&x.parts.find(([,s])=>s.toLowerCase().includes(query())))||x.parts[0];
+ return part[1];
+}
+function row(x){return '<button class="row" data-id="'+x.id+'" aria-current="'+(x===selected)+'"><strong>'+lit(x.title)+'</strong><small>'+esc(pathOf(x))+'</small><span class="snippet">'+lit(snippet(x))+'</span></button>'}
+function search(){
+ opened=null;workspace.classList.remove('opened','detail');
+ matches=query()?data.filter(score).sort((a,b)=>score(b)-score(a)):[];
+ selected=matches[0]||null;
+ $('#count').textContent=matches.length+(matches.length===1?' result':' results');
+ $('.clear').disabled=!field.value;
+ rows.innerHTML=[false,true].map(folder=>{const group=matches.filter(x=>!!x.folder===folder);return group.length?'<div class="group">'+(folder?'Notebooks':'Notes')+'</div>'+group.map(row).join(''):''}).join('') || '<p class="empty">'+(query()?'No matches for “'+esc(field.value.trim())+'”.':'Enter a note title, notebook name, or phrase.')+'</p>';
+ rows.scrollTop=0;draw();
+}
+function draw(){
+ const x=opened||selected,full=!!opened;
+ $('#mode').textContent=full?(x.folder?'Notebook':'Note'):'Preview';
+ $('#action').hidden=!x;
+ $('#action').textContent=full?'← Back to results':x?.folder?'Open notebook ↗':'Open note ↗';
+ $('#mobileBack').hidden=full;
+ for(const r of rows.querySelectorAll('.row'))r.setAttribute('aria-current',String(r.dataset.id===selected?.id));
+ if(!x){$('.page').innerHTML='';return}
+ const render=full?esc:lit, f=folders[x.book];
+ const article=x.folder?docs.filter(d=>d.book===x.id).map(d=>'<button class="booknote" data-doc="'+d.id+'">'+esc(d.title)+' ›</button>').join(''):x.parts.map(([type,s])=>type==='code'?'<pre>'+render(s)+'</pre>':'<p>'+render(s)+'</p>').join('');
+ $('.page').innerHTML='<div class="reading"><div class="location"><i aria-hidden="true" class="swatch '+f.color+'"></i>'+esc(pathOf(x))+'</div><h1>'+render(x.title)+'</h1><article>'+article+'</article></div>';$('.page').scrollTop=0;
+}
+function choose(id,mobile){selected=data.find(x=>x.id===id);if(mobile)workspace.classList.add('detail');draw()}
+function openItem(x){if(!x)return;opened=x;workspace.classList.add('opened','detail');draw();$('#action').focus()}
+function goBack(){opened=null;workspace.classList.remove('opened','detail');draw();rows.querySelector('[aria-current=true]')?.focus({preventScroll:true})}
+rows.addEventListener('click',e=>{const r=e.target.closest('.row');if(r)choose(r.dataset.id,true)});
+$('.page').addEventListener('click',e=>{const b=e.target.closest('[data-doc]');if(b)openItem(docs.find(d=>d.id===b.dataset.doc))});
+$('#action').onclick=()=>opened?goBack():openItem(selected);$('#mobileBack').onclick=goBack;
+field.oninput=search;$('.clear').onclick=()=>{field.value='';search();field.focus()};
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if(opened)goBack();field.focus();field.select();return}
+ if(e.key==='Escape'){goBack();field.focus();return}
+ if(opened||(!rows.contains(e.target)&&e.target!==field))return;
+ if(['ArrowDown','ArrowUp'].includes(e.key)&&matches.length){
+   e.preventDefault();const ids=Array.from(rows.querySelectorAll('.row'),r=>r.dataset.id),current=ids.indexOf(selected.id);
+   choose(ids[Math.max(0,Math.min(ids.length-1,current+(e.key==='ArrowDown'?1:-1)))],false);
+   const active=rows.querySelector('[aria-current=true]');
+   if(rows.contains(e.target))active.focus({preventScroll:true});
+   active.scrollIntoView({block:'nearest'});
+ }else if(e.key==='Enter'&&selected){e.preventDefault();openItem(rows.contains(e.target)?data.find(x=>x.id===e.target.closest('.row')?.dataset.id)||selected:selected)}
+});
+search();
+</script></body></html>

@@ -1,0 +1,17 @@
+{
+  "name": "joplin-folio-dev",
+  "private": true,
+  "description": "Development tools for the native Joplin Folio application",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "devDependencies": {
+    "kenkeep": "1.20.1",
+    "skills": "1.9.1",
+    "strikethroo": "4.9.2"
+  },
+  "scripts": {
+    "tools:init": "sh scripts/setup-tools.sh",
+    "tools:check": "kenkeep --harness codex doctor && strikethroo validate && .agents/skills/sift-init/scripts/sift-gate.sh"
+  }
+}

@@ -1,0 +1,36 @@
+# Joplin Folio
+
+A native KDE desktop app for browsing nested Joplin notebooks and editing Markdown notes. It starts with a sample library. To use your own notes, enable the Web Clipper service in Joplin Desktop and enter its local port and token in **Connect Joplin**. Both apps run on the same computer.
+
+The [product requirements](PRD.md) distinguish the working prototype from planned features. The [sidebar](<docs/design/Sidebar mockup.html>) and [search](<docs/design/Search mockup.html>) designs open locally in a browser.
+
+## Build and run
+
+Install a C++20 compiler, CMake 3.25+, Qt 6.6+ development files for Widgets, Quick, Quick Controls, QML, Network and Quick Test, KDE Extra CMake Modules 6, and the Kirigami 6 development package. Install the Qt Quick, Controls, Layouts, QtTest, Kirigami and KDE desktop style QML runtime modules. The default CMake generator on Linux uses Make where no other generator is configured.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev --parallel
+ctest --preset dev
+./build/dev/bin/joplin-folio
+```
+
+The development build writes a compilation database in `build/dev`. Open the root CMake project in your IDE. With clang-format installed, `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The tests use the Qt offscreen platform and sample data.
+
+To install the executable, icon, desktop launcher and AppStream metadata for your user, run `cmake --install build/dev --prefix "$HOME/.local"`. Make sure `~/.local/bin` is on your desktop session's PATH.
+
+## Development tools
+
+The Codex workflow skills are included in the repository. On a fresh checkout, use Node 22.14 or newer and run:
+
+```sh
+npm ci
+npm run tools:init
+npm run tools:check
+```
+
+- **Sift** manages local Markdown tickets in `.ai/sift`. The permanent prefix is `JOPL` and the initial milestone is `backlog`. The initializer restores the tracker in a new checkout. Drain worktrees install the locked npm dependencies.
+- **Kenkeep** stores reviewed project knowledge in `.ai/kenkeep`. Its Codex hooks and skills are registered for this project. In a new Codex session, open `/hooks` and trust the Kenkeep entries to enable capture. Session transcripts and logs are ignored by Git.
+- **Strikethroo** keeps planning templates, hooks and plans in `.ai/strikethroo`. Start with the `st-create-plan` skill and use `npm exec -- strikethroo validate` to check the workspace.
+
+The native build and application run independently of the npm tools. Tool versions are pinned in `package-lock.json`, with Sift and Strikethroo skill revisions recorded in `skills-lock.json`.
