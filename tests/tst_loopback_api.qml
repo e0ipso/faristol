@@ -1,0 +1,218 @@
+import QtTest
+
+TestCase {
+    name: "LoopbackApi"
+
+    readonly property string noteId: "11111111111111111111111111111111"
+    readonly property string folderId: "22222222222222222222222222222222"
+    readonly property string otherFolderId: "33333333333333333333333333333333"
+    readonly property string otherNoteId: "44444444444444444444444444444444"
+    readonly property string notePath: "/notes/" + noteId
+    readonly property double detailTime: 1711972800000
+    readonly property string originalTitle: "  Original title\t "
+    readonly property string originalBody: " First line  \r\n\r\n\tLast line \r\n"
+    readonly property var draft: ({title: "New note", body: "New note body"})
+    readonly property var metadata: ({
+        is_todo: 1, todo_due: 1712059200000,
+        source_url: "https://example.test/fixture", user_created_time: 1700000000000
+    })
+
+    SignalSpy { id: library; target: service; signalName: "libraryReady" }
+    SignalSpy { id: search; target: service; signalName: "searchLoadFinished" }
+    SignalSpy { id: opened; target: service; signalName: "noteReady" }
+    SignalSpy { id: saved; target: service; signalName: "saved" }
+    SignalSpy { id: failed; target: service; signalName: "failed" }
+
+    function waitForSignal(spy) {
+        tryCompare(spy, "count", 1)
+        return spy.signalArguments[0]
+    }
+
+    function init() {
+        fixture.reset(Object.assign({
+            id: noteId, parent_id: folderId, title: originalTitle, body: originalBody,
+            updated_time: detailTime, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, deleted_time: 0, share_id: ""
+        }, metadata), {}, [], false)
+        service.discardCreateDraft()
+        for (const spy of [library, search, opened, saved, failed])
+            spy.clear()
+    }
+
+    function connectFixture() {
+        service.connectLibrary("fixture", fixture.port)
+        const rows = waitForSignal(library)
+        waitForSignal(search)
+        compare(failed.count, 0)
+        return rows
+    }
+
+    function loadOriginal() {
+        service.loadNote(noteId)
+        const note = waitForSignal(opened)[0]
+        compare(note.body, originalBody)
+        compare(note.updated_time, detailTime)
+        return note
+    }
+
+    function requests(method, path) {
+        return fixture.requests.filter(request => request.method === method && request.path === path)
+    }
+
+    function test_pagingAndFieldSelection() {
+        fixture.setSecondNote(Object.assign(fixture.storedNote(), {
+            id: otherNoteId, parent_id: otherFolderId, title: "Later note", body: "Later body"
+        }))
+        fixture.paginate()
+
+        const [folders, notes] = connectFixture()
+        compare(folders.map(folder => folder.id), [folderId, otherFolderId])
+        compare(notes.map(note => note.id), [noteId, otherNoteId])
+        compare(notes[1].parent_id, otherFolderId)
+        compare(notes[1].body, undefined)
+        for (const path of ["/folders", "/notes"])
+            compare(requests("GET", path).map(request => request.page), ["1", "2"])
+
+        service.loadNote(otherNoteId)
+        const detail = waitForSignal(opened)[0]
+        compare(detail.id, otherNoteId)
+        compare(detail.body, "Later body")
+        compare(detail.updated_time, detailTime)
+        verify(detail.editable)
+        const detailRequests = requests("GET", "/notes/" + otherNoteId)
+        verify(detailRequests[detailRequests.length - 1].fields.split(",").includes("body"))
+        compare(fixture.unexpectedConnections, 0)
+    }
+
+    function test_rejectedToken() {
+        service.connectLibrary("rejected", fixture.port)
+        verify(/rejected.*token/i.test(waitForSignal(failed)[0]))
+        compare(library.count, 0)
+        compare(requests("GET", "/folders").length, 1)
+        compare(requests("GET", "/notes").length, 0)
+    }
+
+    function test_redirect_data() {
+        return [{tag: "ping", path: "/ping"}, {tag: "library", path: "/folders"}]
+    }
+
+    function test_redirect(data) {
+        fixture.redirect(data.path)
+        service.connectLibrary("fixture", fixture.port)
+        waitForSignal(failed)
+        compare(library.count, 0)
+        compare(requests("GET", data.path).length, 1)
+        compare(fixture.unexpectedConnections, 0)
+    }
+
+    function test_create() {
+        connectFixture()
+        service.saveNote(folderId, {}, draft)
+        const note = waitForSignal(saved)[0]
+        verify(/^[a-f0-9]{32}$/.test(note.id))
+        compare(note.parent_id, folderId)
+        compare(note.title, draft.title)
+        compare(note.body, draft.body)
+        compare(requests("POST", "/notes").map(request => request.body.id), [note.id])
+        compare(fixture.createdNoteCount, 1)
+        compare(failed.count, 0)
+    }
+
+    function test_editPreservesUntouchedFields() {
+        connectFixture()
+        const original = loadOriginal()
+        const title = "  Revised title\t "
+        const body = " Changed line \r\n\tAnother line  \r\n"
+        const edits = [{title: title}, {body: body}]
+
+        service.saveNote(folderId, original, edits[0])
+        const titleSaved = waitForSignal(saved)[0]
+        compare(titleSaved.title, title)
+        compare(titleSaved.body, originalBody)
+        compare(fixture.storedNote().body, originalBody)
+        for (const field in metadata)
+            compare(fixture.storedNote()[field], metadata[field], field)
+
+        saved.clear()
+        service.saveNote(folderId, titleSaved, edits[1])
+        const bodySaved = waitForSignal(saved)[0]
+        compare(bodySaved.title, title)
+        compare(bodySaved.body, body)
+        compare(fixture.storedNote().title, title)
+        for (const field in metadata)
+            compare(fixture.storedNote()[field], metadata[field], field)
+        compare(fixture.storedNote().id, noteId)
+        compare(fixture.storedNote().parent_id, folderId)
+        compare(requests("PUT", notePath).map(request => request.body), edits)
+        compare(failed.count, 0)
+    }
+
+    function test_newerVersionAtPreflight() {
+        connectFixture()
+        const original = loadOriginal()
+        fixture.advanceVersion()
+        service.saveNote(folderId, original, {body: "Draft"})
+        verify(/changed in Joplin/i.test(waitForSignal(failed)[0]))
+        compare(saved.count, 0)
+        compare(requests("PUT", notePath).length, 0)
+        compare(fixture.storedNote().body, originalBody)
+    }
+
+    function test_uncertainEdit_data() {
+        const cases = []
+        for (const reply of ["interrupted", "malformed", "mismatched", "summary"]) {
+            cases.push({tag: reply + " uncommitted", reply: reply, committed: false})
+            cases.push({tag: reply + " committed", reply: reply, committed: true})
+        }
+        return cases
+    }
+
+    function test_uncertainEdit(data) {
+        connectFixture()
+        const original = loadOriginal()
+        const priorReads = requests("GET", notePath).length
+        const title = "Maybe saved"
+        fixture.setWriteReply(data.reply, data.committed)
+        service.saveNote(folderId, original, {title: title})
+
+        if (data.committed) {
+            const note = waitForSignal(saved)[0]
+            compare(note.title, title)
+            compare(note.updated_time, detailTime + 1)
+            compare(failed.count, 0)
+        } else {
+            verify(/did not confirm the save/i.test(waitForSignal(failed)[0]))
+            compare(saved.count, 0)
+        }
+        const reads = requests("GET", notePath).slice(priorReads)
+        compare(reads.length, 2)
+        verify(!reads[0].fields.split(",").includes("body"))
+        verify(reads[1].fields.split(",").includes("body"))
+        compare(requests("PUT", notePath).length, 1)
+        compare(fixture.storedNote().title, data.committed ? title : originalTitle)
+    }
+
+    function test_retryLostCreate() {
+        connectFixture()
+        fixture.setWriteReply("interrupted", true)
+        service.saveNote(folderId, {}, draft)
+
+        verify(/did not confirm the new note/i.test(waitForSignal(failed)[0]))
+        compare(saved.count, 0)
+        const attempted = requests("POST", "/notes")
+        compare(attempted.length, 1)
+        const id = attempted[0].body.id
+        verify(/^[a-f0-9]{32}$/.test(id))
+        compare(requests("GET", "/notes/" + id).length, 0)
+
+        failed.clear()
+        service.saveNote(folderId, {}, draft)
+        const note = waitForSignal(saved)[0]
+        compare(note.id, id)
+        compare(note.body, draft.body)
+        compare(requests("GET", "/notes/" + id).length, 1)
+        compare(requests("POST", "/notes").length, 1)
+        compare(fixture.createdNoteCount, 1)
+        compare(failed.count, 0)
+    }
+}

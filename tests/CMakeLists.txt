@@ -9,7 +9,8 @@ qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/
 target_include_directories(folio-connected-tests PRIVATE ../src)
 target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Network Qt6::Widgets)
 add_test(NAME folio.connected-reader COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connected.qml")
-set_tests_properties(folio.connected-reader PROPERTIES
+add_test(NAME folio.loopback-api COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_loopback_api.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 find_program(APPSTREAMCLI appstreamcli)

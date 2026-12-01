@@ -5,6 +5,8 @@
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMap>
+#include <QNetworkProxy>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QSettings>
@@ -13,6 +15,8 @@
 #include <QTemporaryDir>
 #include <QUrlQuery>
 #include <QtQuickTest/quicktest.h>
+#include <memory>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -22,12 +26,22 @@ class ConnectedFixture : public QObject
     Q_PROPERTY(int port READ port CONSTANT)
     Q_PROPERTY(QString handoff MEMBER handoff)
     Q_PROPERTY(QVariantMap lastWrite READ lastWrite)
+    Q_PROPERTY(QVariantList requests MEMBER requests)
+    Q_PROPERTY(int unexpectedConnections MEMBER unexpectedConnections)
+    Q_PROPERTY(int createdNoteCount READ createdNoteCount)
 
 public:
     ConnectedFixture()
     {
-        if (!server.listen(QHostAddress::LocalHost))
+        if (!server.listen(QHostAddress::LocalHost) || !unexpectedServer.listen(QHostAddress::LocalHost))
             qFatal("Could not listen on loopback");
+        connect(&unexpectedServer, &QTcpServer::newConnection, this, [this] {
+            while (auto socket = unexpectedServer.nextPendingConnection()) {
+                ++unexpectedConnections;
+                socket->abort();
+                socket->deleteLater();
+            }
+        });
         connect(&server, &QTcpServer::newConnection, this, [this] {
             while (auto socket = server.nextPendingConnection()) {
                 connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
@@ -43,10 +57,24 @@ public:
                         if (header.toLower().startsWith("content-length:") && body.size() < header.mid(15).trimmed().toInt())
                             return;
                     }
-                    const auto [status, response] = respond(request.at(0), QUrl::fromEncoded(request.at(1)), body);
-                    socket->write("HTTP/1.1 " + QByteArray::number(status) + (status == 200 ? " OK" : " Forbidden")
-                                  + "\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(response.size())
-                                  + "\r\nConnection: close\r\n\r\n" + response);
+                    const auto method = request.at(0);
+                    const auto url = QUrl::fromEncoded(request.at(1));
+                    const QUrlQuery query(url);
+                    requests.append(QVariantMap{
+                        {u"method"_s, QString::fromLatin1(method)},
+                        {u"path"_s, url.path()},
+                        {u"fields"_s, query.queryItemValue(u"fields"_s)},
+                        {u"page"_s, query.queryItemValue(u"page"_s)},
+                        {u"body"_s, QJsonDocument::fromJson(body).object().toVariantMap()},
+                    });
+                    const auto [status, response] = respond(method, url, body);
+                    // Finish the connection before the advertised body arrives.
+                    const auto length = status == 0 ? 1 : response.size();
+                    const auto redirect =
+                        status == 302 ? "\r\nLocation: http://127.0.0.1:" + QByteArray::number(unexpectedPort()) + "/redirected" : QByteArray();
+                    socket->write("HTTP/1.1 " + QByteArray::number(status == 0 ? 200 : status) + (status == 200 || status == 0 ? " OK" : " Fixture") + redirect
+                                  + "\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(length) + "\r\nConnection: close\r\n\r\n"
+                                  + response);
                     socket->disconnectFromHost();
                 });
             }
@@ -57,6 +85,17 @@ public:
     {
         return server.serverPort();
     }
+
+    int unexpectedPort() const
+    {
+        return unexpectedServer.serverPort();
+    }
+
+    int createdNoteCount() const
+    {
+        return createdNotes.size();
+    }
+
     QVariantMap lastWrite() const
     {
         return written.toVariantMap();
@@ -71,7 +110,45 @@ public:
         omittedFields = omitted;
         denyDetails = forbidden;
         written = {};
+        createdNotes.clear();
+        requests.clear();
+        unexpectedConnections = 0;
+        token = u"fixture"_s;
+        redirectPath.clear();
+        paginated = false;
+        setWriteReply({}, true);
         handoff.clear();
+    }
+
+    Q_INVOKABLE void setToken(const QString &value)
+    {
+        token = value;
+    }
+
+    Q_INVOKABLE void redirect(const QString &path)
+    {
+        redirectPath = path;
+    }
+
+    Q_INVOKABLE void paginate()
+    {
+        paginated = true;
+    }
+
+    Q_INVOKABLE void setWriteReply(const QString &mode, bool commit)
+    {
+        replyMode = mode;
+        commitWrite = commit;
+    }
+
+    Q_INVOKABLE void advanceVersion()
+    {
+        stored.insert(u"updated_time"_s, stored.value(u"updated_time"_s).toInteger() + 1);
+    }
+
+    Q_INVOKABLE QVariantMap storedNote() const
+    {
+        return stored.toVariantMap();
     }
 
     Q_INVOKABLE void setSecondNote(QVariantMap note)
@@ -93,32 +170,71 @@ private:
     std::pair<int, QByteArray> respond(const QByteArray &method, const QUrl &url, const QByteArray &body)
     {
         const auto path = url.path();
+        if (path == redirectPath)
+            return {302, {}};
         if (path == u"/ping")
             return {200, "JoplinClipperServer"};
-        const auto fields = QUrlQuery(url).queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
+        const QUrlQuery query(url);
+        if (query.queryItemValue(u"token"_s) != token)
+            return {403, R"({"error":"Invalid token"})"};
+        const auto fields = query.queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
+        const auto page = query.queryItemValue(u"page"_s).toInt();
+        const bool more = paginated && page == 1;
         const auto parent = stored.value(u"parent_id"_s).toString();
+        const auto otherParent = u"33333333333333333333333333333333"_s;
         QJsonObject response;
         if (path == u"/folders") {
-            const QJsonArray folders{
-                QJsonObject{{u"id"_s, parent}, {u"title"_s, notebookTitle}, {u"parent_id"_s, QString()}},
-                QJsonObject{{u"id"_s, u"33333333333333333333333333333333"_s}, {u"title"_s, u"Unused notebook"_s}, {u"parent_id"_s, QString()}},
+            QJsonArray folders;
+            if (!paginated || page == 1)
+                folders.append(QJsonObject{{u"id"_s, parent}, {u"title"_s, notebookTitle}, {u"parent_id"_s, QString()}});
+            if (!paginated || page == 2)
+                folders.append(QJsonObject{{u"id"_s, otherParent}, {u"title"_s, u"Unused notebook"_s}, {u"parent_id"_s, QString()}});
+            response = {{u"items"_s, folders}, {u"has_more"_s, more}};
+        } else if (method == "GET" && (path == u"/folders/"_s + parent || path == u"/folders/"_s + otherParent)) {
+            response = selectedFields({{u"id"_s, path.mid(9)}, {u"deleted_time"_s, 0}}, fields);
+        } else if (method == "POST" && path == u"/notes") {
+            auto note = QJsonDocument::fromJson(body).object();
+            const auto id = note.value(u"id"_s).toString();
+            if (id.isEmpty() || createdNotes.contains(id))
+                return {400, R"({"error":"Expected a new note ID"})"};
+            const QJsonObject defaults{
+                {u"updated_time"_s, 1711972800000LL},
+                {u"markup_language"_s, 1},
+                {u"encryption_applied"_s, 0},
+                {u"is_locked"_s, 0},
+                {u"is_todo"_s, 0},
+                {u"deleted_time"_s, 0},
+                {u"share_id"_s, QString()},
             };
-            response = {{u"items"_s, folders}, {u"has_more"_s, false}};
+            for (auto it = defaults.constBegin(); it != defaults.constEnd(); ++it)
+                note.insert(it.key(), it.value());
+            if (commitWrite)
+                createdNotes.insert(id, note);
+            return writeReply(note);
         } else if (path == u"/notes") {
-            auto summary = selectedFields(stored, fields);
             // The list and the detail carry distinct versions so a save using the list version fails.
+            auto summary = stored;
             summary.insert(u"updated_time"_s, 1700000000000LL);
-            QJsonArray notes{summary};
-            if (!secondNote.isEmpty())
+            QJsonArray notes;
+            if (!paginated || page == 1)
+                notes.append(selectedFields(summary, fields));
+            if ((!paginated || page == 2) && !secondNote.isEmpty())
                 notes.append(selectedFields(secondNote, fields));
-            response = {{u"items"_s, notes}, {u"has_more"_s, false}};
+            if (!paginated || page == 2) {
+                for (const auto &note : std::as_const(createdNotes))
+                    notes.append(selectedFields(note, fields));
+            }
+            response = {{u"items"_s, notes}, {u"has_more"_s, more}};
         } else if (path == u"/notes/"_s + stored.value(u"id"_s).toString()) {
             if (method == "PUT") {
                 written = QJsonDocument::fromJson(body).object();
+                auto candidate = stored;
                 for (auto it = written.constBegin(); it != written.constEnd(); ++it)
-                    stored.insert(it.key(), it.value());
-                stored.insert(u"updated_time"_s, stored.value(u"updated_time"_s).toInteger() + 1);
-                response = stored;
+                    candidate.insert(it.key(), it.value());
+                candidate.insert(u"updated_time"_s, candidate.value(u"updated_time"_s).toInteger() + 1);
+                if (commitWrite)
+                    stored = candidate;
+                return writeReply(candidate);
             } else {
                 if (fields.contains(u"body"_s) && denyDetails)
                     return {403, R"({"error":"The body of a locked note cannot be read through the API"})"};
@@ -132,10 +248,28 @@ private:
             }
         } else if (method == "GET" && !secondNote.isEmpty() && path == u"/notes/"_s + secondNote.value(u"id"_s).toString()) {
             response = selectedFields(secondNote, fields);
+        } else if (method == "GET" && path.startsWith(u"/notes/")) {
+            const auto id = path.mid(7);
+            if (!createdNotes.contains(id))
+                return {404, R"({"error":"Note not found"})"};
+            response = selectedFields(createdNotes.value(id), fields);
         } else {
             return {403, R"({"error":"Unexpected fixture route"})"};
         }
         return {200, QJsonDocument(response).toJson(QJsonDocument::Compact)};
+    }
+
+    std::pair<int, QByteArray> writeReply(QJsonObject note) const
+    {
+        if (replyMode == u"interrupted")
+            return {0, {}};
+        if (replyMode == u"malformed")
+            return {200, "{"};
+        if (replyMode == u"mismatched")
+            note.insert(u"id"_s, u"ffffffffffffffffffffffffffffffff"_s);
+        if (replyMode == u"summary")
+            note = selectedFields(note, {});
+        return {200, QJsonDocument(note).toJson(QJsonDocument::Compact)};
     }
 
     static QJsonObject selectedFields(const QJsonObject &note, const QStringList &requested)
@@ -149,12 +283,21 @@ private:
     }
 
     QTcpServer server;
+    QTcpServer unexpectedServer;
     QJsonObject stored;
     QJsonObject secondNote;
     QString notebookTitle;
     QJsonObject detailOverrides;
     QStringList omittedFields;
     QJsonObject written;
+    QMap<QString, QJsonObject> createdNotes;
+    QVariantList requests;
+    int unexpectedConnections = 0;
+    QString token = u"fixture"_s;
+    QString redirectPath;
+    QString replyMode;
+    bool paginated = false;
+    bool commitWrite = true;
     bool denyDetails = false;
     QString handoff;
 };
@@ -163,6 +306,18 @@ class ConnectedSetup : public QObject
 {
     Q_OBJECT
 
+public:
+    ConnectedSetup()
+    {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, u"127.0.0.1"_s, fixture.unexpectedPort()));
+        service = std::make_unique<Api>();
+    }
+
+    ~ConnectedSetup() override
+    {
+        QNetworkProxy::setApplicationProxy(previousProxy);
+    }
+
 public Q_SLOTS:
     void qmlEngineAvailable(QQmlEngine *engine)
     {
@@ -170,7 +325,7 @@ public Q_SLOTS:
             qFatal("Could not create disposable Folio settings");
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
         QDesktopServices::setUrlHandler(u"joplin"_s, this, "openNote");
-        engine->rootContext()->setContextProperty(u"service"_s, &service);
+        engine->rootContext()->setContextProperty(u"service"_s, service.get());
         engine->rootContext()->setContextProperty(u"fixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"mono"_s, u"monospace"_s);
     }
@@ -187,8 +342,9 @@ public Q_SLOTS:
 
 private:
     QTemporaryDir settingsDir;
-    Api service;
     ConnectedFixture fixture;
+    QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
+    std::unique_ptr<Api> service;
 };
 
 int main(int argc, char **argv)
