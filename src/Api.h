@@ -14,6 +14,7 @@ public:
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void loadNote(QString id);
     Q_INVOKABLE void saveNote(QString folder, QVariantMap original, QVariantMap edits);
+    Q_INVOKABLE void discardCreateDraft();
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
     void noteReady(QVariantMap note);
@@ -37,6 +38,8 @@ private:
     using RequestFailure = std::function<void(int)>;
     QNetworkAccessManager network;
     Credentials credentials;
+    QJsonObject submittedCreate;
+    void createNote(const QString &folder, QJsonObject draft);
     void pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page);
     void activateLibrary(const LibraryLoad &library);
     void request(const Credentials &connection,

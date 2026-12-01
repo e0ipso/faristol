@@ -134,6 +134,7 @@ C.ApplicationWindow {
     readonly property bool bodyChanged: bodyInput.text !== draftBodyBaseline
     readonly property bool draftChanged: titleChanged || bodyChanged
     readonly property bool canSave: editing && !pending && (creating || draftChanged)
+        && (creating || !online || canEdit)
         && ((!creating && !titleChanged) || !!titleInput.text.trim())
     function edit(isNew){
         if(pending||!book||(!isNew&&!canEdit))return
@@ -162,12 +163,23 @@ C.ApplicationWindow {
         const rows=notes.slice(), i=rows.findIndex(r=>r.id===n.id)
         if(i<0)rows.unshift(n);else rows[i]=n
         notes=rows; if(!online)prefs.stored=JSON.stringify(notes)
+        if(online && creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
+            current=n;recent=n;creating=false
+            draftTitleBaseline=n.title
+            draftBodyBaseline=n.body
+            problem=qsTr("Joplin confirmed the original save. Your newer edits are still unsaved.")
+            return
+        }
         editing=false;creating=false;problem="";select(n)
+    }
+    function discardDraft(){
+        if(online&&creating)service.discardCreateDraft()
+        editing=false;creating=false
     }
     function cancelEdit(){
         if(pending)return
         if(draftChanged)discard.open()
-        else {editing=false; creating=false}
+        else discardDraft()
     }
     property bool quitting: false
     onClosing: event=>{
@@ -458,7 +470,7 @@ C.ApplicationWindow {
     C.Dialog {
         id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")
         standardButtons:C.Dialog.Discard|C.Dialog.Cancel
-        onDiscarded:{const exitApp=win.quitting;win.editing=false;win.creating=false;close();if(exitApp)win.close()}
+        onDiscarded:{const exitApp=win.quitting;win.discardDraft();close();if(exitApp)win.close()}
         onClosed:win.quitting=false
     }
 }
