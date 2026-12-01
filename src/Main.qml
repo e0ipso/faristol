@@ -5,6 +5,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import QtCore
 import org.kde.kirigami as K
+import "NotebookArtwork.js" as NotebookArtwork
 import "Sample.js" as Sample
 
 C.ApplicationWindow {
@@ -40,20 +41,6 @@ C.ApplicationWindow {
     Component.onCompleted: {
         if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
         recent=notes.find(n=>n.id===prefs.last) || notes[0] || null
-    }
-    function inks(i){
-        const swatches=[
-            ["#f1a08a","#5b2435","#cf4d36"],["#b9d1f6","#202f62","#607aba"],
-            ["#ded4f1","#523262","#9b6fb3"],["#b5d3ba","#254c41","#639785"],
-            ["#f4cd83","#653a20","#cc7744"],["#b9d7d4","#204a52","#599398"]]
-        const s=swatches[i%6].map(v=>Qt.color(v))
-        return {paper:s[0],ink:s[1],spot:s[2]}
-    }
-    function styleId(b) {
-        if (!b) return 0
-        if (!online) return Math.max(0,books.findIndex(f=>f.id===b.id))%6
-        let h=0; for(let x of b.id) h=(31*h+x.charCodeAt(0))|0
-        return (h>>>0)%6
     }
     function emoji(b) {
         if (!b) return ""
@@ -401,8 +388,7 @@ C.ApplicationWindow {
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
             Rectangle {
                 id:sidebar
-                readonly property int styleId:win.styleId(win.book)
-                readonly property var p:win.inks(styleId)
+                readonly property var artwork:win.book ? NotebookArtwork.forNotebookId(win.book.id) : null
                 readonly property var parentBook:win.byId.get(win.book?.parent_id)
                 visible:!!win.book
                 Layout.preferredWidth:Math.min(win.width*.29,350);Layout.fillHeight:true
@@ -418,7 +404,15 @@ C.ApplicationWindow {
                         icon.name:"go-up";enabled:!win.editing&&!win.pending
                         onClicked:win.up()
                     }
-                    Jacket {Layout.fillWidth:true;Layout.preferredHeight:110;paper:sidebar.p.paper;ink:sidebar.p.ink;spot:sidebar.p.spot;motif:sidebar.styleId}
+                    Jacket {
+                        Layout.fillWidth:true
+                        Layout.preferredHeight:110
+                        visible:!!sidebar.artwork
+                        paper:sidebar.artwork?.paper ?? "transparent"
+                        ink:sidebar.artwork?.ink ?? "transparent"
+                        spot:sidebar.artwork?.spot ?? "transparent"
+                        motif:sidebar.artwork?.motif ?? 0
+                    }
                     Txt {
                         Layout.fillWidth:true;Layout.margins:K.Units.largeSpacing
                         text:win.book ? win.label(win.book) : ""
@@ -493,29 +487,36 @@ C.ApplicationWindow {
                                 C.AbstractButton {
                                     id:cover
                                     required property var modelData
-                                    readonly property int indexStyle:win.styleId(modelData)
-                                    readonly property var p:win.inks(indexStyle)
+                                    readonly property var artwork:NotebookArtwork.forNotebookId(modelData.id)
                                     width:(coverGrid.width-(win.cols-1)*coverGrid.columnSpacing)/win.cols
                                     height:Math.max(180,Math.min(236,win.height*.279));padding:0
-                                    hoverEnabled:true;Accessible.name:modelData.title
+                                    hoverEnabled:true;Accessible.name:win.label(modelData)
                                     onClicked:win.openBook(modelData)
                                     background: Rectangle {
-                                        color:cover.p.paper
+                                        color:cover.artwork.paper
                                         border.width:cover.visualFocus||cover.hovered?2:0
                                         border.color:cover.visualFocus ? K.Theme.focusColor : K.Theme.hoverColor
                                     }
                                     contentItem: Item {
                                         anchors.fill:parent;anchors.margins:3
-                                        Jacket {x:9; width:parent.width-9;height:parent.height*.53;paper:cover.p.paper;ink:cover.p.ink;spot:cover.p.spot;motif:cover.indexStyle}
-                                        Rectangle { x:7;width:1;height:parent.height;color:cover.p.ink;opacity:.24 }
+                                        Jacket {
+                                            x:9
+                                            width:parent.width-9
+                                            height:parent.height*.53
+                                            paper:cover.artwork.paper
+                                            ink:cover.artwork.ink
+                                            spot:cover.artwork.spot
+                                            motif:cover.artwork.motif
+                                        }
+                                        Rectangle { x:7;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24 }
                                         ColumnLayout {
                                             x:23;y:parent.height*.555;width:parent.width-42;height:parent.height*.40;spacing:0
-                                            Txt {text:(win.emoji(cover.modelData)?win.emoji(cover.modelData)+" ":"")+cover.modelData.title;color:cover.p.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
+                                            Txt {text:win.label(cover.modelData);color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true
-                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.p.ink;font.pixelSize:Math.round(win.u*.70)}
+                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.artwork.ink;font.pixelSize:Math.round(win.u*.70)}
                                                 Item {Layout.fillWidth:true}
-                                                K.Icon {source:"go-next";color:cover.p.ink;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
+                                                K.Icon {source:"go-next";color:cover.artwork.ink;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
                                             }
                                         }
                                     }
