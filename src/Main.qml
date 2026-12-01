@@ -16,6 +16,7 @@ C.ApplicationWindow {
     title: (current?.title ?? book?.title ?? qsTr("Notebooks")) + " — Joplin Folio"
     K.Theme.colorSet: K.Theme.Window
     color: K.Theme.backgroundColor
+    font: K.Theme.defaultFont
     readonly property real u: K.Units.gridUnit
     readonly property real textHeight: desktopMetrics.height
     FontMetrics {id:desktopMetrics;font:win.font}
