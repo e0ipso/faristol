@@ -21,6 +21,7 @@ Q_SIGNALS:
     void searchBodiesReady(QVariantMap bodies);
     void searchLoadFinished(bool complete);
     void noteReady(QVariantMap note);
+    void noteOpenFailed(QString id, QString reason);
     void saved(QVariantMap note);
     void failed(QString reason);
 
@@ -64,5 +65,6 @@ private:
                  QJsonObject data,
                  Callback done,
                  RequestFailure onFailure = {});
+    static QString requestFailureMessage(int status);
     void requestFailed(int status);
 };

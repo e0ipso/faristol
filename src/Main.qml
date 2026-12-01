@@ -24,6 +24,8 @@ C.ApplicationWindow {
     property var book: null
     property var current: null
     property var openingNote: null
+    readonly property bool noteOpenFailed: openingNote?.failed === true
+    readonly property var readerNote: current ?? openingNote?.summary ?? null
     property string connectedLastReadId: ""
     property bool online: false
     property int connectedPort: 41184
@@ -77,6 +79,7 @@ C.ApplicationWindow {
     function subbooks(b){return byParent.get(b?b.id:"")||[]}
     function children(b){return b ? notes.filter(n=>n.parent_id===b.id) : []}
     readonly property var contents: children(book)
+    readonly property bool emptyNotebook: !!book && !contents.length && !subbooks(book).length
     readonly property var sidebarRows: {
         const folders = book ? subbooks(book) : []
         const rows = []
@@ -92,7 +95,7 @@ C.ApplicationWindow {
         }
         return rows
     }
-    readonly property bool onShelf: !editing && (!book || (!current && !pending && subbooks(book).length>0))
+    readonly property bool onShelf: !editing && (!book || (!readerNote && subbooks(book).length>0))
     readonly property var searchResults: buildSearchResults(query)
     readonly property int searchCount: searchResults.notes.length + searchResults.notebooks.length
 
@@ -195,6 +198,7 @@ C.ApplicationWindow {
     }
     function showBook(b){
         const changedBook = book?.id !== b.id
+        openingNote=null
         book=b;findBox.clear();problem="";current=null
         if (changedBook)
             toc.positionViewAtBeginning()
@@ -220,12 +224,25 @@ C.ApplicationWindow {
         if(editing||pending||!n)return
         problem=""
         if(online){
-            openingNote={id:n.id,parent_id:n.parent_id,title:n.title,updated_time:n.updated_time}
+            openingNote = {
+                notebookId: book?.id,
+                summary: {id:n.id,parent_id:n.parent_id,title:n.title,updated_time:n.updated_time},
+                failed: false
+            }
             current=null
+            readerScroll.contentItem.contentY=0
             pending=true
             service.loadNote(n.id)
         }
         else readNote(n)
+    }
+    function isOpeningNote(id) {
+        return !!openingNote && !noteOpenFailed && openingNote.summary.id === id
+            && openingNote.notebookId === book?.id
+    }
+    function retryNoteOpen() {
+        if (noteOpenFailed && openingNote.notebookId === book?.id)
+            openNote(openingNote.summary)
     }
     function showNote(n){
         current=n
@@ -253,7 +270,11 @@ C.ApplicationWindow {
             else if(online)openInJoplin(targetId)
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
     }
-    function home(){if(editing||pending)return; book=null;current=null;findBox.clear();problem="";shelfScroll.contentItem.contentY=0}
+    function home(){
+        if(editing||pending)return
+        openingNote=null
+        book=null;current=null;findBox.clear();problem="";shelfScroll.contentItem.contentY=0
+    }
     readonly property bool canEdit: !!current && (online
         ? current.editable === true && current.parent_id === book?.id
         : current.markup_language!==2 && !current.encryption_applied && !current.is_locked)
@@ -265,6 +286,7 @@ C.ApplicationWindow {
         && ((!creating && !titleChanged) || !!titleInput.text.trim())
     function edit(isNew){
         if(pending||!book||(!isNew&&!canEdit))return
+        openingNote=null
         creating=isNew; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
         draftTitleBaseline=titleInput.text
         draftBodyBaseline=bodyInput.text
@@ -342,10 +364,11 @@ C.ApplicationWindow {
         }
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
         function onNoteReady(n){
+            if (!win.isOpeningNote(n.id))
+                return
             win.recordSearchBody(n)
-            const opened = win.openingNote
-            if (opened && (opened.parent_id !== n.parent_id || opened.title !== n.title
-                           || opened.updated_time !== n.updated_time)) {
+            const opened = win.openingNote.summary
+            if (opened.parent_id !== n.parent_id || opened.title !== n.title || opened.updated_time !== n.updated_time) {
                 win.notes = win.notes.map(row => row.id === n.id
                     ? Object.assign({}, row, {parent_id: n.parent_id, title: n.title, updated_time: n.updated_time})
                     : row)
@@ -355,13 +378,19 @@ C.ApplicationWindow {
                 win.showBook(actualBook)
             win.openingNote=null;win.pending=false;win.readNote(n)
         }
+        function onNoteOpenFailed(id, reason) {
+            if (!win.isOpeningNote(id))
+                return
+            const request = win.openingNote
+            win.recordSearchBody(request.summary)
+            win.showNote(request.summary)
+            win.problem = reason
+            win.openingNote = Object.assign({}, request, {failed: true})
+            win.pending = false
+            retryOpen.forceActiveFocus(Qt.TabFocusReason)
+        }
         function onSaved(n){win.pending=false;win.applySave(n)}
         function onFailed(reason){
-            if(win.openingNote){
-                win.recordSearchBody(win.openingNote)
-                win.showNote(win.openingNote)
-                win.openingNote=null
-            }
             win.pending=false
             if(connection.visible)connection.problem=reason
             else win.problem=reason
@@ -443,7 +472,7 @@ C.ApplicationWindow {
             }
         }
         Rule {}
-        K.InlineMessage {visible:!!win.problem&&!connection.visible;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
+        K.InlineMessage {visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
         C.ProgressBar {visible:win.pending;indeterminate:true;Layout.fillWidth:true}
         RowLayout {
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
@@ -718,10 +747,31 @@ C.ApplicationWindow {
                             Layout.fillWidth:true;Layout.margins:page.margin;spacing:K.Units.largeSpacing
                             Txt {
                                 objectName:"noteDate"
-                                text:win.current?.updated_time>0?Qt.formatDate(new Date(win.current.updated_time),"d MMMM yyyy"):win.sourceName
+                                text:win.readerNote?.updated_time>0?Qt.formatDate(new Date(win.readerNote.updated_time),"d MMMM yyyy"):win.sourceName
                             }
-                            BigTitle {Layout.fillWidth:true;wrapMode:Text.Wrap;text:win.current?.title || (win.pending?qsTr("Opening note…"):qsTr("Empty notebook"))}
+                            BigTitle {
+                                Layout.fillWidth:true;wrapMode:Text.Wrap
+                                text:win.readerNote ? (win.readerNote.title || qsTr("Untitled note"))
+                                    : win.emptyNotebook ? qsTr("Empty notebook") : qsTr("Select a note")
+                            }
                             Rule {}
+                            Txt {
+                                visible:!!win.openingNote && !win.noteOpenFailed
+                                text:qsTr("Opening note…")
+                            }
+                            K.InlineMessage {
+                                visible:win.noteOpenFailed
+                                Layout.fillWidth:true
+                                type:K.MessageType.Error
+                                text:win.problem
+                            }
+                            Button {
+                                id:retryOpen
+                                objectName:"noteOpenRetry"
+                                visible:win.noteOpenFailed;enabled:!win.pending
+                                text:qsTr("Retry");icon.name:"view-refresh"
+                                onClicked:win.retryNoteOpen()
+                            }
                             Txt {
                                 visible:!!win.current && typeof win.current.body !== "string" && !win.problem
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
@@ -785,7 +835,7 @@ C.ApplicationWindow {
                                     }
                                 }
                             }
-                            Button {visible:!win.pending&&!win.current;text:qsTr("Write the first note");icon.name:"document-new";onClicked:win.edit(true)}
+                            Button {visible:win.emptyNotebook&&!win.pending&&!win.readerNote;text:qsTr("Write the first note");icon.name:"document-new";onClicked:win.edit(true)}
                         }
                     }
                 }

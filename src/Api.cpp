@@ -123,16 +123,19 @@ void Api::request(const Credentials &connection,
         done(doc.object());
     });
 }
-void Api::requestFailed(int status)
+QString Api::requestFailureMessage(int status)
 {
     if (status == 401 || status == 403)
-        Q_EMIT failed(tr("Joplin rejected the request. Check the authorization token and try again."));
-    else if (status / 100 == 2)
-        Q_EMIT failed(tr("Unexpected response from the Joplin service."));
-    else if (status)
-        Q_EMIT failed(tr("Joplin returned HTTP %1. Check Joplin and try again.").arg(status));
-    else
-        Q_EMIT failed(tr("Cannot reach Joplin. Check the Web Clipper service and port."));
+        return tr("Joplin rejected the request. Check the authorization token and try again.");
+    if (status / 100 == 2)
+        return tr("Unexpected response from the Joplin service.");
+    if (status)
+        return tr("Joplin returned HTTP %1. Check Joplin and try again.").arg(status);
+    return tr("Cannot reach Joplin. Check the Web Clipper service and port.");
+}
+void Api::requestFailed(int status)
+{
+    Q_EMIT failed(requestFailureMessage(status));
 }
 void Api::pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page)
 {
@@ -279,18 +282,18 @@ void Api::loadNote(QString id)
             if (libraryRevision != revision)
                 return;
             if (note[u"id"_s] != QJsonValue(id) || !validNoteDetails(note)) {
-                Q_EMIT failed(tr("Joplin did not return valid details for this note."));
+                Q_EMIT noteOpenFailed(id, tr("Joplin did not return valid details for this note."));
                 return;
             }
             Q_EMIT noteReady(noteForReader(note));
         },
-        [this, revision](int status) {
+        [this, id, revision](int status) {
             if (libraryRevision != revision)
                 return;
             if (status == 403)
-                Q_EMIT failed(tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
+                Q_EMIT noteOpenFailed(id, tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
             else
-                requestFailed(status);
+                Q_EMIT noteOpenFailed(id, requestFailureMessage(status));
         });
 }
 void Api::saveNote(QString folder, QVariantMap original, QVariantMap edits)
