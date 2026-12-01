@@ -1021,7 +1021,13 @@ C.ApplicationWindow {
             Layout.fillHeight:true
             spacing:0
             onNarrowChanged: {
-                if (!narrow && backFromSearchPreview.activeFocus)
+                if (narrow && !previewOnly) {
+                    let item = win.activeFocusItem
+                    while (item && item !== searchPreviewPane)
+                        item = item.parent
+                    if (item)
+                        findBox.forceActiveFocus(Qt.OtherFocusReason)
+                } else if (!narrow && backFromSearchPreview.activeFocus)
                     openSearchSelection.forceActiveFocus(Qt.OtherFocusReason)
                 else if (!narrow && showSearchPreviewAction.activeFocus)
                     findBox.forceActiveFocus(Qt.OtherFocusReason)
@@ -1155,6 +1161,7 @@ C.ApplicationWindow {
             }
             K.Separator {visible:!searchPanes.narrow;Layout.fillHeight:true}
             Rectangle {
+                id:searchPreviewPane
                 visible:!searchPanes.narrow || searchPanes.previewOnly
                 Layout.fillWidth:true
                 Layout.fillHeight:true
