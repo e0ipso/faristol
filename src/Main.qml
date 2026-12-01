@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as C
 import QtQuick.Layouts
@@ -85,13 +87,31 @@ C.ApplicationWindow {
     function subbooks(b){return byParent.get(b?b.id:"")||[]}
     function children(b){return b ? notes.filter(n=>n.parent_id===b.id) : []}
     readonly property var contents: children(book)
+    readonly property var sidebarRows: {
+        const folders = book ? subbooks(book) : []
+        const rows = []
+        if (folders.length) {
+            rows.push({heading: qsTr("Notebooks")})
+            for (const folder of folders)
+                rows.push({folder: folder})
+        }
+        if (contents.length) {
+            rows.push({heading: qsTr("Notes")})
+            for (const note of contents)
+                rows.push({note: note})
+        }
+        return rows
+    }
     readonly property bool onShelf: !editing && (!book || (!current && !pending && subbooks(book).length>0))
     readonly property var found: query ? notes.filter(n=>n.title.toLocaleLowerCase().includes(query)) : []
     readonly property var shownBooks: query ? books.filter(b=>b.title.toLocaleLowerCase().includes(query)) : subbooks(book)
     readonly property var shelfNotes: query ? found : contents
     function openBook(b,n){
         if(editing||pending||!b)return
+        const changedBook = book?.id !== b.id
         book=b;findBox.clear();problem="";current=null
+        if (changedBook)
+            toc.positionViewAtBeginning()
         shelfScroll.contentItem.contentY=0
         const first=n || (!subbooks(b).length && children(b)[0])
         if(first) openNote(first)
@@ -112,7 +132,12 @@ C.ApplicationWindow {
         }
         else select(n)
     }
-    function select(n){current=n;recent=n;if(!online)prefs.last=n.id;readerScroll.contentItem.contentY=0;toc.forceActiveFocus()}
+    function select(n){
+        current=n;recent=n;if(!online)prefs.last=n.id
+        readerScroll.contentItem.contentY=0
+        if (!toc.activeFocus)
+            toc.forceActiveFocus()
+    }
     function openInJoplin(noteId){
         Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
     }
@@ -248,113 +273,137 @@ C.ApplicationWindow {
         Rule {}
         K.InlineMessage {visible:!!win.problem&&!connection.visible;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
         C.ProgressBar {visible:win.pending;indeterminate:true;Layout.fillWidth:true;Layout.preferredHeight:3}
-        C.ScrollView {
-            id:shelfScroll;visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
-            contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
-            ColumnLayout {
-                width:shelfScroll.availableWidth; spacing:0
+        RowLayout {
+            Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
+            Rectangle {
+                id:sidebar
+                readonly property int styleId:win.styleId(win.book)
+                readonly property var p:win.inks(styleId)
+                readonly property var parentBook:win.byId.get(win.book?.parent_id)
+                visible:!!win.book
+                Layout.preferredWidth:Math.min(win.width*.29,350);Layout.fillHeight:true
+                color:win.mix(p.paper,win.ground,win.dark?.84:.88)
                 ColumnLayout {
-                    Layout.fillWidth:true;Layout.margins:Math.max(28,win.width*.046);spacing:18
-                    RowLayout {
-                        Layout.fillWidth:true; spacing:18
-                        BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.query?qsTr("Search results"):(win.book?win.label(win.book):qsTr("Notebooks"))}
-                        Item {Layout.fillWidth:true}
-                        C.Button { visible:!win.book&&!win.query&&!!win.recent;text:qsTr("Resume · ")+(win.recent?.title||"");Layout.maximumWidth:win.width*.34
-                            icon.name:"media-playback-start";onClicked:{const n=win.recent;win.openBook(win.books.find(b=>b.id===n.parent_id),n)} }
+                    anchors.fill:parent;spacing:0
+                    Action {
+                        Layout.margins:K.Units.smallSpacing
+                        Layout.maximumWidth:sidebar.width-2*K.Units.smallSpacing
+                        text:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
+                        icon.name:"go-up";enabled:!win.editing&&!win.pending
+                        onClicked:win.up()
                     }
-                    RowLayout {
-                        Layout.fillWidth:true
-                        Txt {text:win.shownBooks.length+" "+(win.shownBooks.length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
-                        Rectangle {Layout.fillWidth:true;Layout.leftMargin:7; height:1;color:win.line}
+                    Jacket {Layout.fillWidth:true;Layout.preferredHeight:110;paper:sidebar.p.paper;ink:sidebar.p.ink;spot:sidebar.p.spot;motif:sidebar.styleId}
+                    Txt {
+                        Layout.fillWidth:true;Layout.margins:K.Units.largeSpacing
+                        text:win.book ? win.label(win.book) : ""
+                        font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.65);wrapMode:Text.Wrap
                     }
-                    Grid {
-                        id:coverGrid
-                        Layout.fillWidth:true;Layout.preferredWidth:1
-                        columns:win.cols;rowSpacing:20;columnSpacing:22
-                        Repeater {
-                            model:win.shownBooks
-                            C.AbstractButton {
-                                id:cover
-                                required property var modelData
-                                readonly property int indexStyle:win.styleId(modelData)
-                                readonly property var p:win.inks(indexStyle)
-                                readonly property string location:win.query?win.path(win.byId.get(modelData.parent_id)):""
-                                width:(coverGrid.width-(win.cols-1)*coverGrid.columnSpacing)/win.cols
-                                height:Math.max(180,Math.min(236,win.height*.279));padding:0
-                                hoverEnabled:true;Accessible.name:modelData.title
-                                onClicked:win.openBook(modelData)
-                                background: Rectangle {color:cover.p.paper; border.width:cover.visualFocus||cover.hovered?2:0;border.color:win.accent}
-                                contentItem: Item {
-                                    anchors.fill:parent;anchors.margins:3
-                                    Jacket {x:9; width:parent.width-9;height:parent.height*.53;paper:cover.p.paper;ink:cover.p.ink;spot:cover.p.spot;motif:cover.indexStyle}
-                                    Rectangle { x:7;width:1;height:parent.height;color:cover.p.type;opacity:.24 }
-                                    ColumnLayout {
-                                        x:23;y:parent.height*.555;width:parent.width-42;height:parent.height*.40;spacing:0
-                                        Txt {text:cover.location;color:cover.p.type;font.pixelSize:Math.round(win.u*.69);elide:Text.ElideMiddle;Layout.fillWidth:true}
-                                        Txt {text:(win.emoji(cover.modelData)?win.emoji(cover.modelData)+" ":"")+cover.modelData.title;color:cover.p.type;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
-                                        RowLayout {
-                                            Layout.fillWidth:true
-                                            Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.p.type;font.pixelSize:Math.round(win.u*.70)}
-                                            Item {Layout.fillWidth:true}
-                                            K.Icon {source:"go-next";color:cover.p.type;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
+                    ListView {
+                        id:toc
+                        Layout.fillHeight:true;Layout.fillWidth:true;clip:true
+                        model:win.sidebarRows
+                        C.ScrollBar.vertical:C.ScrollBar {}
+                        delegate:Loader {
+                            required property var modelData
+                            id:sidebarRow
+                            width:ListView.view.width
+                            sourceComponent:modelData.heading ? sidebarHeading : sidebarEntry
+                            Component {
+                                id:sidebarHeading
+                                RowLayout {
+                                    spacing:K.Units.smallSpacing
+                                    Txt {
+                                        Layout.leftMargin:K.Units.largeSpacing;Layout.topMargin:K.Units.smallSpacing
+                                        text:sidebarRow.modelData.heading;font.bold:true
+                                    }
+                                    Rule {Layout.rightMargin:K.Units.largeSpacing;Layout.topMargin:K.Units.smallSpacing}
+                                }
+                            }
+                            Component {
+                                id:sidebarEntry
+                                C.ItemDelegate {
+                                    readonly property var row:sidebarRow.modelData
+                                    text:row.folder ? win.label(row.folder) : row.note.title
+                                    icon.name:row.folder ? "folder" : "document-open"
+                                    enabled:!win.editing&&!win.pending
+                                    highlighted:!!row.note && win.current?.id===row.note.id
+                                    onClicked:row.folder ? win.openBook(row.folder) : win.openNote(row.note)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {visible:sidebar.visible;implicitWidth:1;Layout.fillHeight:true;color:win.line}
+            C.ScrollView {
+                id:shelfScroll;visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
+                contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+                ColumnLayout {
+                    width:shelfScroll.availableWidth; spacing:0
+                    ColumnLayout {
+                        Layout.fillWidth:true;Layout.margins:Math.max(28,win.width*.046);spacing:18
+                        RowLayout {
+                            Layout.fillWidth:true; spacing:18
+                            BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.query?qsTr("Search results"):(win.book?win.label(win.book):qsTr("Notebooks"))}
+                            Item {Layout.fillWidth:true}
+                            C.Button { visible:!win.book&&!win.query&&!!win.recent;text:qsTr("Resume · ")+(win.recent?.title||"");Layout.maximumWidth:win.width*.34
+                                icon.name:"media-playback-start";onClicked:{const n=win.recent;win.openBook(win.books.find(b=>b.id===n.parent_id),n)} }
+                        }
+                        RowLayout {
+                            Layout.fillWidth:true
+                            Txt {text:win.shownBooks.length+" "+(win.shownBooks.length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
+                            Rule {Layout.leftMargin:7}
+                        }
+                        Grid {
+                            id:coverGrid
+                            Layout.fillWidth:true;Layout.preferredWidth:1
+                            columns:win.cols;rowSpacing:20;columnSpacing:22
+                            Repeater {
+                                model:win.shownBooks
+                                C.AbstractButton {
+                                    id:cover
+                                    required property var modelData
+                                    readonly property int indexStyle:win.styleId(modelData)
+                                    readonly property var p:win.inks(indexStyle)
+                                    readonly property string location:win.query?win.path(win.byId.get(modelData.parent_id)):""
+                                    width:(coverGrid.width-(win.cols-1)*coverGrid.columnSpacing)/win.cols
+                                    height:Math.max(180,Math.min(236,win.height*.279));padding:0
+                                    hoverEnabled:true;Accessible.name:modelData.title
+                                    onClicked:win.openBook(modelData)
+                                    background: Rectangle {color:cover.p.paper; border.width:cover.visualFocus||cover.hovered?2:0;border.color:win.accent}
+                                    contentItem: Item {
+                                        anchors.fill:parent;anchors.margins:3
+                                        Jacket {x:9; width:parent.width-9;height:parent.height*.53;paper:cover.p.paper;ink:cover.p.ink;spot:cover.p.spot;motif:cover.indexStyle}
+                                        Rectangle { x:7;width:1;height:parent.height;color:cover.p.type;opacity:.24 }
+                                        ColumnLayout {
+                                            x:23;y:parent.height*.555;width:parent.width-42;height:parent.height*.40;spacing:0
+                                            Txt {text:cover.location;color:cover.p.type;font.pixelSize:Math.round(win.u*.69);elide:Text.ElideMiddle;Layout.fillWidth:true}
+                                            Txt {text:(win.emoji(cover.modelData)?win.emoji(cover.modelData)+" ":"")+cover.modelData.title;color:cover.p.type;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
+                                            RowLayout {
+                                                Layout.fillWidth:true
+                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.p.type;font.pixelSize:Math.round(win.u*.70)}
+                                                Item {Layout.fillWidth:true}
+                                                K.Icon {source:"go-next";color:cover.p.type;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    RowLayout {visible:!!win.query||!!win.book;Layout.fillWidth:true
-                        Txt {text:qsTr("Notes")+" · "+win.shelfNotes.length;font.bold:true}
-                        Rule {}
-                    }
-                    Repeater {model:win.shelfNotes
-                        C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title+(win.query?"    ·    "+win.path(win.byId.get(modelData.parent_id)):"");icon.name:"document-open";onClicked:win.openBook(win.books.find(b=>b.id===modelData.parent_id),modelData)}
-                    }
-                    Txt {visible:!win.shownBooks.length&&!win.found.length;text:win.query?qsTr("No matching notebooks or notes."):qsTr("This library has no notebooks.")}
-                }
-            }
-        }
-        RowLayout {
-            visible:!win.onShelf;Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
-            Rectangle {
-                id:leaf
-                readonly property int styleId:win.styleId(win.book)
-                readonly property var p:win.inks(styleId)
-                Layout.preferredWidth:Math.min(win.width*.29,350);Layout.fillHeight:true
-                color:win.mix(p.paper,win.ground,win.dark?.84:.88)
-                ColumnLayout {
-                    anchors.fill:parent;spacing:0
-                    Jacket {Layout.fillWidth:true;Layout.preferredHeight:110;paper:leaf.p.paper;ink:leaf.p.ink;spot:leaf.p.spot;motif:leaf.styleId}
-                    ColumnLayout {
-                        Layout.fillWidth:true;Layout.margins:22;spacing:7
-                        Txt {text:win.path(win.byId.get(win.book?.parent_id))||win.sourceName;color:win.muted;Layout.fillWidth:true;elide:Text.ElideMiddle}
-                        Txt {text:(win.emoji(win.book)?win.emoji(win.book)+" ":"")+(win.book?.title||"");font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.65);wrapMode:Text.Wrap;Layout.fillWidth:true}
-                    }
-                    RowLayout {Layout.fillWidth:true;Layout.leftMargin:22;Layout.rightMargin:22;spacing:10
-                        Txt {text:qsTr("Contents");font.bold:true}
-                        Rule {}
-                        Txt {text:win.contents.length;color:win.muted;font.family:mono}
-                    }
-                    Item {Layout.preferredHeight:10}
-                    ListView {
-                        id:toc;Layout.fillHeight:true;Layout.fillWidth:true;clip:true;model:win.contents
-                        C.ScrollBar.vertical:C.ScrollBar {}
-                        delegate:C.ItemDelegate {
-                            id:entry
-                            required property var modelData
-                            width:ListView.view.width;leftPadding:22;rightPadding:20;topPadding:12;bottomPadding:12
-                            enabled:!win.editing&&!win.pending;highlighted:win.current?.id===modelData.id
-                            Accessible.name:modelData.title
-                            contentItem:Txt {text:entry.modelData.title;wrapMode:Text.Wrap;color:entry.highlighted?K.Theme.highlightedTextColor:win.ink;font.bold:entry.highlighted}
-                            onClicked:win.openNote(modelData)
+                        RowLayout {visible:!!win.query||(!!win.book&&win.shelfNotes.length>0);Layout.fillWidth:true
+                            Txt {text:qsTr("Notes")+" · "+win.shelfNotes.length;font.bold:true}
+                            Rule {}
                         }
+                        Repeater {model:win.shelfNotes
+                            C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title+(win.query?"    ·    "+win.path(win.byId.get(modelData.parent_id)):"");icon.name:"document-open";onClicked:win.openBook(win.books.find(b=>b.id===modelData.parent_id),modelData)}
+                        }
+                        Txt {visible:!win.shownBooks.length&&!win.found.length;text:win.query?qsTr("No matching notebooks or notes."):qsTr("This library has no notebooks.")}
                     }
-                    Action {Layout.margins:14;Layout.maximumWidth:leaf.width-28;text:win.byId.get(win.book?.parent_id)?.title||qsTr("Library");icon.name:"go-up";enabled:!win.editing&&!win.pending;onClicked:win.up()}
                 }
             }
-            Rectangle {width:1;Layout.fillHeight:true;color:win.line}
             Rectangle {
                 id:page
+                visible:!win.onShelf
                 Layout.fillWidth:true;Layout.fillHeight:true
                 K.Theme.colorSet:K.Theme.View
                 K.Theme.inherit:false
@@ -397,8 +446,8 @@ C.ApplicationWindow {
                                     }
                                     Rectangle {
                                         visible:section.modelData.kind==="code";Layout.fillWidth:true;implicitHeight:block.implicitHeight+20
-                                        color:win.mix(page.color,leaf.p.paper,win.dark?.12:.17)
-                                        Rectangle {width:3;height:parent.height;color:leaf.p.spot}
+                                        color:win.mix(page.color,sidebar.p.paper,win.dark?.12:.17)
+                                        Rectangle {width:3;height:parent.height;color:sidebar.p.spot}
                                         ColumnLayout {
                                             id:block;x:16;y:8;width:parent.width-32;spacing:4
                                             RowLayout {Layout.fillWidth:true
