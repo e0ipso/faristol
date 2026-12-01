@@ -106,6 +106,21 @@ TestCase {
         mouseClick(sidebarEntry("tickets", sidebar))
         tryVerify(() => win.book?.id === "tickets")
         compare(win.current, null)
+
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const field = visibleItem(item => item.objectName === "searchField", "Search field")
+        tryCompare(field, "activeFocus", true)
+        for (const letter of "gate")
+            keyClick(letter)
+        keyClick(Qt.Key_Return)
+        tryVerify(() => win.current?.id === "gate")
+        keyClick(Qt.Key_Up, Qt.AltModifier)
+        tryVerify(() => win.book?.id === "bravo")
+        compare(win.query, "gate")
+        for (const id of ["proc", "tickets"]) {
+            visibleItem(item => item.modelData?.id === id && item.artwork,
+                        "Visible cover for " + id + " with a retained search query")
+        }
     }
 
     function focusedList() {
@@ -140,6 +155,22 @@ TestCase {
         compare(list.currentItem.text, notebooks[index].title)
         verify(list.currentItem.highlighted)
         verify(list.activeFocus)
+    }
+
+    function expectAncestorJump(list, notebooks, key, index) {
+        keyClick(key)
+        // Allow time for delegate layout and CI scheduling. Scrolling across
+        // the full trail with the default highlight animation takes seconds.
+        const revealTimeout = 500
+        tryVerify(() => {
+            const row = list.currentItem
+            if (row?.index !== index)
+                return false
+            const top = row.mapToItem(list, 0, 0).y
+            return top >= -1 && top + row.height <= list.height + 1
+        }, revealTimeout, "Selected breadcrumb row " + index + " is fully in view within "
+            + revealTimeout + " ms")
+        expectAncestor(list, notebooks, index)
     }
 
     function test_deepBreadcrumbs() {
@@ -196,12 +227,10 @@ TestCase {
         let list = openAncestorMenu()
         compare(list.count, 119)
         expectAncestor(list, notebooks, 118)
-        keyClick(Qt.Key_Home)
-        expectAncestor(list, notebooks, 0)
+        expectAncestorJump(list, notebooks, Qt.Key_Home, 0)
         keyClick(Qt.Key_Down)
         expectAncestor(list, notebooks, 1)
-        keyClick(Qt.Key_End)
-        expectAncestor(list, notebooks, 118)
+        expectAncestorJump(list, notebooks, Qt.Key_End, 118)
         for (let index = 117; index >= 0; --index) {
             keyClick(Qt.Key_Up)
             expectAncestor(list, notebooks, index)
