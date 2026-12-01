@@ -616,6 +616,33 @@ C.ApplicationWindow {
         selectionColor:K.Theme.highlightColor
         selectedTextColor:K.Theme.highlightedTextColor
     }
+    component NoteText: ReadOnlyText {
+        property string sourceText
+        readonly property color linkColor:K.Theme.linkColor
+
+        function render() {
+            if (textFormat === TextEdit.RichText)
+                text = "<style>a:link { color: " + linkColor + "; }</style>" + sourceText
+            else
+                text = sourceText
+        }
+
+        function updateLinkColors() {
+            if (!sourceText || textFormat === TextEdit.PlainText)
+                return
+            const start = selectionStart
+            const end = selectionEnd
+            // The Markdown importer takes its link color from the application palette when it parses.
+            if (textFormat === TextEdit.MarkdownText)
+                clear()
+            render()
+            select(start, end)
+        }
+
+        Component.onCompleted: render()
+        onSourceTextChanged: render()
+        onLinkColorChanged: Qt.callLater(updateLinkColors)
+    }
     component Action: C.ToolButton {
         display:C.AbstractButton.TextBesideIcon
         focusPolicy:Qt.StrongFocus
@@ -941,36 +968,12 @@ C.ApplicationWindow {
                                     id:section
                                     required property var modelData
                                     Layout.fillWidth:true;spacing:0
-                                    ReadOnlyText {
+                                    NoteText {
                                         objectName:"noteBody"
                                         visible:section.modelData.kind!=="code";Layout.fillWidth:true
                                         font:win.font
                                         textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
-                                        readonly property string sourceText:section.modelData.kind==="code" ? "" : section.modelData.text
-                                        readonly property color linkColor:K.Theme.linkColor
-
-                                        function render() {
-                                            if (textFormat === TextEdit.RichText)
-                                                text = "<style>a:link { color: " + linkColor + "; }</style>" + sourceText
-                                            else
-                                                text = sourceText
-                                        }
-
-                                        function updateLinkColors() {
-                                            if (!sourceText)
-                                                return
-                                            const start = selectionStart
-                                            const end = selectionEnd
-                                            // Qt's Markdown importer reads the View link color from the application palette when it parses.
-                                            if (textFormat === TextEdit.MarkdownText)
-                                                clear()
-                                            render()
-                                            select(start, end)
-                                        }
-
-                                        Component.onCompleted: render()
-                                        onSourceTextChanged: render()
-                                        onLinkColorChanged: Qt.callLater(updateLinkColors)
+                                        sourceText:section.modelData.kind==="code" ? "" : section.modelData.text
                                         onLinkActivated: link=>win.followLink(link)
                                     }
                                     Rectangle {
@@ -1275,14 +1278,14 @@ C.ApplicationWindow {
                             Repeater {
                                 model:typeof win.searchPreviewNote?.body === "string"
                                       ? Sample.sections(win.searchPreviewNote.body, win.searchPreviewNote.markup_language) : []
-                                ReadOnlyText {
+                                NoteText {
                                     required property var modelData
                                     objectName:"searchPreviewBody"
                                     Layout.fillWidth:true
                                     textFormat:modelData.kind === "code" ? TextEdit.PlainText
                                                : modelData.kind === "html" ? TextEdit.RichText : TextEdit.MarkdownText
                                     font:modelData.kind === "code" ? K.Theme.fixedWidthFont : win.font
-                                    text:modelData.text
+                                    sourceText:modelData.text
                                 }
                             }
                             ColumnLayout {
