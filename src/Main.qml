@@ -39,6 +39,7 @@ C.ApplicationWindow {
     readonly property string query: findBox.text.trim()
     property bool searchActive: false
     property bool searchOpened: false
+    property bool searchPreviewRequested: false
     property string searchSelectionQuery: ""
     property var searchSelection: null
     property real searchPosition: 0
@@ -218,6 +219,7 @@ C.ApplicationWindow {
     function closeSearch() {
         searchActive = false
         searchOpened = false
+        searchPreviewRequested = false
         searchSelection = null
         searchSelectionQuery = ""
         searchPosition = 0
@@ -239,6 +241,7 @@ C.ApplicationWindow {
         const newQuery = searchSelectionQuery !== query
         if (newQuery) {
             searchSelectionQuery = query
+            searchPreviewRequested = false
             setSearchPosition(0)
         }
         const selected = newQuery ? null : selectedSearchResult
@@ -250,6 +253,11 @@ C.ApplicationWindow {
             return
         searchSelection = result ? {kind: result.kind, id: result.id} : null
         loadSearchPreview(result)
+    }
+
+    function showSearchPreview() {
+        searchPreviewRequested = true
+        backFromSearchPreview.forceActiveFocus(Qt.OtherFocusReason)
     }
 
     function moveSearchSelection(step) {
@@ -300,6 +308,7 @@ C.ApplicationWindow {
             return
         searchPosition = resultsScroll.contentItem.contentY
         searchOpened = true
+        searchPreviewRequested = false
         searchActive = false
         loadSearchPreview(null)
         if (note)
@@ -661,6 +670,14 @@ C.ApplicationWindow {
                     Keys.onUpPressed:win.moveSearchSelection(-1)
                     Keys.onDownPressed:win.moveSearchSelection(1)
                 }
+                Action {
+                    id:showSearchPreviewAction
+                    objectName:"showSearchPreview"
+                    visible:win.searchActive && searchPanes.narrow && !searchPanes.previewOnly && !!win.selectedSearchResult
+                    text:qsTr("Preview")
+                    icon.name:"document-preview"
+                    onClicked:win.showSearchPreview()
+                }
                 Action {visible:win.searchActive;text:qsTr("Close search");icon.name:"dialog-close";onClicked:win.closeSearch()}
             }
             Flow {
@@ -996,14 +1013,25 @@ C.ApplicationWindow {
             }
         }
         RowLayout {
+            id:searchPanes
+            readonly property bool narrow:win.width < 48*win.u
+            readonly property bool previewOnly:narrow && win.searchPreviewRequested && !!win.selectedSearchResult
             visible:win.searchActive
             Layout.fillWidth:true
             Layout.fillHeight:true
             spacing:0
+            onNarrowChanged: {
+                if (!narrow && backFromSearchPreview.activeFocus)
+                    openSearchSelection.forceActiveFocus(Qt.OtherFocusReason)
+                else if (!narrow && showSearchPreviewAction.activeFocus)
+                    findBox.forceActiveFocus(Qt.OtherFocusReason)
+            }
 
             C.ScrollView {
                 id:resultsScroll
                 objectName:"searchResultsScroll"
+                visible:!searchPanes.previewOnly
+                Layout.fillWidth:searchPanes.narrow
                 Layout.preferredWidth:win.width*.4
                 Layout.fillHeight:true
                 clip:true
@@ -1083,7 +1111,10 @@ C.ApplicationWindow {
                                     C.ToolTip.text:modelData.path
                                     onClicked: {
                                         win.selectSearchResult(modelData)
-                                        findBox.forceActiveFocus(Qt.MouseFocusReason)
+                                        if (searchPanes.narrow)
+                                            win.showSearchPreview()
+                                        else
+                                            findBox.forceActiveFocus(Qt.MouseFocusReason)
                                     }
                                     contentItem:ColumnLayout {
                                         spacing:0
@@ -1122,8 +1153,9 @@ C.ApplicationWindow {
                     }
                 }
             }
-            K.Separator {Layout.fillHeight:true}
+            K.Separator {visible:!searchPanes.narrow;Layout.fillHeight:true}
             Rectangle {
+                visible:!searchPanes.narrow || searchPanes.previewOnly
                 Layout.fillWidth:true
                 Layout.fillHeight:true
                 Layout.minimumWidth:0
@@ -1138,12 +1170,26 @@ C.ApplicationWindow {
 
                     RowLayout {
                         Layout.fillWidth:true
+                        Action {
+                            id:backFromSearchPreview
+                            objectName:"backFromSearchPreview"
+                            visible:searchPanes.narrow
+                            text:qsTr("Results")
+                            icon.name:"go-previous"
+                            onClicked: {
+                                win.searchPreviewRequested = false
+                                findBox.forceActiveFocus(Qt.OtherFocusReason)
+                            }
+                        }
                         Txt {
                             Layout.fillWidth:true
+                            visible:!searchPanes.narrow
                             font.bold:true
                             text:qsTr("Preview")
                         }
+                        Item {visible:searchPanes.narrow;Layout.fillWidth:true}
                         Action {
+                            id:openSearchSelection
                             objectName:"openSearchSelection"
                             visible:!!win.selectedSearchResult
                             text:win.selectedSearchResult?.kind === "notebook" ? qsTr("Open notebook") : qsTr("Open note")
