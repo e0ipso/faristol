@@ -12,6 +12,10 @@ TestCase {
     readonly property string noteId: "11111111111111111111111111111111"
     readonly property string folderId: "22222222222222222222222222222222"
     readonly property double detailTime: 1711972800000
+    readonly property string fidelityTitle: "  Original title\t "
+    readonly property string fidelityBody: " First\u00a0line  \r\n\r\n" +
+        "```markdown\r\n\tplugin markup  \r\n```\r\n\r\n" +
+        "[Attachment](:/33333333333333333333333333333333) \r\n"
 
     Component { id: folio; Folio.Main {} }
 
@@ -20,9 +24,9 @@ TestCase {
             win.destroy()
     }
 
-    function resetFixture(body, overrides = {}, omitted = [], forbidden = false) {
+    function resetFixture(body, overrides = {}, omitted = [], forbidden = false, title = "Known title") {
         fixture.reset({
-            id: noteId, parent_id: folderId, title: "Known title", body: body,
+            id: noteId, parent_id: folderId, title: title, body: body,
             updated_time: detailTime, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, overrides, omitted, forbidden)
@@ -218,6 +222,69 @@ TestCase {
         compare(win.current.title, "Created with the keyboard")
         compare(win.current.body, "New Markdown")
         compare(fixture.createdNoteCount, 1)
+    }
+
+    function openFidelityNote() {
+        resetFixture(fidelityBody, {}, [], false, fidelityTitle)
+        connectFixture()
+        openFixtureNotebook()
+        compare(win.current.title, fidelityTitle)
+        compare(win.current.body, fidelityBody)
+    }
+
+    function test_editorFidelityCancel() {
+        openFidelityNote()
+        const body = findChild(win.contentItem, "draftBody")
+        const overlay = dialogOverlay(win.contentItem)
+
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        verify(!win.draftChanged)
+        verify(!win.canSave)
+        clickVisibleText("Cancel")
+        tryCompare(win, "editing", false)
+        verify(!findVisibleText(overlay, "Discard"))
+
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        body.text = "Unsaved change"
+        clickVisibleText("Cancel")
+        tryVerify(() => !!findVisibleText(overlay, "Discard"))
+        verify(win.editing)
+        compare(body.text, "Unsaved change")
+        clickVisibleText("Discard", "text", overlay)
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite, {})
+        compare(fixture.storedNote().title, fidelityTitle)
+        compare(fixture.storedNote().body, fidelityBody)
+    }
+
+    function test_editorFidelitySave_data() {
+        return [
+            {tag: "title only", field: "draftTitle", input: "  Revised title  ", write: {title: "Revised title"}},
+            {tag: "body only", field: "draftBody", input: " Updated line  \n\n\tMore Markdown  \n",
+                write: {body: " Updated line  \n\n\tMore Markdown  \n"}}
+        ]
+    }
+
+    function test_editorFidelitySave(data) {
+        openFidelityNote()
+        keyClick(Qt.Key_F2)
+        tryCompare(findChild(win.contentItem, "draftBody"), "activeFocus", true)
+        findChild(win.contentItem, data.field).text = data.input
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+
+        const writes = fixture.requests.filter(request => request.method === "PUT")
+        compare(writes.map(request => request.path), ["/notes/" + noteId])
+        compare(writes[0].body, data.write)
+        const title = data.write.title ?? fidelityTitle
+        const body = data.write.body ?? fidelityBody
+        const stored = fixture.storedNote()
+        compare(stored.title, title)
+        compare(stored.body, body)
+        compare(win.current.title, title)
+        compare(win.current.body, body)
     }
 
     function test_discardDraft_data() {
