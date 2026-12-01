@@ -833,7 +833,7 @@ C.ApplicationWindow {
                             Layout.fillWidth:true;Layout.preferredWidth:1
                             columns:win.cols;rowSpacing:K.Units.largeSpacing;columnSpacing:K.Units.largeSpacing
                             Repeater {
-                                model:win.query ? [] : win.subbooks(win.book)
+                                model:win.subbooks(win.book)
                                 C.AbstractButton {
                                     id:cover
                                     required property var modelData
