@@ -22,7 +22,7 @@ C.ApplicationWindow {
     property var book: null
     property var current: null
     property var openingNote: null
-    property var recent: notes.length ? notes[0] : null
+    property string connectedLastReadId: ""
     property bool online: false
     property int connectedPort: 41184
     property bool pending: false
@@ -40,7 +40,6 @@ C.ApplicationWindow {
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
     Component.onCompleted: {
         if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
-        recent=notes.find(n=>n.id===prefs.last) || notes[0] || null
     }
     function emoji(b) {
         if (!b) return ""
@@ -48,6 +47,11 @@ C.ApplicationWindow {
         try { const icon=typeof b.icon==="string"?JSON.parse(b.icon):b.icon; return icon?.emoji||"" } catch(e){ return "" }
     }
     readonly property var byId: new Map(books.map(b=>[b.id,b]))
+    readonly property var resumeNote: {
+        const id = online ? connectedLastReadId : prefs.last
+        const note = id && notes.find(n => n.id === id)
+        return note && byId.has(note.parent_id) ? note : null
+    }
     readonly property var byParent: {
         const groups=new Map()
         for (const b of books) {
@@ -187,15 +191,23 @@ C.ApplicationWindow {
         }
         return html + escape(text.slice(cursor))
     }
-    function openBook(b,n){
-        if(editing||pending||!b)return
+    function showBook(b){
         const changedBook = book?.id !== b.id
         book=b;findBox.clear();problem="";current=null
         if (changedBook)
             toc.positionViewAtBeginning()
         shelfScroll.contentItem.contentY=0
+    }
+    function openBook(b,n){
+        if(editing||pending||!b)return
+        showBook(b)
         const first=n || (!subbooks(b).length && children(b)[0])
         if(first) openNote(first)
+    }
+    function resumeReading(){
+        const note = resumeNote
+        if (note)
+            openBook(byId.get(note.parent_id), note)
     }
     function up(){
         if(!book||pending||editing)return
@@ -211,13 +223,20 @@ C.ApplicationWindow {
             pending=true
             service.loadNote(n.id)
         }
-        else select(n)
+        else readNote(n)
     }
-    function select(n){
-        current=n;recent=n;if(!online)prefs.last=n.id
+    function showNote(n){
+        current=n
         readerScroll.contentItem.contentY=0
         if (!toc.activeFocus)
             toc.forceActiveFocus()
+    }
+    function readNote(n){
+        showNote(n)
+        if (online)
+            connectedLastReadId=n.id
+        else
+            prefs.last=n.id
     }
     function openInJoplin(noteId){
         Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
@@ -271,13 +290,13 @@ C.ApplicationWindow {
         notes=rows; if(!online)prefs.stored=JSON.stringify(notes)
         if(online)recordSearchBody(n)
         if(online && creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
-            current=n;recent=n;creating=false
+            current=n;creating=false
             draftTitleBaseline=n.title
             draftBodyBaseline=n.body
             problem=qsTr("Joplin confirmed the original save. Your newer edits are still unsaved.")
             return
         }
-        editing=false;creating=false;problem="";select(n)
+        editing=false;creating=false;problem="";readNote(n)
     }
     function discardDraft(){
         if(online&&creating)service.discardCreateDraft()
@@ -299,13 +318,14 @@ C.ApplicationWindow {
             win.searchBodies=new Map()
             win.searchState="loading"
             win.openingNote=null
+            win.connectedLastReadId=""
             win.online=true;win.connectedPort=portBox.value;win.problem=""
             win.books=f.slice().sort((a,b)=>a.title.localeCompare(b.title))
             win.notes=n.slice().sort((a,b)=>b.updated_time-a.updated_time)
             if(win.editing) {
                 win.book=win.byId.get(win.book.id)
             } else {
-                win.book=null;win.current=null;win.recent=win.notes[0] || null;findBox.clear()
+                win.book=null;win.current=null;findBox.clear()
             }
             win.pending=false
             connection.close()
@@ -321,13 +341,23 @@ C.ApplicationWindow {
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
         function onNoteReady(n){
             win.recordSearchBody(n)
-            win.openingNote=null;win.pending=false;win.select(n)
+            const opened = win.openingNote
+            if (opened && (opened.parent_id !== n.parent_id || opened.title !== n.title
+                           || opened.updated_time !== n.updated_time)) {
+                win.notes = win.notes.map(row => row.id === n.id
+                    ? Object.assign({}, row, {parent_id: n.parent_id, title: n.title, updated_time: n.updated_time})
+                    : row)
+            }
+            const actualBook = win.byId.get(n.parent_id)
+            if (actualBook && win.book?.id !== actualBook.id)
+                win.showBook(actualBook)
+            win.openingNote=null;win.pending=false;win.readNote(n)
         }
         function onSaved(n){win.pending=false;win.applySave(n)}
         function onFailed(reason){
             if(win.openingNote){
                 win.recordSearchBody(win.openingNote)
-                win.select(win.openingNote)
+                win.showNote(win.openingNote)
                 win.openingNote=null
             }
             win.pending=false
@@ -470,8 +500,14 @@ C.ApplicationWindow {
                             Layout.fillWidth:true; spacing:18
                             BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.book?win.label(win.book):qsTr("Notebooks")}
                             Item {Layout.fillWidth:true}
-                            C.Button { visible:!win.book&&!win.query&&!!win.recent;text:qsTr("Resume · ")+(win.recent?.title||"");Layout.maximumWidth:win.width*.34
-                                icon.name:"media-playback-start";onClicked:{const n=win.recent;win.openBook(win.books.find(b=>b.id===n.parent_id),n)} }
+                            C.Button {
+                                visible:!win.book&&!win.query&&!!win.resumeNote
+                                enabled:!win.pending
+                                text:qsTr("Resume · ")+(win.resumeNote?.title||"")
+                                Layout.maximumWidth:win.width*.34
+                                icon.name:"media-playback-start"
+                                onClicked:win.resumeReading()
+                            }
                         }
                         RowLayout {
                             Layout.fillWidth:true
