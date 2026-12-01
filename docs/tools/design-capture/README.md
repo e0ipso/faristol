@@ -1,0 +1,67 @@
+# Capture the native design matrix
+
+Build Folio from a clean checkout with the development preset. Run these
+commands from the repository root on Linux with Qt's KDE platform plugin,
+Breeze, KWin X11, DejaVu Sans and DejaVu Sans Mono. The capture uses Bash,
+Python 3.9+, Xvfb with `xvfb-run` and `xauth`, `dbus-run-session`,
+`kwriteconfig6`, `qtpaths6`, Fontconfig, `xdpyinfo`, `xprop`, `xwininfo`,
+`xte` from xautomation, ImageMagick, and Tesseract with English data. Firefox
+renders the local HTML references.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev --parallel
+capture_dir="$(mktemp -d)/matrix"
+bash docs/tools/design-capture/capture.sh "$capture_dir"
+python3 docs/tools/design-capture/references.py "$capture_dir"
+```
+
+The native command starts KWin on a private 1600 × 1000 Xvfb display at
+96 DPI with an isolated D-Bus session and temporary HOME and XDG directories.
+It uses XCB, Breeze controls, Breeze icons, UTC and scale 1. It closes the
+apps and removes the private preferences and fixture on exit. Keep the
+matrix directory with the review. Run both commands into a fresh matrix
+directory for each revision and record the commit before building.
+
+## States and references
+
+| Native capture | State | Reference |
+| --- | --- | --- |
+| `shelf-light.png`, `shelf-dark.png` | Open **Gate a video**, then return home. The six sample covers and **Resume · Gate a video** appear in each scheme. | **Library.png**, **Library dark.png** |
+| `bravo.png` | Go up from Procedures to **Work › Bravo**. Procedures and Tickets are children. Project handoff is a direct note. | **Sidebar mockup.html** for the persistent sidebar, **Notebook hierarchy.png** for the right-hand shelf |
+| `reader.png`, `editor.png` | Open **Gate a video** in Procedures and press F2 to capture the unchanged Markdown draft. Cancel the draft after capture. | **Notebook.png** and the Procedures state of **Sidebar mockup.html**. Compare the editor's title scale, content column and sidebar with the reader. |
+| `search-wide.png` | Search `gate` and preview the first hit, **Gate a video**. Notes has two title hits and one body hit. Notebooks has **Release gates**. | **Search mockup.html** seeded with `gate` at 1240 px |
+| `search-narrow-results.png`, `search-narrow-preview.png`, `search-narrow-return.png` | At 720 px with 16 pt DejaVu Sans and 14 pt DejaVu Sans Mono, show the results, Tab past **Clear search** to **Preview**, press Space, then press Space on **Results** to return. The query and selected note persist. | **Search mockup.html** at 720 px for the matched viewport and at 540 px for the separate results and preview states |
+
+The first five captures use Folio's built-in sample library. The search
+captures use [the fixture](fixture.py), which serves the search mockup's
+notebook tree and four notes from a random loopback port. Its `gate` query
+matches **Gate a video**, **Gate a release**, **Publishing checklist** and
+**Release gates**. The fixture uses the same Procedures ID and note body as
+the sample. The app connects with a disposable token after the script
+confirms the fixture port in the dialog.
+
+## Review a capture
+
+Compare the PNGs at 100% in pairs using the state table. Folio's light
+desktop and fixed fonts are both 10 pt for the 1240 × 812 content captures.
+All native images exclude the title bar and window borders. The reference
+command crops the 28 px title bar from the tracked 1240 × 840 PNGs and
+renders the HTML in headless Firefox at scale 1. The HTML has its own fixed
+workspace height and switches to one pane at 540 px. Compare the 720 px
+frames for the same width, then the 540 px frames for the narrow
+interaction. Avoid stretching one image to match the other.
+
+Check Resume and the six cover palettes in both shelves. Compare the
+Bravo sidebar and child shelf with both branch references. Check the note
+title, column width, date, and code/table hierarchy in the reader, and
+compare the editor's title and column with the same reader. In search,
+check both group headings, matching text, the selected row, its path and
+preview, and the separate narrow states including the returned selection.
+Compare KDE palette and focus colors within the same scheme.
+
+The logs and `native-states.tsv` record the fixture, Qt and KWin versions,
+font settings, DPI, scale, viewport dimensions and source hashes.
+`reference/states.tsv` records each local reference and its framing. Use
+the logs to diagnose capture failures. Keep the images and metadata with
+the review evidence outside the checkout.

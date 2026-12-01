@@ -1,0 +1,70 @@
+"""Read-only loopback fixture for the tracked search mockup."""
+
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+TOKEN = "folio-capture"
+
+FOLDERS = [
+    dict(id="work", parent_id="", title="Work", icon={"emoji": "🦐"}),
+    dict(id="bravo", parent_id="work", title="Bravo"),
+    dict(id="proc", parent_id="bravo", title="Procedures"),
+    dict(id="foss", parent_id="", title="FOSS Dev"),
+    dict(id="foss-proc", parent_id="foss", title="Procedures"),
+    dict(id="release-gates", parent_id="foss", title="Release gates"),
+]
+
+ROWS = [
+    ("gate", "proc", "Gate a video", Path(__file__).with_name("gate-a-video.md").read_text(encoding="utf-8").rstrip()),
+    ("release", "foss-proc", "Gate a release", "Hold the release until the integration tests pass and a maintainer signs off.\n\nRecord the decision in the release notes."),
+    ("checklist", "proc", "Publishing checklist", "Confirm the video gate is active before scheduling the premiere.\n\nCheck playback with a subscriber account."),
+    ("smoke", "release-gates", "Smoke tests", "Check the packaged application before publishing a release."),
+]
+
+NOTES = {
+    note_id: dict(
+        id=note_id, parent_id=parent, title=title, body=body,
+        updated_time=1716897780000 - i * 86400000, markup_language=1,
+        encryption_applied=0, is_locked=0, is_todo=0, deleted_time=0, share_id="",
+    )
+    for i, (note_id, parent, title, body) in enumerate(ROWS)
+}
+
+
+class CaptureFixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        parts = urlsplit(self.path)
+        if parts.path == "/ping":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"JoplinClipperServer")
+            return
+        if parse_qs(parts.query).get("token") != [TOKEN]:
+            self.send_error(403)
+            return
+        if parts.path == "/folders":
+            data = dict(items=FOLDERS, has_more=False)
+        elif parts.path == "/notes":
+            data = dict(items=list(NOTES.values()), has_more=False)
+        elif parts.path.startswith("/notes/") and parts.path[7:] in NOTES:
+            data = NOTES[parts.path[7:]]
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode("utf-8"))
+
+    def log_message(self, fmt, *args):
+        # Log the endpoint without its credentials.
+        print(self.command, urlsplit(self.path).path, file=sys.stderr, flush=True)
+
+
+if __name__ == "__main__":
+    with ThreadingHTTPServer(("127.0.0.1", 0), CaptureFixture) as server:
+        print(server.server_port, flush=True)
+        server.serve_forever()

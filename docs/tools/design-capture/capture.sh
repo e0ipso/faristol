@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+capture_session() {
+    local capture_dir=$1 folio_binary=$2 tools_path=$3 window port
+    app_pid='' fixture_pid=''
+    kwin_x11 --no-kactivities > "$capture_dir/kwin.log" 2>&1 &
+    wm_pid=$!
+    cleanup_session() {
+        local pid
+        for pid in "${app_pid:-}" "${fixture_pid:-}" "$wm_pid"; do
+            if [[ -n "$pid" ]]; then
+                kill "$pid" 2>/dev/null || true
+                wait "$pid" 2>/dev/null || true
+            fi
+        done
+    }
+    trap cleanup_session EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    apply_theme() {
+        local scheme=$1 font=$2 fixed=$3
+        cp "/usr/share/color-schemes/$scheme.colors" "$XDG_CONFIG_HOME/kdeglobals"
+        kwriteconfig6 --file kdeglobals --group General --key ColorScheme "$scheme"
+        kwriteconfig6 --file kdeglobals --group General --key font "DejaVu Sans,$font,-1,5,400,0,0,0,0,0"
+        kwriteconfig6 --file kdeglobals --group General --key fixed "DejaVu Sans Mono,$fixed,-1,5,400,0,0,0,0,0"
+        kwriteconfig6 --file kdeglobals --group Icons --key Theme breeze
+        printf '%s\t%s\t%s\n' "$scheme" "$font" "$fixed" > "$XDG_RUNTIME_DIR/theme.tsv"
+    }
+
+    launch() {
+        local name=$1 i candidate
+        "$folio_binary" > "$capture_dir/$name-app.log" 2>&1 &
+        app_pid=$!
+        for ((i=0; i<100; i++)); do
+            for candidate in $(xprop -root _NET_CLIENT_LIST | awk -F '[ ,]+' '{for (i=1; i<=NF; i++) if ($i ~ /^0x[0-9a-f]+$/) print $i}'); do
+                if [[ $(xprop -id "$candidate" _NET_WM_PID) == "_NET_WM_PID(CARDINAL) = $app_pid" ]]; then
+                    window=$candidate
+                    return
+                fi
+            done
+            kill -0 "$app_pid"
+            sleep 0.1
+        done
+        xwininfo -root -tree
+        printf 'Folio window did not appear. See %s.\n' "$capture_dir/$name-app.log" >&2
+        return 1
+    }
+
+    close_app() {
+        kill "$app_pid"
+        wait "$app_pid" 2>/dev/null || true
+        app_pid=
+        window=
+    }
+
+    type_keys() {
+        xte "$@"
+        sleep 0.35
+    }
+
+    screenshot() {
+        local label=$1 expected_size=$2 state=$3 size
+        xte 'mousemove 1500 900'
+        sleep 0.35
+        import -window "$window" "$capture_dir/$label.png"
+        size=$(identify -format '%wx%h' "$capture_dir/$label.png")
+        if [[ "$size" != "$expected_size" ]]; then
+            printf '%s has content size %s, expected %s.\n' "$label" "$size" "$expected_size" >&2
+            return 1
+        fi
+        printf '%s\t%s\t%s\t%s\t%s\n' \
+            "$label.png" "$(cat "$XDG_RUNTIME_DIR/theme.tsv")" "$size" "1" "$state" >> "$capture_dir/native-states.tsv"
+        printf '%s %s %s\n' "$label" "$size" "$state"
+    }
+
+    click_client() {
+        local x y
+        read -r x y < <(xwininfo -id "$window" | awk '/Absolute upper-left X:/{x=$NF} /Absolute upper-left Y:/{print x, $NF}')
+        type_keys "mousemove $((x + $1)) $((y + $2))" 'mouseclick 1'
+    }
+
+    connect_fixture() {
+        click_client 1174 27
+        type_keys 'str folio-capture' 'key Tab' 'keydown Control_L' 'key a' 'keyup Control_L' "str $port"
+        type_keys 'key Tab' 'key Tab'
+        # Confirm the typed port before submitting so a failed replay cannot use
+        # the dialog's default Joplin port.
+        local dialog_text
+        dialog_text=$(import -window "$window" -crop 500x400+370+205 -resize 300% png:- \
+            | tesseract stdin stdout --psm 11 2>/dev/null)
+        if [[ ! "$dialog_text" =~ (^|[^0-9])"$port"([^0-9]|$) ]]; then
+            printf 'Could not confirm fixture port in the connection dialog.\n%s\n' "$dialog_text" >&2
+            import -window "$window" "$capture_dir/connection-diagnostic.png"
+            return 1
+        fi
+        type_keys 'key space'
+        sleep 0.5
+        type_keys 'keydown Control_L' 'key k' 'keyup Control_L' 'str gate'
+    }
+
+    printf 'image\tscheme\tdesktop_font_pt\tfixed_font_pt\tcontent_size_px\tscale\tstate\n' > "$capture_dir/native-states.tsv"
+    xdpyinfo | awk '/dimensions:|resolution:/{print}'
+    fc-match 'DejaVu Sans'
+    fc-match 'DejaVu Sans Mono'
+    qtpaths6 --qt-version
+    kwin_x11 --version
+    printf 'Private profile: %s\n' "$HOME"
+
+    apply_theme BreezeLight 10 10
+    launch light
+    type_keys 'keydown Control_L' 'key k' 'keyup Control_L' 'str console' 'key Return'
+    type_keys 'key Escape'
+    click_client 1085 128
+    screenshot reader 1240x812 'Sample library · Work › Bravo › Procedures · Gate a video'
+    type_keys 'key F2'
+    screenshot editor 1240x812 'Sample library · Procedures · Gate a video · unchanged Markdown draft'
+    type_keys 'key Escape' 'keydown Alt_L' 'key Up' 'keyup Alt_L'
+    screenshot bravo 1240x812 'Sample library · Work › Bravo · Procedures, Tickets and Project handoff'
+    type_keys 'key Escape'
+    screenshot shelf-light 1240x812 'Sample library · six covers · Resume Gate a video'
+    close_app
+
+    apply_theme BreezeDark 10 10
+    launch dark
+    screenshot shelf-dark 1240x812 'Sample library · six covers · Resume Gate a video'
+    close_app
+
+    coproc SEARCH_SERVER { exec python3 "$tools_path/fixture.py" 2> "$capture_dir/fixture.log"; }
+    fixture_pid=$SEARCH_SERVER_PID
+    read -r -t 10 port <&"${SEARCH_SERVER[0]}"
+    printf 'Search fixture port: %s\n' "$port"
+
+    apply_theme BreezeLight 10 10
+    launch wide-search
+    connect_fixture
+    screenshot search-wide 1240x812 'Loopback fixture · gate · 3 notes, 1 notebook · Gate a video preview'
+    close_app
+
+    apply_theme BreezeLight 16 14
+    launch narrow-search
+    connect_fixture
+    python3 "$tools_path/resize.py" "$window" 720 812
+    sleep 0.35
+    screenshot search-narrow-results 720x812 'Loopback fixture · gate · 3 notes, 1 notebook · results pane'
+    type_keys 'key Tab' 'key Tab' 'key space'
+    screenshot search-narrow-preview 720x812 'Loopback fixture · gate · Gate a video preview pane'
+    type_keys 'key space'
+    screenshot search-narrow-return 720x812 'Loopback fixture · returned to gate results with Gate a video selected'
+    close_app
+    cleanup_session
+    trap - EXIT
+}
+
+if [[ $# != 1 ]]; then
+    printf 'Usage: %s NEW_OUTPUT_DIRECTORY_OUTSIDE_CHECKOUT\n' "$0" >&2
+    exit 2
+fi
+tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(cd "$tools/../../.." && pwd -P)
+output=$(realpath -m "$1")
+if [[ "$output" == "$root" || "$output" == "$root/"* ]]; then
+    printf 'Choose an output directory outside %s.\n' "$root" >&2
+    exit 2
+fi
+app="$root/build/dev/bin/joplin-folio"
+[[ -x "$app" ]] || { printf 'Build with the CMake dev preset first.\n' >&2; exit 2; }
+mkdir -m 700 "$output"
+printf 'Capture log: %s\n' "$output/capture.log"
+profile=$(mktemp -d)
+trap 'rm -rf -- "$profile"' EXIT
+mkdir -m 700 "$profile"/{config,data,cache,run}
+printf '[Compositing]\nEnabled=false\n' > "$profile/config/kwinrc"
+cat > "$profile/bus.conf" <<'BUS'
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+BUS
+
+{
+    git -C "$root" rev-parse HEAD
+    sha256sum "$app" "$tools"/{capture.sh,fixture.py,gate-a-video.md,resize.py}
+    printf 'Platform: XCB · style: Breeze · icons: breeze · display scale: 1 · timezone: UTC\n'
+    env -i PATH="$PATH" HOME="$profile" XDG_CONFIG_HOME="$profile/config" \
+        XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" XDG_RUNTIME_DIR="$profile/run" \
+        XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 LANG=C.UTF-8 TZ=UTC \
+        QT_QPA_PLATFORM=xcb QT_QPA_PLATFORMTHEME=kde QT_QUICK_CONTROLS_STYLE=org.kde.desktop \
+        QT_SCALE_FACTOR=1 QT_QUICK_BACKEND=software QT_STYLE_OVERRIDE=Breeze \
+        xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' \
+        dbus-run-session --config-file="$profile/bus.conf" -- bash -c "$(declare -f capture_session)"$'\n''set -euo pipefail
+            capture_session "$@"' -- "$output" "$app" "$tools"
+} > "$output/capture.log" 2>&1
