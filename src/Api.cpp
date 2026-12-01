@@ -271,6 +271,30 @@ void Api::loadSearchBodies(const std::shared_ptr<SearchLoad> &load)
 }
 void Api::loadNote(QString id, int requestId)
 {
+    fetchNote(
+        std::move(id),
+        [this, requestId](QVariantMap note) {
+            Q_EMIT noteReady(requestId, note);
+        },
+        [this, requestId](QString reason) {
+            Q_EMIT noteOpenFailed(requestId, reason);
+        });
+}
+void Api::previewNote(QString id, int requestId)
+{
+    fetchNote(
+        std::move(id),
+        [this, requestId](QVariantMap note) {
+            if (note.value(u"deleted_time"_s).toLongLong() != 0)
+                note.remove(u"body"_s);
+            Q_EMIT notePreviewReady(requestId, note);
+        },
+        [this, requestId](QString reason) {
+            Q_EMIT notePreviewFailed(requestId, reason);
+        });
+}
+void Api::fetchNote(QString id, std::function<void(QVariantMap)> loaded, std::function<void(QString)> failed)
+{
     const auto revision = libraryRevision;
     request(
         credentials,
@@ -279,22 +303,22 @@ void Api::loadNote(QString id, int requestId)
         0,
         "GET",
         {},
-        [this, id, requestId, revision](QJsonObject note) {
+        [this, id, revision, loaded, failed](QJsonObject note) {
             if (libraryRevision != revision)
                 return;
             if (note[u"id"_s] != QJsonValue(id) || !validNoteDetails(note)) {
-                Q_EMIT noteOpenFailed(requestId, tr("Joplin did not return valid details for this note."));
+                failed(tr("Joplin did not return valid details for this note."));
                 return;
             }
-            Q_EMIT noteReady(requestId, noteForReader(note));
+            loaded(noteForReader(note));
         },
-        [this, requestId, revision](int status) {
+        [this, revision, failed](int status) {
             if (libraryRevision != revision)
                 return;
             if (status == 403)
-                Q_EMIT noteOpenFailed(requestId, tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
+                failed(tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
             else
-                Q_EMIT noteOpenFailed(requestId, requestFailureMessage(status));
+                failed(requestFailureMessage(status));
         });
 }
 void Api::loadNotebook(QString id, int requestId)

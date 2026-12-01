@@ -14,6 +14,7 @@ public:
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void retrySearchLoad();
     Q_INVOKABLE void loadNote(QString id, int requestId);
+    Q_INVOKABLE void previewNote(QString id, int requestId);
     Q_INVOKABLE void loadNotebook(QString id, int requestId);
     Q_INVOKABLE void saveNote(QString folder, QVariantMap original, QVariantMap edits);
     Q_INVOKABLE void discardCreateDraft();
@@ -23,6 +24,8 @@ Q_SIGNALS:
     void searchLoadFinished(bool complete);
     void noteReady(int requestId, QVariantMap note);
     void noteOpenFailed(int requestId, QString reason);
+    void notePreviewReady(int requestId, QVariantMap note);
+    void notePreviewFailed(int requestId, QString reason);
     void notebookResolved(int requestId, QVariantMap notebook, QString reason);
     void saved(QVariantMap note);
     void failed(QString reason);
@@ -59,6 +62,7 @@ private:
     void pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page);
     void activateLibrary(const LibraryLoad &library);
     void loadSearchBodies(const std::shared_ptr<SearchLoad> &load);
+    void fetchNote(QString id, std::function<void(QVariantMap)> loaded, std::function<void(QString)> failed);
     void request(const Credentials &connection,
                  QString path,
                  QString fields,

@@ -37,6 +37,15 @@ C.ApplicationWindow {
     property string draftBodyBaseline: ""
     property string problem: ""
     readonly property string query: findBox.text.trim()
+    property bool searchActive: false
+    property bool searchOpened: false
+    property string searchSelectionQuery: ""
+    property var searchSelection: null
+    property real searchPosition: 0
+    property int searchPreviewRequest: 0
+    property var searchPreviewNote: null
+    property bool searchPreviewLoading: false
+    property string searchPreviewError: ""
     property string searchState: "complete"
     property var searchBodies: new Map()
     property int searchLoadGeneration: 0
@@ -98,7 +107,20 @@ C.ApplicationWindow {
     }
     readonly property bool onShelf: !editing && !readerNote && (!book || subbooks(book).length > 0)
     readonly property var searchResults: buildSearchResults(query)
-    readonly property int searchCount: searchResults.notes.length + searchResults.notebooks.length
+    readonly property var searchHits: searchResults.notes.concat(searchResults.notebooks)
+    readonly property int searchCount: searchHits.length
+    readonly property var selectedSearchResult: searchHits.find(isSearchSelected) ?? null
+    readonly property var previewBook: {
+        const result = selectedSearchResult
+        if (result?.kind === "note" && searchPreviewNote)
+            return byId.get(searchPreviewNote.parent_id)
+        return byId.get(result?.notebookId)
+    }
+
+    onSearchHitsChanged: {
+        if (searchActive)
+            updateSearchSelection()
+    }
 
     function matchRanges(text, matcher) {
         matcher.lastIndex = 0
@@ -181,11 +203,127 @@ C.ApplicationWindow {
         return count === 1 ? qsTr("1 result so far") : qsTr("%1 results so far").arg(count)
     }
 
+    function startSearch() {
+        if (editing || pending)
+            return
+        if (searchOpened) {
+            returnToSearch()
+            return
+        }
+        searchActive = true
+        updateSearchSelection()
+        findBox.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
+
+    function closeSearch() {
+        searchActive = false
+        searchOpened = false
+        searchSelection = null
+        searchSelectionQuery = ""
+        searchPosition = 0
+        findBox.clear()
+        setSearchPosition(0)
+        loadSearchPreview(null)
+    }
+
+    function setSearchPosition(position) {
+        const view = resultsScroll.contentItem
+        view.contentY = Math.max(0, Math.min(position, view.contentHeight - view.height))
+    }
+
+    function isSearchSelected(result) {
+        return !!searchSelection && searchSelection.kind === result.kind && searchSelection.id === result.id
+    }
+
+    function updateSearchSelection() {
+        const newQuery = searchSelectionQuery !== query
+        if (newQuery) {
+            searchSelectionQuery = query
+            setSearchPosition(0)
+        }
+        const selected = newQuery ? null : selectedSearchResult
+        selectSearchResult(selected ?? searchHits[0] ?? null)
+    }
+
+    function selectSearchResult(result) {
+        if (result ? isSearchSelected(result) : !searchSelection)
+            return
+        searchSelection = result ? {kind: result.kind, id: result.id} : null
+        loadSearchPreview(result)
+    }
+
+    function moveSearchSelection(step) {
+        if (!searchCount)
+            return
+        const index = searchHits.findIndex(isSearchSelected)
+        const next = Math.max(0, Math.min(index + step, searchCount - 1))
+        const result = searchHits[next]
+        selectSearchResult(result)
+        const note = result.kind === "note"
+        const row = searchGroups.itemAt(note ? 0 : 1)?.rows.itemAt(note ? next : next - searchResults.notes.length)
+        if (!row)
+            return
+        const y = row.mapToItem(resultsColumn, 0, 0).y
+        const view = resultsScroll.contentItem
+        if (y < view.contentY)
+            setSearchPosition(y)
+        else if (y + row.height > view.contentY + view.height)
+            setSearchPosition(Math.min(y, y + row.height - view.height))
+    }
+
+    function loadSearchPreview(result) {
+        ++searchPreviewRequest
+        searchPreviewNote = null
+        searchPreviewLoading = false
+        searchPreviewError = ""
+        previewScroll.contentItem.contentY = 0
+        if (result?.kind !== "note")
+            return
+        if (online) {
+            searchPreviewLoading = true
+            service.previewNote(result.id, searchPreviewRequest)
+        } else {
+            const note = notes.find(n => n.id === result.id)
+            if (note?.is_locked || note?.encryption_applied || note?.deleted_time)
+                searchPreviewNote = {id: note.id, parent_id: note.parent_id}
+            else
+                searchPreviewNote = note
+        }
+    }
+
     function openSearchResult(result) {
-        if (result?.kind === "note")
-            openNoteInNotebook(notes.find(n => n.id === result.id))
-        else if (result)
-            openBook(byId.get(result.notebookId))
+        if (!searchActive || editing || pending || !result)
+            return
+        const note = result.kind === "note" ? notes.find(n => n.id === result.id) : null
+        const notebook = result.kind === "notebook" ? byId.get(result.id) : null
+        if (!note && !notebook)
+            return
+        searchPosition = resultsScroll.contentItem.contentY
+        searchOpened = true
+        searchActive = false
+        loadSearchPreview(null)
+        if (note)
+            openNoteInNotebook(note)
+        else
+            openBook(notebook)
+    }
+
+    function returnToSearch() {
+        if (!searchOpened || editing || pending)
+            return
+        searchOpened = false
+        searchActive = true
+        const restored = selectedSearchResult
+        updateSearchSelection()
+        if (restored && isSearchSelected(restored))
+            loadSearchPreview(restored)
+        findBox.forceActiveFocus(Qt.OtherFocusReason)
+        const position = searchPosition
+        const term = query
+        Qt.callLater(() => {
+            if (searchActive && query === term)
+                setSearchPosition(position)
+        })
     }
 
     function highlightedSearchText(text, ranges, color, prefix = "") {
@@ -202,7 +340,7 @@ C.ApplicationWindow {
     function showBook(b){
         const changedBook = book?.id !== b?.id
         openingNote=null
-        book=b;findBox.clear();problem="";current=null
+        book=b;problem="";current=null
         if (changedBook)
             toc.positionViewAtBeginning()
         shelfScroll.contentItem.contentY=0
@@ -301,7 +439,10 @@ C.ApplicationWindow {
     function home(){
         if(editing||pending)return
         openingNote=null
-        book=null;current=null;findBox.clear();problem="";shelfScroll.contentItem.contentY=0
+        book=null;current=null
+        closeSearch()
+        problem=""
+        shelfScroll.contentItem.contentY=0
     }
     readonly property bool canEdit: !!current && (online
         ? current.editable === true && current.parent_id === book?.id
@@ -367,6 +508,7 @@ C.ApplicationWindow {
     Connections {
         target: service
         function onLibraryReady(f,n){
+            win.closeSearch()
             win.searchBodies=new Map()
             win.searchState="loading"
             win.openingNote=null
@@ -377,7 +519,7 @@ C.ApplicationWindow {
             if(win.editing) {
                 win.book=win.byId.get(win.book.id)
             } else {
-                win.book=null;win.current=null;findBox.clear()
+                win.book=null;win.current=null
             }
             win.pending=false
             connection.close()
@@ -391,6 +533,18 @@ C.ApplicationWindow {
             win.searchBodies = bodies
         }
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
+        function onNotePreviewReady(requestId, note) {
+            if (!win.searchActive || requestId !== win.searchPreviewRequest || note.id !== win.searchSelection?.id)
+                return
+            win.searchPreviewLoading = false
+            win.searchPreviewNote = note
+        }
+        function onNotePreviewFailed(requestId, reason) {
+            if (!win.searchActive || requestId !== win.searchPreviewRequest)
+                return
+            win.searchPreviewLoading = false
+            win.searchPreviewError = reason
+        }
         function onNoteReady(requestId, note) {
             if (!win.isOpeningNote(requestId))
                 return
@@ -426,12 +580,23 @@ C.ApplicationWindow {
             else win.problem=reason
         }
     }
-    Shortcut {sequence:"Ctrl+K";enabled:!win.editing&&!win.pending;onActivated:{win.home();findBox.forceActiveFocus()}}
-    Shortcut {sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending;onActivated:win.up()}
+    Shortcut {sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible;onActivated:win.startSearch()}
+    Shortcut {sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.up()}
     Shortcut {sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
-    Shortcut {sequence:StandardKey.New;enabled:!!win.book&&!win.editing;onActivated:win.edit(true)}
-    Shortcut {sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending;onActivated:win.edit(false)}
-    Shortcut {sequence:"Escape";enabled:!discard.visible&&!connection.visible&&!win.pending;onActivated:{if(win.editing)win.cancelEdit();else win.home()}}
+    Shortcut {sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive;onActivated:win.edit(true)}
+    Shortcut {sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
+    Shortcut {
+        sequence:"Escape"
+        enabled:!discard.visible&&!connection.visible&&!win.pending
+        onActivated: {
+            if (win.editing)
+                win.cancelEdit()
+            else if (win.searchActive)
+                win.closeSearch()
+            else
+                win.home()
+        }
+    }
     component Rule: K.Separator {Layout.fillWidth:true}
     component Txt: C.Label {
         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
@@ -467,9 +632,10 @@ C.ApplicationWindow {
                 id:navigation
                 Layout.fillWidth:true
                 spacing:K.Units.smallSpacing
-                Action {text:qsTr("Library");icon.name:"folder-home";font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
-                K.Separator {visible:!!win.book;Layout.preferredHeight:win.textHeight}
+                Action {visible:!win.searchActive;text:qsTr("Library");icon.name:"folder-home";font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
+                K.Separator {visible:!!win.book&&!win.searchActive;Layout.preferredHeight:win.textHeight}
                 Breadcrumbs {
+                    visible:!win.searchActive
                     Layout.fillWidth:true;Layout.minimumWidth:0
                     enabled:!win.pending&&!win.editing
                     trail:win.lineage(win.book)
@@ -479,20 +645,48 @@ C.ApplicationWindow {
                     id:findBox
                     objectName:"searchField"
                     autoAccept:false
-                    visible:!win.book&&!win.readerNote;enabled:!win.pending
+                    visible:win.searchActive || (!win.searchOpened&&!win.book&&!win.readerNote)
+                    enabled:!win.pending&&!win.editing
+                    Layout.fillWidth:win.searchActive
                     Layout.preferredWidth:Math.min(findBox.implicitWidth,win.width*.4)
                     Layout.minimumWidth:Math.min(Layout.preferredWidth,8*win.u)
                     placeholderText:qsTr("Find a notebook or note…")
-                    onAccepted:win.openSearchResult(win.searchResults.notes[0] || win.searchResults.notebooks[0])
+                    onTextChanged: {
+                        if (text.length && visible && !win.searchActive)
+                            win.startSearch()
+                    }
+                    onAccepted: {
+                        if (win.query)
+                            win.openSearchResult(win.selectedSearchResult)
+                    }
+                    Keys.onUpPressed:win.moveSearchSelection(-1)
+                    Keys.onDownPressed:win.moveSearchSelection(1)
                 }
+                Action {visible:win.searchActive;text:qsTr("Close search");icon.name:"dialog-close";onClicked:win.closeSearch()}
             }
             Flow {
                 id:actions
+                visible:!win.searchActive
                 readonly property real naturalWidth:visibleChildren.reduce(
                     (total, child) => total + Math.ceil(child.implicitWidth) + spacing, -spacing)
                 spacing:K.Units.mediumSpacing
                 Layout.fillWidth:toolbar.stacked
                 Layout.preferredWidth:Math.max(0,naturalWidth)
+                Action {
+                    objectName:"backToSearchResults"
+                    visible:win.searchOpened
+                    enabled:!win.editing&&!win.pending
+                    text:qsTr("Back to results")
+                    icon.name:"go-previous"
+                    onClicked:win.returnToSearch()
+                }
+                Action {
+                    visible:!win.searchOpened && (!!win.book || !!win.readerNote)
+                    enabled:!win.editing&&!win.pending
+                    text:qsTr("Search")
+                    icon.name:"search"
+                    onClicked:win.startSearch()
+                }
                 Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
                 Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
                 Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
@@ -502,9 +696,10 @@ C.ApplicationWindow {
             }
         }
         Rule {}
-        K.InlineMessage {visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
+        K.InlineMessage {visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
         C.ProgressBar {visible:win.pending;indeterminate:true;Layout.fillWidth:true}
         RowLayout {
+            visible:!win.searchActive
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
             Rectangle {
                 id:sidebar
@@ -592,14 +787,13 @@ C.ApplicationWindow {
                 ColumnLayout {
                     width:shelfScroll.availableWidth; spacing:0
                     ColumnLayout {
-                        visible:!win.query
                         Layout.fillWidth:true;Layout.margins:Math.min(shelfScroll.availableWidth*.12,3*win.u);spacing:K.Units.largeSpacing
                         RowLayout {
                             Layout.fillWidth:true;spacing:K.Units.largeSpacing
                             BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.book?win.label(win.book):qsTr("Notebooks")}
                             Button {
                                 id:resumeAction
-                                visible:!win.book&&!win.query&&!!win.resumeNote
+                                visible:!win.book&&!!win.resumeNote
                                 enabled:!win.pending
                                 readonly property string resumeLabel:qsTr("Resume · %1").arg(win.resumeNote?.title||"")
                                 text:resumeMetrics.elidedText(resumeLabel,Text.ElideRight,
@@ -675,100 +869,6 @@ C.ApplicationWindow {
                             C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title;icon.name:"document-open";onClicked:win.openBook(win.byId.get(modelData.parent_id),modelData)}
                         }
                         Txt {visible:!win.subbooks(win.book).length;text:qsTr("This library has no notebooks.")}
-                    }
-                    ColumnLayout {
-                        visible:!!win.query
-                        Layout.fillWidth:true
-                        Layout.margins:K.Units.largeSpacing
-                        spacing:K.Units.smallSpacing
-
-                        BigTitle {text:qsTr("Search results")}
-                        Txt {
-                            objectName:"searchResultCount"
-                            text:win.resultCountText(win.searchCount, win.searchState === "complete")
-                        }
-                        K.InlineMessage {
-                            objectName:"searchLoadMessage"
-                            Layout.fillWidth:true
-                            visible:win.searchState !== "complete"
-                            type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
-                            text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
-                                                               : qsTr("Loading note contents…")
-                            actions: [
-                                K.Action {
-                                    text:qsTr("Retry")
-                                    icon.name:"view-refresh"
-                                    visible:win.searchState === "failed"
-                                    onTriggered:win.retrySearch()
-                                }
-                            ]
-                        }
-                        Repeater {
-                            model:[
-                                {title:qsTr("Notes"), results:win.searchResults.notes},
-                                {title:qsTr("Notebooks"), results:win.searchResults.notebooks}
-                            ]
-                            ColumnLayout {
-                                required property var modelData
-                                id:group
-                                Layout.fillWidth:true
-                                spacing:0
-                                visible:modelData.results.length>0
-                                RowLayout {
-                                    Layout.fillWidth:true
-                                    Txt {text:group.modelData.title;font.bold:true}
-                                    Rule {}
-                                }
-                                Repeater {
-                                    model:group.modelData.results
-                                    C.ItemDelegate {
-                                        required property var modelData
-                                        id:result
-                                        Layout.fillWidth:true
-                                        readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
-                                        readonly property bool selectedColors: highlighted || down
-                                        readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
-                                        readonly property color matchColor: selectedColors ? foreground : K.Theme.activeTextColor
-                                        text:titlePrefix + modelData.title
-                                        Accessible.description:modelData.path
-                                        C.ToolTip.visible:hovered && resultPath.truncated
-                                        C.ToolTip.text:modelData.path
-                                        onClicked:win.openSearchResult(modelData)
-                                        contentItem:ColumnLayout {
-                                            spacing:0
-                                            Txt {
-                                                Layout.fillWidth:true
-                                                font.bold:true
-                                                textFormat:Text.StyledText
-                                                elide:Text.ElideRight
-                                                color:result.foreground
-                                                text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
-                                                                               result.matchColor, result.titlePrefix)
-                                            }
-                                            Txt {
-                                                Layout.fillWidth:true
-                                                visible:!!text
-                                                id:resultPath
-                                                elide:Text.ElideMiddle
-                                                color:result.foreground
-                                                text:result.modelData.path
-                                            }
-                                            Txt {
-                                                Layout.fillWidth:true
-                                                visible:!!text
-                                                wrapMode:Text.Wrap
-                                                color:result.foreground
-                                                textFormat:Text.StyledText
-                                                text:result.modelData.kind === "notebook"
-                                                     ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
-                                                        : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
-                                                     : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -891,6 +991,281 @@ C.ApplicationWindow {
                             wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont
                             placeholderText:qsTr("Write your note…")
                             color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
+                        }
+                    }
+                }
+            }
+        }
+        RowLayout {
+            visible:win.searchActive
+            Layout.fillWidth:true
+            Layout.fillHeight:true
+            spacing:0
+
+            C.ScrollView {
+                id:resultsScroll
+                objectName:"searchResultsScroll"
+                Layout.preferredWidth:win.width*.4
+                Layout.fillHeight:true
+                clip:true
+                contentWidth:availableWidth
+                C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+                ColumnLayout {
+                    id:resultsColumn
+                    x:K.Units.largeSpacing
+                    width:Math.max(0, resultsScroll.availableWidth - 2*x)
+                    spacing:K.Units.smallSpacing
+
+                    BigTitle {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Search results")}
+                    Txt {
+                        objectName:"searchResultCount"
+                        visible:!!win.query
+                        text:win.resultCountText(win.searchCount, win.searchState === "complete")
+                    }
+                    Txt {
+                        Layout.fillWidth:true
+                        visible:!win.query || !win.searchCount
+                        wrapMode:Text.Wrap
+                        text:!win.query ? qsTr("Enter a note title, notebook name, or phrase.")
+                             : win.searchState === "complete" ? qsTr("No matches.") : qsTr("No matches so far.")
+                    }
+                    K.InlineMessage {
+                        objectName:"searchLoadMessage"
+                        Layout.fillWidth:true
+                        visible:!!win.query && win.searchState !== "complete"
+                        type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
+                        text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
+                                                           : qsTr("Loading note contents…")
+                        actions: [
+                            K.Action {
+                                text:qsTr("Retry")
+                                icon.name:"view-refresh"
+                                visible:win.searchState === "failed"
+                                onTriggered:win.retrySearch()
+                            }
+                        ]
+                    }
+                    Repeater {
+                        id:searchGroups
+                        model:[
+                            {title:qsTr("Notes"), results:win.searchResults.notes},
+                            {title:qsTr("Notebooks"), results:win.searchResults.notebooks}
+                        ]
+                        ColumnLayout {
+                            required property var modelData
+                            id:group
+                            property alias rows:resultRows
+                            Layout.fillWidth:true
+                            spacing:0
+                            visible:modelData.results.length>0
+                            RowLayout {
+                                Layout.fillWidth:true
+                                Txt {text:group.modelData.title;font.bold:true}
+                                Rule {}
+                            }
+                            Repeater {
+                                id:resultRows
+                                model:group.modelData.results
+                                C.ItemDelegate {
+                                    required property var modelData
+                                    id:result
+                                    objectName:"searchResultRow"
+                                    Layout.fillWidth:true
+                                    focusPolicy:Qt.NoFocus
+                                    highlighted:win.isSearchSelected(modelData)
+                                    Accessible.selected:highlighted
+                                    readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
+                                    readonly property bool selectedColors: highlighted || down
+                                    readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
+                                    readonly property color matchColor: selectedColors ? foreground : K.Theme.activeTextColor
+                                    text:titlePrefix + modelData.title
+                                    Accessible.description:modelData.path
+                                    C.ToolTip.visible:hovered && resultPath.truncated
+                                    C.ToolTip.text:modelData.path
+                                    onClicked: {
+                                        win.selectSearchResult(modelData)
+                                        findBox.forceActiveFocus(Qt.MouseFocusReason)
+                                    }
+                                    contentItem:ColumnLayout {
+                                        spacing:0
+                                        Txt {
+                                            Layout.fillWidth:true
+                                            font.bold:true
+                                            textFormat:Text.StyledText
+                                            elide:Text.ElideRight
+                                            color:result.foreground
+                                            text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
+                                                                           result.matchColor, result.titlePrefix)
+                                        }
+                                        Txt {
+                                            Layout.fillWidth:true
+                                            visible:!!text
+                                            id:resultPath
+                                            elide:Text.ElideMiddle
+                                            color:result.foreground
+                                            text:result.modelData.path
+                                        }
+                                        Txt {
+                                            Layout.fillWidth:true
+                                            visible:!!text
+                                            wrapMode:Text.Wrap
+                                            color:result.foreground
+                                            textFormat:Text.StyledText
+                                            text:result.modelData.kind === "notebook"
+                                                 ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
+                                                    : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
+                                                 : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            K.Separator {Layout.fillHeight:true}
+            Rectangle {
+                Layout.fillWidth:true
+                Layout.fillHeight:true
+                Layout.minimumWidth:0
+                K.Theme.colorSet:K.Theme.View
+                K.Theme.inherit:false
+                color:K.Theme.backgroundColor
+
+                ColumnLayout {
+                    anchors.fill:parent
+                    anchors.margins:K.Units.largeSpacing
+                    spacing:K.Units.smallSpacing
+
+                    RowLayout {
+                        Layout.fillWidth:true
+                        Txt {
+                            Layout.fillWidth:true
+                            font.bold:true
+                            text:qsTr("Preview")
+                        }
+                        Action {
+                            objectName:"openSearchSelection"
+                            visible:!!win.selectedSearchResult
+                            text:win.selectedSearchResult?.kind === "notebook" ? qsTr("Open notebook") : qsTr("Open note")
+                            icon.name:"document-open"
+                            onClicked:win.openSearchResult(win.selectedSearchResult)
+                        }
+                    }
+                    Rule {}
+                    C.ScrollView {
+                        id:previewScroll
+                        objectName:"searchPreviewScroll"
+                        Layout.fillWidth:true
+                        Layout.fillHeight:true
+                        clip:true
+                        contentWidth:availableWidth
+                        C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+
+                        ColumnLayout {
+                            width:previewScroll.availableWidth
+                            spacing:K.Units.largeSpacing
+
+                            RowLayout {
+                                Layout.fillWidth:true
+                                visible:!!win.selectedSearchResult
+                                Jacket {
+                                    objectName:"searchPreviewSwatch"
+                                    readonly property var artwork:win.previewBook ? NotebookArtwork.forNotebookId(win.previewBook.id) : null
+                                    visible:!!artwork
+                                    Layout.preferredWidth:3*win.u
+                                    Layout.preferredHeight:2*win.u
+                                    motif:artwork?.motif ?? 0
+                                    paper:artwork?.paper ?? K.Theme.backgroundColor
+                                    ink:artwork?.ink ?? K.Theme.textColor
+                                    spot:artwork?.spot ?? K.Theme.highlightColor
+                                }
+                                Txt {
+                                    objectName:"searchPreviewPath"
+                                    Layout.fillWidth:true
+                                    wrapMode:Text.Wrap
+                                    text:win.previewBook ? win.path(win.previewBook) : qsTr("Notebook unavailable")
+                                }
+                            }
+                            BigTitle {
+                                objectName:"searchPreviewTitle"
+                                Layout.fillWidth:true
+                                visible:!!win.selectedSearchResult
+                                wrapMode:Text.Wrap
+                                text:(win.searchPreviewNote?.title ?? win.selectedSearchResult?.title ?? "")
+                                     || qsTr("Untitled note")
+                            }
+                            Txt {
+                                objectName:"searchPreviewLoading"
+                                visible:win.searchPreviewLoading
+                                text:qsTr("Loading note preview…")
+                            }
+                            K.InlineMessage {
+                                objectName:"searchPreviewError"
+                                Layout.fillWidth:true
+                                visible:!!win.searchPreviewError
+                                type:K.MessageType.Error
+                                text:win.searchPreviewError
+                            }
+                            Action {
+                                objectName:"searchPreviewRetry"
+                                visible:!!win.searchPreviewError
+                                text:qsTr("Retry")
+                                icon.name:"view-refresh"
+                                onClicked:win.loadSearchPreview(win.selectedSearchResult)
+                            }
+                            Txt {
+                                Layout.fillWidth:true
+                                visible:!!win.searchPreviewNote && typeof win.searchPreviewNote.body !== "string"
+                                wrapMode:Text.Wrap
+                                text:qsTr("This note’s content is unavailable in Folio.")
+                            }
+                            Repeater {
+                                model:typeof win.searchPreviewNote?.body === "string"
+                                      ? Sample.sections(win.searchPreviewNote.body, win.searchPreviewNote.markup_language) : []
+                                ReadOnlyText {
+                                    required property var modelData
+                                    objectName:"searchPreviewBody"
+                                    Layout.fillWidth:true
+                                    textFormat:modelData.kind === "code" ? TextEdit.PlainText
+                                               : modelData.kind === "html" ? TextEdit.RichText : TextEdit.MarkdownText
+                                    font:modelData.kind === "code" ? K.Theme.fixedWidthFont : win.font
+                                    text:modelData.text
+                                }
+                            }
+                            ColumnLayout {
+                                id:previewContents
+                                readonly property var folder:win.selectedSearchResult?.kind === "notebook" ? win.previewBook : null
+                                readonly property var folders:folder ? win.subbooks(folder) : []
+                                readonly property var directNotes:win.children(folder)
+                                Layout.fillWidth:true
+                                visible:!!folder
+                                spacing:0
+                                Repeater {
+                                    model:previewContents.folders
+                                    C.ItemDelegate {
+                                        required property var modelData
+                                        Layout.fillWidth:true
+                                        text:win.label(modelData)
+                                        icon.name:"folder"
+                                        onClicked:win.openSearchResult({kind:"notebook", id:modelData.id})
+                                    }
+                                }
+                                Repeater {
+                                    model:previewContents.directNotes
+                                    C.ItemDelegate {
+                                        required property var modelData
+                                        Layout.fillWidth:true
+                                        text:modelData.title
+                                        icon.name:"document-open"
+                                        onClicked:win.openSearchResult({kind:"note", id:modelData.id})
+                                    }
+                                }
+                                Txt {
+                                    visible:!previewContents.folders.length && !previewContents.directNotes.length
+                                    text:qsTr("Empty notebook")
+                                }
+                            }
                         }
                     }
                 }
