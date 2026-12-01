@@ -13,13 +13,9 @@ C.ApplicationWindow {
     width: 1240; height: 812
     minimumWidth: 720; minimumHeight: 510
     title: (book ? (current ? current.title : book.title) : qsTr("Notebooks")) + " — Joplin Folio"
-    readonly property color ink: K.Theme.textColor
-    readonly property color ground: K.Theme.backgroundColor
-    readonly property color accent: K.Theme.highlightColor
-    readonly property color line: mix(ground,ink,.19)
-    readonly property color muted: mix(ground,ink,.72)
+    K.Theme.colorSet: K.Theme.Window
+    color: K.Theme.backgroundColor
     readonly property real u: K.Units.gridUnit
-    readonly property bool dark: ground.hslLightness < .48
     property var books: Sample.books
     property var notes: Sample.notes()
     property var book: null
@@ -42,15 +38,13 @@ C.ApplicationWindow {
         if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
         recent=notes.find(n=>n.id===prefs.last) || notes[0] || null
     }
-    function mix(a,b,t){return Qt.rgba(a.r*(1-t)+b.r*t,a.g*(1-t)+b.g*t,a.b*(1-t)+b.b*t,1)}
-    // The illustrations use print colors. The active desktop palette alters the inks and the stock.
     function inks(i){
         const swatches=[
             ["#f1a08a","#5b2435","#cf4d36"],["#b9d1f6","#202f62","#607aba"],
             ["#ded4f1","#523262","#9b6fb3"],["#b5d3ba","#254c41","#639785"],
             ["#f4cd83","#653a20","#cc7744"],["#b9d7d4","#204a52","#599398"]]
         const s=swatches[i%6].map(v=>Qt.color(v))
-        return {paper:mix(s[0],ground,dark?.28:.07),ink:mix(s[1],dark?ground:ink,.13),spot:mix(s[2],accent,.10),type:mix(s[1],Qt.color("black"),.44)}
+        return {paper:s[0],ink:s[1],spot:s[2]}
     }
     function styleId(b) {
         if (!b) return 0
@@ -243,8 +237,17 @@ C.ApplicationWindow {
     Shortcut {sequence:StandardKey.New;enabled:!!win.book&&!win.editing;onActivated:win.edit(true)}
     Shortcut {sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending;onActivated:win.edit(false)}
     Shortcut {sequence:"Escape";enabled:!discard.visible&&!connection.visible&&!win.pending;onActivated:{if(win.editing)win.cancelEdit();else win.home()}}
-    component Rule: Rectangle {color:win.line; implicitHeight:1; Layout.fillWidth:true}
-    component Txt: C.Label {color:win.ink;textFormat:Text.PlainText}
+    component Rule: K.Separator {Layout.fillWidth:true}
+    component Txt: C.Label {
+        color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
+        textFormat:Text.PlainText
+    }
+    component ReadOnlyText: TextEdit {
+        readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
+        color:K.Theme.textColor
+        selectionColor:K.Theme.highlightColor
+        selectedTextColor:K.Theme.highlightedTextColor
+    }
     component Action: C.ToolButton {display:C.AbstractButton.TextBesideIcon; icon.width:17;icon.height:17}
     component BigTitle: Txt {font.family:"serif";font.pixelSize:Math.round(win.u*3.4);font.weight:Font.Normal}
     ColumnLayout {
@@ -282,7 +285,9 @@ C.ApplicationWindow {
                 readonly property var parentBook:win.byId.get(win.book?.parent_id)
                 visible:!!win.book
                 Layout.preferredWidth:Math.min(win.width*.29,350);Layout.fillHeight:true
-                color:win.mix(p.paper,win.ground,win.dark?.84:.88)
+                K.Theme.colorSet:K.Theme.Window
+                K.Theme.inherit:false
+                color:K.Theme.backgroundColor
                 ColumnLayout {
                     anchors.fill:parent;spacing:0
                     Action {
@@ -326,7 +331,7 @@ C.ApplicationWindow {
                                     text:row.folder ? win.label(row.folder) : row.note.title
                                     icon.name:row.folder ? "folder" : "document-open"
                                     enabled:!win.editing&&!win.pending
-                                    highlighted:!!row.note && win.current?.id===row.note.id
+                                    highlighted:enabled && !!row.note && win.current?.id===row.note.id
                                     onClicked:row.folder ? win.openBook(row.folder) : win.openNote(row.note)
                                 }
                             }
@@ -334,9 +339,12 @@ C.ApplicationWindow {
                     }
                 }
             }
-            Rectangle {visible:sidebar.visible;implicitWidth:1;Layout.fillHeight:true;color:win.line}
+            K.Separator {visible:sidebar.visible;Layout.fillHeight:true}
             C.ScrollView {
                 id:shelfScroll;visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
+                K.Theme.colorSet:K.Theme.Window
+                K.Theme.inherit:false
+                background:Rectangle {color:K.Theme.backgroundColor}
                 contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
                 ColumnLayout {
                     width:shelfScroll.availableWidth; spacing:0
@@ -370,20 +378,24 @@ C.ApplicationWindow {
                                     height:Math.max(180,Math.min(236,win.height*.279));padding:0
                                     hoverEnabled:true;Accessible.name:modelData.title
                                     onClicked:win.openBook(modelData)
-                                    background: Rectangle {color:cover.p.paper; border.width:cover.visualFocus||cover.hovered?2:0;border.color:win.accent}
+                                    background: Rectangle {
+                                        color:cover.p.paper
+                                        border.width:cover.visualFocus||cover.hovered?2:0
+                                        border.color:cover.visualFocus ? K.Theme.focusColor : K.Theme.hoverColor
+                                    }
                                     contentItem: Item {
                                         anchors.fill:parent;anchors.margins:3
                                         Jacket {x:9; width:parent.width-9;height:parent.height*.53;paper:cover.p.paper;ink:cover.p.ink;spot:cover.p.spot;motif:cover.indexStyle}
-                                        Rectangle { x:7;width:1;height:parent.height;color:cover.p.type;opacity:.24 }
+                                        Rectangle { x:7;width:1;height:parent.height;color:cover.p.ink;opacity:.24 }
                                         ColumnLayout {
                                             x:23;y:parent.height*.555;width:parent.width-42;height:parent.height*.40;spacing:0
-                                            Txt {text:cover.location;color:cover.p.type;font.pixelSize:Math.round(win.u*.69);elide:Text.ElideMiddle;Layout.fillWidth:true}
-                                            Txt {text:(win.emoji(cover.modelData)?win.emoji(cover.modelData)+" ":"")+cover.modelData.title;color:cover.p.type;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
+                                            Txt {text:cover.location;color:cover.p.ink;font.pixelSize:Math.round(win.u*.69);elide:Text.ElideMiddle;Layout.fillWidth:true}
+                                            Txt {text:(win.emoji(cover.modelData)?win.emoji(cover.modelData)+" ":"")+cover.modelData.title;color:cover.p.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true
-                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.p.type;font.pixelSize:Math.round(win.u*.70)}
+                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.p.ink;font.pixelSize:Math.round(win.u*.70)}
                                                 Item {Layout.fillWidth:true}
-                                                K.Icon {source:"go-next";color:cover.p.type;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
+                                                K.Icon {source:"go-next";color:cover.p.ink;isMask:true;Layout.preferredWidth:15;Layout.preferredHeight:15}
                                             }
                                         }
                                     }
@@ -408,7 +420,6 @@ C.ApplicationWindow {
                 K.Theme.colorSet:K.Theme.View
                 K.Theme.inherit:false
                 color:K.Theme.backgroundColor
-                readonly property color textInk:K.Theme.textColor
                 readonly property real margin:Math.max(28,Math.min(width*.085,86))
                 C.ScrollView {
                     id:readerScroll;anchors.fill:parent;visible:!win.editing
@@ -420,9 +431,8 @@ C.ApplicationWindow {
                             Txt {
                                 objectName:"noteDate"
                                 text:win.current?.updated_time>0?Qt.formatDate(new Date(win.current.updated_time),"d MMMM yyyy"):win.sourceName
-                                color:win.muted
                             }
-                            BigTitle {Layout.fillWidth:true;wrapMode:Text.Wrap;text:win.current?.title || (win.pending?qsTr("Opening note…"):qsTr("Empty notebook"));color:page.textInk}
+                            BigTitle {Layout.fillWidth:true;wrapMode:Text.Wrap;text:win.current?.title || (win.pending?qsTr("Opening note…"):qsTr("Empty notebook"))}
                             Rule {}
                             Txt {
                                 visible:!!win.current && typeof win.current.body !== "string" && !win.problem
@@ -435,29 +445,51 @@ C.ApplicationWindow {
                                     id:section
                                     required property var modelData
                                     Layout.fillWidth:true;spacing:0
-                                    TextEdit {
+                                    ReadOnlyText {
                                         objectName:"noteBody"
-                                        visible:section.modelData.kind!=="code";Layout.fillWidth:true;readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
-                                        color:page.textInk;selectedTextColor:K.Theme.highlightedTextColor;selectionColor:win.accent
+                                        visible:section.modelData.kind!=="code";Layout.fillWidth:true
                                         font.family:win.font.family;font.pointSize:win.font.pointSize+1
-                                        textFormat: win.current?.markup_language===2?TextEdit.RichText:TextEdit.MarkdownText
-                                        text:visible?section.modelData.text:""
+                                        textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
+                                        readonly property string sourceText:section.modelData.kind==="code" ? "" : section.modelData.text
+                                        readonly property color linkColor:K.Theme.linkColor
+
+                                        function render() {
+                                            if (textFormat === TextEdit.RichText)
+                                                text = "<style>a:link { color: " + linkColor + "; }</style>" + sourceText
+                                            else
+                                                text = sourceText
+                                        }
+
+                                        function updateLinkColors() {
+                                            if (!sourceText)
+                                                return
+                                            const start = selectionStart
+                                            const end = selectionEnd
+                                            // Qt's Markdown importer reads the View link color from the application palette when it parses.
+                                            if (textFormat === TextEdit.MarkdownText)
+                                                clear()
+                                            render()
+                                            select(start, end)
+                                        }
+
+                                        Component.onCompleted: render()
+                                        onSourceTextChanged: render()
+                                        onLinkColorChanged: Qt.callLater(updateLinkColors)
                                         onLinkActivated: link=>win.followLink(link)
                                     }
                                     Rectangle {
                                         visible:section.modelData.kind==="code";Layout.fillWidth:true;implicitHeight:block.implicitHeight+20
-                                        color:win.mix(page.color,sidebar.p.paper,win.dark?.12:.17)
-                                        Rectangle {width:3;height:parent.height;color:sidebar.p.spot}
+                                        color:K.Theme.alternateBackgroundColor
                                         ColumnLayout {
                                             id:block;x:16;y:8;width:parent.width-32;spacing:4
                                             RowLayout {Layout.fillWidth:true
-                                                Txt {text:section.modelData.lang==="sh"?"Shell":(section.modelData.lang||"Code").toUpperCase();font.bold:true;color:win.muted;font.pixelSize:Math.round(win.u*.70)}
+                                                Txt {text:section.modelData.lang==="sh"?"Shell":(section.modelData.lang||"Code").toUpperCase();font.bold:true;font.pixelSize:Math.round(win.u*.70)}
                                                 Item {Layout.fillWidth:true}
                                                 C.ToolButton {icon.name:"edit-copy";display:C.AbstractButton.IconOnly;text:qsTr("Copy code");implicitHeight:26;implicitWidth:28;onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
                                             }
-                                            TextEdit {
-                                                id:codeText;Layout.fillWidth:true;readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
-                                                textFormat:TextEdit.PlainText;font.family:mono;color:page.textInk;text:section.modelData.text
+                                            ReadOnlyText {
+                                                id:codeText;Layout.fillWidth:true
+                                                textFormat:TextEdit.PlainText;font.family:mono;text:section.modelData.text
                                                 function copyAll(){selectAll();copy();deselect()}
                                             }
                                         }
@@ -470,10 +502,15 @@ C.ApplicationWindow {
                 }
                 ColumnLayout {
                     anchors.fill:parent;anchors.margins:page.margin;visible:win.editing;spacing:16
-                    Txt {text:qsTr("Markdown");color:win.muted}
+                    Txt {text:qsTr("Markdown")}
                     C.TextField {id:titleInput;objectName:"draftTitle";Layout.fillWidth:true;font.family:"serif";font.pixelSize:Math.round(win.u*1.95);placeholderText:qsTr("Note title");enabled:!win.pending}
                     C.ScrollView {Layout.fillWidth:true;Layout.fillHeight:true
-                        C.TextArea {id:bodyInput;objectName:"draftBody";selectByMouse:true;enabled:!win.pending;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font.family:mono;placeholderText:qsTr("Write your note…")}
+                        C.TextArea {
+                            id:bodyInput;objectName:"draftBody";selectByMouse:true;enabled:!win.pending
+                            wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font.family:mono
+                            placeholderText:qsTr("Write your note…")
+                            color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
+                        }
                     }
                 }
             }
@@ -482,9 +519,9 @@ C.ApplicationWindow {
         RowLayout {
             Layout.fillWidth:true;Layout.preferredHeight:30;Layout.leftMargin:18;Layout.rightMargin:18
             K.Icon {source:win.online?"network-connect":"folder";Layout.preferredWidth:14;Layout.preferredHeight:14}
-            Txt {text:win.sourceName;color:win.muted;font.pixelSize:Math.round(win.u*.69)}
+            Txt {text:win.sourceName;font.pixelSize:Math.round(win.u*.69)}
             Item {Layout.fillWidth:true}
-            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");color:win.muted;font.pixelSize:Math.round(win.u*.69)}
+            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font.pixelSize:Math.round(win.u*.69)}
         }
     }
     C.Dialog {
@@ -496,7 +533,7 @@ C.ApplicationWindow {
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service and copy its authorization token.")}
             C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText}
             RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing}}
-            Txt {text:qsTr("The token is kept for this session.");color:win.muted}
+            Txt {text:qsTr("The token is kept for this session.")}
             K.InlineMessage {visible:!!connection.problem;text:connection.problem;type:K.MessageType.Error;Layout.fillWidth:true}
             RowLayout {Layout.alignment:Qt.AlignRight
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
