@@ -130,8 +130,8 @@ C.ApplicationWindow {
             if (!titleRanges.length && !firstHit)
                 continue
 
-            const start = firstHit ? Math.max(0, firstHit.index - 48) : 0
-            const end = firstHit ? Math.max(start + 150, firstHit.index + firstHit[0].length + 48) : 150
+            const start = firstHit ? Math.max(0, firstHit.index - 60) : 0
+            const end = firstHit ? firstHit.index + firstHit[0].length + 60 : 150
             const excerptBody = passage.slice(start, end)
             const prefix = start ? "…" : ""
             const excerpt = prefix + excerptBody + (end < passage.length ? "…" : "")
@@ -155,7 +155,7 @@ C.ApplicationWindow {
             if (titleRanges.length) {
                 results.notebooks.push({
                     kind: "notebook", id: notebook.id, notebookId: notebook.id, title: notebook.title,
-                    path: path(byId.get(notebook.parent_id)), titleMatch: true, excerpt: "",
+                    path: path(byId.get(notebook.parent_id)), emoji: emoji(notebook), titleMatch: true, excerpt: "",
                     matchRanges: {title: titleRanges, excerpt: []}, directNoteCount: noteCounts.get(notebook.id) || 0
                 })
             }
@@ -188,13 +188,13 @@ C.ApplicationWindow {
             openBook(byId.get(result.notebookId))
     }
 
-    function highlightedSearchText(text, ranges, color) {
+    function highlightedSearchText(text, ranges, color, prefix = "") {
         const escape = value => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-        let html = "", cursor = 0
+        let html = escape(prefix), cursor = 0
         for (const range of ranges) {
             const end = range.start + range.length
-            html += escape(text.slice(cursor, range.start)) + "<b><font color='" + color + "'>"
-                  + escape(text.slice(range.start, end)) + "</font></b>"
+            html += escape(text.slice(cursor, range.start)) + "<b><u><font color='" + color + "'>"
+                  + escape(text.slice(range.start, end)) + "</font></u></b>"
             cursor = end
         }
         return html + escape(text.slice(cursor))
@@ -725,7 +725,14 @@ C.ApplicationWindow {
                                         required property var modelData
                                         id:result
                                         Layout.fillWidth:true
-                                        text:modelData.title
+                                        readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
+                                        readonly property bool selectedColors: highlighted || down
+                                        readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
+                                        readonly property color matchColor: selectedColors ? foreground : K.Theme.activeTextColor
+                                        text:titlePrefix + modelData.title
+                                        Accessible.description:modelData.path
+                                        C.ToolTip.visible:hovered && resultPath.truncated
+                                        C.ToolTip.text:modelData.path
                                         onClicked:win.openSearchResult(modelData)
                                         contentItem:ColumnLayout {
                                             spacing:0
@@ -734,23 +741,28 @@ C.ApplicationWindow {
                                                 font.bold:true
                                                 textFormat:Text.StyledText
                                                 elide:Text.ElideRight
-                                                text:win.highlightedSearchText(result.text, result.modelData.matchRanges.title, K.Theme.activeTextColor)
+                                                color:result.foreground
+                                                text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
+                                                                               result.matchColor, result.titlePrefix)
                                             }
                                             Txt {
                                                 Layout.fillWidth:true
                                                 visible:!!text
+                                                id:resultPath
                                                 elide:Text.ElideMiddle
+                                                color:result.foreground
                                                 text:result.modelData.path
                                             }
                                             Txt {
                                                 Layout.fillWidth:true
                                                 visible:!!text
                                                 wrapMode:Text.Wrap
+                                                color:result.foreground
                                                 textFormat:Text.StyledText
                                                 text:result.modelData.kind === "notebook"
                                                      ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
                                                         : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
-                                                     : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, K.Theme.activeTextColor)
+                                                     : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
                                             }
                                         }
                                     }
