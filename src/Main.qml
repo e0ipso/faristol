@@ -255,9 +255,9 @@ C.ApplicationWindow {
         loadSearchPreview(result)
     }
 
-    function showSearchPreview() {
+    function showSearchPreview(reason: int) {
         searchPreviewRequested = true
-        backFromSearchPreview.forceActiveFocus(Qt.OtherFocusReason)
+        backFromSearchPreview.forceActiveFocus(reason)
     }
 
     function moveSearchSelection(step) {
@@ -703,7 +703,7 @@ C.ApplicationWindow {
                     visible:win.searchActive && searchPanes.narrow && !searchPanes.previewOnly && !!win.selectedSearchResult
                     text:qsTr("Preview")
                     icon.name:"document-preview"
-                    onClicked:win.showSearchPreview()
+                    onClicked:win.showSearchPreview(visualFocus ? focusReason : Qt.OtherFocusReason)
                 }
                 Action {visible:win.searchActive;text:qsTr("Close search");icon.name:"dialog-close";onClicked:win.closeSearch()}
             }
@@ -1121,7 +1121,7 @@ C.ApplicationWindow {
                                     onClicked: {
                                         win.selectSearchResult(modelData)
                                         if (searchPanes.narrow)
-                                            win.showSearchPreview()
+                                            win.showSearchPreview(Qt.OtherFocusReason)
                                         else
                                             findBox.forceActiveFocus(Qt.MouseFocusReason)
                                     }
