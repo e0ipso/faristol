@@ -105,12 +105,17 @@ C.ApplicationWindow {
         else select(n)
     }
     function select(n){current=n;recent=n;if(!online)prefs.last=n.id;readerScroll.contentItem.contentY=0;toc.forceActiveFocus()}
+    function openInJoplin(noteId){
+        Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
+    }
     function followLink(href){
-        const id=String(href).match(/(?:^:|^qrc:)\/([0-9a-f]{32})(?:#.*)?$/i)
-        if(id){
-            const n=notes.find(row=>row.id===id[1])
-            if(n)openBook(books.find(b=>b.id===n.parent_id),n)
-            else if(online&&current)Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(current.id))
+        const match=String(href).match(/(?:^:|^qrc:)\/([0-9a-f]{32})(?:#.*)?$/i)
+        if(match){
+            const targetId=match[1]
+            const note=notes.find(row=>row.id===targetId)
+            const notebook=note && byId.get(note.parent_id)
+            if(notebook)openBook(notebook,note)
+            else if(online)openInJoplin(targetId)
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
     }
     function home(){if(editing||pending)return; book=null;current=null;findBox.clear();problem="";shelfScroll.contentItem.contentY=0}
@@ -190,7 +195,7 @@ C.ApplicationWindow {
                 else if(win.shownBooks.length)win.openBook(win.shownBooks[0])
             }}
             Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
-            Action {visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(win.current.id))}
+            Action {visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
             Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
             C.Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:"document-edit";onClicked:win.edit(false)}
             Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
