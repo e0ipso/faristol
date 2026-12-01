@@ -18,19 +18,47 @@ TestCase {
         win.destroy()
     }
 
-    function open(body, overrides = {}, omitted = [], forbidden = false) {
+    function resetFixture(body, overrides = {}, omitted = [], forbidden = false) {
         fixture.reset({
             id: noteId, parent_id: folderId, title: "Known title", body: body,
             updated_time: detailTime, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, overrides, omitted, forbidden)
+    }
+
+    function connectFixture() {
         win = folio.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "online", true)
-        win.openBook(win.books[0])
+    }
+
+    function open(body, overrides = {}, omitted = [], forbidden = false) {
+        resetFixture(body, overrides, omitted, forbidden)
+        connectFixture()
+        win.openBook(win.books.find(book => book.id === folderId))
         tryCompare(win, "pending", false)
         compare(win.current.id, noteId)
+    }
+
+    function findVisibleText(item, text) {
+        if (!item.visible)
+            return null
+        if (item.text === text)
+            return item
+        for (const child of item.children) {
+            const match = findVisibleText(child, text)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    function clickVisibleText(text) {
+        let item
+        tryVerify(() => !!(item = findVisibleText(win.contentItem, text)), 5000, text)
+        verify(waitForRendering(item), text)
+        mouseClick(item)
     }
 
     function checkHandoff() {
@@ -67,6 +95,42 @@ TestCase {
         open("")
         compare(win.current.body, "")
         editAndSave("Added to an empty note")
+    }
+
+    function test_noteOpenRetry() {
+        const body = "Recovered fixture content"
+        resetFixture(body, {}, [], true)
+        connectFixture()
+        clickVisibleText("Fixture notebook")
+
+        const retry = findChild(win.contentItem, "noteOpenRetry")
+        tryCompare(retry, "activeFocus", true)
+        verify(findVisibleText(retry.parent, "Known title"))
+        verify(!findVisibleText(retry.parent, "Empty notebook"))
+        verify(!findVisibleText(retry.parent, "Write the first note"))
+
+        resetFixture(body)
+        keyClick(Qt.Key_Space)
+        tryCompare(retry, "visible", false)
+        tryVerify(() => !!findChild(win.contentItem, "noteBody")?.visible)
+        const reader = findChild(win.contentItem, "noteBody")
+        reader.selectAll()
+        compare(reader.selectedText, body)
+
+        clickVisibleText("Library")
+        tryCompare(win, "onShelf", true)
+        resetFixture(body, {}, [], true)
+        clickVisibleText("Fixture notebook")
+        tryCompare(retry, "visible", true)
+        clickVisibleText("Library")
+        tryCompare(win, "onShelf", true)
+        verify(!retry.visible)
+        verify(!win.noteOpenFailed)
+
+        clickVisibleText("Unused notebook")
+        verify(findVisibleText(retry.parent, "Empty notebook"))
+        clickVisibleText("Write the first note")
+        tryCompare(findChild(win.contentItem, "draftTitle"), "visible", true)
     }
 
     function test_invalid_data() {

@@ -87,8 +87,11 @@ private:
         const auto parent = stored.value(u"parent_id"_s).toString();
         QJsonObject response;
         if (path == u"/folders") {
-            response = {{u"items"_s, QJsonArray{QJsonObject{{u"id"_s, parent}, {u"title"_s, u"Fixture notebook"_s}, {u"parent_id"_s, QString()}}}},
-                        {u"has_more"_s, false}};
+            const QJsonArray folders{
+                QJsonObject{{u"id"_s, parent}, {u"title"_s, u"Fixture notebook"_s}, {u"parent_id"_s, QString()}},
+                QJsonObject{{u"id"_s, u"33333333333333333333333333333333"_s}, {u"title"_s, u"Unused notebook"_s}, {u"parent_id"_s, QString()}},
+            };
+            response = {{u"items"_s, folders}, {u"has_more"_s, false}};
         } else if (path == u"/notes") {
             auto summary = selectedFields(stored, fields);
             // The list and the detail carry distinct versions so a save using the list version fails.
