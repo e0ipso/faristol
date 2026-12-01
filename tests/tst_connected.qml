@@ -405,6 +405,76 @@ TestCase {
         tryCompare(findChild(win.contentItem, "draftTitle"), "visible", true)
     }
 
+    function test_openMovedNote_data() {
+        const unlistedId = "55555555555555555555555555555555"
+        return [
+            {tag: "cached notebook", id: "33333333333333333333333333333333", cached: true, title: "Unused notebook"},
+            {tag: "uncached notebook", id: unlistedId, cached: false, title: "Moved notebook"},
+            {tag: "unresolved notebook", id: unlistedId, cached: false, title: ""}
+        ]
+    }
+
+    function test_openMovedNote(data) {
+        const body = "Moved note body"
+        resetFixture(body)
+        connectFixture()
+        tryCompare(win, "searchState", "complete")
+        compare(win.byId.has(data.id), data.cached)
+        compare(win.notes.find(note => note.id === noteId).parent_id, folderId)
+
+        resetFixture(body, {parent_id: data.id})
+        if (!data.cached && data.title)
+            fixture.setUnlistedNotebook(data.id, data.title)
+
+        findChild(win.contentItem, "searchField").text = "Known title"
+        clickVisibleText("Open note")
+        tryCompare(win, "pending", false)
+
+        compare(win.current.id, noteId)
+        compare(win.notes.find(note => note.id === noteId).parent_id, data.id)
+        const lookedUp = fixture.requests.some(request =>
+            request.method === "GET" && request.path === "/folders/" + data.id)
+        compare(lookedUp, !data.cached)
+        if (data.title) {
+            compare(win.book.id, data.id)
+            compare(win.book.title, data.title)
+            compare(win.problem, "")
+        } else {
+            compare(win.book, null)
+            verify(!!win.problem)
+        }
+    }
+
+    function test_bodySearchAfterOpen_data() {
+        return [
+            {tag: "transient detail failure", forbidden: true, overrides: {}, matches: [noteId]},
+            {tag: "confirmed lock", forbidden: false, overrides: {is_locked: 1}, matches: []}
+        ]
+    }
+
+    function test_bodySearchAfterOpen(data) {
+        const body = "late passage zebrafish"
+        resetFixture(body)
+        connectFixture()
+        tryCompare(win, "searchState", "complete")
+
+        const searchField = findChild(win.contentItem, "searchField")
+        searchField.text = "zebrafish"
+        compare(win.searchResults.notes.map(result => result.id), [noteId])
+        win.closeSearch()
+
+        resetFixture(body, data.overrides, [], data.forbidden)
+        openFixtureNotebook()
+        compare(win.noteOpenFailed, data.forbidden)
+        if (data.forbidden)
+            resetFixture(body)
+
+        win.home()
+        searchField.text = "zebrafish"
+        compare(win.searchState, "complete")
+        compare(win.searchResults.notes.map(result => result.id), data.matches)
+    }
+
     function test_invalid_data() {
         const cases = [{tag: "wrong ID", field: "id", value: folderId}]
         const fields = {

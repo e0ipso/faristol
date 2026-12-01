@@ -117,6 +117,7 @@ public:
     {
         stored = QJsonObject::fromVariantMap(note);
         secondNote = {};
+        unlistedNotebook = {};
         notebookTitle = u"Fixture notebook"_s;
         detailOverrides = QJsonObject::fromVariantMap(overrides);
         omittedFields = omitted;
@@ -173,6 +174,11 @@ public:
         notebookTitle = title;
     }
 
+    Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
+    {
+        unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};
+    }
+
     void setHandoff(const QUrl &url)
     {
         handoff = url.toString();
@@ -204,6 +210,8 @@ private:
             response = {{u"items"_s, folders}, {u"has_more"_s, more}};
         } else if (method == "GET" && (path == u"/folders/"_s + parent || path == u"/folders/"_s + otherParent)) {
             response = selectedFields({{u"id"_s, path.mid(9)}, {u"deleted_time"_s, 0}}, fields);
+        } else if (method == "GET" && !unlistedNotebook.isEmpty() && path == u"/folders/"_s + unlistedNotebook.value(u"id"_s).toString()) {
+            response = selectedFields(unlistedNotebook, fields);
         } else if (method == "POST" && path == u"/notes") {
             auto note = QJsonDocument::fromJson(body).object();
             const auto id = note.value(u"id"_s).toString();
@@ -298,6 +306,7 @@ private:
     QTcpServer unexpectedServer;
     QJsonObject stored;
     QJsonObject secondNote;
+    QJsonObject unlistedNotebook;
     QString notebookTitle;
     QJsonObject detailOverrides;
     QStringList omittedFields;
