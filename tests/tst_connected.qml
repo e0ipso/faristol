@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import QtTest
 import "../src" as Folio
 
@@ -15,7 +16,8 @@ TestCase {
     Component { id: folio; Folio.Main {} }
 
     function cleanup() {
-        win.destroy()
+        if (win)
+            win.destroy()
     }
 
     function resetFixture(body, overrides = {}, omitted = [], forbidden = false) {
@@ -58,18 +60,22 @@ TestCase {
         return findVisibleItem(item, child => child.text === text)
     }
 
-    function clickVisibleText(text, propertyName = "text") {
+    function clickVisibleText(text, propertyName = "text", root = win.contentItem) {
         let item
-        tryVerify(() => !!(item = findVisibleItem(win.contentItem, child =>
+        tryVerify(() => !!(item = findVisibleItem(root, child =>
             child[propertyName] === text)), 5000, text)
         verify(waitForPolish(win), text)
         mouseClick(item)
     }
 
+    function dialogOverlay(content: Item): Item {
+        return content.Controls.Overlay.overlay
+    }
+
     function checkHandoff() {
         const handoff = findChild(win.contentItem, "noteHandoff")
         verify(handoff.visible)
-        handoff.clicked()
+        mouseClick(handoff)
         compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + noteId)
     }
 
@@ -100,6 +106,203 @@ TestCase {
         open("")
         compare(win.current.body, "")
         editAndSave("Added to an empty note")
+    }
+
+    function openFixtureNotebook() {
+        clickVisibleText("Fixture notebook")
+        tryVerify(() => !win.pending && win.current?.id === noteId)
+    }
+
+    function test_readerMarkdown() {
+        resetFixture("A **bold paragraph**.\n\n- First item\n- Second item\n\n" +
+                     "[Project page](https://example.test/)\n\n" +
+                     "| Name | Value |\n| --- | --- |\n| Status | Ready |")
+        connectFixture()
+        openFixtureNotebook()
+
+        const date = findChild(win.contentItem, "noteDate")
+        verify(findVisibleText(date.parent, "Known title"))
+        compare(date.text, Qt.formatDate(new Date(detailTime), "d MMMM yyyy"))
+        const reader = findChild(win.contentItem, "noteBody")
+        verify(reader.visible)
+        const text = reader.getText(0, reader.length)
+        const markdown = reader.getFormattedText(0, reader.length)
+        verify(text.includes("A bold paragraph."))
+        verify(markdown.includes("**bold paragraph**"))
+        verify(/[-*] +First item\n[-*] +Second item/.test(markdown), markdown)
+        verify(markdown.includes("[Project page](https://example.test/)"), markdown)
+        verify(/\| *Status *\| *Ready *\|/.test(markdown), markdown)
+    }
+
+    function test_copyCodeBlocks() {
+        resetFixture("```js\n  closed  \n\tline two\n```\n\n" +
+                     "  ~~~py\n    indented  \n  \tline two\n  ~~~\n\n" +
+                     "~~~sh\n  until EOF  \n\n\tlast line  \n")
+        connectFixture()
+        openFixtureNotebook()
+
+        const blocks = [
+            {label: "JS", code: "  closed  \n\tline two"},
+            {label: "PY", code: "  indented  \n\tline two"},
+            {label: "Shell", code: "  until EOF  \n\n\tlast line  \n"}
+        ]
+        for (const block of blocks) {
+            let copy
+            tryVerify(() => !!(copy = findVisibleItem(win.contentItem, item =>
+                item.text === "Copy code" && !!findVisibleText(item.parent, block.label))), 5000, block.label)
+            fixture.clipboard = "clipboard before " + block.label
+            mouseClick(copy)
+            tryCompare(fixture, "clipboard", block.code)
+        }
+    }
+
+    function clickNoteLink(label) {
+        const reader = findChild(win.contentItem, "noteBody")
+        verify(waitForPolish(win))
+        const start = reader.getText(0, reader.length).indexOf(label)
+        verify(start >= 0, label)
+        const rect = reader.positionToRectangle(start + 1)
+        const y = rect.y + rect.height / 2
+        verify(reader.linkAt(rect.x, y), label)
+        mouseClick(reader, rect.x, y)
+    }
+
+    function test_internalLinks() {
+        const targetId = "44444444444444444444444444444444"
+        const targetNotebook = "33333333333333333333333333333333"
+        const missingId = "55555555555555555555555555555555"
+        resetFixture("[Referenced note](:/" + targetId + ")\n\n[Missing note](:/" + missingId + ")")
+        fixture.setSecondNote(Object.assign(fixture.storedNote(), {
+            id: targetId, parent_id: targetNotebook, title: "Referenced note", body: "Target notebook content"
+        }))
+        connectFixture()
+        openFixtureNotebook()
+
+        clickNoteLink("Missing note")
+        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
+        compare(win.current.id, noteId)
+        clickNoteLink("Referenced note")
+        tryVerify(() => !win.pending && win.current?.id === targetId)
+        compare(win.book.id, targetNotebook)
+        compare(win.current.body, "Target notebook content")
+        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
+    }
+
+    function test_editorShortcuts() {
+        resetFixture("Original Markdown")
+        connectFixture()
+        openFixtureNotebook()
+
+        const body = findChild(win.contentItem, "draftBody")
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        compare(body.text, "Original Markdown")
+        body.text = "Edited **Markdown**"
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(win.current.id, noteId)
+        compare(win.current.body, "Edited **Markdown**")
+        compare(fixture.lastWrite.body, "Edited **Markdown**")
+
+        const title = findChild(win.contentItem, "draftTitle")
+        keyClick(Qt.Key_N, Qt.ControlModifier)
+        tryCompare(title, "activeFocus", true)
+        compare(title.text, "")
+        compare(body.text, "")
+        title.text = "Created with the keyboard"
+        body.text = "New Markdown"
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        verify(win.current.id !== noteId)
+        compare(win.current.parent_id, folderId)
+        compare(win.current.title, "Created with the keyboard")
+        compare(win.current.body, "New Markdown")
+        compare(fixture.createdNoteCount, 1)
+    }
+
+    function test_discardDraft_data() {
+        return [{tag: "Cancel button", closeWindow: false}, {tag: "window close", closeWindow: true}]
+    }
+
+    function test_discardDraft(data) {
+        resetFixture("Original Markdown")
+        connectFixture()
+        openFixtureNotebook()
+        const body = findChild(win.contentItem, "draftBody")
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        body.text = "Unsaved draft"
+        const overlay = dialogOverlay(win.contentItem)
+        const attemptLeave = () => {
+            if (data.closeWindow)
+                win.close()
+            else
+                clickVisibleText("Cancel")
+            tryVerify(() => !!findVisibleText(overlay, "Discard"))
+            verify(win.visible)
+            verify(win.editing)
+        }
+
+        attemptLeave()
+        clickVisibleText("Cancel", "text", overlay)
+        tryVerify(() => !findVisibleText(overlay, "Discard"))
+        compare(body.text, "Unsaved draft")
+        verify(win.editing)
+        attemptLeave()
+        clickVisibleText("Discard", "text", overlay)
+        tryCompare(win, "editing", false)
+        tryCompare(win, "visible", !data.closeWindow)
+        compare(fixture.storedNote().body, "Original Markdown")
+    }
+
+    function connectThroughDialog(token, initial) {
+        clickVisibleText(initial ? "Connect Joplin" : "Joplin connection")
+        const overlay = dialogOverlay(win.contentItem)
+        const tokenField = () => findVisibleItem(overlay, item => item.placeholderText === "Authorization token")
+        tryVerify(() => !!tokenField())
+        const port = findVisibleItem(overlay, item => item instanceof Controls.SpinBox)
+        verify(port)
+        if (initial)
+            port.value = fixture.port
+        else
+            verify(!port.enabled)
+        compare(port.value, fixture.port)
+        tokenField().text = token
+        clickVisibleText("Connect", "text", overlay)
+        tryVerify(() => !tokenField())
+        verify(win.online)
+        tryCompare(win, "searchState", "complete")
+    }
+
+    function test_recoverDraftAfterRejectedSave() {
+        resetFixture("Original Markdown")
+        win = folio.createObject(test)
+        verify(win)
+        connectThroughDialog("fixture", true)
+        openFixtureNotebook()
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        body.text = "Recover this draft"
+
+        fixture.setToken("corrected-token")
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryVerify(() => !win.pending && /rejected.*token/i.test(win.problem))
+        verify(win.editing)
+        compare(body.text, "Recover this draft")
+        compare(fixture.storedNote().body, "Original Markdown")
+
+        connectThroughDialog("corrected-token", false)
+        verify(win.editing)
+        compare(win.current.id, noteId)
+        compare(win.book.id, folderId)
+        compare(body.text, "Recover this draft")
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(win.current.id, noteId)
+        compare(win.current.body, "Recover this draft")
+        const writes = fixture.requests.filter(request => request.method === "PUT")
+        compare(writes.map(request => request.path), ["/notes/" + noteId])
     }
 
     function visibleArtwork(title) {
@@ -241,7 +444,8 @@ TestCase {
         open("Fixture content", data.overrides, [], !!data.forbidden)
         verify(!win.canEdit)
         compare(win.current.body, data.hidden ? undefined : "Fixture content")
-        win.edit(false)
+        verify(!findVisibleText(win.contentItem, "Edit note").enabled)
+        keyClick(Qt.Key_F2)
         verify(!win.editing)
         checkHandoff()
     }

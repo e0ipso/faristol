@@ -1,6 +1,7 @@
 #include "Api.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -29,6 +30,7 @@ class ConnectedFixture : public QObject
     Q_PROPERTY(QVariantList requests MEMBER requests)
     Q_PROPERTY(int unexpectedConnections MEMBER unexpectedConnections)
     Q_PROPERTY(int createdNoteCount READ createdNoteCount)
+    Q_PROPERTY(QString clipboard READ clipboard WRITE setClipboard)
 
 public:
     ConnectedFixture()
@@ -99,6 +101,16 @@ public:
     QVariantMap lastWrite() const
     {
         return written.toVariantMap();
+    }
+
+    QString clipboard() const
+    {
+        return QApplication::clipboard()->text();
+    }
+
+    void setClipboard(const QString &text)
+    {
+        QApplication::clipboard()->setText(text);
     }
 
     Q_INVOKABLE void reset(QVariantMap note, QVariantMap overrides, QStringList omitted, bool forbidden)
