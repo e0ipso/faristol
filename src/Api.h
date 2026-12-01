@@ -21,10 +21,12 @@ Q_SIGNALS:
 
 private:
     using Callback = std::function<void(QJsonObject)>;
+    using RequestFailure = std::function<void(int)>;
     QNetworkAccessManager network;
     QString token;
     int port = 41184;
     QVariantList folders, notes;
     void pages(bool fetchingFolders, int page);
-    void request(QString path, QString fields, int page, QByteArray method, QJsonObject data, Callback done);
+    void request(QString path, QString fields, int page, QByteArray method, QJsonObject data, Callback done, RequestFailure onFailure = {});
+    void requestFailed(int status);
 };

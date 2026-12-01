@@ -3,9 +3,15 @@
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QUrlQuery>
 
 using namespace Qt::StringLiterals;
+
+namespace
+{
+const auto noteFields = u"id,parent_id,title,body,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time"_s;
+}
 
 Api::Api()
 {
@@ -30,7 +36,7 @@ void Api::connectLibrary(QString secret, int selectedPort)
         pages(true, 1);
     });
 }
-void Api::request(QString path, QString fields, int page, QByteArray method, QJsonObject data, Callback done)
+void Api::request(QString path, QString fields, int page, QByteArray method, QJsonObject data, Callback done, RequestFailure onFailure)
 {
     QUrl url;
     url.setScheme(u"http"_s);
@@ -51,17 +57,30 @@ void Api::request(QString path, QString fields, int page, QByteArray method, QJs
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
     auto reply = method == "GET" ? network.get(req) : network.sendCustomRequest(req, method, QJsonDocument(data).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, done]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done, onFailure]() {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto doc = QJsonDocument::fromJson(reply->readAll());
         if (reply->error() || status / 100 != 2 || !doc.isObject()) {
-            Q_EMIT failed(status ? tr("Joplin returned HTTP %1. Check the token and try again.").arg(status)
-                                 : tr("Cannot reach Joplin. Check the Web Clipper service and port."));
+            if (onFailure)
+                onFailure(status);
+            else
+                requestFailed(status);
             return;
         }
         done(doc.object());
     });
+}
+void Api::requestFailed(int status)
+{
+    if (status == 401 || status == 403)
+        Q_EMIT failed(tr("Joplin rejected the request. Check the authorization token and try again."));
+    else if (status / 100 == 2)
+        Q_EMIT failed(tr("Unexpected response from the Joplin service."));
+    else if (status)
+        Q_EMIT failed(tr("Joplin returned HTTP %1. Check Joplin and try again.").arg(status));
+    else
+        Q_EMIT failed(tr("Cannot reach Joplin. Check the Web Clipper service and port."));
 }
 void Api::pages(bool fetchingFolders, int page)
 {
@@ -85,34 +104,74 @@ void Api::pages(bool fetchingFolders, int page)
 }
 void Api::loadNote(QString id)
 {
-    request(u"notes/"_s + id, u""_s, 0, "GET", {}, [this](QJsonObject obj) {
+    request(u"notes/"_s + id, noteFields, 0, "GET", {}, [this](QJsonObject obj) {
         Q_EMIT noteReady(obj.toVariantMap());
     });
 }
 void Api::saveNote(QString id, QString folder, QString title, QString body, qint64 version)
 {
+    const bool creating = id.isEmpty();
     QJsonObject change{{u"title"_s, title}, {u"body"_s, body}};
-    if (id.isEmpty())
+    if (creating)
         change.insert(u"parent_id"_s, folder);
-    auto write = [=, this]() {
-        request(id.isEmpty() ? u"notes"_s : u"notes/"_s + id, {}, 0, id.isEmpty() ? "POST" : "PUT", change, [=, this](QJsonObject obj) {
-            if (obj[u"id"_s].toString().isEmpty()) {
-                Q_EMIT failed(tr("Joplin did not confirm the save."));
-                return;
-            }
-            QJsonObject result = obj;
-            result[u"title"_s] = title;
-            result[u"body"_s] = body;
-            result[u"parent_id"_s] = folder;
-            Q_EMIT saved(result.toVariantMap());
-        });
+    auto matches = [=](const QJsonObject &note, const QString &expectedId) {
+        const qint64 savedVersion = note[u"updated_time"_s].toInteger();
+        return note[u"id"_s].toString() == expectedId && note[u"parent_id"_s].toString() == folder && note[u"title"_s] == QJsonValue(title)
+            && note[u"body"_s] == QJsonValue(body) && savedVersion > 0 && savedVersion >= version && note[u"markup_language"_s].toInteger() == 1;
     };
-    if (id.isEmpty()) {
+    auto unconfirmed = [this, creating]() {
+        Q_EMIT failed(creating ? tr("Joplin did not confirm the new note. Check its notebook in Joplin before retrying to avoid a duplicate.")
+                               : tr("Joplin did not confirm the save. Check the note in Joplin before retrying."));
+    };
+    auto confirmByReading = [this, matches, unconfirmed, version](const QString &expectedId) {
+        request(
+            u"notes/"_s + expectedId,
+            noteFields,
+            0,
+            "GET",
+            {},
+            [this, expectedId, matches, unconfirmed, version](QJsonObject note) {
+                if (matches(note, expectedId) && note[u"updated_time"_s].toInteger() > version)
+                    Q_EMIT saved(note.toVariantMap());
+                else
+                    unconfirmed();
+            },
+            [unconfirmed](int) {
+                unconfirmed();
+            });
+    };
+    auto write = [=, this]() {
+        request(
+            creating ? u"notes"_s : u"notes/"_s + id,
+            {},
+            0,
+            creating ? "POST" : "PUT",
+            change,
+            [=, this](QJsonObject note) {
+                static const QRegularExpression joplinId(u"^[0-9a-fA-F]{32}$"_s);
+                const QString expectedId = creating ? note[u"id"_s].toString() : id;
+                if (creating && !joplinId.match(expectedId).hasMatch())
+                    unconfirmed();
+                else if (matches(note, expectedId))
+                    Q_EMIT saved(note.toVariantMap());
+                else
+                    confirmByReading(expectedId);
+            },
+            [=, this](int status) {
+                if (status && status / 100 != 2 && status < 500)
+                    requestFailed(status);
+                else if (creating)
+                    unconfirmed();
+                else
+                    confirmByReading(id);
+            });
+    };
+    if (creating) {
         write();
         return;
     }
     request(u"notes/"_s + id, u"id,updated_time"_s, 0, "GET", {}, [=, this](QJsonObject head) {
-        if (head[u"updated_time"_s].toInteger() != version) {
+        if (head[u"id"_s].toString() != id || version <= 0 || head[u"updated_time"_s].toInteger() != version) {
             Q_EMIT failed(tr("This note changed in Joplin. Copy your draft before reopening the note."));
             return;
         }
