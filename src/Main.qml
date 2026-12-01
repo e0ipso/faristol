@@ -910,7 +910,7 @@ C.ApplicationWindow {
                                             RowLayout {
                                                 Layout.fillWidth:true
                                                 Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.artwork.ink;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                                                K.Icon {source:"go-next";color:cover.artwork.ink;isMask:true;Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
+                                                K.Icon {source:win.themedIcon("go-next");color:cover.artwork.ink;isMask:true;Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
                                             }
                                         }
                                     }
@@ -1343,7 +1343,7 @@ C.ApplicationWindow {
         RowLayout {
             Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
             Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
-            K.Icon {source:win.online?"network-connect":"folder";Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
+            K.Icon {source:win.themedIcon(win.online?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
             Txt {text:win.sourceName;font:K.Theme.smallFont}
             Item {Layout.fillWidth:true}
             Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
