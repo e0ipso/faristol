@@ -110,8 +110,19 @@ Item {
             Keys.onReturnPressed: choose(currentIndex)
             Keys.onEnterPressed: choose(currentIndex)
             Keys.onPressed: event => {
-                if(event.key === Qt.Key_Home || event.key === Qt.Key_End){
-                    currentIndex = event.key === Qt.Key_Home ? 0 : count-1
+                if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                    if (event.key === Qt.Key_Home) {
+                        currentIndex = 0
+                        positionViewAtBeginning()
+                    } else {
+                        currentIndex = count - 1
+                        positionViewAtEnd()
+                        // The KDE style adds bottom padding when the last delegate is laid out.
+                        Qt.callLater(() => {
+                            if (ancestors.opened && list.currentIndex === list.count - 1)
+                                list.positionViewAtEnd()
+                        })
+                    }
                     event.accepted = true
                 }
             }
