@@ -6,6 +6,7 @@
 #include <QUrlQuery>
 #include <QUuid>
 #include <algorithm>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -63,13 +64,17 @@ void Api::connectLibrary(QString secret, int selectedPort, QString draftFolder, 
     library->credentials = {secret.trimmed(), selectedPort};
     library->draftFolder = draftFolder;
     library->draftNote = draftNote;
+    connectingLibrary = library;
     QNetworkRequest req(QUrl(QStringLiteral("http://127.0.0.1:%1/ping").arg(selectedPort)));
     req.setTransferTimeout(5000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     auto reply = network.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, library]() {
         reply->deleteLater();
+        if (connectingLibrary != library)
+            return;
         if (reply->error() || reply->readAll().trimmed() != "JoplinClipperServer") {
+            connectingLibrary.reset();
             Q_EMIT failed(tr("Joplin’s Web Clipper service did not answer on this port."));
             return;
         }
@@ -132,28 +137,44 @@ void Api::requestFailed(int status)
 void Api::pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page)
 {
     const QString fields = fetchingFolders ? u"id,parent_id,title,icon"_s : u"id,parent_id,title,updated_time,is_todo,deleted_time"_s;
-    request(library->credentials,
-            fetchingFolders ? u"folders"_s : u"notes"_s,
-            fields,
-            page,
-            "GET",
-            {},
-            [this, library, fetchingFolders, page](QJsonObject obj) {
-                if (!obj[u"items"_s].isArray()) {
-                    Q_EMIT failed(tr("Unexpected response from the Joplin service."));
-                    return;
-                }
-                auto &rows = fetchingFolders ? library->folders : library->notes;
-                for (auto v : obj[u"items"_s].toArray())
-                    if (!v.toObject()[u"deleted_time"_s].toInteger())
-                        rows.append(v.toObject().toVariantMap());
-                if (obj[u"has_more"_s].toBool())
-                    pages(library, fetchingFolders, page + 1);
-                else if (fetchingFolders)
-                    pages(library, false, 1);
-                else
-                    activateLibrary(*library);
-            });
+    request(
+        library->credentials,
+        fetchingFolders ? u"folders"_s : u"notes"_s,
+        fields,
+        page,
+        "GET",
+        {},
+        [this, library, fetchingFolders, page](QJsonObject obj) {
+            if (connectingLibrary != library)
+                return;
+            if (!obj[u"items"_s].isArray() || !obj[u"has_more"_s].isBool()) {
+                connectingLibrary.reset();
+                Q_EMIT failed(tr("Unexpected response from the Joplin service."));
+                return;
+            }
+            auto &rows = fetchingFolders ? library->folders : library->notes;
+            for (const auto &value : obj[u"items"_s].toArray()) {
+                auto row = value.toObject();
+                if (row[u"deleted_time"_s].toInteger())
+                    continue;
+                row.remove(u"body"_s);
+                rows.append(row.toVariantMap());
+            }
+            if (obj[u"has_more"_s].toBool())
+                pages(library, fetchingFolders, page + 1);
+            else if (fetchingFolders)
+                pages(library, false, 1);
+            else {
+                connectingLibrary.reset();
+                activateLibrary(*library);
+            }
+        },
+        [this, library](int status) {
+            if (connectingLibrary != library)
+                return;
+            connectingLibrary.reset();
+            requestFailed(status);
+        });
 }
 void Api::activateLibrary(const LibraryLoad &library)
 {
@@ -171,10 +192,82 @@ void Api::activateLibrary(const LibraryLoad &library)
         }
     }
     credentials = library.credentials;
+    ++libraryRevision;
+    auto load = std::make_shared<SearchLoad>();
+    load->notes = library.notes;
+    searchLoad = load;
     Q_EMIT libraryReady(library.folders, library.notes);
+    loadSearchBodies(load);
+}
+void Api::retrySearchLoad()
+{
+    if (!searchLoad || searchLoad->inFlight || searchLoad->failed.isEmpty())
+        return;
+    auto load = std::make_shared<SearchLoad>();
+    load->notes = std::move(searchLoad->failed);
+    searchLoad = load;
+    loadSearchBodies(load);
+}
+void Api::loadSearchBodies(const std::shared_ptr<SearchLoad> &load)
+{
+    if (searchLoad != load)
+        return;
+
+    // Leave room for interactive reads and writes on the same connection.
+    constexpr int parallelRequests = 4;
+    constexpr int batchSize = 16;
+    const bool finished = !load->inFlight && load->next == load->notes.size();
+    if (!load->bodies.isEmpty() && (finished || load->bodies.size() >= batchSize))
+        Q_EMIT searchBodiesReady(std::exchange(load->bodies, {}));
+    if (finished) {
+        load->notes.clear();
+        load->next = 0;
+        Q_EMIT searchLoadFinished(load->failed.isEmpty());
+        return;
+    }
+
+    while (load->inFlight < parallelRequests && load->next < load->notes.size()) {
+        const auto row = load->notes[load->next++].toMap();
+        const auto id = row.value(u"id"_s).toString();
+        ++load->inFlight;
+        auto finish = [this, load, row](bool failed) {
+            if (searchLoad != load)
+                return;
+            if (failed)
+                load->failed.append(row);
+            --load->inFlight;
+            loadSearchBodies(load);
+        };
+        request(
+            credentials,
+            u"notes/"_s + id,
+            noteFields,
+            0,
+            "GET",
+            {},
+            [this, load, row, id, finish](QJsonObject note) {
+                if (searchLoad != load)
+                    return;
+                if (id.isEmpty() || note[u"id"_s] != QJsonValue(id) || note[u"parent_id"_s].toString() != row.value(u"parent_id"_s).toString()
+                    || !validNoteDetails(note) || note[u"updated_time"_s].toInteger() < row.value(u"updated_time"_s).toLongLong()) {
+                    finish(true);
+                    return;
+                }
+                if (!note[u"deleted_time"_s].toInteger()) {
+                    const auto readable = noteForReader(note);
+                    if (readable.contains(u"body"_s))
+                        load->bodies.insert(id, readable.value(u"body"_s));
+                }
+                finish(false);
+            },
+            [finish](int) {
+                finish(true);
+            });
+    }
 }
 void Api::loadNote(QString id)
 {
+    const auto revision = libraryRevision;
     request(
         credentials,
         u"notes/"_s + id,
@@ -182,14 +275,18 @@ void Api::loadNote(QString id)
         0,
         "GET",
         {},
-        [this, id](QJsonObject note) {
+        [this, id, revision](QJsonObject note) {
+            if (libraryRevision != revision)
+                return;
             if (note[u"id"_s] != QJsonValue(id) || !validNoteDetails(note)) {
                 Q_EMIT failed(tr("Joplin did not return valid details for this note."));
                 return;
             }
             Q_EMIT noteReady(noteForReader(note));
         },
-        [this](int status) {
+        [this, revision](int status) {
+            if (libraryRevision != revision)
+                return;
             if (status == 403)
                 Q_EMIT failed(tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
             else

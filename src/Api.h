@@ -12,11 +12,14 @@ class Api : public QObject
 public:
     Api();
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
+    Q_INVOKABLE void retrySearchLoad();
     Q_INVOKABLE void loadNote(QString id);
     Q_INVOKABLE void saveNote(QString folder, QVariantMap original, QVariantMap edits);
     Q_INVOKABLE void discardCreateDraft();
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
+    void searchBodiesReady(QVariantMap bodies);
+    void searchLoadFinished(bool complete);
     void noteReady(QVariantMap note);
     void saved(QVariantMap note);
     void failed(QString reason);
@@ -33,15 +36,26 @@ private:
         QVariantList folders;
         QVariantList notes;
     };
+    struct SearchLoad {
+        QVariantList notes;
+        QVariantList failed;
+        QVariantMap bodies;
+        qsizetype next = 0;
+        int inFlight = 0;
+    };
 
     using Callback = std::function<void(QJsonObject)>;
     using RequestFailure = std::function<void(int)>;
     QNetworkAccessManager network;
     Credentials credentials;
+    quint64 libraryRevision = 0;
+    std::shared_ptr<LibraryLoad> connectingLibrary;
+    std::shared_ptr<SearchLoad> searchLoad;
     QJsonObject submittedCreate;
     void createNote(const QString &folder, QJsonObject draft);
     void pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page);
     void activateLibrary(const LibraryLoad &library);
+    void loadSearchBodies(const std::shared_ptr<SearchLoad> &load);
     void request(const Credentials &connection,
                  QString path,
                  QString fields,

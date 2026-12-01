@@ -30,7 +30,10 @@ C.ApplicationWindow {
     property string draftTitleBaseline: ""
     property string draftBodyBaseline: ""
     property string problem: ""
-    property string query: findBox.text.trim().toLocaleLowerCase()
+    readonly property string query: findBox.text.trim()
+    property string searchState: "complete"
+    property var searchBodies: new Map()
+    property int searchLoadGeneration: 0
     property string sourceName: online ? qsTr("Local Joplin") : qsTr("Sample library")
     property int cols: width > 1040 ? 3 : 2
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
@@ -97,9 +100,106 @@ C.ApplicationWindow {
         return rows
     }
     readonly property bool onShelf: !editing && (!book || (!current && !pending && subbooks(book).length>0))
-    readonly property var found: query ? notes.filter(n=>n.title.toLocaleLowerCase().includes(query)) : []
-    readonly property var shownBooks: query ? books.filter(b=>b.title.toLocaleLowerCase().includes(query)) : subbooks(book)
-    readonly property var shelfNotes: query ? found : contents
+    readonly property var searchResults: buildSearchResults(query)
+    readonly property int searchCount: searchResults.notes.length + searchResults.notebooks.length
+
+    function matchRanges(text, matcher) {
+        matcher.lastIndex = 0
+        const ranges = []
+        let hit
+        while ((hit = matcher.exec(text)) !== null)
+            ranges.push({start: hit.index, length: hit[0].length})
+        return ranges
+    }
+
+    function buildSearchResults(term) {
+        const results = {notes: [], notebooks: []}
+        if (!term)
+            return results
+
+        const matcher = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
+        const bodyOnly = []
+        const noteCounts = new Map()
+        for (const note of notes) {
+            const notebookId = note.parent_id
+            noteCounts.set(notebookId, (noteCounts.get(notebookId) || 0) + 1)
+            const title = note.title || ""
+            const titleRanges = matchRanges(title, matcher)
+            const body = online ? searchBodies.get(note.id)?.body
+                                : (!note.is_locked && !note.encryption_applied ? note.body : undefined)
+            const passage = typeof body === "string" ? body.replace(/\s+/gu, " ").trim() : ""
+            matcher.lastIndex = 0
+            const firstHit = matcher.exec(passage)
+            if (!titleRanges.length && !firstHit)
+                continue
+
+            const start = firstHit ? Math.max(0, firstHit.index - 48) : 0
+            const end = firstHit ? Math.max(start + 150, firstHit.index + firstHit[0].length + 48) : 150
+            const excerptBody = passage.slice(start, end)
+            const prefix = start ? "…" : ""
+            const excerpt = prefix + excerptBody + (end < passage.length ? "…" : "")
+            const excerptRanges = matchRanges(excerptBody, matcher)
+            for (const range of excerptRanges)
+                range.start += prefix.length
+            const result = {
+                kind: "note", id: note.id, notebookId: notebookId, title: title,
+                path: path(byId.get(notebookId)), titleMatch: !!titleRanges.length, excerpt: excerpt,
+                matchRanges: {title: titleRanges, excerpt: excerptRanges}
+            }
+            if (result.titleMatch)
+                results.notes.push(result)
+            else
+                bodyOnly.push(result)
+        }
+        results.notes = results.notes.concat(bodyOnly)
+
+        for (const notebook of books) {
+            const titleRanges = matchRanges(notebook.title, matcher)
+            if (titleRanges.length) {
+                results.notebooks.push({
+                    kind: "notebook", id: notebook.id, notebookId: notebook.id, title: notebook.title,
+                    path: path(byId.get(notebook.parent_id)), titleMatch: true, excerpt: "",
+                    matchRanges: {title: titleRanges, excerpt: []}, directNoteCount: noteCounts.get(notebook.id) || 0
+                })
+            }
+        }
+        return results
+    }
+
+    function recordSearchBody(note) {
+        const bodies = new Map(searchBodies)
+        bodies.set(note.id, {body: note.deleted_time ? undefined : note.body, generation: searchLoadGeneration})
+        searchBodies = bodies
+    }
+
+    function retrySearch() {
+        ++searchLoadGeneration
+        searchState = "loading"
+        service.retrySearchLoad()
+    }
+
+    function resultCountText(count, complete) {
+        if (complete)
+            return count === 1 ? qsTr("1 result") : qsTr("%1 results").arg(count)
+        return count === 1 ? qsTr("1 result so far") : qsTr("%1 results so far").arg(count)
+    }
+
+    function openSearchResult(result) {
+        if (result)
+            openBook(byId.get(result.notebookId), result.kind === "note" ? notes.find(n => n.id === result.id) : null)
+    }
+
+    function highlightedSearchText(text, ranges, color) {
+        const escape = value => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        let html = "", cursor = 0
+        for (const range of ranges) {
+            const end = range.start + range.length
+            html += escape(text.slice(cursor, range.start)) + "<b><font color='" + color + "'>"
+                  + escape(text.slice(range.start, end)) + "</font></b>"
+            cursor = end
+        }
+        return html + escape(text.slice(cursor))
+    }
     function openBook(b,n){
         if(editing||pending||!b)return
         const changedBook = book?.id !== b.id
@@ -182,6 +282,7 @@ C.ApplicationWindow {
         const rows=notes.slice(), i=rows.findIndex(r=>r.id===n.id)
         if(i<0)rows.unshift(n);else rows[i]=n
         notes=rows; if(!online)prefs.stored=JSON.stringify(notes)
+        if(online)recordSearchBody(n)
         if(online && creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
             current=n;recent=n;creating=false
             draftTitleBaseline=n.title
@@ -208,6 +309,9 @@ C.ApplicationWindow {
     Connections {
         target: service
         function onLibraryReady(f,n){
+            win.searchBodies=new Map()
+            win.searchState="loading"
+            win.openingNote=null
             win.online=true;win.connectedPort=portBox.value;win.problem=""
             win.books=f.slice().sort((a,b)=>a.title.localeCompare(b.title))
             win.notes=n.slice().sort((a,b)=>b.updated_time-a.updated_time)
@@ -219,10 +323,23 @@ C.ApplicationWindow {
             win.pending=false
             connection.close()
         }
-        function onNoteReady(n){win.openingNote=null;win.pending=false;win.select(n)}
+        function onSearchBodiesReady(batch){
+            const bodies = new Map(win.searchBodies)
+            for (const id of Object.keys(batch)) {
+                if (bodies.get(id)?.generation !== win.searchLoadGeneration)
+                    bodies.set(id, {body: batch[id]})
+            }
+            win.searchBodies = bodies
+        }
+        function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
+        function onNoteReady(n){
+            win.recordSearchBody(n)
+            win.openingNote=null;win.pending=false;win.select(n)
+        }
         function onSaved(n){win.pending=false;win.applySave(n)}
         function onFailed(reason){
             if(win.openingNote){
+                win.recordSearchBody(win.openingNote)
                 win.select(win.openingNote)
                 win.openingNote=null
             }
@@ -262,10 +379,14 @@ C.ApplicationWindow {
                 trail:win.lineage(win.book)
                 onNavigate: b=>win.openBook(win.byId.get(b.id))
             }
-            K.SearchField {id:findBox;visible:!win.book;enabled:!win.pending;Layout.preferredWidth:Math.min(win.width*.27,268);placeholderText:qsTr("Find a notebook or note…");onAccepted:{
-                if(win.found.length){const n=win.found[0];win.openBook(win.books.find(b=>b.id===n.parent_id),n)}
-                else if(win.shownBooks.length)win.openBook(win.shownBooks[0])
-            }}
+            K.SearchField {
+                id:findBox
+                objectName:"searchField"
+                autoAccept:false
+                visible:!win.book;enabled:!win.pending;Layout.preferredWidth:Math.min(win.width*.27,268)
+                placeholderText:qsTr("Find a notebook or note…")
+                onAccepted:win.openSearchResult(win.searchResults.notes[0] || win.searchResults.notebooks[0])
+            }
             Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.online?"network-connect":"network-server";onClicked:connection.open()}
             Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:"document-open";onClicked:win.openInJoplin(win.current.id)}
             Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:"list-add";onClicked:win.edit(true)}
@@ -349,17 +470,18 @@ C.ApplicationWindow {
                 ColumnLayout {
                     width:shelfScroll.availableWidth; spacing:0
                     ColumnLayout {
+                        visible:!win.query
                         Layout.fillWidth:true;Layout.margins:Math.max(28,win.width*.046);spacing:18
                         RowLayout {
                             Layout.fillWidth:true; spacing:18
-                            BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.query?qsTr("Search results"):(win.book?win.label(win.book):qsTr("Notebooks"))}
+                            BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.book?win.label(win.book):qsTr("Notebooks")}
                             Item {Layout.fillWidth:true}
                             C.Button { visible:!win.book&&!win.query&&!!win.recent;text:qsTr("Resume · ")+(win.recent?.title||"");Layout.maximumWidth:win.width*.34
                                 icon.name:"media-playback-start";onClicked:{const n=win.recent;win.openBook(win.books.find(b=>b.id===n.parent_id),n)} }
                         }
                         RowLayout {
                             Layout.fillWidth:true
-                            Txt {text:win.shownBooks.length+" "+(win.shownBooks.length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
+                            Txt {text:win.subbooks(win.book).length+" "+(win.subbooks(win.book).length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
                             Rule {Layout.leftMargin:7}
                         }
                         Grid {
@@ -367,13 +489,12 @@ C.ApplicationWindow {
                             Layout.fillWidth:true;Layout.preferredWidth:1
                             columns:win.cols;rowSpacing:20;columnSpacing:22
                             Repeater {
-                                model:win.shownBooks
+                                model:win.query ? [] : win.subbooks(win.book)
                                 C.AbstractButton {
                                     id:cover
                                     required property var modelData
                                     readonly property int indexStyle:win.styleId(modelData)
                                     readonly property var p:win.inks(indexStyle)
-                                    readonly property string location:win.query?win.path(win.byId.get(modelData.parent_id)):""
                                     width:(coverGrid.width-(win.cols-1)*coverGrid.columnSpacing)/win.cols
                                     height:Math.max(180,Math.min(236,win.height*.279));padding:0
                                     hoverEnabled:true;Accessible.name:modelData.title
@@ -389,7 +510,6 @@ C.ApplicationWindow {
                                         Rectangle { x:7;width:1;height:parent.height;color:cover.p.ink;opacity:.24 }
                                         ColumnLayout {
                                             x:23;y:parent.height*.555;width:parent.width-42;height:parent.height*.40;spacing:0
-                                            Txt {text:cover.location;color:cover.p.ink;font.pixelSize:Math.round(win.u*.69);elide:Text.ElideMiddle;Layout.fillWidth:true}
                                             Txt {text:(win.emoji(cover.modelData)?win.emoji(cover.modelData)+" ":"")+cover.modelData.title;color:cover.p.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.u*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true
@@ -402,14 +522,96 @@ C.ApplicationWindow {
                                 }
                             }
                         }
-                        RowLayout {visible:!!win.query||(!!win.book&&win.shelfNotes.length>0);Layout.fillWidth:true
-                            Txt {text:qsTr("Notes")+" · "+win.shelfNotes.length;font.bold:true}
+                        RowLayout {visible:win.contents.length>0;Layout.fillWidth:true
+                            Txt {text:qsTr("Notes")+" · "+win.contents.length;font.bold:true}
                             Rule {}
                         }
-                        Repeater {model:win.shelfNotes
-                            C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title+(win.query?"    ·    "+win.path(win.byId.get(modelData.parent_id)):"");icon.name:"document-open";onClicked:win.openBook(win.books.find(b=>b.id===modelData.parent_id),modelData)}
+                        Repeater {model:win.contents
+                            C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title;icon.name:"document-open";onClicked:win.openBook(win.byId.get(modelData.parent_id),modelData)}
                         }
-                        Txt {visible:!win.shownBooks.length&&!win.found.length;text:win.query?qsTr("No matching notebooks or notes."):qsTr("This library has no notebooks.")}
+                        Txt {visible:!win.subbooks(win.book).length;text:qsTr("This library has no notebooks.")}
+                    }
+                    ColumnLayout {
+                        visible:!!win.query
+                        Layout.fillWidth:true
+                        Layout.margins:K.Units.largeSpacing
+                        spacing:K.Units.smallSpacing
+
+                        BigTitle {text:qsTr("Search results")}
+                        Txt {
+                            objectName:"searchResultCount"
+                            text:win.resultCountText(win.searchCount, win.searchState === "complete")
+                        }
+                        K.InlineMessage {
+                            objectName:"searchLoadMessage"
+                            Layout.fillWidth:true
+                            visible:win.searchState !== "complete"
+                            type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
+                            text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
+                                                               : qsTr("Loading note contents…")
+                            actions: [
+                                K.Action {
+                                    text:qsTr("Retry")
+                                    icon.name:"view-refresh"
+                                    visible:win.searchState === "failed"
+                                    onTriggered:win.retrySearch()
+                                }
+                            ]
+                        }
+                        Repeater {
+                            model:[
+                                {title:qsTr("Notes"), results:win.searchResults.notes},
+                                {title:qsTr("Notebooks"), results:win.searchResults.notebooks}
+                            ]
+                            ColumnLayout {
+                                required property var modelData
+                                id:group
+                                Layout.fillWidth:true
+                                spacing:0
+                                visible:modelData.results.length>0
+                                RowLayout {
+                                    Layout.fillWidth:true
+                                    Txt {text:group.modelData.title;font.bold:true}
+                                    Rule {}
+                                }
+                                Repeater {
+                                    model:group.modelData.results
+                                    C.ItemDelegate {
+                                        required property var modelData
+                                        id:result
+                                        Layout.fillWidth:true
+                                        text:modelData.title
+                                        onClicked:win.openSearchResult(modelData)
+                                        contentItem:ColumnLayout {
+                                            spacing:0
+                                            Txt {
+                                                Layout.fillWidth:true
+                                                font.bold:true
+                                                textFormat:Text.StyledText
+                                                elide:Text.ElideRight
+                                                text:win.highlightedSearchText(result.text, result.modelData.matchRanges.title, K.Theme.activeTextColor)
+                                            }
+                                            Txt {
+                                                Layout.fillWidth:true
+                                                visible:!!text
+                                                elide:Text.ElideMiddle
+                                                text:result.modelData.path
+                                            }
+                                            Txt {
+                                                Layout.fillWidth:true
+                                                visible:!!text
+                                                wrapMode:Text.Wrap
+                                                textFormat:Text.StyledText
+                                                text:result.modelData.kind === "notebook"
+                                                     ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
+                                                        : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
+                                                     : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, K.Theme.activeTextColor)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
