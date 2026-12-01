@@ -13,6 +13,7 @@ using namespace Qt::StringLiterals;
 namespace
 {
 const auto noteFields = u"id,parent_id,title,body,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time,share_id"_s;
+const auto notebookFields = u"id,parent_id,title,icon"_s;
 
 bool validFlag(QJsonValue value)
 {
@@ -139,7 +140,7 @@ void Api::requestFailed(int status)
 }
 void Api::pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page)
 {
-    const QString fields = fetchingFolders ? u"id,parent_id,title,icon"_s : u"id,parent_id,title,updated_time,is_todo,deleted_time"_s;
+    const QString fields = fetchingFolders ? notebookFields : u"id,parent_id,title,updated_time,is_todo,deleted_time"_s;
     request(
         library->credentials,
         fetchingFolders ? u"folders"_s : u"notes"_s,
@@ -268,7 +269,7 @@ void Api::loadSearchBodies(const std::shared_ptr<SearchLoad> &load)
             });
     }
 }
-void Api::loadNote(QString id)
+void Api::loadNote(QString id, int requestId)
 {
     const auto revision = libraryRevision;
     request(
@@ -278,22 +279,50 @@ void Api::loadNote(QString id)
         0,
         "GET",
         {},
-        [this, id, revision](QJsonObject note) {
+        [this, id, requestId, revision](QJsonObject note) {
             if (libraryRevision != revision)
                 return;
             if (note[u"id"_s] != QJsonValue(id) || !validNoteDetails(note)) {
-                Q_EMIT noteOpenFailed(id, tr("Joplin did not return valid details for this note."));
+                Q_EMIT noteOpenFailed(requestId, tr("Joplin did not return valid details for this note."));
                 return;
             }
-            Q_EMIT noteReady(noteForReader(note));
+            Q_EMIT noteReady(requestId, noteForReader(note));
         },
-        [this, id, revision](int status) {
+        [this, requestId, revision](int status) {
             if (libraryRevision != revision)
                 return;
             if (status == 403)
-                Q_EMIT noteOpenFailed(id, tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
+                Q_EMIT noteOpenFailed(requestId, tr("Joplin denied access to the note details. Open the note in Joplin or check your connection."));
             else
-                Q_EMIT noteOpenFailed(id, requestFailureMessage(status));
+                Q_EMIT noteOpenFailed(requestId, requestFailureMessage(status));
+        });
+}
+void Api::loadNotebook(QString id, int requestId)
+{
+    const auto revision = libraryRevision;
+    auto complete = [this, requestId, revision](QVariantMap notebook) {
+        if (libraryRevision != revision)
+            return;
+        const auto reason = notebook.isEmpty() ? tr("Could not load this note’s notebook from Joplin.") : QString();
+        Q_EMIT notebookResolved(requestId, notebook, reason);
+    };
+    request(
+        credentials,
+        u"folders/"_s + id,
+        notebookFields + u",deleted_time"_s,
+        0,
+        "GET",
+        {},
+        [id, complete](QJsonObject notebook) {
+            if (notebook[u"id"_s] != QJsonValue(id) || !notebook[u"title"_s].isString() || !notebook[u"parent_id"_s].isString()
+                || notebook[u"deleted_time"_s].toInteger() != 0) {
+                complete({});
+                return;
+            }
+            complete(notebook.toVariantMap());
+        },
+        [complete](int) {
+            complete({});
         });
 }
 void Api::saveNote(QString folder, QVariantMap original, QVariantMap edits)

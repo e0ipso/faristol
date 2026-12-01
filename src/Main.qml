@@ -13,7 +13,7 @@ C.ApplicationWindow {
     visible: true
     width: 1240; height: 812
     minimumWidth: 720; minimumHeight: 510
-    title: (book ? (current ? current.title : book.title) : qsTr("Notebooks")) + " — Joplin Folio"
+    title: (current?.title ?? book?.title ?? qsTr("Notebooks")) + " — Joplin Folio"
     K.Theme.colorSet: K.Theme.Window
     color: K.Theme.backgroundColor
     readonly property real u: K.Units.gridUnit
@@ -24,6 +24,7 @@ C.ApplicationWindow {
     property var book: null
     property var current: null
     property var openingNote: null
+    property int noteOpenRequestId: 0
     readonly property bool noteOpenFailed: openingNote?.failed === true
     readonly property var readerNote: current ?? openingNote?.summary ?? null
     property string connectedLastReadId: ""
@@ -54,7 +55,7 @@ C.ApplicationWindow {
     readonly property var resumeNote: {
         const id = online ? connectedLastReadId : prefs.last
         const note = id && notes.find(n => n.id === id)
-        return note && byId.has(note.parent_id) ? note : null
+        return note && (online || byId.has(note.parent_id)) ? note : null
     }
     readonly property var byParent: {
         const groups=new Map()
@@ -95,7 +96,7 @@ C.ApplicationWindow {
         }
         return rows
     }
-    readonly property bool onShelf: !editing && (!book || (!readerNote && subbooks(book).length>0))
+    readonly property bool onShelf: !editing && !readerNote && (!book || subbooks(book).length > 0)
     readonly property var searchResults: buildSearchResults(query)
     readonly property int searchCount: searchResults.notes.length + searchResults.notebooks.length
 
@@ -181,8 +182,10 @@ C.ApplicationWindow {
     }
 
     function openSearchResult(result) {
-        if (result)
-            openBook(byId.get(result.notebookId), result.kind === "note" ? notes.find(n => n.id === result.id) : null)
+        if (result?.kind === "note")
+            openNoteInNotebook(notes.find(n => n.id === result.id))
+        else if (result)
+            openBook(byId.get(result.notebookId))
     }
 
     function highlightedSearchText(text, ranges, color) {
@@ -197,7 +200,7 @@ C.ApplicationWindow {
         return html + escape(text.slice(cursor))
     }
     function showBook(b){
-        const changedBook = book?.id !== b.id
+        const changedBook = book?.id !== b?.id
         openingNote=null
         book=b;findBox.clear();problem="";current=null
         if (changedBook)
@@ -210,10 +213,19 @@ C.ApplicationWindow {
         const first=n || (!subbooks(b).length && children(b)[0])
         if(first) openNote(first)
     }
-    function resumeReading(){
-        const note = resumeNote
-        if (note)
-            openBook(byId.get(note.parent_id), note)
+    function openNoteInNotebook(note) {
+        if (editing || pending || !note)
+            return
+        const notebook = byId.get(note.parent_id)
+        if (notebook)
+            openBook(notebook, note)
+        else if (online) {
+            showBook(null)
+            openNote(note)
+        }
+    }
+    function resumeReading() {
+        openNoteInNotebook(resumeNote)
     }
     function up(){
         if(!book||pending||editing)return
@@ -225,6 +237,7 @@ C.ApplicationWindow {
         problem=""
         if(online){
             openingNote = {
+                requestId: ++noteOpenRequestId,
                 notebookId: book?.id,
                 summary: {id:n.id,parent_id:n.parent_id,title:n.title,updated_time:n.updated_time},
                 failed: false
@@ -232,22 +245,38 @@ C.ApplicationWindow {
             current=null
             readerScroll.contentItem.contentY=0
             pending=true
-            service.loadNote(n.id)
+            service.loadNote(n.id, openingNote.requestId)
         }
         else readNote(n)
     }
-    function isOpeningNote(id) {
-        return !!openingNote && !noteOpenFailed && openingNote.summary.id === id
+    function isOpeningNote(requestId) {
+        return !!openingNote && !noteOpenFailed && openingNote.requestId === requestId
             && openingNote.notebookId === book?.id
     }
     function retryNoteOpen() {
         if (noteOpenFailed && openingNote.notebookId === book?.id)
             openNote(openingNote.summary)
     }
+    function finishNoteOpen(note, reason) {
+        recordSearchBody(note)
+        const summary = openingNote.summary
+        if (summary.parent_id !== note.parent_id || summary.title !== note.title || summary.updated_time !== note.updated_time) {
+            notes = notes.map(row => row.id === note.id
+                ? Object.assign({}, row, {parent_id: note.parent_id, title: note.title, updated_time: note.updated_time})
+                : row)
+        }
+        const notebook = byId.get(note.parent_id)
+        if (book?.id !== notebook?.id)
+            showBook(notebook ?? null)
+        openingNote = null
+        problem = reason
+        pending = false
+        readNote(note)
+    }
     function showNote(n){
         current=n
         readerScroll.contentItem.contentY=0
-        if (!toc.activeFocus)
+        if (book && !toc.activeFocus)
             toc.forceActiveFocus()
     }
     function readNote(n){
@@ -265,8 +294,7 @@ C.ApplicationWindow {
         if(match){
             const targetId=match[1]
             const note=notes.find(row=>row.id===targetId)
-            const notebook=note && byId.get(note.parent_id)
-            if(notebook)openBook(notebook,note)
+            if(note)openNoteInNotebook(note)
             else if(online)openInJoplin(targetId)
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
     }
@@ -363,23 +391,25 @@ C.ApplicationWindow {
             win.searchBodies = bodies
         }
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
-        function onNoteReady(n){
-            if (!win.isOpeningNote(n.id))
+        function onNoteReady(requestId, note) {
+            if (!win.isOpeningNote(requestId))
                 return
-            win.recordSearchBody(n)
-            const opened = win.openingNote.summary
-            if (opened.parent_id !== n.parent_id || opened.title !== n.title || opened.updated_time !== n.updated_time) {
-                win.notes = win.notes.map(row => row.id === n.id
-                    ? Object.assign({}, row, {parent_id: n.parent_id, title: n.title, updated_time: n.updated_time})
-                    : row)
+            if (win.byId.has(note.parent_id)) {
+                win.finishNoteOpen(note, "")
+            } else {
+                win.openingNote = Object.assign({}, win.openingNote, {details: note})
+                service.loadNotebook(note.parent_id, requestId)
             }
-            const actualBook = win.byId.get(n.parent_id)
-            if (actualBook && win.book?.id !== actualBook.id)
-                win.showBook(actualBook)
-            win.openingNote=null;win.pending=false;win.readNote(n)
         }
-        function onNoteOpenFailed(id, reason) {
-            if (!win.isOpeningNote(id))
+        function onNotebookResolved(requestId, notebook, reason) {
+            if (!win.isOpeningNote(requestId))
+                return
+            if (!reason)
+                win.books = win.books.concat([notebook]).sort((a, b) => a.title.localeCompare(b.title))
+            win.finishNoteOpen(win.openingNote.details, reason)
+        }
+        function onNoteOpenFailed(requestId, reason) {
+            if (!win.isOpeningNote(requestId))
                 return
             const request = win.openingNote
             win.recordSearchBody(request.summary)
@@ -449,7 +479,7 @@ C.ApplicationWindow {
                     id:findBox
                     objectName:"searchField"
                     autoAccept:false
-                    visible:!win.book;enabled:!win.pending
+                    visible:!win.book&&!win.readerNote;enabled:!win.pending
                     Layout.preferredWidth:Math.min(findBox.implicitWidth,win.width*.4)
                     Layout.minimumWidth:Math.min(Layout.preferredWidth,8*win.u)
                     placeholderText:qsTr("Find a notebook or note…")

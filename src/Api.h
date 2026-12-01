@@ -13,15 +13,17 @@ public:
     Api();
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void retrySearchLoad();
-    Q_INVOKABLE void loadNote(QString id);
+    Q_INVOKABLE void loadNote(QString id, int requestId);
+    Q_INVOKABLE void loadNotebook(QString id, int requestId);
     Q_INVOKABLE void saveNote(QString folder, QVariantMap original, QVariantMap edits);
     Q_INVOKABLE void discardCreateDraft();
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
     void searchBodiesReady(QVariantMap bodies);
     void searchLoadFinished(bool complete);
-    void noteReady(QVariantMap note);
-    void noteOpenFailed(QString id, QString reason);
+    void noteReady(int requestId, QVariantMap note);
+    void noteOpenFailed(int requestId, QString reason);
+    void notebookResolved(int requestId, QVariantMap notebook, QString reason);
     void saved(QVariantMap note);
     void failed(QString reason);
 
