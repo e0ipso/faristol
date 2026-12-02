@@ -177,6 +177,22 @@ TestCase {
         verify(/\| *Status *\| *Ready *\|/.test(markdown), markdown)
     }
 
+    // JOPL-0159: the reader shows underscore emphasis in italic and bold, as Joplin and the editor do.
+    function test_readerUnderscoreEmphasis() {
+        resetFixture("_one_ and __two__ with a [link](https://example.test/)")
+        connectFixture()
+        openFixtureNotebook()
+        const reader = findChild(win.contentItem, "noteBody")
+        verify(reader.visible)
+        compare(reader.getText(0, reader.length), "one and two with a link")
+        const markdown = reader.getFormattedText(0, reader.length)
+        verify(markdown.startsWith("*one* and **two**"), markdown)
+        verify(!/_one_|_two_/.test(markdown), "No underline: " + markdown)
+        // Links still load as links and stay reachable by keyboard.
+        tryVerify(() => reader.links.length === 1)
+        compare(reader.links[0].href, "https://example.test/")
+    }
+
     // JOPL-0128: resource images load through GET /resources/:id and /resources/:id/file, stay
     // cached for the session, and a missing resource shows a placeholder with its name.
     function test_readerResourceImages() {

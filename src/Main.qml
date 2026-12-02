@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Dialogs as D
 import QtCore
 import org.kde.kirigami as K
+import com.canpicasoft.folio.markdown
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
 import "Sample.js" as Sample
@@ -1476,9 +1477,17 @@ C.ApplicationWindow {
             }
         }
 
+        // Markdown loads with the editor's import features, so underscores are emphasis (JOPL-0159).
+        MarkdownText {
+            id:markdownText
+            textDocument:noteText.textDocument
+        }
+
         function render() {
             if (textFormat === TextEdit.RichText)
                 text = "<style>a:link { color: " + linkColor + "; }</style>" + sourceText
+            else if (textFormat === TextEdit.MarkdownText)
+                markdownText.load(sourceText)
             else
                 text = sourceText
         }
@@ -1489,8 +1498,6 @@ C.ApplicationWindow {
             const start = selectionStart
             const end = selectionEnd
             // The Markdown importer takes its link color from the application palette when it parses.
-            if (textFormat === TextEdit.MarkdownText)
-                clear()
             render()
             select(start, end)
         }

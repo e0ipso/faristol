@@ -1,5 +1,5 @@
 qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibrarySource.cpp LibrarySource.h SyncFolderSource.cpp SyncFolderSource.h SyncTarget.cpp SyncTarget.h)
-# The Markdown editor's document model, shared with the QML tests.
+# Markdown for the editor, the reader and the import wizard, shared with the QML tests.
 qt_add_library(folio-markdown STATIC)
 qt_add_qml_module(folio-markdown
     URI com.canpicasoft.folio.markdown
@@ -8,6 +8,8 @@ qt_add_qml_module(folio-markdown
     SOURCES
         MarkdownDocument.cpp MarkdownDocument.h
         MarkdownFile.cpp MarkdownFile.h
+        MarkdownImport.h
+        MarkdownText.cpp MarkdownText.h
         MarkdownSource.cpp MarkdownSource.h
         MarkdownWriter.cpp MarkdownWriter.h
 )
