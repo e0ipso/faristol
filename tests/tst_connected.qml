@@ -30,6 +30,7 @@ TestCase {
         "[Attachment](:/33333333333333333333333333333333) \r\n"
 
     Component { id: folio; Folio.Main {} }
+    TextMetrics { id: metrics }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
     function init() {
@@ -288,6 +289,32 @@ TestCase {
     function expectConfirmationHides() {
         tryCompare(findChild(win.contentItem, "confirmation"), "visible", false, 10000)
         compare(win.confirmation, "")
+    }
+
+    // JOPL-0177: the confirmation is as wide as its icon and text, so it draws its frame and keeps
+    // a short text on one line. A text wider than the window wraps inside the frame.
+    function test_confirmationFitsItsText() {
+        resetFixture("Body")
+        connectFixture()
+        const message = findChild(win.contentItem, "confirmation")
+        const lineOf = text => findVisibleItem(message, item => item.lineCount !== undefined && item.text === text)
+        const reloaded = "Reloaded the current version"
+        win.confirm(reloaded)
+        expectConfirmation(reloaded)
+        verify(waitForPolish(win))
+        compare(win.width, win.defaultWidth, "Default window width")
+        metrics.font = message.font
+        metrics.text = reloaded
+        verify(message.width > metrics.advanceWidth, message.width + " px frame for " + metrics.advanceWidth + " px text")
+        compare(lineOf(reloaded).lineCount, 1)
+        verify(message.background.width === message.width && message.background.visible, "The frame is drawn")
+
+        const wide = Array(40).fill("Reloaded").join(" ")
+        win.confirm(wide)
+        expectConfirmation(wide)
+        verify(waitForPolish(win))
+        compare(message.width, win.contentItem.width - 2 * K.Units.gridUnit)
+        verify(lineOf(wide).lineCount > 1, "A long text wraps")
     }
 
     function checkReaderLayout(description) {
