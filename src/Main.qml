@@ -1507,7 +1507,7 @@ C.ApplicationWindow {
             spacing:K.Units.mediumSpacing
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service and copy its authorization token.")}
             C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText;onAccepted:connection.submit()}
-            RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing
+            RowLayout {Txt {id:portLabel;text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:portLabel.text
                     Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}}
             Txt {text:qsTr("The token is kept for this session.")}
             K.InlineMessage {visible:!!connection.problem;text:connection.problem;type:K.MessageType.Error;Layout.fillWidth:true}

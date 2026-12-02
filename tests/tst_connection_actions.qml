@@ -288,4 +288,12 @@ TestCase {
         verify(!win.pending)
         compare(fixture.requests.length, 0)
     }
+
+    function test_portFieldHasAccessibleName() {
+        openConnectionDialog()
+        const label = findVisibleItem(overlay(), item => item instanceof Controls.Label && item.text === "Local port")
+        verify(label)
+        compare(portField().Accessible.name, label.text)
+        compare(tokenField().Accessible.name, "Authorization token")
+    }
 }
