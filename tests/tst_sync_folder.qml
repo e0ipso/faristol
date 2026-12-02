@@ -281,4 +281,30 @@ TestCase {
         compare(win.notes.map(row => row.id), [packing, route, htmlNote, lockedNote])
         fixture.clearSettings()
     }
+
+    // JOPL-0140: search matches the note bodies that the folder source indexes.
+    function test_searchFindsFolderNoteBodies() {
+        const path = libraryFolder()
+        fixture.clearSettings()
+        fixture.setSetting("Connection/syncFolder", path)
+        win = folio.createObject(test)
+        verify(win)
+        tryVerify(() => win.searchBodies.has(packing) && win.searchBodies.has(htmlNote))
+        const field = findChild(win.contentItem, "searchField")
+        verify(field)
+        // "charger" appears only in the body of "Packing list"; "Ferry" only in the HTML note body.
+        field.text = "charger"
+        tryCompare(win, "query", "charger")
+        compare(win.searchResults.notes.map(result => result.id), [packing])
+        const hit = win.searchResults.notes[0]
+        verify(!hit.titleMatch)
+        compare(hit.matchRanges.excerpt.map(range => hit.excerpt.substr(range.start, range.length)), ["charger"])
+        field.text = "ferry"
+        compare(win.searchResults.notes.map(result => result.id), [htmlNote])
+        // Title search is unchanged.
+        field.text = "route"
+        compare(win.searchResults.notes.map(result => result.id), [route])
+        compare(win.searchResults.notes[0].titleMatch, true)
+        fixture.clearSettings()
+    }
 }

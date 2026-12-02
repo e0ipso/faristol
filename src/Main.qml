@@ -51,7 +51,7 @@ C.ApplicationWindow {
     property string librarySource: "none"
     readonly property bool serviceLibrary: librarySource === "service"
     // Sources whose search index provides note bodies.
-    readonly property bool canSearchBodies: librarySource === "fixture" || serviceLibrary
+    readonly property bool canSearchBodies: librarySource === "fixture" || librarySource === "folder" || serviceLibrary
     // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
     readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
     // Sources that accept edits and new notes. The folder source gains this with JOPL-0102,
