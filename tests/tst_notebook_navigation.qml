@@ -92,6 +92,11 @@ TestCase {
         compare(sidebarEntry("tickets", sidebar).text, "Tickets")
         const handoff = sidebarEntry("handoff", sidebar)
         compare(handoff.text, "Project handoff")
+        // The row icon shows the kind; assistive technology gets the same kind as text.
+        verify(sidebarEntry("proc", sidebar).icon.name.includes("folder"))
+        compare(sidebarEntry("proc", sidebar).Accessible.description, "Notebook")
+        verify(handoff.icon.name.includes("document"))
+        compare(handoff.Accessible.description, "Note")
         mouseClick(handoff)
         tryVerify(() => win.current?.id === "handoff")
         compare(win.book.id, "bravo")

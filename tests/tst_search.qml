@@ -228,6 +228,24 @@ TestCase {
         compare(field.Accessible.description, "")
     }
 
+    function test_previewContentsKinds() {
+        openSample()
+        startSearch()
+        enterQuery("Bravo")
+        const bravo = resultRows().find(row => row.modelData.id === "bravo")
+        verify(bravo, "The Bravo notebook is a result")
+        click(bravo)
+        tryCompare(win.selectedSearchResult, "id", "bravo")
+        const rows = visibleItems(control("searchPreviewScroll"), item => item.objectName === "previewContentsRow")
+        const notebook = rows.find(row => row.modelData.id === "proc")
+        const note = rows.find(row => row.modelData.id === "handoff")
+        verify(notebook && note, "The preview lists a child notebook and a note")
+        verify(notebook.icon.name.includes("folder"))
+        compare(notebook.Accessible.description, "Notebook")
+        verify(note.icon.name.includes("document"))
+        compare(note.Accessible.description, "Note")
+    }
+
     function test_previewLinksStayInert() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: [
             sampleNote("linked", "Linked reference", "See [the guide](https://example.test/guide) and [gate](:/gate).")

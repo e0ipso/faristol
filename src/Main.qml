@@ -1270,6 +1270,8 @@ C.ApplicationWindow {
                                     readonly property var row:sidebarRow.modelData
                                     text:row.folder ? win.label(row.folder) : row.note.title
                                     icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
+                                    // The icon shows the kind, so assistive technology gets it as text.
+                                    Accessible.description:row.folder ? qsTr("Notebook") : qsTr("Note")
                                     // The note being edited keeps its selection, so the writer sees which note changes.
                                     readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
                                     enabled:selected || (!win.editing&&!win.pending)
@@ -1931,8 +1933,10 @@ C.ApplicationWindow {
                                     C.ItemDelegate {
                                         required property var modelData
                                         Layout.fillWidth:true
+                                        objectName:"previewContentsRow"
                                         text:win.label(modelData)
                                         icon.name:win.themedIcon("folder")
+                                        Accessible.description:qsTr("Notebook")
                                         onClicked:win.openSearchResult({kind:"notebook", id:modelData.id})
                                     }
                                 }
@@ -1941,8 +1945,10 @@ C.ApplicationWindow {
                                     C.ItemDelegate {
                                         required property var modelData
                                         Layout.fillWidth:true
+                                        objectName:"previewContentsRow"
                                         text:modelData.title
                                         icon.name:win.themedIcon("document-open")
+                                        Accessible.description:qsTr("Note")
                                         onClicked:win.openSearchResult({kind:"note", id:modelData.id})
                                     }
                                 }
