@@ -226,16 +226,20 @@ TestCase {
     }
 
     // JOPL-0160: resource images inside a paragraph line and a list item render in the prose text.
-    // The search tests cover a missing inline image with the sample library.
+    // JOPL-0163: a missing inline image shows its name once the service answers 404.
     function test_readerResourceImagesInline() {
         const image = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
         resetFixture("Sketch ![Desk](:/" + image + ") inline\n\n- Item ![Desk again](:/" + image + ")\n" +
-                     "- Plain item\n\nCode `![kept](:/" + image + ")`")
+                     "- Plain item\n- Gone ![Old sketch](:/ffffffffffffffffffffffffffffffff)\n\n" +
+                     "Code `![kept](:/" + image + ")`")
         connectFixture()
         openFixtureNotebook()
         const reader = findChild(win.contentItem, "noteBody")
         const text = () => reader.getText(0, reader.length)
         tryVerify(() => text().split("\ufffc").length === 3, 5000, "Two inline images: " + text())
+        tryVerify(() => text().includes("Image not available: Old sketch"), 1000, "The missing image shows its name: " + text())
+        verify(fixture.requests.some(request => request.path === "/resources/ffffffffffffffffffffffffffffffff"),
+               "The missing image is requested from the service")
         verify(text().includes("![kept](:/" + image + ")"), "Code spans keep their source")
         // Each image is drawn at its own height: the fixture image is 64 px tall.
         for (let position = text().indexOf("\ufffc"); position >= 0; position = text().indexOf("\ufffc", position + 1))

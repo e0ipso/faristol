@@ -101,4 +101,18 @@ TestCase {
         compare(get("/resources/ffffffffffffffffffffffffffffffff/file?token=fixture").status, 404)
         compare(fixture.unexpectedConnections, 0)
     }
+
+    // JOPL-0163: the fixture answers a missing resource at once on every request, also after
+    // it has served a file in the same session.
+    function test_missingResourceAnswersAtOnce() {
+        compare(get("/resources/" + Sample.attachments.image + "/file?token=fixture", true).status, 200)
+        for (let round = 0; round < 3; ++round) {
+            for (const path of ["/resources/ffffffffffffffffffffffffffffffff", "/resources/ffffffffffffffffffffffffffffffff/file"]) {
+                const started = Date.now()
+                compare(get(path + "?token=fixture").status, 404, path)
+                const elapsed = Date.now() - started
+                verify(elapsed < 1000, path + " answered after " + elapsed + " ms in round " + round)
+            }
+        }
+    }
 }
