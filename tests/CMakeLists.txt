@@ -2,7 +2,8 @@ find_package(Qt6 REQUIRED COMPONENTS QuickTest)
 qt_add_executable(folio-qml-tests quicktest.cpp)
 target_link_libraries(folio-qml-tests PRIVATE Qt6::QuickTest)
 add_test(NAME folio.sample-library COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_sample.qml")
-set_tests_properties(folio.sample-library PROPERTIES
+add_test(NAME folio.artwork-catalog COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_artwork_catalog.qml")
+set_tests_properties(folio.sample-library folio.artwork-catalog PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h)
