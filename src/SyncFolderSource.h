@@ -95,6 +95,8 @@ private:
     QVariantMap forReader(QVariantMap note) const;
     // A resourceLoaded entry for the resource `id`, or {title, reason} when it cannot be read.
     QVariantMap readResource(const QString &id) const;
+    // The resourceLoaded entry for a video or another file: the path of `blob`, which Library copies.
+    static QVariantMap attachmentFile(const QString &id, const QVariantMap &fields, const QFileInfo &blob, const QString &title);
     // An item file as the save preflight read it.
     struct ItemFile {
         QFileInfo file;

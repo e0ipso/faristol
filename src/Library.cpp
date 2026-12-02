@@ -5,9 +5,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QLocale>
 #include <QMimeDatabase>
+#include <QPromise>
 #include <QRegularExpression>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 
@@ -63,8 +66,15 @@ void Library::attach(LibrarySource *source)
     relay(source, &LibrarySource::saveConflict, &Library::saveConflict);
     connect(source, &LibrarySource::resourceLoaded, this, [this, source](const QString &id, const QVariantMap &resource) {
         // A load for a library that has closed since then writes no copy.
-        if (loadingResources.contains(resourceKey(source, id)))
+        const bool temporary = resource.value(u"temporary"_s).toBool();
+        if (!loadingResources.contains(resourceKey(source, id))) {
+            if (temporary)
+                QFile::remove(resource.value(u"file"_s).toString());
+        } else if (resource.contains(u"file"_s)) {
+            copyAttachment(source, id, resource);
+        } else {
             settleResource(source, id, readyResource(id, resource));
+        }
     });
     // An answer reaches QML only from the source that took the request, while it is still active.
     connect(source, &LibrarySource::resourceCreated, this, [this, source](int requestId, QVariantMap resource) {
@@ -112,13 +122,30 @@ QVariantMap Library::readyResource(const QString &id, const QVariantMap &resourc
     const auto mime = resource.value(u"mime"_s).toString();
     const auto title = resource.value(u"title"_s).toString();
     const auto data = resource.value(u"data"_s).toByteArray();
-    if (mime.startsWith(u"image/"_s)) {
+    if (LibrarySource::readsIntoMemory(mime)) {
         const QString url = u"data:"_s + mime + u";base64,"_s + QString::fromLatin1(data.toBase64());
         return {{u"state"_s, u"ready"_s}, {u"kind"_s, u"image"_s}, {u"title"_s, title}, {u"mime"_s, mime}, {u"source"_s, url}};
     }
-    const auto path = writeAttachment(id, title, mime, data);
-    if (path.isEmpty())
-        return {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, tr("Folio cannot make a copy of this attachment to show it.")}};
+    const auto path = attachmentPath(id, title, mime);
+    QFile file(path);
+    if (path.isEmpty() || !file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(data) != data.size() || !file.flush()) {
+        file.remove();
+        return copyFailure(title);
+    }
+    file.close();
+    return attachmentEntry(path, title, mime);
+}
+
+QVariantMap Library::copyFailure(const QString &title)
+{
+    return {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, tr("Folio cannot make a copy of this attachment to show it.")}};
+}
+
+QVariantMap Library::attachmentEntry(const QString &path, const QString &title, const QString &mime)
+{
+    // The copy is for viewing: Folio never reads it back into the library.
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadUser);
+    const auto size = QFileInfo(path).size();
     const auto type = QMimeDatabase().mimeTypeForName(mime);
     const auto icon = type.isValid() ? type.iconName() : u"application-octet-stream"_s;
     return {{u"state"_s, u"ready"_s},
@@ -127,12 +154,52 @@ QVariantMap Library::readyResource(const QString &id, const QVariantMap &resourc
             {u"mime"_s, mime},
             {u"type"_s, type.isValid() && !type.comment().isEmpty() ? type.comment() : mime},
             {u"icon"_s, icon},
-            {u"size"_s, data.size()},
-            {u"sizeText"_s, QLocale().formattedDataSize(data.size())},
+            {u"size"_s, size},
+            {u"sizeText"_s, QLocale().formattedDataSize(size)},
             {u"source"_s, QUrl::fromLocalFile(path).toString()}};
 }
 
-QString Library::writeAttachment(const QString &id, const QString &title, const QString &mime, const QByteArray &data)
+void Library::copyAttachment(LibrarySource *source, const QString &id, const QVariantMap &resource)
+{
+    const auto title = resource.value(u"title"_s).toString();
+    const auto mime = resource.value(u"mime"_s).toString();
+    const auto from = resource.value(u"file"_s).toString();
+    const bool temporary = resource.value(u"temporary"_s).toBool();
+    const auto path = attachmentPath(id, title, mime);
+    if (path.isEmpty()) {
+        if (temporary)
+            QFile::remove(from);
+        settleResource(source, id, copyFailure(title));
+        return;
+    }
+    // A large file takes a while to copy, so the copy runs on a worker thread (JOPL-0184). The
+    // worker gets only the paths and the promise, never this object.
+    auto promise = std::make_shared<QPromise<bool>>();
+    promise->start();
+    auto *watcher = new QFutureWatcher<bool>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, source, id, title, mime, path]() {
+        watcher->deleteLater();
+        settleResource(source, id, watcher->result() ? attachmentEntry(path, title, mime) : copyFailure(title));
+    });
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, from, path, temporary]() {
+        // A source's own download moves into place when it can; a sync folder file is copied and
+        // stays as it is. Both stream through the file system, not through memory.
+        bool copied = (temporary && QFile::rename(from, path)) || QFile::copy(from, path);
+        if (!copied)
+            QFile::remove(path);
+        if (temporary)
+            QFile::remove(from);
+        if (QFileInfo(path).size() > LibrarySource::maxAttachmentSize) {
+            QFile::remove(path);
+            copied = false;
+        }
+        promise->addResult(copied);
+        promise->finish();
+    });
+}
+
+QString Library::attachmentPath(const QString &id, const QString &title, const QString &mime)
 {
     if (!attachmentDir) {
         attachmentDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/joplin-folio-attachments-XXXXXX"_s);
@@ -155,16 +222,7 @@ QString Library::writeAttachment(const QString &id, const QString &title, const 
     const auto number = QString::number(++attachmentCount);
     if (!folder.mkdir(number))
         return {};
-    const auto path = folder.filePath(number + u'/' + name);
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(data) != data.size() || !file.flush()) {
-        file.remove();
-        return {};
-    }
-    file.close();
-    // The copy is for viewing: Folio never reads it back into the library.
-    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadUser);
-    return path;
+    return folder.filePath(number + u'/' + name);
 }
 
 bool Library::openResource(const QString &id)

@@ -1,13 +1,16 @@
 #include "Api.h"
+#include <QDir>
 #include <QHttpMultiPart>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QTemporaryFile>
 #include <QUrlQuery>
 #include <QUuid>
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -184,23 +187,58 @@ void Api::loadResource(QString id)
                 return;
             }
             auto *reply = network.get(serviceRequest(credentials, u"resources/"_s + id + u"/file"_s, {}, 0));
-            // Stop a download that grows past the limit instead of holding it in memory.
-            connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received) {
-                if (received > maxResourceSize)
+            // An image is read into memory. A video or another file goes to a temporary file as it
+            // arrives, and Library makes the session copy from it (JOPL-0184).
+            const bool inMemory = readsIntoMemory(details.value(u"mime"_s).toString());
+            const qint64 limit = inMemory ? maxResourceSize : maxAttachmentSize;
+            std::shared_ptr<QTemporaryFile> download;
+            auto writeFailed = std::make_shared<bool>(false);
+            if (!inMemory) {
+                // The temporary file is removed with the reply unless Library takes it over.
+                download = std::make_shared<QTemporaryFile>(QDir::tempPath() + u"/joplin-folio-download-XXXXXX"_s);
+                *writeFailed = !download->open();
+                // Qt's network thread stops reading from the socket while this much waits here.
+                reply->setReadBufferSize(1024 * 1024);
+                connect(reply, &QIODevice::readyRead, reply, [reply, download, writeFailed]() {
+                    const auto chunk = reply->readAll();
+                    if (!*writeFailed && download->write(chunk) != chunk.size())
+                        *writeFailed = true;
+                    if (*writeFailed)
+                        reply->abort();
+                });
+            }
+            // Stop a download that grows past the limit instead of holding or writing it.
+            connect(reply, &QNetworkReply::downloadProgress, reply, [reply, limit](qint64 received) {
+                if (received > limit)
                     reply->abort();
             });
-            connect(reply, &QNetworkReply::finished, this, [this, reply, id, revision, details, title, fail]() {
+            connect(reply, &QNetworkReply::finished, this, [this, reply, id, revision, details, title, fail, limit, download, writeFailed]() {
                 reply->deleteLater();
                 if (libraryRevision != revision)
                     return;
                 const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                const auto data = reply->error() ? QByteArray() : reply->read(maxResourceSize + 1);
-                if (reply->error() == QNetworkReply::OperationCanceledError || data.size() > maxResourceSize)
+                QByteArray data;
+                if (!reply->error() && download) {
+                    const auto rest = reply->readAll();
+                    if (*writeFailed || download->write(rest) != rest.size() || !download->flush())
+                        *writeFailed = true;
+                    download->close();
+                } else if (!reply->error()) {
+                    data = reply->read(limit + 1);
+                }
+                if (*writeFailed)
+                    Q_EMIT resourceFailed(id, title, tr("Folio cannot make a copy of this attachment to show it."));
+                else if (reply->error() == QNetworkReply::OperationCanceledError || data.size() > limit)
                     Q_EMIT resourceFailed(id, title, tr("This attachment is too large to show."));
                 else if (reply->error() || status / 100 != 2)
                     fail(title, status);
-                else
+                else if (download) {
+                    // Library takes the file over and removes it after the copy.
+                    download->setAutoRemove(false);
+                    Q_EMIT resourceLoaded(id, resourceFileEntry(id, details, download->fileName(), true));
+                } else {
                     Q_EMIT resourceLoaded(id, resourceEntry(id, details, data));
+                }
             });
         },
         [fail](int status) {

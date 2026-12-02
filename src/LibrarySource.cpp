@@ -49,3 +49,17 @@ QVariantMap LibrarySource::resourceEntry(const QString &id, const QVariantMap &m
         title = metadata.value(u"filename"_s).toString();
     return {{u"id"_s, id}, {u"title"_s, title}, {u"mime"_s, metadata.value(u"mime"_s).toString()}, {u"data"_s, data}};
 }
+
+QVariantMap LibrarySource::resourceFileEntry(const QString &id, const QVariantMap &metadata, const QString &file, bool temporary)
+{
+    auto entry = resourceEntry(id, metadata, {});
+    entry.remove(u"data"_s);
+    entry.insert(u"file"_s, file);
+    entry.insert(u"temporary"_s, temporary);
+    return entry;
+}
+
+bool LibrarySource::readsIntoMemory(const QString &mime)
+{
+    return mime.startsWith(u"image/"_s);
+}

@@ -374,6 +374,40 @@ TestCase {
         compare(downloads(), downloaded, "Return opens the copy that is already loaded")
     }
 
+    // JOPL-0184: a video larger than 32 MiB plays from the service. It goes to the session copy as
+    // it arrives, so the memory use does not grow by its size. An image that large is refused.
+    function test_readerLargeAttachments() {
+        const video = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5", image = "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
+        const size = 48 * 1024 * 1024
+        fixture.addLargeAttachment(video, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "screen-recording.webm", size)
+        fixture.addLargeAttachment(image, "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "scan.png", size)
+        resetFixture("Recording:\n\n![screen-recording.webm](:/" + video + ")\n\n![scan.png](:/" + image + ")\n\nEnd.")
+        connectFixture()
+
+        const resident = fixture.resetPeakMemory()
+        verify(resident > 0, "The system reports memory use")
+        lib.resource(video)
+        tryVerify(() => lib.resource(video).state !== "loading", 20000, "The video loads")
+        const growth = fixture.peakMemory() - resident
+        const entry = lib.resource(video)
+        compare(entry.state, "ready", entry.reason)
+        compare(entry.size, size)
+        verify(growth < size / 1024 / 2, "Memory grew by " + growth + " KiB for a " + size / 1024 + " KiB video")
+        compare(fixture.attachmentFile(entry.source), {exists: true, writable: false, size: size})
+
+        openFixtureNotebook()
+        const reader = findChild(win.contentItem, "readerScroll")
+        let player
+        tryVerify(() => !!(player = findVisibleItem(reader, item => item.objectName === "noteVideo")), 5000,
+                  "The large video shows a player")
+        compare(player.Accessible.name, "Video screen-recording.webm")
+        tryVerify(() => player.player.duration > 0 && player.player.seekable, 10000, "The large video plays")
+        tryVerify(() => lib.resource(image).state === "failed", 20000, "The large image is refused")
+        compare(lib.resource(image).reason, "This attachment is too large to show.")
+        tryVerify(() => !!findVisibleItem(reader, item => item.objectName === "noteImagePlaceholderName"
+                                          && item.text === "Image not available: scan.png"), 5000, "The image shows its placeholder")
+    }
+
     function test_copyCodeBlocks() {
         resetFixture("```js\n  closed  \n\tline two\n```\n\n" +
                      "  ~~~py\n    indented  \n  \tline two\n  ~~~\n\n" +

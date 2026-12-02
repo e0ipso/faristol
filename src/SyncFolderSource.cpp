@@ -695,8 +695,9 @@ void SyncFolderSource::discardCreateDraft()
 
 void SyncFolderSource::loadResource(QString id)
 {
-    // Images are read when a note shows them, on the GUI thread; a resource is at most
-    // maxResourceSize bytes. The answer waits for the event loop, as from the other sources.
+    // Images are read when a note shows them, on the GUI thread; an image is at most
+    // maxResourceSize bytes. Other files are only checked here. The answer waits for the event
+    // loop, as from the other sources.
     QTimer::singleShot(0, this, [this, id, expected = generation]() {
         if (expected != generation)
             return;
@@ -726,6 +727,8 @@ QVariantMap SyncFolderSource::readResource(const QString &id) const
     if (flag(item->fields, u"encryption_applied"_s) || flag(item->fields, u"encryption_blob_encrypted"_s))
         return failure(title, tr("This attachment is encrypted."));
     const QFileInfo blob(folder.filePath(u".resource/"_s + id));
+    if (!readsIntoMemory(item->fields.value(u"mime"_s).toString()))
+        return attachmentFile(id, item->fields, blob, title);
     if (blob.size() > maxResourceSize)
         return failure(title, tr("This attachment is too large to show."));
     const auto data = readItemFile(blob);
@@ -735,6 +738,25 @@ QVariantMap SyncFolderSource::readResource(const QString &id) const
     if (data->startsWith("JED01"))
         return failure(title, tr("This attachment is encrypted."));
     return resourceEntry(id, item->fields, *data);
+}
+
+QVariantMap SyncFolderSource::attachmentFile(const QString &id, const QVariantMap &fields, const QFileInfo &blob, const QString &title)
+{
+    // Library copies a video or another file without reading it into memory (JOPL-0184), so only
+    // its first bytes are read here.
+    auto failure = [&title](const QString &reason) {
+        return QVariantMap{{u"title"_s, title}, {u"reason"_s, reason}};
+    };
+    if (blob.isSymLink() || !blob.isFile())
+        return failure(tr("The sync folder does not have this attachment’s file yet."));
+    if (blob.size() > maxAttachmentSize)
+        return failure(tr("This attachment is too large to show."));
+    QFile file(blob.filePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return failure(tr("The sync folder does not have this attachment’s file yet."));
+    if (file.read(5) == "JED01")
+        return failure(tr("This attachment is encrypted."));
+    return resourceFileEntry(id, fields, blob.filePath(), false);
 }
 
 bool SyncFolderSource::editable(const QVariantMap &note) const

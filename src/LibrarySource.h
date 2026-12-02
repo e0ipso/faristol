@@ -29,7 +29,8 @@ public:
     // Whether Folio may edit this note, as loaded by loadNote or returned by saved.
     Q_INVOKABLE virtual bool editable(const QVariantMap &note) const = 0;
     // Load resource: reads the metadata and bytes of the resource `id`, a 32-digit hex ID, and
-    // emits resourceLoaded (see resourceEntry) or resourceFailed with the same ID.
+    // emits resourceLoaded (see resourceEntry and resourceFileEntry) or resourceFailed with the
+    // same ID. Only an image's bytes are read into memory (see readsIntoMemory).
     virtual void loadResource(QString id) = 0;
     // Create resource: stores `data` as a new Joplin resource. `file` names the file for Joplin:
     // {title, mime, extension}. Emits resourceCreated or resourceCreateFailed with the same request
@@ -70,8 +71,14 @@ Q_SIGNALS:
     void resourceCreateFailed(int requestId, QString reason);
 
 public:
-    // Folio does not read a larger resource file into memory.
+    // Folio reads an image into memory and shows it as a data URL, so it refuses a larger one.
     static constexpr qint64 maxResourceSize = 32 * 1024 * 1024;
+    // A video or another file never goes into memory: its bytes go to a read-only session copy in
+    // the temporary folder (JOPL-0184). Folio refuses a larger one, because the temporary folder
+    // can be in memory (tmpfs) and every attachment the person opens stays there for the session.
+    static constexpr qint64 maxAttachmentSize = qint64(2) * 1024 * 1024 * 1024;
+    // Whether Folio reads a resource of this MIME type into memory: only images.
+    static bool readsIntoMemory(const QString &mime);
     // Whether `id` is a Joplin item ID: 32 hexadecimal digits.
     static bool validResourceId(const QString &id);
 
@@ -98,4 +105,8 @@ protected:
     static QVariantMap searchBodyEntry(const QVariantMap &note);
     // One resourceLoaded entry: {id, title, mime, data}. `title` falls back to `filename`.
     static QVariantMap resourceEntry(const QString &id, const QVariantMap &metadata, const QByteArray &data);
+    // A resourceLoaded entry whose bytes are in the local file `file`: {id, title, mime, file,
+    // temporary}. Library copies the file. When `temporary` is true, the file is the source's own
+    // download and Library takes it over and removes it.
+    static QVariantMap resourceFileEntry(const QString &id, const QVariantMap &metadata, const QString &file, bool temporary);
 };

@@ -1040,6 +1040,57 @@ TestCase {
         fixture.clearSettings()
     }
 
+    // JOPL-0184: a video larger than 32 MiB in .resource/<id> plays from a session copy. Folio
+    // copies the file without reading it into memory and leaves it as it is. An image that large
+    // still shows the placeholder.
+    function test_folderLargeAttachments() {
+        const recorded = "a323456789abcdef0123456789abcdef"
+        const video = "b323456789abcdef0123456789abcdef"
+        const scan = "c323456789abcdef0123456789abcdef"
+        const size = 48 * 1024 * 1024
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[recorded + ".md"] = note(recorded, travel, "Screen recording",
+                                       "Recording:\n\n![screen-recording.webm](:/" + video + ")\n\n![scan.png](:/" + scan + ")\n\nEnd.",
+                                       "2026-11-03T10:00:00.000Z", {})
+        files[video + ".md"] = item("screen-recording.webm", "", {id: video, mime: "video/webm", type_: 4})
+        files[scan + ".md"] = item("scan.png", "", {id: scan, mime: "image/png", type_: 4})
+        const path = makeFolder({})
+        fixture.makeSyncDirectory(path, ".resource")
+        for (const name of Object.keys(files))
+            fixture.writeSyncFile(path, name, files[name])
+        fixture.writeLargeSyncResource(path, video, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", size)
+        fixture.writeLargeSyncResource(path, scan, "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", size)
+        const original = fixture.attachmentFile("file://" + path + "/.resource/" + video)
+        openFolderWindow(path)
+
+        const resident = fixture.resetPeakMemory()
+        verify(resident > 0, "The system reports memory use")
+        lib.resource(video)
+        tryVerify(() => lib.resource(video).state !== "loading", 20000, "The video loads")
+        const growth = fixture.peakMemory() - resident
+        const entry = lib.resource(video)
+        compare(entry.state, "ready", entry.reason)
+        compare(entry.size, size)
+        verify(growth < size / 1024 / 2, "Memory grew by " + growth + " KiB for a " + size / 1024 + " KiB video")
+        compare(fixture.attachmentFile(entry.source), {exists: true, writable: false, size: size})
+        verify(entry.source.indexOf(path) < 0, "The player gets a copy, never the sync folder's file")
+        compare(fixture.attachmentFile("file://" + path + "/.resource/" + video), original, "The sync folder's file stays as it is")
+
+        win.openNoteInNotebook(win.notes.find(row => row.id === recorded))
+        tryVerify(() => win.current?.id === recorded && !win.pending)
+        const reader = control("readerScroll")
+        let player
+        tryVerify(() => !!(player = findVisibleItem(reader, child => child.objectName === "noteVideo")), 5000,
+                  "The large video shows a player")
+        tryVerify(() => player.player.duration > 0 && player.player.seekable, 10000, "The large video plays")
+        tryVerify(() => lib.resource(scan).state === "failed", 5000, "The large image is refused")
+        compare(lib.resource(scan).reason, "This attachment is too large to show.")
+        tryVerify(() => !!findVisibleItem(reader, child => child.objectName === "noteImagePlaceholderName"
+                                          && child.text === "Image not available: scan.png"), 5000, "The image shows its placeholder")
+        fixture.clearSettings()
+    }
+
     function findVisibleItems(item, matches) {
         if (!item.visible)
             return []

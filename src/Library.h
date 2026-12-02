@@ -59,7 +59,8 @@ public:
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
     // image's source is a data URL. A video or another file is copied, read-only, into a private
-    // folder for the session (JOPL-0129); its source is that copy's file URL, and the entry also
+    // folder for the session (JOPL-0129). That copy never passes through memory and may be up to
+    // LibrarySource::maxAttachmentSize bytes (JOPL-0184). Its source is the copy's file URL, and the entry also
     // has `size` in bytes, `sizeText`, `type` (the MIME type's description) and `icon` (a theme
     // icon name). Starts a load when needed and emits resourceChanged when it ends. Loaded
     // resources stay cached for the session; a failure is tried again after the next libraryReady.
@@ -124,10 +125,16 @@ private:
     QString resourceKey(const LibrarySource *source, const QString &id) const;
     void refuseAttach(int requestId, const QString &reason);
     void settleResource(LibrarySource *source, const QString &id, const QVariantMap &entry);
-    // The resourceChanged entry for a loaded resource.
+    // The resourceChanged entry for a resource loaded into memory.
     QVariantMap readyResource(const QString &id, const QVariantMap &resource);
-    // Writes a read-only session copy of a video or file and returns its path, or an empty string.
-    QString writeAttachment(const QString &id, const QString &title, const QString &mime, const QByteArray &data);
+    // Copies a resource that a source loaded as a file into a session copy on a worker thread,
+    // then settles it (JOPL-0184).
+    void copyAttachment(LibrarySource *source, const QString &id, const QVariantMap &resource);
+    // Makes a new numbered folder for a session copy and returns the copy's path, or an empty string.
+    QString attachmentPath(const QString &id, const QString &title, const QString &mime);
+    // Makes the session copy at `path` read-only and returns its ready entry.
+    static QVariantMap attachmentEntry(const QString &path, const QString &title, const QString &mime);
+    static QVariantMap copyFailure(const QString &title);
     template<typename... Args>
     void relay(LibrarySource *source, void (LibrarySource::*from)(Args...), void (Library::*to)(Args...));
 };

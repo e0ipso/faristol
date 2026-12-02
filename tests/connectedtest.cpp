@@ -140,7 +140,10 @@ public:
                         return;
                     }
                     if (const auto attachment = respondAttachment(method, url)) {
-                        sendResponse(socket, attachment->status, attachment->body, attachment->contentType);
+                        if (!attachment->stream.isEmpty())
+                            streamFile(socket, attachment->stream, attachment->contentType);
+                        else
+                            sendResponse(socket, attachment->status, attachment->body, attachment->contentType);
                         return;
                     }
                     const auto [status, response] = respond(method, url, body);
@@ -606,6 +609,47 @@ public:
         return {{u"exists"_s, file.exists()}, {u"writable"_s, file.isWritable()}, {u"size"_s, file.size()}};
     }
 
+    // JOPL-0184: a large attachment that the service serves under `id`. It is the fixture
+    // attachment `fixtureId` followed by zeros up to `size` bytes, written as a sparse file so
+    // that it takes almost no disk space. A padded WebM still plays.
+    Q_INVOKABLE void addLargeAttachment(const QString &id, const QString &fixtureId, const QString &title, qint64 size)
+    {
+        auto resource = attachments.value(fixtureId);
+        const auto path = largeFiles.filePath(id);
+        writeLargeFile(resource, path, size);
+        resource.insert(u"id"_s, id);
+        resource.insert(u"title"_s, title);
+        resource.insert(u"filename"_s, title);
+        resource.insert(u"size"_s, size);
+        largeAttachments.insert(id, resource);
+        largePaths.insert(id, path);
+    }
+
+    // JOPL-0184: writes the same kind of large file as .resource/<id> of a disposable sync folder.
+    Q_INVOKABLE void writeLargeSyncResource(const QString &folder, const QString &id, const QString &fixtureId, qint64 size)
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s) || !QDir(folder).mkpath(u".resource"_s))
+            qFatal("Large sync resources are written only in disposable sync folders");
+        writeLargeFile(attachments.value(fixtureId), QDir(folder).filePath(u".resource/"_s + id), size);
+    }
+
+    // Resets the peak resident memory of this process (Linux /proc/self/clear_refs) and returns the
+    // resident memory now, in KiB, or -1 when the system does not report it.
+    Q_INVOKABLE double resetPeakMemory() const
+    {
+        QFile clear(u"/proc/self/clear_refs"_s);
+        if (!clear.open(QIODevice::WriteOnly) || clear.write("5") != 1)
+            return -1;
+        clear.close();
+        return memoryStatus("VmRSS:");
+    }
+
+    // The peak resident memory since resetPeakMemory, in KiB, or -1.
+    Q_INVOKABLE double peakMemory() const
+    {
+        return memoryStatus("VmHWM:");
+    }
+
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
     {
         unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};
@@ -627,7 +671,56 @@ private:
         int status;
         QByteArray body;
         QByteArray contentType;
+        // A large file that is sent in parts, so the fixture never holds it in memory.
+        QString stream = {};
     };
+
+    static void writeLargeFile(const QJsonObject &fixtureResource, const QString &path, qint64 size)
+    {
+        QFile source(QDir(QStringLiteral(FOLIO_ATTACHMENTS_DIR)).filePath(fixtureResource.value(u"filename"_s).toString()));
+        QFile out(path);
+        if (fixtureResource.isEmpty() || !source.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            qFatal("Could not write a large fixture attachment");
+        const auto start = source.readAll();
+        if (out.write(start) != start.size() || !out.resize(size))
+            qFatal("Could not write a large fixture attachment");
+    }
+
+    static double memoryStatus(const QByteArray &key)
+    {
+        QFile status(u"/proc/self/status"_s);
+        if (!status.open(QIODevice::ReadOnly))
+            return -1;
+        for (const auto &line : status.readAll().split('\n')) {
+            if (line.startsWith(key))
+                return line.mid(key.size()).trimmed().split(' ').first().toDouble();
+        }
+        return -1;
+    }
+
+    // Sends a file in parts of at most 1 MiB, with at most 2 MiB waiting in the socket.
+    void streamFile(QTcpSocket *socket, const QString &path, const QByteArray &contentType)
+    {
+        auto file = std::make_shared<QFile>(path);
+        if (!file->open(QIODevice::ReadOnly)) {
+            sendResponse(socket, 500, R"({"error":"Could not read the fixture attachment"})");
+            return;
+        }
+        socket->write("HTTP/1.1 200 OK\r\nContent-Type: " + contentType + "\r\nContent-Length: " + QByteArray::number(file->size())
+                      + "\r\nConnection: close\r\n\r\n");
+        constexpr qint64 part = 1024 * 1024;
+        auto send = [socket, file]() {
+            while (file->isOpen() && socket->bytesToWrite() < 2 * part) {
+                socket->write(file->read(part));
+                if (file->atEnd()) {
+                    file->close();
+                    socket->disconnectFromHost();
+                }
+            }
+        };
+        connect(socket, &QTcpSocket::bytesWritten, socket, send);
+        send();
+    }
 
     void sendResponse(QTcpSocket *socket, int status, const QByteArray &response, const QByteArray &contentType = "application/json")
     {
@@ -857,7 +950,7 @@ private:
         const QUrlQuery query(url);
         if (query.queryItemValue(u"token"_s) != token)
             return AttachmentReply{403, R"({"error":"Invalid token"})", "application/json"};
-        const auto resource = attachments.value(parts.at(1));
+        const auto resource = attachments.value(parts.at(1), largeAttachments.value(parts.at(1)));
         if (resource.isEmpty())
             return AttachmentReply{404, R"({"error":"Resource not found"})", "application/json"};
         if (parts.size() == 2) {
@@ -869,6 +962,8 @@ private:
         }
         if (createdResourceData.contains(parts.at(1)))
             return AttachmentReply{200, createdResourceData.value(parts.at(1)), resource.value(u"mime"_s).toString().toLatin1()};
+        if (largeAttachments.contains(parts.at(1)))
+            return AttachmentReply{200, {}, resource.value(u"mime"_s).toString().toLatin1(), largePaths.value(parts.at(1))};
         QFile file(attachmentDir.filePath(resource.value(u"filename"_s).toString()));
         if (!file.open(QIODevice::ReadOnly))
             return AttachmentReply{500, R"({"error":"Could not read the fixture attachment"})", "application/json"};
@@ -946,6 +1041,10 @@ private:
     QMap<QString, QByteArray> createdResourceData;
     int resourceReply = 200;
     std::unique_ptr<QMimeData> dragData;
+    // Large attachments for JOPL-0184, kept apart from the fixture manifest.
+    QTemporaryDir largeFiles;
+    QMap<QString, QJsonObject> largeAttachments;
+    QMap<QString, QString> largePaths;
 };
 
 class ConnectedSetup : public QObject
