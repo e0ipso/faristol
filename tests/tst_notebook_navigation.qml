@@ -776,6 +776,67 @@ TestCase {
         }
     }
 
+    function test_cardSizes_data() {
+        const narrow = {width: 720, height: 600, font: Qt.font({pointSize: 16})}
+        const rows = []
+        for (const size of ["small", "medium", "large"]) {
+            rows.push({tag: size + " in the default window", size: size, properties: {}})
+            rows.push({tag: size + " at 720 px and 16 pt", size: size, properties: narrow})
+        }
+        return rows
+    }
+
+    // Each notebook card size (JOPL-0134) is read from the stored preference, sets the readable card
+    // width and column cap, and keeps every card and caption inside the shelf.
+    function test_cardSizes(data) {
+        fixture.setSetting("Shelf/cardSize", data.size)
+        openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        compare(win.cardSize, data.size)
+        const covers = Sample.books.filter(book => !book.parent_id).map(book => shelfCover(book.id))
+        const grid = covers[0].parent
+        const sizing = {small: {scale: .8, columns: 4}, medium: {scale: 1, columns: 3}, large: {scale: 1.3, columns: 2}}[data.size]
+        const readable = Math.max(15 * K.Units.gridUnit, 17 * win.textHeight)
+        const minimum = Math.min(grid.width, sizing.scale * readable)
+        const gutter = K.Units.gridUnit + K.Units.smallSpacing
+        const columns = Math.max(1, Math.min(sizing.columns, Math.floor((grid.width + gutter) / (minimum + gutter))))
+        tryCompare(grid, "cols", columns)
+        verify(waitForPolish(win))
+        compare(grid.minimumCardWidth, minimum)
+        compare(new Set(covers.map(cover => cover.x)).size, columns, "Covers sit in " + columns + " columns")
+        compare(grid.cardHeight, sizing.scale * Math.min(13 * K.Units.gridUnit, win.height * .279))
+        for (const cover of covers) {
+            const name = cover.modelData.id
+            verify(cover.width >= grid.minimumCardWidth, name + " is at least the readable card width")
+            verify(cover.x + cover.width <= grid.width + 0.5, name + " fits the shelf")
+            const caption = findVisibleItem(cover.contentItem, item => item.objectName === "coverCounts").parent.parent
+            const jacket = coverJacket(cover)
+            verify(caption.y >= jacket.y + jacket.height, name + " caption is below the artwork")
+            verify(caption.y + caption.height <= cover.contentItem.height + 0.5, name + " caption stays inside the card")
+        }
+    }
+
+    // A size change resizes the cards at once: larger sizes never add columns (JOPL-0134).
+    function test_cardSizeChangeResizesTheShelf() {
+        openSizedWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        const grid = shelfCover("work").parent
+        const measure = () => ({cols: grid.cols, width: shelfCover("work").width, height: shelfCover("work").height})
+        win.setCardSizePreference("small")
+        verify(waitForPolish(win))
+        const small = measure()
+        win.setCardSizePreference("medium")
+        verify(waitForPolish(win))
+        const medium = measure()
+        win.setCardSizePreference("large")
+        verify(waitForPolish(win))
+        const large = measure()
+        verify(small.cols >= medium.cols && medium.cols >= large.cols, JSON.stringify([small, medium, large]))
+        verify(large.width > small.width, "Large cards are wider than small ones")
+        verify(large.height > small.height, "Large cards are taller than small ones")
+        compare(fixture.settingsValues()["Shelf/cardSize"], "large")
+        win.setCardSizePreference("huge")
+        compare(win.cardSize, "large", "An unknown size is ignored")
+    }
+
     TextMetrics { id: promptMetrics }
 
     function test_toolbarSpacing_data() {

@@ -121,18 +121,26 @@ TestCase {
         fixture.setSetting("Window/height", 600)
         // Per-notebook covers (JOPL-0069) live in their own category and survive Restore defaults.
         fixture.setSetting("NotebookCovers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 3)
+        fixture.setSetting("Shelf/cardSize", "large")
         openWindow()
         compare(win.librarySource, "folder")
         const dialog = openWithShortcut()
         compare(findChild(dialog.contentItem, "syncFolderPreference").text, folder)
         const port = findChild(dialog.contentItem, "portPreference")
         compare(port.value, 5555)
+        const cardSize = findChild(dialog.contentItem, "cardSizePreference")
+        compare(win.cardSize, "large")
+        compare(cardSize.currentValue, "large")
 
         dialog.reset()
         const stored = fixture.settingsValues()
         compare(Number(stored["Connection/port"]), 41184)
         compare(win.connectedPort, 41184)
         compare(port.value, 41184)
+        // The JOPL-0037 card sizing is the default (JOPL-0134).
+        compare(stored["Shelf/cardSize"], "medium")
+        compare(win.cardSize, "medium")
+        compare(cardSize.currentValue, "medium")
         compare(stored["Connection/syncFolder"], folder)
         compare(stored["SampleLibrary/last"], "sample-note")
         compare(Number(stored["Window/width"]), 760)
@@ -140,6 +148,60 @@ TestCase {
         compare(Number(stored["NotebookCovers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]), 3)
         compare(win.librarySource, "folder")
         compare(fixture.syncFolderSnapshot(folder), before)
+    }
+
+    // The card size control stores the choice, the shelf follows it at once, and a new window
+    // reads it again (JOPL-0134).
+    function test_cardSizeChoiceIsStored() {
+        fixture.setSetting("Window/width", 800)
+        fixture.setSetting("Window/height", 700)
+        openWindow()
+        compare(win.cardSize, "medium")
+        const dialog = openWithShortcut()
+        const cardSize = findChild(dialog.contentItem, "cardSizePreference")
+        compare(cardSize.currentValue, "medium")
+        compare(cardSize.model.map(entry => entry.text), ["Small", "Medium", "Large"])
+        cardSize.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Down)
+        compare(cardSize.currentValue, "large")
+        compare(fixture.settingsValues()["Shelf/cardSize"], "large")
+        compare(win.cardSize, "large")
+        keyClick(Qt.Key_Up)
+        keyClick(Qt.Key_Up)
+        compare(win.cardSize, "small")
+        compare(fixture.settingsValues()["Shelf/cardSize"], "small")
+        dialog.reset()
+        compare(cardSize.currentValue, "medium", "Restore defaults updates a control the user changed")
+        compare(win.cardSize, "medium")
+        keyClick(Qt.Key_Down)
+        compare(win.cardSize, "large")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+
+        win.destroy()
+        win = null
+        openWindow()
+        compare(win.cardSize, "large", "The choice persists across restarts")
+        compare(openWithShortcut().contentItem.children.length > 0, true)
+        compare(findChild(configureDialog().contentItem, "cardSizePreference").currentValue, "large")
+    }
+
+    // The dialog fits the narrow 720 px window with a 16 pt font.
+    function test_dialogFitsTheNarrowWindow() {
+        fixture.setSetting("Window/width", 720)
+        fixture.setSetting("Window/height", 600)
+        win = folio.createObject(test, {font: Qt.font({pointSize: 16})})
+        verify(win)
+        verify(waitForPolish(win))
+        const dialog = openWithShortcut()
+        verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
+        verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
+        for (const name of ["portPreference", "cardSizePreference"]) {
+            const control = findChild(dialog.contentItem, name)
+            const corner = control.mapToItem(dialog.contentItem, 0, 0)
+            verify(corner.y + control.height <= dialog.contentItem.height + 0.5, name + " is inside the dialog")
+            verify(corner.x + control.width <= dialog.contentItem.width + 0.5, name + " fits the dialog width")
+        }
     }
 
     function test_closeReturnsFocus() {

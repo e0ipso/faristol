@@ -114,13 +114,34 @@ C.ApplicationWindow {
     // defaults leaves the open sync folder, the window state, the sample library and per-notebook
     // covers alone, and never touches notes.
     readonly property var appPreferences: [
-        {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value}
+        {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value},
+        {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value}
     ]
     function restoreDefaultPreferences() {
         for (const preference of appPreferences) {
             preference.settings.setValue(preference.key, preference.defaultValue)
             preference.apply(preference.defaultValue)
         }
+    }
+    // Shelf display preferences, read and written explicitly like connectionPrefs.
+    Settings { id: shelfPrefs; category: "Shelf" }
+    // Notebook card sizes (JOPL-0134). Each one scales the readable card width and the card height,
+    // and caps the shelf columns. "medium" is the JOPL-0037 sizing.
+    readonly property var cardSizes: ({
+        small: {scale: .8, columns: 4},
+        medium: {scale: 1, columns: 3},
+        large: {scale: 1.3, columns: 2}
+    })
+    property string cardSize: "medium"
+    readonly property var cardSizing: cardSizes[cardSize] ?? cardSizes.medium
+    function validCardSize(size) {
+        return typeof size === "string" && Object.keys(cardSizes).includes(size)
+    }
+    function setCardSizePreference(size) {
+        if (!validCardSize(size))
+            return
+        shelfPrefs.setValue("cardSize", size)
+        cardSize = size
     }
     function setPortPreference(port) {
         if (!validPort(port))
@@ -214,6 +235,8 @@ C.ApplicationWindow {
         library.openFixture(fixtureBooks, fixtureNotes)
         const port = connectionPrefs.value("port")
         connectedPort = validPort(port) ? Number(port) : 41184
+        const size = shelfPrefs.value("cardSize")
+        cardSize = validCardSize(size) ? size : "medium"
         const folder = connectionPrefs.value("syncFolder", "")
         if (folder)
             openSyncFolder(String(folder))
@@ -1880,11 +1903,13 @@ C.ApplicationWindow {
                         Grid {
                             id:coverGrid
                             Layout.fillWidth:true;Layout.preferredWidth:1
-                            // Fit as many readable cards as the content width allows, up to the design's three.
-                            // The desktop font can grow without the grid unit, so the card's minimum follows both.
-                            readonly property real minimumCardWidth:Math.max(15*win.u,17*win.textHeight)
-                            readonly property int cols:Math.max(1,Math.min(3,Math.floor((width+columnSpacing)/(minimumCardWidth+columnSpacing))))
-                            readonly property real cardHeight:Math.min(13*win.u,win.height*.279)
+                            // Fit as many readable cards as the content width allows, up to the card size's cap
+                            // (the design's three for the default size, JOPL-0134). The desktop font can grow
+                            // without the grid unit, so the card's minimum follows both. A card never needs
+                            // more than the whole shelf width.
+                            readonly property real minimumCardWidth:Math.min(Math.max(width,1),win.cardSizing.scale*Math.max(15*win.u,17*win.textHeight))
+                            readonly property int cols:Math.max(1,Math.min(win.cardSizing.columns,Math.floor((width+columnSpacing)/(minimumCardWidth+columnSpacing))))
+                            readonly property real cardHeight:win.cardSizing.scale*Math.min(13*win.u,win.height*.279)
                             columns:cols
                             rowSpacing:K.Units.gridUnit+K.Units.smallSpacing;columnSpacing:rowSpacing
                             Repeater {
@@ -2640,12 +2665,14 @@ C.ApplicationWindow {
         property string syncFolder: ""
         contentItem:ConfigurePage {
             id:configurePage
-            implicitHeight:12*win.u
+            implicitHeight:15*win.u
             port:win.connectedPort
+            cardSize:win.cardSize
             syncFolder:configure.syncFolder
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             onPortEdited: port => win.setPortPreference(port)
+            onCardSizeEdited: size => win.setCardSizePreference(size)
             onChooseSyncFolder:{
                 configure.close()
                 win.showSyncFolderDialog()
