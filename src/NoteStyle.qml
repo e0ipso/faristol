@@ -16,7 +16,9 @@ MarkdownStyle {
     // The colour of K.Separator.
     ruleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, K.Theme.frameContrast)
     fixedFont: K.Theme.fixedWidthFont
-    codeLabelFont: Qt.font({pointSize: K.Theme.smallFont.pointSize, bold: true})
+    // The label font lives on labelMetrics: every style property shares one change signal, so a
+    // FontMetrics bound to style.codeLabelFont would loop through codeHeaderHeight (JOPL-0182).
+    codeLabelFont: labelMetrics.font
 
     paragraphSpacing: K.Units.largeSpacing
     listItemSpacing: K.Units.smallSpacing
@@ -45,7 +47,7 @@ MarkdownStyle {
 
     FontMetrics {
         id: labelMetrics
-        font: style.codeLabelFont
+        font: Qt.font({pointSize: K.Theme.smallFont.pointSize, bold: true})
     }
     NoteCodeFrame.CopyButton {
         id: copyProbe

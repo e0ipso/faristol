@@ -8,6 +8,9 @@ add_test(NAME folio.cover-contrast COMMAND folio-qml-tests -input "${CMAKE_CURRE
 add_test(NAME folio.markdown-editor COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_markdown_editor.qml")
 set_tests_properties(folio.fixture folio.markdown-sections folio.artwork-catalog folio.cover-contrast folio.markdown-editor PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+# The editor test loads NoteStyle when its file loads, where a binding loop shows (JOPL-0182).
+# QtTest cannot catch a warning logged before the first test function, so ctest does.
+set_tests_properties(folio.markdown-editor PROPERTIES FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
     ../src/Library.cpp ../src/Library.h ../src/LibrarySource.cpp ../src/LibrarySource.h
