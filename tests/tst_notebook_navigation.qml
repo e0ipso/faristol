@@ -534,7 +534,7 @@ TestCase {
             id: "nested-" + index, parent_id: index ? "nested-" + (index - 1) : "",
             title: "Nested notebook " + index
         }))
-        openWindow({width: 720, fixtureBooks: books, fixtureNotes: []})
+        openSizedWindow({width: 720, height: 600, fixtureBooks: books, fixtureNotes: []})
         win.openBook(win.byId.get("nested-39"))
         tryVerify(() => win.book?.id === "nested-39")
         const list = openAncestorMenu()

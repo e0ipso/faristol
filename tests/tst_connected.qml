@@ -20,6 +20,8 @@ TestCase {
     readonly property string noteId: "11111111111111111111111111111111"
     readonly property string folderId: "22222222222222222222222222222222"
     readonly property double detailTime: 1711972800000
+    // The tallest window the offscreen test screen allows, close to the 812 px default height.
+    readonly property int narrowHeight: 800
     readonly property string fidelityTitle: "  Original title\t "
     readonly property string fidelityBody: " First\u00a0line  \r\n\r\n" +
         "```markdown\r\n\tplugin markup  \r\n```\r\n\r\n" +
@@ -45,11 +47,33 @@ TestCase {
         }, overrides, omitted, forbidden)
     }
 
-    function connectFixture() {
+    // Main restores the stored or default size on start, so a size set at creation would revert to the default.
+    // A test that needs another size stores it in the disposable settings before the window opens.
+    function connectFixture(size) {
+        if (size) {
+            fixture.setSetting("Window/width", size.width)
+            fixture.setSetting("Window/height", size.height)
+        }
         win = folio.createObject(test)
         verify(win)
+        if (size) {
+            compare(win.width, size.width)
+            compare(win.height, size.height)
+        }
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
+    }
+
+    // A width of 0 keeps the default size and font; another width opens a narrow window with a larger font.
+    function connectAtWidth(width) {
+        connectFixture(width ? {width: width, height: narrowHeight} : undefined)
+        if (width)
+            win.font = Qt.font({family: win.font.family, pointSize: 16})
+    }
+
+    function expectWidth(width, description) {
+        verify(waitForPolish(win), description)
+        compare(win.width, width || win.defaultWidth, description + ": window width")
     }
 
     function open(body, overrides = {}, omitted = [], forbidden = false) {
@@ -219,14 +243,21 @@ TestCase {
     }
 
     function test_readerTypography() {
-        open("Opening paragraph with a [link](https://example.test/).\n\n" +
-             "```py\n  indented\n\tline\n```\n\n" +
-             "| Tier | Term ID |\n| --- | --- |\n| OG | 20237 |")
-        win.width = 1600
-        checkReaderLayout("Wide window")
+        resetFixture("Opening paragraph with a [link](https://example.test/).\n\n" +
+                     "```py\n  indented\n\tline\n```\n\n" +
+                     "| Tier | Term ID |\n| --- | --- |\n| OG | 20237 |")
+        connectFixture({width: 720, height: narrowHeight})
+        const defaultFont = win.font
         win.font = Qt.font({family: win.font.family, pointSize: 16})
-        win.width = 720
+        win.openBook(win.books.find(book => book.id === folderId))
+        tryCompare(win, "pending", false)
+        compare(win.current.id, noteId)
+        expectWidth(720, "720 px with a larger font")
         checkReaderLayout("720 px with a larger font")
+        win.font = defaultFont
+        win.width = 1600
+        expectWidth(1600, "Wide window")
+        checkReaderLayout("Wide window")
     }
 
     function clickNoteLink(label) {
@@ -358,12 +389,9 @@ TestCase {
         fixture.setSecondNote(Object.assign(fixture.storedNote(), {
             id: targetId, parent_id: "33333333333333333333333333333333", title: "Referenced note", body: "Target content"
         }))
-        connectFixture()
-        if (data.width) {
-            win.font = Qt.font({family: win.font.family, pointSize: 16})
-            win.width = data.width
-        }
+        connectAtWidth(data.width)
         openFixtureNotebook()
+        expectWidth(data.width, data.tag)
         const reader = readerText()
         verify(reader)
         tryCompare(reader.links, "length", 3)
@@ -401,12 +429,9 @@ TestCase {
     function test_readerKeyboardScroll(data) {
         const paragraphs = Array.from({length: 80}, (_, index) => "Paragraph " + index + " of a long note.")
         resetFixture(paragraphs.join("\n\n"))
-        connectFixture()
-        if (data.width) {
-            win.font = Qt.font({family: win.font.family, pointSize: 16})
-            win.width = data.width
-        }
+        connectAtWidth(data.width)
         openFixtureNotebook()
+        expectWidth(data.width, data.tag)
         const scroll = findChild(win.contentItem, "readerScroll")
         for (let step = 0; step < 40 && !(win.activeFocusItem === scroll); ++step)
             keyClick(Qt.Key_Tab)
@@ -540,12 +565,9 @@ TestCase {
 
     function test_draftWorkspace(data) {
         resetFixture("Original Markdown")
-        connectFixture()
-        if (data.width) {
-            win.font = Qt.font({family: win.font.family, pointSize: 16})
-            win.width = data.width
-        }
+        connectAtWidth(data.width)
         openFixtureNotebook()
+        expectWidth(data.width, data.tag)
         keyClick(Qt.Key_F2)
         const body = findChild(win.contentItem, "draftBody")
         tryCompare(body, "activeFocus", true)
