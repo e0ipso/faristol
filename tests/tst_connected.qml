@@ -340,6 +340,40 @@ TestCase {
         verify(!lib.openResource("../" + document))
     }
 
+    // JOPL-0183: an attachment link inside a sentence opens the session copy, not a Joplin note.
+    // The first click waits for the load; Return on the focused link then opens the loaded copy.
+    function test_readerProseAttachmentLink() {
+        const pdf = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", missingId = "55555555555555555555555555555555"
+        resetFixture("Keep [warranty.pdf](:/" + pdf + ") with the receipt.\n\n[Missing note](:/" + missingId + ")")
+        connectFixture()
+        openFixtureNotebook()
+        const reader = readerText()
+        verify(!findVisibleItem(findChild(win.contentItem, "readerScroll"), item => item.objectName === "noteAttachment"),
+               "A link inside a sentence stays a link")
+
+        fixture.handoff = ""
+        clickNoteLink("warranty.pdf")
+        tryVerify(() => fixture.handoff.startsWith("file://") && fixture.handoff.endsWith("/warranty.pdf"), 5000,
+                  "The click hands the session copy over: " + fixture.handoff)
+        compare(fixture.attachmentFile(fixture.handoff).writable, false)
+        compare(win.current.id, noteId)
+        const downloads = () => fixture.requests.filter(request => request.path === "/resources/" + pdf + "/file").length
+        const downloaded = downloads()
+
+        clickNoteLink("Missing note")
+        tryVerify(() => fixture.handoff === "joplin://x-callback-url/openNote?id=" + missingId, 5000,
+                  "A missing note still opens in Joplin: " + fixture.handoff)
+
+        tryVerify(() => reader.links.length === 2, 5000, "The reader finds its links")
+        for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
+            keyClick(Qt.Key_Tab)
+        expectFocusedLink(reader, "warranty.pdf", "Tab into the reader")
+        fixture.handoff = ""
+        keyClick(Qt.Key_Return)
+        verify(fixture.handoff.endsWith("/warranty.pdf"), "Return hands the copy over: " + fixture.handoff)
+        compare(downloads(), downloaded, "Return opens the copy that is already loaded")
+    }
+
     function test_copyCodeBlocks() {
         resetFixture("```js\n  closed  \n\tline two\n```\n\n" +
                      "  ~~~py\n    indented  \n  \tline two\n  ~~~\n\n" +
@@ -635,6 +669,9 @@ TestCase {
 
         fixture.handoff = ""
         clickNoteLink("Missing note")
+        // The library looks the ID up as an attachment first, so the handoff can come later (JOPL-0183).
+        if (data.handoff)
+            tryVerify(() => fixture.handoff === missingUrl, 5000, "Handoff: " + fixture.handoff)
         compare(fixture.handoff, data.handoff ? missingUrl : "")
         compare(win.current.id, noteId)
         if (data.handoff)
@@ -653,7 +690,8 @@ TestCase {
         openFixtureNotebook()
 
         clickNoteLink("Missing note")
-        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
+        // The library looks the ID up as an attachment first, so the handoff can come later (JOPL-0183).
+        tryVerify(() => fixture.handoff === "joplin://x-callback-url/openNote?id=" + missingId, 5000, fixture.handoff)
         compare(win.current.id, noteId)
         clickNoteLink("Referenced note")
         tryVerify(() => !win.pending && win.current?.id === targetId)
@@ -747,7 +785,7 @@ TestCase {
         compare(win.current.id, noteId)
         keyClick(Qt.Key_Tab)
         keyClick(Qt.Key_Enter)
-        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
+        tryVerify(() => fixture.handoff === "joplin://x-callback-url/openNote?id=" + missingId, 5000, fixture.handoff)
 
         keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Backtab)

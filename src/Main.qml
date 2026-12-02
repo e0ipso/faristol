@@ -974,6 +974,8 @@ C.ApplicationWindow {
         readNote(note)
     }
     function showNote(n){
+        // An attachment link from the previous note no longer opens when its load ends.
+        pendingLinkResource=""
         current=n
         readerScroll.contentItem.contentY=0
         // The sidebar's current row follows the open note and takes focus, as before.
@@ -997,7 +999,10 @@ C.ApplicationWindow {
     function openInJoplin(noteId){
         Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
     }
+    // The resource ID of a link the person followed while that resource was loading (JOPL-0183).
+    property string pendingLinkResource:""
     function followLink(href){
+        pendingLinkResource=""
         const tag=MarkdownSections.linkedTag(href)
         if(tag){
             searchTag(tag)
@@ -1008,8 +1013,29 @@ C.ApplicationWindow {
             const targetId=match[1]
             const note=notes.find(row=>row.id===targetId)
             if(note)openNoteInNotebook(note)
-            else if(canOpenInJoplin)openInJoplin(targetId)
+            else followResourceLink(targetId)
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
+    }
+    // A link inside prose can point to an attachment. A loaded video or file opens in the default
+    // application; one that is loading opens when it settles. Other IDs go to Joplin (JOPL-0183).
+    function followResourceLink(id){
+        const resource=library.resource(id)
+        if(resource.state==="loading"){
+            pendingLinkResource=id
+        }else if(resource.state==="ready"&&resource.kind!=="image"){
+            openAttachment(id)
+        }else if(canOpenInJoplin){
+            openInJoplin(id)
+        }
+    }
+    Connections {
+        target:win.pendingLinkResource ? library : null
+        function onResourceChanged(id) {
+            if (id.toLowerCase() !== win.pendingLinkResource.toLowerCase())
+                return
+            win.pendingLinkResource = ""
+            win.followResourceLink(id)
+        }
     }
     function home(){
         if(editing||pending)return
