@@ -27,7 +27,8 @@ add_test(NAME folio.sync-folder COMMAND folio-connected-tests -input "${CMAKE_CU
 add_test(NAME folio.announcements COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_announcements.qml")
 add_test(NAME folio.read-only COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_read_only.qml")
 add_test(NAME folio.configure COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_configure.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements folio.read-only folio.configure PROPERTIES
+add_test(NAME folio.cover-override COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_cover_override.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements folio.read-only folio.configure folio.cover-override PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 find_program(APPSTREAMCLI appstreamcli)

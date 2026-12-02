@@ -84,8 +84,20 @@ function forNotebookId(id, dark = darkScheme()) {
     return forMotif((hash >>> 0) % palettes.length, dark)
 }
 
-// Only the built-in sample notebooks carry a cover. Connected notebooks keep the ID-based allocator.
-function forNotebook(book, dark = darkScheme()) {
-    return Number.isInteger(book.cover) && book.cover >= 0 && book.cover < palettes.length
+// A motif index, or -1 when the value is missing or not a whole number in the catalog. Stored
+// settings can come back as strings, so a string of digits counts as its number.
+function motifIndex(value) {
+    const index = typeof value === "string" && /^[0-9]+$/.test(value) ? Number(value) : value
+    return Number.isInteger(index) && index >= 0 && index < palettes.length ? index : -1
+}
+
+// The cover precedence (JOPL-0069): a valid user `override`, stored by Folio and keyed by notebook
+// ID, then the fixture `cover` that only the built-in sample notebooks carry, then the ID hash.
+// An invalid override or cover falls through to the next source.
+function forNotebook(book, dark = darkScheme(), override = undefined) {
+    const chosen = motifIndex(override)
+    if (chosen >= 0)
+        return forMotif(chosen, dark)
+    return Number.isInteger(book.cover) && motifIndex(book.cover) >= 0
         ? forMotif(book.cover, dark) : forNotebookId(book.id, dark)
 }

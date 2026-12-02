@@ -1,0 +1,307 @@
+import QtQuick
+import QtTest
+import "../src" as Folio
+import "../src/NotebookArtwork.js" as NotebookArtwork
+
+// Per-notebook cover overrides with Change cover and Reset cover (JOPL-0069). Every library is a
+// loopback fixture, a disposable sync folder or the sample library, never a Joplin profile.
+TestCase {
+    id: test
+    name: "CoverOverride"
+    when: windowShown
+
+    // connectedtest.cpp exposes the harness objects as context properties.
+    // qmllint disable unqualified
+    readonly property var service: harnessService
+    readonly property var fixture: harnessFixture
+    // qmllint enable unqualified
+
+    property var win
+    property string syncFolder: ""
+    Component { id: folio; Folio.Main {} }
+
+    readonly property string folderId: "22222222222222222222222222222222"
+    readonly property string archiveId: "33333333333333333333333333333333"
+    readonly property string noteId: "11111111111111111111111111111111"
+    readonly property string label: "🦊 Fixture notebook"
+    readonly property string emojiIcon: '{"emoji":"🦊"}'
+
+    function init() {
+        fixture.clearSettings()
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "Known title", body: "Cover passage okapi",
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        syncFolder = ""
+    }
+
+    function cleanup() {
+        if (win)
+            win.destroy()
+        win = null
+        fixture.clearSettings()
+    }
+
+    // Sync folder items as Joplin serializes them: title, blank line, body, then properties.
+    function item(title, body, props) {
+        const lines = [title, ""]
+        if (body)
+            lines.push(body, "")
+        for (const key of Object.keys(props))
+            lines.push(key + ": " + props[key])
+        return lines.join("\n")
+    }
+
+    function folderItem(id, title, parent) {
+        return item(title, "", {
+            id: id, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            user_created_time: "", user_updated_time: "", encryption_cipher_text: "", encryption_applied: 0,
+            parent_id: parent, is_shared: 0, share_id: "", master_key_id: "",
+            icon: id === folderId ? emojiIcon : "", deleted_time: 0, type_: 2
+        })
+    }
+
+    function noteItem() {
+        return item("Known title", "Cover passage okapi", {
+            id: noteId, parent_id: folderId, created_time: "2026-11-01T09:00:00.000Z",
+            updated_time: "2026-11-01T09:00:00.000Z", is_conflict: 0, latitude: "0.00000000", author: "",
+            source_url: "", is_todo: 0, todo_due: 0, todo_completed: 0, source: "joplin-desktop",
+            markup_language: 1, encryption_cipher_text: "", encryption_applied: 0, is_shared: 0,
+            share_id: "", conflict_original_id: "", deleted_time: 0, type_: 1
+        })
+    }
+
+    // Writes the two notebooks as the source holds them. A rename or move rewrites them.
+    function writeNotebooks(source, title, parent) {
+        if (source === "service") {
+            fixture.setNotebookList([
+                {id: folderId, title: title, parent_id: parent, icon: emojiIcon, deleted_time: 0},
+                {id: archiveId, title: "Archive", parent_id: "", icon: "", deleted_time: 0}
+            ])
+            return
+        }
+        if (!syncFolder) {
+            syncFolder = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+            fixture.writeSyncFile(syncFolder, noteId + ".md", noteItem())
+        }
+        fixture.writeSyncFile(syncFolder, folderId + ".md", folderItem(folderId, title, parent))
+        fixture.writeSyncFile(syncFolder, archiveId + ".md", folderItem(archiveId, "Archive", ""))
+    }
+
+    // Opens a new window on the source, as a restart does.
+    function openLibrary(source) {
+        if (win)
+            win.destroy()
+        if (source === "folder")
+            fixture.setSetting("Connection/syncFolder", syncFolder)
+        win = folio.createObject(test)
+        verify(win)
+        if (source === "service") {
+            service.connectLibrary("fixture", fixture.port)
+            tryCompare(win, "serviceLibrary", true)
+        }
+        tryVerify(() => win.librarySource === source && win.byId.has(folderId) && win.byId.has(archiveId))
+        tryCompare(win, "searchState", "complete")
+    }
+
+    // Reads the notebook list again after a rename or move.
+    function reload(source, title, parent) {
+        if (source === "service")
+            service.connectLibrary("fixture", fixture.port)
+        else
+            verify(win.openSyncFolder(syncFolder))
+        tryVerify(() => win.byId.get(folderId)?.title === title && win.byId.get(folderId)?.parent_id === parent
+                  && win.byId.has(archiveId))
+        tryCompare(win, "searchState", "complete")
+    }
+
+    function findVisibleItem(item, matches) {
+        if (!item.visible)
+            return null
+        if (matches(item))
+            return item
+        for (const child of item.children) {
+            const match = findVisibleItem(child, matches)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    function clickVisibleText(text) {
+        let item
+        tryVerify(() => !!(item = findVisibleItem(win.contentItem, child => child.text === text)), 5000, text)
+        verify(waitForPolish(win), text)
+        mouseClick(item)
+    }
+
+    function artworkOf(jacket) {
+        return [jacket.motif, String(jacket.paper), String(jacket.ink), String(jacket.spot)]
+    }
+
+    function expected(artwork) {
+        return [artwork.motif, String(artwork.paper), String(artwork.ink), String(artwork.spot)]
+    }
+
+    function card(title) {
+        let found
+        tryVerify(() => !!(found = findVisibleItem(win.contentItem, item =>
+            item.Accessible.name === title && item.focusPolicy === Qt.StrongFocus && item.modelData !== undefined)), 5000, title)
+        return found
+    }
+
+    function cardArtwork(title) {
+        const jacket = findVisibleItem(card(title), item => item instanceof Folio.Jacket)
+        verify(jacket, title)
+        return artworkOf(jacket)
+    }
+
+    function windowObject(name) {
+        for (let i = 0; i < win.contentData.length; ++i) {
+            if (win.contentData[i].objectName === name)
+                return win.contentData[i]
+        }
+        return null
+    }
+
+    // The shelf card, the sidebar header and the search swatch all show `artwork`.
+    function checkIdentity(title, artwork) {
+        win.home()
+        tryVerify(() => win.onShelf && !win.book)
+        let parent = win.byId.get(folderId).parent_id
+        if (parent) {
+            clickVisibleText("Archive")
+            tryVerify(() => win.book?.id === archiveId && !win.pending)
+        }
+        compare(cardArtwork(title), expected(artwork), "shelf card")
+        clickVisibleText(title)
+        tryVerify(() => win.book?.id === folderId && !win.pending)
+        const header = findChild(win.contentItem, "sidebarJacket")
+        tryVerify(() => header.visible)
+        compare(artworkOf(header), expected(artwork), "sidebar header")
+
+        win.startSearch()
+        const field = findChild(win.contentItem, "searchField")
+        field.text = "okapi"
+        tryCompare(win, "query", "okapi")
+        keyClick(Qt.Key_Down)
+        tryVerify(() => win.previewBook?.id === folderId)
+        const swatch = findChild(win.contentItem, "searchPreviewSwatch")
+        tryVerify(() => swatch.visible)
+        compare(artworkOf(swatch), expected(artwork), "search swatch")
+        win.closeSearch()
+        win.home()
+        tryVerify(() => win.onShelf && !win.book)
+        if (parent) {
+            clickVisibleText("Archive")
+            tryVerify(() => win.book?.id === archiveId && !win.pending)
+        }
+    }
+
+    // Opens the card's actions with the Menu key and runs one of them with the keyboard.
+    function cardAction(title, name) {
+        const target = card(title)
+        // Let navigation finish moving focus first.
+        wait(0)
+        target.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(target, "activeFocus", true)
+        keyClick(Qt.Key_Menu)
+        const menu = windowObject("coverMenu")
+        tryVerify(() => menu.opened && menu.activeFocus)
+        let item = null
+        for (let i = 0; i < menu.count; ++i) {
+            if (menu.itemAt(i).objectName === name)
+                item = menu.itemAt(i)
+        }
+        verify(item?.enabled, name)
+        for (let step = 0; step <= menu.count && menu.itemAt(menu.currentIndex) !== item; ++step)
+            keyClick(Qt.Key_Down)
+        compare(menu.itemAt(menu.currentIndex), item, name + " is reachable with the arrow keys")
+        keyClick(Qt.Key_Return)
+        tryCompare(menu, "visible", false)
+    }
+
+    function chooseCover(title, motif) {
+        cardAction(title, "changeCover")
+        const picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === "Cover " + (motif + 1))
+        verify(choice)
+        choice.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        tryCompare(picker, "visible", false)
+    }
+
+    // Nothing reaches the source: no Joplin write and no changed sync folder file.
+    function sourceState(source) {
+        return source === "service"
+            ? fixture.requests.filter(request => request.method !== "GET").length
+            : JSON.stringify(fixture.syncFolderSnapshot(syncFolder))
+    }
+
+    function test_overrideAndReset_data() {
+        return [{tag: "Joplin service", source: "service"}, {tag: "sync folder", source: "folder"}]
+    }
+
+    function test_overrideAndReset(data) {
+        writeNotebooks(data.source, "Fixture notebook", "")
+        openLibrary(data.source)
+        const derived = NotebookArtwork.forNotebookId(folderId)
+        compare(cardArtwork(label), expected(derived))
+        const chosen = (derived.motif + 7) % NotebookArtwork.palettes.length
+        const before = sourceState(data.source)
+
+        chooseCover(label, chosen)
+        compare(win.emoji(win.byId.get(folderId)), "🦊")
+        checkIdentity(label, NotebookArtwork.forMotif(chosen))
+        compare(sourceState(data.source), before, "Changing a cover writes nothing to the source")
+
+        // Rename and move the notebook, then restart.
+        writeNotebooks(data.source, "Zebra notebook", archiveId)
+        const moved = "🦊 Zebra notebook"
+        reload(data.source, "Zebra notebook", archiveId)
+        checkIdentity(moved, NotebookArtwork.forMotif(chosen))
+        openLibrary(data.source)
+        checkIdentity(moved, NotebookArtwork.forMotif(chosen))
+        compare(win.emoji(win.byId.get(folderId)), "🦊")
+
+        const beforeReset = sourceState(data.source)
+        cardAction(moved, "resetCover")
+        checkIdentity(moved, derived)
+        compare(sourceState(data.source), beforeReset, "Resetting a cover writes nothing to the source")
+        openLibrary(data.source)
+        checkIdentity(moved, derived)
+        compare(win.emoji(win.byId.get(folderId)), "🦊")
+    }
+
+    function test_invalidOverrideFallsBack_data() {
+        return [{tag: "text", value: "banana"}, {tag: "too large", value: 99}, {tag: "negative", value: -1},
+                {tag: "fraction", value: 1.5}]
+    }
+
+    function test_invalidOverrideFallsBack(data) {
+        fixture.setSetting("NotebookCovers/" + folderId, data.value)
+        // The sample notebook "work" carries fixture cover 0.
+        fixture.setSetting("NotebookCovers/work", data.value)
+        writeNotebooks("service", "Fixture notebook", "")
+        openLibrary("service")
+        compare(cardArtwork(label), expected(NotebookArtwork.forNotebookId(folderId)))
+        win.disconnectLibrary()
+        tryCompare(win, "librarySource", "fixture")
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
+    }
+
+    function test_fixtureResetReturnsFixtureCover() {
+        win = folio.createObject(test)
+        verify(win)
+        tryCompare(win, "librarySource", "fixture")
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
+        chooseCover("🦐 Work", 9)
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(9)))
+        compare(win.emoji(win.byId.get("work")), "🦐")
+        cardAction("🦐 Work", "resetCover")
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
+        compare(win.emoji(win.byId.get("work")), "🦐")
+    }
+}

@@ -111,6 +111,30 @@ TestCase {
         compare(NotebookArtwork.forNotebook({id: id, cover: cover}), NotebookArtwork.forMotif(cover))
     }
 
+    // A valid override wins over the fixture cover and the ID; an invalid one falls through (JOPL-0069).
+    function test_overridePrecedence_data() {
+        const count = NotebookArtwork.palettes.length
+        return [
+            {tag: "override over cover", cover: 1, override: 5, motif: 5},
+            {tag: "stored string", cover: 1, override: "6", motif: 6},
+            {tag: "override over ID", cover: undefined, override: 7, motif: 7},
+            {tag: "invalid to cover", cover: 1, override: count, motif: 1},
+            {tag: "text to cover", cover: 1, override: "banana", motif: 1},
+            {tag: "fraction to cover", cover: 1, override: 2.5, motif: 1},
+            {tag: "empty to cover", cover: 1, override: "", motif: 1},
+            {tag: "invalid to ID", cover: undefined, override: -1, motif: -1},
+            {tag: "missing to ID", cover: undefined, override: undefined, motif: -1}
+        ]
+    }
+
+    function test_overridePrecedence(data) {
+        const id = "22222222222222222222222222222222"
+        const book = data.cover === undefined ? {id: id} : {id: id, cover: data.cover}
+        const motif = data.motif < 0 ? NotebookArtwork.forNotebookId(id).motif : data.motif
+        for (const dark of [false, true])
+            compare(NotebookArtwork.forNotebook(book, dark, data.override), NotebookArtwork.forMotif(motif, dark), "dark: " + dark)
+    }
+
     function brightness(hex) {
         const color = Qt.color(hex)
         return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b

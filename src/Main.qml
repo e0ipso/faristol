@@ -123,6 +123,45 @@ C.ApplicationWindow {
         connectionPrefs.setValue("port", port)
         connectedPort = port
     }
+    // Per-notebook cover overrides (JOPL-0069): a motif index keyed by notebook ID. Folio keeps them
+    // here only; it never writes them to Joplin or the sync folder. Restore defaults keeps them.
+    // A reset writes an empty value, which the artwork reads as no override.
+    Settings { id: coverPrefs; category: "NotebookCovers" }
+    // Settings values do not notify, so this revision makes cover bindings read them again.
+    property int coverRevision: 0
+    function coverOverride(id) {
+        return coverRevision >= 0 && id ? coverPrefs.value(id) : undefined
+    }
+    function hasCoverOverride(book) {
+        return !!book && NotebookArtwork.motifIndex(coverOverride(book.id)) >= 0
+    }
+    // The shelf card, the sidebar header and the search swatch all use this, so they stay identical.
+    function artworkFor(book) {
+        return NotebookArtwork.forNotebook(book, undefined, coverOverride(book.id))
+    }
+    function setCover(book, motif) {
+        if (!book || NotebookArtwork.motifIndex(motif) < 0)
+            return
+        coverPrefs.setValue(book.id, motif)
+        ++coverRevision
+    }
+    // Returns keyboard focus to a notebook card on the shelf, for example after the cover picker.
+    function focusCover(id) {
+        for (let i = 0; i < coverRepeater.count; ++i) {
+            const card = coverRepeater.itemAt(i)
+            if (card?.modelData?.id === id) {
+                card.forceActiveFocus(Qt.TabFocusReason)
+                return
+            }
+        }
+        restoreFocus("view")
+    }
+    function resetCover(book) {
+        if (!hasCoverOverride(book))
+            return
+        coverPrefs.setValue(book.id, undefined)
+        ++coverRevision
+    }
     readonly property int defaultWidth: 1240
     readonly property int defaultHeight: 812
     property bool windowStateRestored: false
@@ -1587,7 +1626,7 @@ C.ApplicationWindow {
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
             Rectangle {
                 id:sidebar
-                readonly property var artwork:win.book ? NotebookArtwork.forNotebook(win.book) : null
+                readonly property var artwork:win.book ? win.artworkFor(win.book) : null
                 readonly property var parentBook:win.byId.get(win.book?.parent_id)
                 // Match the list rows' text inset for the parent action, title and section headings.
                 readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
@@ -1790,7 +1829,7 @@ C.ApplicationWindow {
                                 C.AbstractButton {
                                     id:cover
                                     required property var modelData
-                                    readonly property var artwork:NotebookArtwork.forNotebook(modelData)
+                                    readonly property var artwork:win.artworkFor(modelData)
                                     width:(coverGrid.width-(coverGrid.cols-1)*coverGrid.columnSpacing)/coverGrid.cols
                                     height:Math.max(coverGrid.cardHeight,
                                                     coverArt.height+coverDetails.implicitHeight+2*padding+3*K.Units.largeSpacing)
@@ -1802,6 +1841,17 @@ C.ApplicationWindow {
                                     // Return and Enter open a cover, as Space does and as on sidebar rows.
                                     Keys.onReturnPressed:win.openBook(modelData)
                                     Keys.onEnterPressed:win.openBook(modelData)
+                                    // The Menu key and Shift+F10 open the cover actions, as a right click does.
+                                    Keys.onPressed: event => {
+                                        if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) {
+                                            coverMenu.show(modelData, cover, cover.width/2, cover.height/2)
+                                            event.accepted = true
+                                        }
+                                    }
+                                    TapHandler {
+                                        acceptedButtons:Qt.RightButton
+                                        onTapped: point => coverMenu.show(cover.modelData, cover, point.position.x, point.position.y)
+                                    }
                                     onActiveFocusChanged:if (activeFocus) win.reveal(shelfScroll.contentItem, cover)
                                     background: Rectangle {
                                         color:cover.artwork.paper
@@ -2263,7 +2313,7 @@ C.ApplicationWindow {
                                 visible:!!win.selectedSearchResult
                                 Jacket {
                                     objectName:"searchPreviewSwatch"
-                                    readonly property var artwork:win.previewBook ? NotebookArtwork.forNotebook(win.previewBook) : null
+                                    readonly property var artwork:win.previewBook ? win.artworkFor(win.previewBook) : null
                                     visible:!!artwork
                                     // A compact identity mark beside the path, not a cover.
                                     Layout.preferredWidth:Math.round(1.5*K.Units.iconSizes.sizeForLabels)
@@ -2417,6 +2467,85 @@ C.ApplicationWindow {
         onAboutToShow:portBox.value=win.connectedPort
         onOpened:token.forceActiveFocus()
         onClosed:{token.clear();connection.problem=""}
+    }
+    // Actions for one notebook card (JOPL-0069).
+    C.Menu {
+        id:coverMenu
+        objectName:"coverMenu"
+        property var book:null
+        function show(notebook, item, x, y) {
+            book = notebook
+            popup(item, x, y)
+        }
+        C.MenuItem {
+            objectName:"changeCover"
+            text:qsTr("Change cover…")
+            icon.name:win.themedIcon("games-config-background")
+            enabled:!win.pending
+            onTriggered:coverPicker.choose(coverMenu.book)
+        }
+        C.MenuItem {
+            objectName:"resetCover"
+            text:qsTr("Reset cover")
+            icon.name:win.themedIcon("edit-reset")
+            enabled:!win.pending && win.hasCoverOverride(coverMenu.book)
+            onTriggered:win.resetCover(coverMenu.book)
+        }
+    }
+    C.Dialog {
+        id:coverPicker;objectName:"coverPicker"
+        modal:true;anchors.centerIn:parent
+        width:Math.min(30*win.u,win.width-2*K.Units.largeSpacing)
+        title:book ? qsTr("Cover for %1").arg(win.label(book)) : ""
+        standardButtons:C.Dialog.Cancel
+        property var book:null
+        readonly property int current:book ? win.artworkFor(book).motif : -1
+        function choose(notebook) {
+            book = notebook
+            open()
+        }
+        contentItem:GridLayout {
+            id:motifGrid
+            columns:4
+            columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.largeSpacing
+            Repeater {
+                id:motifRepeater
+                model:NotebookArtwork.palettes.length
+                C.AbstractButton {
+                    id:motifChoice
+                    required property int index
+                    readonly property var artwork:NotebookArtwork.forMotif(index)
+                    Layout.fillWidth:true
+                    Layout.preferredHeight:3*win.u
+                    focusPolicy:Qt.StrongFocus
+                    checkable:true
+                    checked:index === coverPicker.current
+                    Accessible.role:Accessible.RadioButton
+                    Accessible.name:qsTr("Cover %1").arg(index + 1)
+                    Keys.onReturnPressed:clicked()
+                    Keys.onEnterPressed:clicked()
+                    onClicked: {
+                        win.setCover(coverPicker.book, index)
+                        coverPicker.close()
+                    }
+                    contentItem:Jacket {
+                        motif:motifChoice.artwork.motif
+                        paper:motifChoice.artwork.paper
+                        ink:motifChoice.artwork.ink
+                        spot:motifChoice.artwork.spot
+                    }
+                    // The system selection and focus colors mark the choice, never the artwork colors.
+                    background:Rectangle {
+                        color:"transparent"
+                        border.width:motifChoice.checked || motifChoice.visualFocus || motifChoice.hovered ? K.Units.smallSpacing/2 : 0
+                        border.color:motifChoice.visualFocus ? K.Theme.focusColor
+                            : motifChoice.checked ? K.Theme.highlightColor : K.Theme.hoverColor
+                    }
+                }
+            }
+        }
+        onOpened:(motifRepeater.itemAt(Math.max(0, current)) as Item)?.forceActiveFocus(Qt.TabFocusReason)
+        onClosed:win.focusCover(book?.id)
     }
     C.Dialog {
         id:configure;objectName:"configureDialog"
