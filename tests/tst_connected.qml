@@ -479,6 +479,45 @@ TestCase {
         compare(win.current.body, body)
     }
 
+    // The open note's sidebar row, which takes focus after Save.
+    function expectReaderFocus(description) {
+        tryVerify(() => win.activeFocusItem?.row?.note?.id === noteId, 5000,
+                  description + ": focus is on " + win.activeFocusItem)
+        for (let node = win.activeFocusItem; node; node = node.parent)
+            verify(node.visible, description + ": the focused row is visible")
+        verify(win.activeFocusItem.highlighted, description + ": the focused row is the open note")
+    }
+
+    function test_leaveEditorFocus_data() {
+        return [
+            {tag: "Cancel", change: false, leave: "cancel"},
+            {tag: "Discard", change: true, leave: "discard"}
+        ]
+    }
+
+    function test_leaveEditorFocus(data) {
+        resetFixture("Original Markdown")
+        connectFixture()
+        openFixtureNotebook()
+        const body = findChild(win.contentItem, "draftBody")
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        if (data.change)
+            body.text = "Changed Markdown"
+        if (data.leave === "save") {
+            keyClick(Qt.Key_S, Qt.ControlModifier)
+        } else {
+            keyClick(Qt.Key_Escape)
+            if (data.leave === "discard") {
+                const overlay = dialogOverlay(win.contentItem)
+                tryVerify(() => !!findVisibleText(overlay, "Discard"))
+                clickVisibleText("Discard", "text", overlay)
+            }
+        }
+        tryCompare(win, "editing", false)
+        expectReaderFocus(data.tag)
+    }
+
     function test_discardDraft_data() {
         return [{tag: "Cancel button", closeWindow: false}, {tag: "window close", closeWindow: true}]
     }

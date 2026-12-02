@@ -263,6 +263,91 @@ TestCase {
         verify(item.visualFocus, description + " shows keyboard focus")
     }
 
+    function shown(item) {
+        for (let node = item; node; node = node.parent) {
+            if (!node.visible)
+                return false
+        }
+        return !!item
+    }
+
+    // A sidebar row or a cover of the shown notebook, a library cover, or the empty notebook's action.
+    function inNotebookView(item) {
+        if (item?.objectName === "writeFirstNote")
+            return win.emptyNotebook
+        if (item?.row)
+            return win.sidebarIndex((item.row.note ?? item.row.folder)?.id) >= 0
+        return !!item?.artwork && win.subbooks(win.book).some(book => book.id === item.modelData?.id)
+    }
+
+    function expectViewFocus(description) {
+        tryVerify(() => inNotebookView(win.activeFocusItem) && shown(win.activeFocusItem), 5000,
+                  description + ": focus is on an item of the new view, not " + win.activeFocusItem)
+    }
+
+    function cover(id) {
+        return visibleItem(item => item.modelData?.id === id && !!item.artwork, "Cover " + id)
+    }
+
+    function activateByTab(item, description) {
+        focusByTab(item, description)
+        keyClick(Qt.Key_Space)
+    }
+
+    function test_focusAfterNavigation_data() {
+        return [
+            {tag: "default width", properties: {}},
+            {tag: "720 px with a 16 pt font", properties: {width: 720, height: 600, font: Qt.font({pointSize: 16})}}
+        ]
+    }
+
+    function test_focusAfterNavigation(data) {
+        openWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+
+        activateByTab(cover("work"), "Work cover")
+        tryVerify(() => win.book?.id === "work")
+        expectViewFocus("Cover")
+        const sidebar = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+
+        activateByTab(sidebarEntry("bravo", sidebar), "Bravo sidebar row")
+        tryVerify(() => win.book?.id === "bravo")
+        expectViewFocus("Sidebar row")
+
+        activateByTab(cover("tickets"), "Tickets cover")
+        tryVerify(() => win.book?.id === "tickets")
+        expectViewFocus("Cover in a notebook")
+
+        keyClick(Qt.Key_Up, Qt.AltModifier)
+        tryVerify(() => win.book?.id === "bravo")
+        expectViewFocus("Alt+Up")
+
+        activateByTab(visibleItem(item => item.label === "🦐 Work" && item.clicked !== undefined, "Work breadcrumb"),
+                      "Work breadcrumb")
+        tryVerify(() => win.book?.id === "work")
+        expectViewFocus("Breadcrumb")
+
+        activateByTab(visibleItem(item => item.objectName === "libraryAction", "Library action"), "Library action")
+        tryVerify(() => win.book === null)
+        expectViewFocus("Library")
+    }
+
+    function test_focusAfterAncestorMenu() {
+        const books = Array.from({length: 40}, (_, index) => ({
+            id: "nested-" + index, parent_id: index ? "nested-" + (index - 1) : "",
+            title: "Nested notebook " + index
+        }))
+        openWindow({width: 720, fixtureBooks: books, fixtureNotes: []})
+        win.openBook(win.byId.get("nested-39"))
+        tryVerify(() => win.book?.id === "nested-39")
+        const list = openAncestorMenu()
+        keyClick(Qt.Key_Home)
+        compare(list.currentIndex, 0)
+        keyClick(Qt.Key_Return)
+        tryCompare(list, "visible", false)
+        tryVerify(() => win.book?.id === "nested-0")
+        expectViewFocus("Ancestor menu")
+    }
+
     Component {
         id: breadcrumbWindow
         Window {

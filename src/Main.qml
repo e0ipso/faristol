@@ -360,6 +360,9 @@ C.ApplicationWindow {
     }
 
     function closeSearch() {
+        // The search field and the Close search action hide with the workspace.
+        if (searchActive)
+            restoreFocus("search")
         searchActive = false
         searchOpened = false
         searchPreviewRequested = false
@@ -488,6 +491,53 @@ C.ApplicationWindow {
         if (changedBook)
             toc.positionViewAtBeginning()
         shelfScroll.contentItem.contentY=0
+        restoreFocus("view")
+    }
+    // A transition that hides the focused control calls this, so keyboard focus lands on a
+    // visible item: "view" after notebook navigation, "search" after search closes and
+    // "reader" after a draft closes. Focus moves after the event, when the new view has its
+    // items and a closing popup has returned its own focus.
+    function restoreFocus(target) {
+        Qt.callLater(focusTarget, target)
+    }
+    function focusTarget(target) {
+        if (editing || searchActive || discard.visible || connection.visible)
+            return
+        if (target === "search" && focusFirstOf([searchAction, findBox, libraryAction]))
+            return
+        if (target === "reader" && current && focusSidebarRow(sidebarIndex(current.id)))
+            return
+        const row = sidebarIndex(current?.id)
+        if (focusSidebarRow(row >= 0 ? row : sidebarRows.findIndex(r => !r.heading)))
+            return
+        focusFirstOf([coverRepeater.itemAt(0), writeFirstNote, parentAction, findBox, libraryAction])
+    }
+    function shown(item) {
+        for (let node = item; node; node = node.parent) {
+            if (!node.visible)
+                return false
+        }
+        return !!item
+    }
+    // The KDE style draws keyboard focus for the Tab reason, as on the note open Retry button.
+    function focusFirstOf(items) {
+        const item = items.find(candidate => shown(candidate) && candidate.enabled)
+        item?.forceActiveFocus(Qt.TabFocusReason)
+        return !!item
+    }
+    function sidebarIndex(id) {
+        return id ? sidebarRows.findIndex(r => (r.note ?? r.folder)?.id === id) : -1
+    }
+    function focusSidebarRow(index) {
+        if (index < 0 || !shown(toc))
+            return false
+        toc.currentIndex = index
+        toc.positionViewAtIndex(index, ListView.Contain)
+        const row = toc.currentItem?.item
+        if (!row?.enabled)
+            return false
+        row.forceActiveFocus(Qt.TabFocusReason)
+        return true
     }
     function openBook(b,n){
         if(editing||pending||!b)return
@@ -584,6 +634,7 @@ C.ApplicationWindow {
         closeSearch()
         problem=""
         shelfScroll.contentItem.contentY=0
+        restoreFocus("view")
     }
     // The active source decides which notes Folio may edit.
     readonly property bool canEdit: !!current && canSaveNotes && current.parent_id === book?.id
@@ -636,6 +687,8 @@ C.ApplicationWindow {
     function discardDraft(){
         if(creating)library.discardCreateDraft()
         editing=false;creating=false
+        // The editor hides; focus the open note as the Save path does.
+        restoreFocus("reader")
     }
     function cancelEdit(){
         if(pending)return
@@ -848,7 +901,7 @@ C.ApplicationWindow {
                 id:navigation
                 Layout.fillWidth:true
                 spacing:K.Units.largeSpacing
-                Action {visible:!win.searchActive;text:qsTr("Library");icon.name:win.themedIcon("folder-home");font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
+                Action {id:libraryAction;objectName:"libraryAction";visible:!win.searchActive;text:qsTr("Library");icon.name:win.themedIcon("folder-home");font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
                 K.Separator {visible:!!win.book&&!win.searchActive;Layout.preferredHeight:win.textHeight}
                 Breadcrumbs {
                     visible:!win.searchActive
@@ -892,7 +945,7 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("document-preview")
                     onClicked:win.showSearchPreview(visualFocus ? focusReason : Qt.OtherFocusReason)
                 }
-                Action {visible:win.searchActive;text:qsTr("Close search");icon.name:win.themedIcon("dialog-close");onClicked:win.closeSearch()}
+                Action {objectName:"closeSearch";visible:win.searchActive;text:qsTr("Close search");icon.name:win.themedIcon("dialog-close");onClicked:win.closeSearch()}
             }
             Flow {
                 id:actions
@@ -912,6 +965,8 @@ C.ApplicationWindow {
                     onClicked:win.returnToSearch()
                 }
                 Action {
+                    id:searchAction
+                    objectName:"searchAction"
                     visible:!win.searchOpened && !win.editing && (!!win.book || !!win.readerNote)
                     enabled:!win.pending
                     text:qsTr("Search")
@@ -1103,6 +1158,7 @@ C.ApplicationWindow {
                             columns:cols
                             rowSpacing:K.Units.gridUnit+K.Units.smallSpacing;columnSpacing:rowSpacing
                             Repeater {
+                                id:coverRepeater
                                 model:win.subbooks(win.book)
                                 C.AbstractButton {
                                     id:cover
@@ -1257,7 +1313,7 @@ C.ApplicationWindow {
                                     }
                                 }
                             }
-                            Button {visible:win.emptyNotebook&&!win.pending&&!win.readerNote&&win.canSaveNotes;text:qsTr("Write the first note");icon.name:win.themedIcon("document-new");onClicked:win.edit(true)}
+                            Button {id:writeFirstNote;objectName:"writeFirstNote";visible:win.emptyNotebook&&!win.pending&&!win.readerNote&&win.canSaveNotes;text:qsTr("Write the first note");icon.name:win.themedIcon("document-new");onClicked:win.edit(true)}
                         }
                     }
                 }
@@ -1713,6 +1769,10 @@ C.ApplicationWindow {
             if(exitApp)win.close()
             else if(leave)win.disconnectLibrary()
         }
-        onClosed:{win.quitting=false;win.disconnecting=false}
+        onClosed:{
+            win.quitting=false;win.disconnecting=false
+            // Closing the dialog returns focus to the hidden editor, so move it again.
+            if(!win.editing)win.restoreFocus("reader")
+        }
     }
 }

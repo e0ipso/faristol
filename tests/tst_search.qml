@@ -115,6 +115,46 @@ TestCase {
         return body.getText(0, body.length)
     }
 
+    function shown(item) {
+        for (let node = item; node; node = node.parent) {
+            if (!node.visible)
+                return false
+        }
+        return !!item
+    }
+
+    function expectFocus(item, description) {
+        tryVerify(() => item.activeFocus, 5000, description + ": focus is on " + win.activeFocusItem)
+        verify(shown(item), description + ": the focused control is visible")
+    }
+
+    function test_closeSearchFocus_data() {
+        return [
+            {tag: "Escape in a notebook", notebook: "work", key: true, target: "searchAction"},
+            {tag: "Close search in a notebook", notebook: "work", key: false, target: "searchAction"},
+            {tag: "Escape in the library", notebook: "", key: true, target: "searchField"},
+            {tag: "Close search in the library", notebook: "", key: false, target: "searchField"}
+        ]
+    }
+
+    function test_closeSearchFocus(data) {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        if (data.notebook) {
+            win.openBook(win.byId.get(data.notebook))
+            tryVerify(() => win.book?.id === data.notebook)
+        }
+        startSearch()
+        enterQuery("gate")
+        if (data.key) {
+            keyClick(Qt.Key_Escape)
+        } else {
+            tabTo(control("closeSearch"))
+            keyClick(Qt.Key_Space)
+        }
+        tryCompare(win, "searchActive", false)
+        expectFocus(control(data.target), data.tag)
+    }
+
     function test_ambiguousNotebookPaths() {
         openSample()
         startSearch()

@@ -96,6 +96,15 @@ Item {
         width: Math.min(22*K.Units.gridUnit,(bar.hostWindow?.width ?? bar.width)-2*margins)
         height: Math.min(list.contentHeight+topPadding+bottomPadding,(bar.hostWindow?.height ?? 0)*.60)
         focus: true
+        // The notebook chosen in the menu. The bar navigates once the popup has closed and
+        // returned focus, so the new view can take focus.
+        property var chosen: null
+        onClosed: {
+            const b = chosen
+            chosen = null
+            if (b)
+                bar.navigate(b)
+        }
         onOpened: {
             list.currentIndex = bar.trail.length-1
             list.positionViewAtEnd()
@@ -108,9 +117,8 @@ Item {
             keyNavigationWraps: false
             C.ScrollBar.vertical: C.ScrollBar {}
             function choose(index) {
-                const b=bar.trail[index]
+                ancestors.chosen = bar.trail[index] ?? null
                 ancestors.close()
-                if(b)bar.navigate(b)
             }
             Keys.onReturnPressed: choose(currentIndex)
             Keys.onEnterPressed: choose(currentIndex)
