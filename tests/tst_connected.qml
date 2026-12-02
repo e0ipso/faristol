@@ -540,6 +540,36 @@ TestCase {
         compare(visibleArtwork(renamed), artwork)
     }
 
+    function test_searchSwatchMatchesNotebookArtwork() {
+        const title = "Fixture notebook"
+        resetFixture("Swatch passage okapi")
+        connectFixture()
+        tryCompare(win, "searchState", "complete")
+
+        const shelfArtwork = visibleArtwork(title)
+        clickVisibleText(title)
+        tryCompare(win, "pending", false)
+        compare(win.book.id, folderId)
+        verify(!win.onShelf)
+        const sidebarArtwork = visibleArtwork(title)
+        compare(sidebarArtwork, shelfArtwork)
+
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const field = findChild(win.contentItem, "searchField")
+        tryCompare(field, "activeFocus", true)
+        field.text = "okapi"
+        tryCompare(win, "query", "okapi")
+        compare(win.searchResults.notes.map(result => result.id), [noteId])
+        keyClick(Qt.Key_Down)
+        tryVerify(() => win.selectedSearchResult?.id === noteId)
+        tryVerify(() => win.previewBook?.id === folderId)
+
+        const swatch = findChild(win.contentItem, "searchPreviewSwatch")
+        verify(swatch)
+        tryVerify(() => swatch.visible)
+        compare([swatch.motif, String(swatch.paper), String(swatch.ink), String(swatch.spot)], shelfArtwork)
+    }
+
     function test_resumeUsesLastReadNote() {
         const newerId = "44444444444444444444444444444444"
         const olderBody = "Text of the older note"
