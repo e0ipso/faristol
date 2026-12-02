@@ -12,7 +12,7 @@ The [product requirements](PRD.md) distinguish the working prototype from planne
 
 ## Build and run
 
-Install a C++20 compiler, CMake 3.25+, Qt 6.6+ development files for Widgets, Quick, Quick Controls, QML, Network, DBus and Quick Test, KDE Extra CMake Modules 6, and the Kirigami 6 development package. Install the Qt Quick, Controls, Dialogs, Layouts, QtTest, Kirigami and KDE desktop style QML runtime modules. The default CMake generator on Linux uses Make where no other generator is configured.
+Install a C++20 compiler, CMake 3.25+, Qt 6.6+ development files for Widgets, Quick, Quick Controls, QML, Network, DBus and Quick Test, KDE Extra CMake Modules 6, and the Kirigami 6 development package. Install the Qt Quick, Controls, Dialogs, Layouts, QtTest, Kirigami and KDE desktop style QML runtime modules, and the kirigami-addons 1.11+ FormCard QML module (`org.kde.kirigamiaddons.formcard`). Folio needs only the kirigami-addons QML modules, not its development package. CMake checks for the FormCard module when it configures the build. The default CMake generator on Linux uses Make where no other generator is configured.
 
 ```sh
 cmake --preset dev

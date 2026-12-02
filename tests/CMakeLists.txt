@@ -39,7 +39,8 @@ add_test(NAME folio.configure COMMAND folio-connected-tests -input "${CMAKE_CURR
 add_test(NAME folio.cover-override COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_cover_override.qml")
 add_test(NAME folio.first-run COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_first_run.qml")
 add_test(NAME folio.import COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_import.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements folio.read-only folio.configure folio.cover-override folio.first-run folio.import PROPERTIES
+add_test(NAME folio.formcard COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_formcard.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements folio.read-only folio.configure folio.cover-override folio.first-run folio.import folio.formcard PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 # Live colour scheme switching needs the KDE platform theme, a private session bus and a

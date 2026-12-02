@@ -7,6 +7,8 @@ include(KDEInstallDirs6)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 include(CTest)
 include(KDEClangFormat)
+include(ECMFindQmlModule)
+include(FeatureSummary)
 kde_clang_format(src/Api.h src/Api.cpp src/FixtureSource.h src/FixtureSource.cpp src/Library.h src/Library.cpp src/LibrarySource.h src/LibrarySource.cpp src/MarkdownDocument.h src/MarkdownDocument.cpp src/MarkdownSource.h src/MarkdownSource.cpp src/MarkdownWriter.h src/MarkdownWriter.cpp src/SyncFolderSource.h src/SyncFolderSource.cpp src/SyncTarget.h src/SyncTarget.cpp src/main.cpp tests/quicktest.cpp)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -15,6 +17,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network DBus)
 find_package(KF6Kirigami 6.0 REQUIRED)
+# The settings and form dialogs use the kirigami-addons FormCard QML module. Only its run-time
+# QML module is needed, not the KF6KirigamiAddons development package.
+ecm_find_qmlmodule(org.kde.kirigamiaddons.formcard 1.11 REQUIRED)
 qt_standard_project_setup(REQUIRES 6.6)
 
 add_subdirectory(src)
@@ -27,3 +32,5 @@ install(FILES data/${folio_id}.metainfo.xml DESTINATION ${KDE_INSTALL_METAINFODI
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
+
+feature_summary(WHAT ALL INCLUDE_QUIET_PACKAGES FATAL_ON_MISSING_REQUIRED_PACKAGES)
