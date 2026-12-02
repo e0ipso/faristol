@@ -801,9 +801,24 @@ TestCase {
         const frame = findChild(title, "draftTitleFrame")
         const focusColor = String(frame.border.color)
         verify(frame.border.color.a > 0 && frame.border.width >= 2, description + ": visible title focus")
-        keyClick(Qt.Key_Tab)
+        // Tab goes from the title through the formatting bar to the note text (JOPL-0046).
+        const bar = findChild(win.contentItem, "formatBar")
+        let controls = 0
+        for (let step = 0; step < 20 && !body.activeFocus; ++step) {
+            keyClick(Qt.Key_Tab)
+            if (body.activeFocus)
+                break
+            const focused = win.activeFocusItem
+            verify(bar.within(focused, bar), description + ": Tab reaches " + focused + " in the formatting bar")
+            verify(focused.visualFocus, description + ": visible focus on " + focused.objectName)
+            const right = focused.mapToItem(win.contentItem, focused.width, focused.height)
+            verify(right.x <= win.width + 1 && right.y <= win.height + 1, description + ": " + focused.objectName + " fits the window")
+            ++controls
+        }
+        verify(controls >= 9, description + ": " + controls + " formatting controls take the focus")
         tryCompare(body, "activeFocus", true)
         verify(!Qt.colorEqual(frame.border.color, focusColor), description + ": focus leaves the title")
+        verify(body.height > title.height, description + ": the formatting bar leaves the source the work area")
     }
 
     function test_draftWorkspace_data() {
@@ -853,6 +868,49 @@ TestCase {
         clickVisibleText("Discard", "text", dialogOverlay(win.contentItem))
         tryCompare(win, "editing", false)
         compare(fixture.createdNoteCount, 0)
+    }
+
+    // The formatting bar works with the mouse and the keyboard in the window, and the note saves the
+    // Markdown it shows (JOPL-0046).
+    function test_formatBar_data() {
+        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720}]
+    }
+
+    function test_formatBar(data) {
+        resetFixture("Plain words here\n\nSecond line")
+        connectAtWidth(data.width)
+        openFixtureNotebook()
+        expectWidth(data.width, data.tag)
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        const area = findChild(body, "markdownEditorArea")
+        const bold = findChild(win.contentItem, "formatBold")
+        verify(waitForPolish(win))
+        verify(bold.visible && bold.width > 0, data.tag)
+
+        area.select(area.text.indexOf("words"), area.text.indexOf("words") + 5)
+        mouseClick(bold)
+        compare(body.text, "Plain **words** here\n\nSecond line")
+        tryCompare(area, "activeFocus", true)
+        verify(bold.checked, data.tag + ": bold shows as active for the selection")
+
+        area.cursorPosition = area.text.indexOf("Second") + 1
+        keyClick(Qt.Key_8, Qt.ControlModifier | Qt.ShiftModifier)
+        compare(body.text, "Plain **words** here\n\n- Second line")
+
+        // Escape closes the link dialog without leaving the draft.
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const link = findChild(findChild(win.contentItem, "formatBar"), "linkDialog")
+        tryCompare(link, "opened", true)
+        keyClick(Qt.Key_Escape)
+        tryCompare(link, "visible", false)
+        verify(win.editing, data.tag + ": Escape closed only the dialog")
+        tryCompare(area, "activeFocus", true)
+
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.storedNote().body, "Plain **words** here\n\n- Second line")
     }
 
     function test_draftEditorNames() {

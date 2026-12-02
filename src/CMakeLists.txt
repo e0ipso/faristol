@@ -57,6 +57,7 @@ qt_add_qml_module(joplin-folio
         ImportWizard.qml
         Jacket.qml
         MarkdownEditor.qml
+        MarkdownFormatBar.qml
         NoteCodeFrame.qml
         NoteStyle.qml
         MarkdownSections.js

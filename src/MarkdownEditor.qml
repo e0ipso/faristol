@@ -29,6 +29,39 @@ FocusScope {
     function formatAt(position: int): var {
         return markdownDocument.formatAt(position)
     }
+    // The formatting of the selection, or at the caret; see MarkdownDocument.formatOf(). Reading the
+    // text makes it follow edits, including format changes, which change the Markdown.
+    readonly property var selectionFormat: editor.text.length >= 0 && area.length >= 0
+        ? markdownDocument.formatOf(area.selectionStart, area.selectionEnd) : ({})
+
+    // Formatting commands for the selection, or for the word or block at the caret (JOPL-0046). Each
+    // one is one undo step and leaves the focus in the editor.
+    // Turns "bold", "italic" or "code" on or off. Where the caret is not in a word, the placeholder
+    // is inserted with the format and selected.
+    function toggleFormat(format: string, placeholder: string) {
+        editor.showResult(markdownDocument.toggleInline(format, area.selectionStart, area.selectionEnd, placeholder))
+    }
+    // Links the text to href, or removes the link when href is empty.
+    function setLink(href: string) {
+        editor.showResult(markdownDocument.setLink(area.selectionStart, area.selectionEnd, href))
+    }
+    // Makes the blocks headings of the level, or paragraphs for level 0 or a repeated level.
+    function setHeading(level: int) {
+        editor.showResult(markdownDocument.setHeading(area.selectionStart, area.selectionEnd, level))
+    }
+    // Makes the blocks a "bullet", "ordered" or "task" list, or paragraphs again.
+    function toggleList(kind: string) {
+        editor.showResult(markdownDocument.toggleList(kind, area.selectionStart, area.selectionEnd))
+    }
+    // Makes the blocks a fenced code block, or paragraphs again.
+    function toggleCodeBlock() {
+        editor.showResult(markdownDocument.toggleCodeBlock(area.selectionStart, area.selectionEnd))
+    }
+    function showResult(selection: var) {
+        if (selection.start !== undefined)
+            area.select(selection.start, selection.end)
+        area.forceActiveFocus()
+    }
 
     // The text area carries the name for assistive technology.
     Accessible.ignored: true
@@ -50,6 +83,8 @@ FocusScope {
             focus: true
             enabled: editor.enabled
             selectByMouse: true
+            // The selection stays while a formatting control has the focus.
+            persistentSelection: true
             wrapMode: TextEdit.Wrap
             // Formatting comes from the document; pasted text arrives as plain text.
             textFormat: TextEdit.PlainText

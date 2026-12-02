@@ -4,7 +4,9 @@
 #include <QObject>
 #include <QPointer>
 #include <QQuickTextDocument>
+#include <QTextBlock>
 #include <QtQml/qqmlregistration.h>
+#include <functional>
 
 class QTextCursor;
 class QTextDocument;
@@ -40,8 +42,31 @@ public:
 
     // The formatting of the character at a text position, as the editor shows it: bold, italic,
     // strikethrough, underline, code and source (bool), link (the target or ""), heading and quote (levels),
-    // list ("bullet", "ordered" or ""), codeBlock and table (bool).
+    // list ("bullet", "ordered" or ""), task (bool), codeBlock and table (bool).
     Q_INVOKABLE QVariantMap formatAt(int position) const;
+    // The formatting that the text from start to end has throughout, with the keys of formatAt(). A
+    // flag is set when all of the text has it; link, heading and list have a value when all of the
+    // text shares it. source and table are set when any of the text is source or in a table. With no
+    // selection, it is formatAt(start).
+    Q_INVOKABLE QVariantMap formatOf(int start, int end) const;
+
+    // Formatting commands (JOPL-0046). Each one applies to the text from start to end, as one undo
+    // step. With no selection, an inline command applies to the word at the caret, or inserts the
+    // placeholder text with the format where there is no word, and a block command applies to the
+    // block at the caret. Each returns the selection to show afterwards, {start, end}, or an empty
+    // map when it changed nothing.
+    // Turns "bold", "italic" or "code" on for the text, or off when all of it has the format.
+    Q_INVOKABLE QVariantMap toggleInline(const QString &format, int start, int end, const QString &placeholder);
+    // Links the text to href, or removes the link when href is empty. With no selection, a link at the
+    // caret is changed as a whole, and where there is no word the link inserts its target as text.
+    Q_INVOKABLE QVariantMap setLink(int start, int end, const QString &href);
+    // Makes the blocks headings of the level (1 to 6), or paragraphs for level 0. Headings that already
+    // have the level become paragraphs.
+    Q_INVOKABLE QVariantMap setHeading(int start, int end, int level);
+    // Makes the blocks a "bullet", "ordered" or "task" list, or paragraphs when all of them already are.
+    Q_INVOKABLE QVariantMap toggleList(const QString &kind, int start, int end);
+    // Makes the blocks one fenced code block, or paragraphs when all of them already are code.
+    Q_INVOKABLE QVariantMap toggleCodeBlock(int start, int end);
 
 Q_SIGNALS:
     void textDocumentChanged();
@@ -61,6 +86,13 @@ private:
     void restyle(bool joinPrevious);
     void scheduleRestyle();
     void updateCodeBlocks();
+    QList<QTextBlock> blocksIn(int start, int end) const;
+    QList<QTextBlock> editableBlocks(int start, int end) const;
+    std::pair<int, int> wordAt(int position) const;
+    std::pair<int, int> linkAt(int position) const;
+    QVariantMap formatInline(const QString &name, bool on, int from, int to, const QString &href);
+    QVariantMap insertFormatted(int position, const QString &text, const QString &name, const QString &href);
+    QVariantMap applyBlocks(int start, int end, const std::function<void(QTextCursor &, const QList<QTextBlock> &)> &change);
 
     QPointer<QQuickTextDocument> m_textDocument;
     QPointer<MarkdownStyle> m_style;
@@ -72,4 +104,6 @@ private:
     // The writer's Markdown for each segment as loaded; a segment that still writes it is unchanged.
     QStringList m_written;
     bool m_loading = false;
+    // A formatting command is changing the document, so the rules for new empty blocks do not apply.
+    bool m_commanding = false;
 };

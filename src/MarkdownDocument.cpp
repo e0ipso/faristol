@@ -13,6 +13,7 @@
 #include <QTextList>
 #include <QTextTable>
 #include <QTimer>
+#include <optional>
 
 using namespace Qt::StringLiterals;
 using MarkdownSource::Segment;
@@ -125,6 +126,138 @@ bool hasBlankLine(const QString &separator)
     static const QRegularExpression blankLine(u"(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)"_s);
     return separator.contains(blankLine);
 }
+
+bool isBullet(QTextListFormat::Style style)
+{
+    return style == QTextListFormat::ListDisc || style == QTextListFormat::ListCircle || style == QTextListFormat::ListSquare;
+}
+
+bool isTask(const QTextBlock &block)
+{
+    return block.textList() && block.blockFormat().marker() != QTextBlockFormat::MarkerType::NoMarker;
+}
+
+// Whether text in the block takes inline formatting: code and source show their text as written.
+bool takesInlineFormat(const QTextBlock &block)
+{
+    return !isRawBlock(block) && !isCodeBlock(block);
+}
+
+QVariantMap selection(int start, int end)
+{
+    return {{u"start"_s, start}, {u"end"_s, end}};
+}
+
+// Sets or clears an inline format: "bold", "italic", "code" or "link" (with its target).
+void setInline(QTextCharFormat &format, const QString &name, bool on, const QString &href = {})
+{
+    if (name == u"bold"_s) {
+        if (on)
+            format.setFontWeight(QFont::Bold);
+        else
+            format.clearProperty(QTextFormat::FontWeight);
+    } else if (name == u"italic"_s) {
+        if (on)
+            format.setFontItalic(true);
+        else
+            format.clearProperty(QTextFormat::FontItalic);
+    } else if (name == u"code"_s) {
+        // The style sets the fixed-width font of the note style.
+        if (on) {
+            format.setFontFixedPitch(true);
+            format.setFontFamilies(QFontDatabase::systemFont(QFontDatabase::FixedFont).families());
+        } else {
+            format.clearProperty(QTextFormat::FontFixedPitch);
+            format.clearProperty(QTextFormat::FontFamilies);
+        }
+    } else if (name == u"link"_s) {
+        if (on) {
+            format.setAnchor(true);
+            format.setAnchorHref(href);
+            format.setFontUnderline(true);
+        } else {
+            for (const int property :
+                 {QTextFormat::IsAnchor, QTextFormat::AnchorHref, QTextFormat::FontUnderline, QTextFormat::ForegroundBrush, QTextFormat::TextToolTip})
+                format.clearProperty(property);
+        }
+    }
+}
+
+// The character format of a heading of the level, as the editor loads one from Markdown.
+QTextCharFormat headingFormat(int level)
+{
+    QTextCharFormat out;
+    if (level <= 0)
+        return out;
+    QTextDocument document;
+    QTextCursor(&document).insertMarkdown(QString(level, u'#') + u" x"_s, MarkdownImport::features);
+    for (QTextBlock block = document.begin(); block.isValid(); block = block.next()) {
+        if (block.blockFormat().headingLevel() != level || block.begin().atEnd())
+            continue;
+        const QTextCharFormat imported = block.begin().fragment().charFormat();
+        for (const int property : {QTextFormat::FontSizeAdjustment, QTextFormat::FontWeight}) {
+            if (imported.hasProperty(property))
+                out.setProperty(property, imported.property(property));
+        }
+        break;
+    }
+    return out;
+}
+
+// Replaces the heading character format of the block's text and of its empty-block format.
+void setHeadingChars(QTextCursor &cursor, const QTextBlock &block, int level)
+{
+    const QTextCharFormat heading = headingFormat(level);
+    const auto adjust = [&heading](QTextCharFormat format) {
+        format.clearProperty(QTextFormat::FontSizeAdjustment);
+        format.clearProperty(QTextFormat::FontWeight);
+        format.merge(heading);
+        return format;
+    };
+    QList<std::tuple<int, int, QTextCharFormat>> changes;
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        if (fragment.isValid() && !fragment.charFormat().isImageFormat())
+            changes.append({fragment.position(), fragment.position() + fragment.length(), adjust(fragment.charFormat())});
+    }
+    for (const auto &[start, end, format] : std::as_const(changes)) {
+        cursor.setPosition(start);
+        cursor.setPosition(end, QTextCursor::KeepAnchor);
+        cursor.setCharFormat(format);
+    }
+    cursor.setPosition(block.position());
+    cursor.setBlockCharFormat(adjust(block.charFormat()));
+}
+
+// Takes the block out of its list, if it is in one, and makes it a top-level block.
+void leaveList(const QTextBlock &block)
+{
+    if (QTextList *list = block.textList())
+        list->remove(block);
+}
+
+// The block format without list, heading or code properties, as for a paragraph.
+QTextBlockFormat paragraphFormat(QTextBlockFormat format)
+{
+    for (const int property : {int(QTextFormat::BlockIndent),
+                               int(QTextFormat::BlockMarker),
+                               int(QTextFormat::HeadingLevel),
+                               int(QTextFormat::BlockCodeFence),
+                               int(QTextFormat::BlockCodeLanguage),
+                               int(QTextFormat::BlockNonBreakableLines)})
+        format.clearProperty(property);
+    return format;
+}
+
+// Gives the block's text and its empty-block format the plain character format.
+void setPlainChars(QTextCursor &cursor, const QTextBlock &block)
+{
+    cursor.setPosition(block.position());
+    cursor.setPosition(block.position() + block.length() - 1, QTextCursor::KeepAnchor);
+    cursor.setCharFormat(QTextCharFormat());
+    cursor.setPosition(block.position());
+    cursor.setBlockCharFormat(QTextCharFormat());
+}
 }
 
 MarkdownDocument::MarkdownDocument(QObject *parent)
@@ -213,8 +346,7 @@ QVariantMap MarkdownDocument::formatAt(int position) const
     const bool codeBlock = blockFormat.hasProperty(QTextFormat::BlockCodeFence) || blockFormat.hasProperty(QTextFormat::BlockCodeLanguage);
     QString list;
     if (const QTextList *textList = block.textList()) {
-        const auto style = textList->format().style();
-        list = style == QTextListFormat::ListDisc || style == QTextListFormat::ListCircle || style == QTextListFormat::ListSquare ? u"bullet"_s : u"ordered"_s;
+        list = isBullet(textList->format().style()) ? u"bullet"_s : u"ordered"_s;
     }
     return {
         {u"bold"_s, !shownAsSource && blockFormat.headingLevel() == 0 && format.fontWeight() > QFont::Medium},
@@ -227,9 +359,360 @@ QVariantMap MarkdownDocument::formatAt(int position) const
         {u"heading"_s, blockFormat.headingLevel()},
         {u"quote"_s, blockFormat.intProperty(QTextFormat::BlockQuoteLevel)},
         {u"list"_s, list},
+        {u"task"_s, isTask(block)},
         {u"codeBlock"_s, codeBlock},
         {u"table"_s, cursor.currentTable() != nullptr},
     };
+}
+
+QVariantMap MarkdownDocument::formatOf(int start, int end) const
+{
+    QTextDocument *source = document();
+    if (!source)
+        return {};
+    const int last = source->characterCount() - 1;
+    const int from = std::clamp(std::min(start, end), 0, last);
+    const int to = std::clamp(std::max(start, end), 0, last);
+    if (from == to)
+        return formatAt(from);
+
+    bool bold = true, italic = true, strikethrough = true, underline = true, code = true;
+    bool shownAsSource = false, table = false, anyText = false;
+    std::optional<QString> link;
+    std::optional<QVariantMap> blocks;
+    const auto common = [](std::optional<QVariantMap> &all, const QVariantMap &one) {
+        if (!all) {
+            all = one;
+            return;
+        }
+        for (auto it = all->begin(); it != all->end(); ++it) {
+            if (it.value() != one.value(it.key()))
+                it.value() = it.value().typeId() == QMetaType::Bool ? QVariant(false)
+                    : it.value().typeId() == QMetaType::Int         ? QVariant(0)
+                                                                    : QVariant(QString());
+        }
+    };
+    for (const QTextBlock &block : blocksIn(start, end)) {
+        const QTextBlockFormat blockFormat = block.blockFormat();
+        const bool rawBlock = isRawBlock(block);
+        const bool codeBlock = isCodeBlock(block);
+        table |= QTextCursor(block).currentTable() != nullptr;
+        shownAsSource |= rawBlock;
+        QString list;
+        if (const QTextList *textList = block.textList())
+            list = isBullet(textList->format().style()) ? u"bullet"_s : u"ordered"_s;
+        common(blocks,
+               {
+                   {u"heading"_s, blockFormat.headingLevel()},
+                   {u"quote"_s, blockFormat.intProperty(QTextFormat::BlockQuoteLevel)},
+                   {u"list"_s, list},
+                   {u"task"_s, isTask(block)},
+                   {u"codeBlock"_s, codeBlock},
+               });
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || fragment.position() + fragment.length() <= from || fragment.position() >= to)
+                continue;
+            const QTextCharFormat format = fragment.charFormat();
+            const bool raw = rawBlock || format.boolProperty(MarkdownWriter::RawTextProperty);
+            shownAsSource |= raw;
+            anyText = true;
+            bold &= !raw && blockFormat.headingLevel() == 0 && format.fontWeight() > QFont::Medium;
+            italic &= format.fontItalic();
+            strikethrough &= format.fontStrikeOut();
+            underline &= !format.isAnchor() && format.fontUnderline();
+            code &= !raw && !codeBlock && format.fontFixedPitch();
+            const QString href = format.isAnchor() ? format.anchorHref() : QString();
+            link = !link || *link == href ? href : QString();
+        }
+    }
+    QVariantMap out = blocks.value_or(QVariantMap{});
+    out.insert({
+        {u"bold"_s, anyText && bold},
+        {u"italic"_s, anyText && italic},
+        {u"strikethrough"_s, anyText && strikethrough},
+        {u"underline"_s, anyText && underline},
+        {u"code"_s, anyText && code},
+        {u"source"_s, shownAsSource},
+        {u"link"_s, link.value_or(QString())},
+        {u"table"_s, table},
+    });
+    return out;
+}
+
+QList<QTextBlock> MarkdownDocument::blocksIn(int start, int end) const
+{
+    QList<QTextBlock> out;
+    QTextDocument *source = document();
+    if (!source)
+        return out;
+    const int last = source->characterCount() - 1;
+    const int from = std::clamp(std::min(start, end), 0, last);
+    const int to = std::clamp(std::max(start, end), 0, last);
+    // A selection that ends where a block starts does not include that block.
+    const QTextBlock lastBlock = source->findBlock(to > from ? to - 1 : to);
+    for (QTextBlock block = source->findBlock(from); block.isValid(); block = block.next()) {
+        out.append(block);
+        if (block == lastBlock)
+            break;
+    }
+    return out;
+}
+
+QList<QTextBlock> MarkdownDocument::editableBlocks(int start, int end) const
+{
+    QList<QTextBlock> out;
+    for (const QTextBlock &block : blocksIn(start, end)) {
+        if (!isRawBlock(block) && !QTextCursor(block).currentTable())
+            out.append(block);
+    }
+    return out;
+}
+
+QVariantMap MarkdownDocument::applyBlocks(int start, int end, const std::function<void(QTextCursor &, const QList<QTextBlock> &)> &change)
+{
+    QTextDocument *target = document();
+    const QList<QTextBlock> blocks = editableBlocks(start, end);
+    if (!target || blocks.isEmpty())
+        return {};
+    const QScopedValueRollback commanding(m_commanding, true);
+    QTextCursor cursor(target);
+    cursor.beginEditBlock();
+    change(cursor, blocks);
+    cursor.endEditBlock();
+    return selection(std::min(start, end), std::max(start, end));
+}
+
+std::pair<int, int> MarkdownDocument::wordAt(int position) const
+{
+    QTextCursor cursor(document());
+    cursor.setPosition(position);
+    cursor.select(QTextCursor::WordUnderCursor);
+    if (cursor.selectedText().trimmed().isEmpty())
+        return {position, position};
+    return {cursor.selectionStart(), cursor.selectionEnd()};
+}
+
+// The extent of the link at the position, or an empty range when there is none.
+std::pair<int, int> MarkdownDocument::linkAt(int position) const
+{
+    QTextCursor cursor(document());
+    cursor.setPosition(position);
+    const QTextBlock block = cursor.block();
+    QString href;
+    for (const int at : {position, position + 1}) {
+        cursor.setPosition(std::min(at, block.position() + block.length() - 1));
+        if (cursor.charFormat().isAnchor() && cursor.position() > block.position()) {
+            href = cursor.charFormat().anchorHref();
+            break;
+        }
+    }
+    if (href.isEmpty())
+        return {position, position};
+    int start = -1, end = -1;
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        const bool linked = fragment.isValid() && fragment.charFormat().isAnchor() && fragment.charFormat().anchorHref() == href;
+        const int fragmentEnd = fragment.position() + fragment.length();
+        if (linked && start < 0 && fragmentEnd >= position)
+            start = fragment.position();
+        if (linked && start >= 0)
+            end = fragmentEnd;
+        else if (start >= 0)
+            break;
+    }
+    if (start < 0 || start > position || end < position)
+        return {position, position};
+    return {start, end};
+}
+
+QVariantMap MarkdownDocument::formatInline(const QString &name, bool on, int from, int to, const QString &href)
+{
+    QTextDocument *target = document();
+    QList<std::tuple<int, int, QTextCharFormat>> changes;
+    for (const QTextBlock &block : blocksIn(from, to)) {
+        if (!takesInlineFormat(block) || (name == u"bold"_s && block.blockFormat().headingLevel() > 0))
+            continue;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || fragment.charFormat().isImageFormat() || fragment.charFormat().boolProperty(MarkdownWriter::RawTextProperty))
+                continue;
+            const int start = std::max(from, fragment.position());
+            const int end = std::min(to, fragment.position() + fragment.length());
+            if (start >= end)
+                continue;
+            QTextCharFormat format = fragment.charFormat();
+            setInline(format, name, on, href);
+            changes.append({start, end, format});
+        }
+    }
+    if (changes.isEmpty())
+        return {};
+    const QScopedValueRollback commanding(m_commanding, true);
+    QTextCursor cursor(target);
+    cursor.beginEditBlock();
+    for (const auto &[start, end, format] : std::as_const(changes)) {
+        cursor.setPosition(start);
+        cursor.setPosition(end, QTextCursor::KeepAnchor);
+        cursor.setCharFormat(format);
+    }
+    cursor.endEditBlock();
+    return selection(from, to);
+}
+
+// Inserts text with the format at the position, where a word to format is missing.
+QVariantMap MarkdownDocument::insertFormatted(int position, const QString &text, const QString &name, const QString &href)
+{
+    QTextDocument *target = document();
+    QTextCursor cursor(target);
+    cursor.setPosition(position);
+    if (text.isEmpty() || !takesInlineFormat(cursor.block()))
+        return {};
+    QTextCharFormat format = cursor.charFormat();
+    if (format.isImageFormat())
+        format = QTextCharFormat();
+    format.clearProperty(MarkdownWriter::RawTextProperty);
+    setInline(format, u"link"_s, false);
+    setInline(format, name, true, href);
+    const QScopedValueRollback commanding(m_commanding, true);
+    cursor.beginEditBlock();
+    cursor.insertText(text, format);
+    cursor.endEditBlock();
+    return selection(position, position + int(text.size()));
+}
+
+QVariantMap MarkdownDocument::toggleInline(const QString &format, int start, int end, const QString &placeholder)
+{
+    if (!document() || (format != u"bold"_s && format != u"italic"_s && format != u"code"_s))
+        return {};
+    const int last = document()->characterCount() - 1;
+    int from = std::clamp(std::min(start, end), 0, last);
+    int to = std::clamp(std::max(start, end), 0, last);
+    const bool caret = from == to;
+    if (caret)
+        std::tie(from, to) = wordAt(from);
+    if (from == to)
+        return insertFormatted(from, placeholder, format, {});
+    const bool on = !formatOf(from, to).value(format).toBool();
+    const QVariantMap done = formatInline(format, on, from, to, {});
+    return done.isEmpty() || !caret ? done : selection(start, start);
+}
+
+QVariantMap MarkdownDocument::setLink(int start, int end, const QString &href)
+{
+    if (!document())
+        return {};
+    const QString target = href.trimmed();
+    const int last = document()->characterCount() - 1;
+    int from = std::clamp(std::min(start, end), 0, last);
+    int to = std::clamp(std::max(start, end), 0, last);
+    const bool caret = from == to;
+    if (caret) {
+        std::tie(from, to) = linkAt(from);
+        if (from == to)
+            std::tie(from, to) = wordAt(from);
+    }
+    if (from == to)
+        return target.isEmpty() ? QVariantMap() : insertFormatted(from, target, u"link"_s, target);
+    const QVariantMap done = formatInline(u"link"_s, !target.isEmpty(), from, to, target);
+    return done.isEmpty() || !caret ? done : selection(start, start);
+}
+
+QVariantMap MarkdownDocument::setHeading(int start, int end, int level)
+{
+    level = std::clamp(level, 0, 6);
+    return applyBlocks(start, end, [level](QTextCursor &cursor, const QList<QTextBlock> &blocks) {
+        const bool all = level > 0 && std::all_of(blocks.cbegin(), blocks.cend(), [level](const QTextBlock &block) {
+                             return isCodeBlock(block) || block.blockFormat().headingLevel() == level;
+                         });
+        const int wanted = all ? 0 : level;
+        for (const QTextBlock &block : blocks) {
+            if (isCodeBlock(block))
+                continue;
+            const bool heading = block.blockFormat().headingLevel() > 0;
+            leaveList(block);
+            QTextBlockFormat format = paragraphFormat(block.blockFormat());
+            if (wanted > 0)
+                format.setHeadingLevel(wanted);
+            cursor.setPosition(block.position());
+            cursor.setBlockFormat(format);
+            // Normal text keeps its bold text; a heading's text gets the heading size and weight.
+            if (heading || wanted > 0)
+                setHeadingChars(cursor, block, wanted);
+        }
+    });
+}
+
+QVariantMap MarkdownDocument::toggleList(const QString &kind, int start, int end)
+{
+    if (kind != u"bullet"_s && kind != u"ordered"_s && kind != u"task"_s)
+        return {};
+    const bool ordered = kind == u"ordered"_s;
+    const auto matches = [ordered, kind](const QTextBlock &block) {
+        const QTextList *list = block.textList();
+        return list && isBullet(list->format().style()) != ordered && (kind == u"ordered"_s || isTask(block) == (kind == u"task"_s));
+    };
+    return applyBlocks(start, end, [&](QTextCursor &cursor, const QList<QTextBlock> &blocks) {
+        QList<QTextBlock> items;
+        std::copy_if(blocks.cbegin(), blocks.cend(), std::back_inserter(items), [](const QTextBlock &block) {
+            return !isCodeBlock(block);
+        });
+        if (items.isEmpty())
+            return;
+        if (std::all_of(items.cbegin(), items.cend(), matches)) {
+            for (const QTextBlock &block : std::as_const(items)) {
+                leaveList(block);
+                cursor.setPosition(block.position());
+                cursor.setBlockFormat(paragraphFormat(block.blockFormat()));
+            }
+            return;
+        }
+        // Items join a list of the same kind right before them, so its numbering continues.
+        QTextList *list = nullptr;
+        const QTextBlock previous = items.constFirst().previous();
+        if (QTextList *before = previous.textList(); before && isBullet(before->format().style()) != ordered && before->format().indent() == 1)
+            list = before;
+        QTextListFormat listFormat;
+        listFormat.setStyle(ordered ? QTextListFormat::ListDecimal : QTextListFormat::ListDisc);
+        listFormat.setIndent(1);
+        if (ordered)
+            listFormat.setStart(1);
+        for (const QTextBlock &block : std::as_const(items)) {
+            const bool checked = block.blockFormat().marker() == QTextBlockFormat::MarkerType::Checked;
+            const bool heading = block.blockFormat().headingLevel() > 0;
+            leaveList(block);
+            QTextBlockFormat format = paragraphFormat(block.blockFormat());
+            if (kind == u"task"_s)
+                format.setMarker(checked ? QTextBlockFormat::MarkerType::Checked : QTextBlockFormat::MarkerType::Unchecked);
+            cursor.setPosition(block.position());
+            cursor.setBlockFormat(format);
+            // A list item shows its text at the size of text; only a heading's text changes.
+            if (heading)
+                setHeadingChars(cursor, block, 0);
+            if (list)
+                list->add(block);
+            else
+                list = cursor.createList(listFormat);
+        }
+    });
+}
+
+QVariantMap MarkdownDocument::toggleCodeBlock(int start, int end)
+{
+    return applyBlocks(start, end, [](QTextCursor &cursor, const QList<QTextBlock> &blocks) {
+        const bool all = std::all_of(blocks.cbegin(), blocks.cend(), isCodeBlock);
+        for (const QTextBlock &block : blocks) {
+            if (!all && isCodeBlock(block))
+                continue;
+            leaveList(block);
+            QTextBlockFormat format = paragraphFormat(block.blockFormat());
+            if (!all)
+                format.setProperty(QTextFormat::BlockCodeFence, u"`"_s);
+            cursor.setPosition(block.position());
+            cursor.setBlockFormat(format);
+            setPlainChars(cursor, block);
+        }
+    });
 }
 
 QTextDocument *MarkdownDocument::document() const
@@ -357,6 +840,12 @@ QString MarkdownDocument::serialize() const
         int segment;
         bool first;
         QString text;
+        // The lists of the first and the last item, for list items that a command joined.
+        const QTextList *firstList;
+        const QTextList *lastList;
+    };
+    const auto listOf = [](const MarkdownWriter::Item &item) -> const QTextList * {
+        return item.frame ? nullptr : item.block.textList();
     };
     QList<Part> parts;
     QSet<int> seen;
@@ -367,6 +856,8 @@ QString MarkdownDocument::serialize() const
         while (end < items.size() && MarkdownWriter::segment(items[end]) == segment)
             ++end;
         const QString written = MarkdownWriter::write(items.mid(start, end - start));
+        const QTextList *firstList = listOf(items[start]);
+        const QTextList *lastList = listOf(items[end - 1]);
         start = end;
         if (segment >= m_split.segments.size())
             segment = -1;
@@ -374,7 +865,7 @@ QString MarkdownDocument::serialize() const
         seen.insert(segment);
         const QString text = first && segment < m_written.size() && written == m_written[segment] ? m_split.segments[segment].text : written;
         if (!text.isEmpty())
-            parts.append({segment, first, text});
+            parts.append({segment, first, text, firstList, lastList});
     }
     if (parts.isEmpty())
         return m_split.segments.isEmpty() ? m_split.prefix : QString();
@@ -390,8 +881,11 @@ QString MarkdownDocument::serialize() const
         }
         const Part &next = parts[index + 1];
         const QString separator = part.segment >= 0 ? m_split.segments[part.segment].separator : QString();
-        // Neighbours from the source keep the text between them; other parts get a blank line.
-        if (part.first && next.first && part.segment >= 0 && next.segment == part.segment + 1)
+        // Items of one list stay one tight list, such as a paragraph that a command added to the list
+        // before it. Neighbours from the source keep the text between them; other parts get a blank line.
+        if (part.lastList && part.lastList == next.firstList)
+            out += u'\n';
+        else if (part.first && next.first && part.segment >= 0 && next.segment == part.segment + 1)
             out += separator;
         else
             out += hasBlankLine(separator) ? separator : u"\n\n"_s;
@@ -415,7 +909,7 @@ void MarkdownDocument::update()
 void MarkdownDocument::endBlockFormatAfterBreak(int position, int added)
 {
     QTextDocument *target = document();
-    if (m_loading || !target || added <= 0)
+    if (m_loading || m_commanding || !target || added <= 0)
         return;
     QList<QTextCursor> blocks;
     for (QTextBlock block = target->findBlock(position).next(); block.isValid() && block.position() <= position + added; block = block.next()) {

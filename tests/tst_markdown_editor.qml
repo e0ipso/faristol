@@ -13,15 +13,22 @@ TestCase {
 
     readonly property string video: ":/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
 
+    Folio.MarkdownFormatBar {
+        id: bar
+        width: parent.width
+        editor: editor
+    }
     Folio.MarkdownEditor {
         id: editor
         anchors.fill: parent
+        anchors.topMargin: bar.height
         focus: true
     }
 
     function init() {
         editor.text = ""
         editor.forceActiveFocus()
+        editor.textArea.deselect()
     }
 
     // The plain text the editor shows.
@@ -276,5 +283,201 @@ TestCase {
         verify(editor.text !== "* one\n\n_two_")
         keyClick(Qt.Key_Z, Qt.ControlModifier)
         compare(editor.text, "* one\n\n_two_")
+    }
+
+    function control(name) {
+        const found = findChild(bar, name)
+        verify(found, name)
+        return found
+    }
+
+    function selectText(text) {
+        const start = positionOf(text)
+        editor.textArea.select(start, start + text.length)
+    }
+
+    // Runs a formatting command through its button, its shortcut or its menu. TestCase is not visible,
+    // so buttons are clicked by call; tst_connected clicks them with the mouse in the window.
+    function runCommand(command) {
+        if (command.button) {
+            control(command.button).click()
+        } else if (command.key) {
+            keyClick(command.key, command.modifiers)
+        } else if (command.heading !== undefined) {
+            control("formatHeading").click()
+            const item = control("formatHeadingMenu").itemAt(command.heading)
+            tryVerify(() => item.visible)
+            mouseClick(item)
+        } else if (command.link !== undefined) {
+            keyClick(Qt.Key_K, Qt.ControlModifier)
+            const field = control("linkTarget")
+            tryVerify(() => field.activeFocus)
+            field.text = command.link
+            if (command.link)
+                keyClick(Qt.Key_Return)
+            else
+                control("removeLink").click()
+        }
+    }
+
+    // Each command formats the selection, the word at the caret or the current block, saves the
+    // Markdown the reader shows that way, keeps the focus in the editor and undoes in one step (JOPL-0046).
+    function test_formattingCommands_data() {
+        const ctrl = Qt.ControlModifier
+        const ctrlShift = Qt.ControlModifier | Qt.ShiftModifier
+        return [
+            {tag: "bold selection by button", body: "Say hello world", select: "hello", command: {button: "formatBold"},
+                written: "Say **hello** world", check: "hello", format: "bold", value: true},
+            {tag: "bold off by shortcut", body: "Say **hello** world", select: "hello", command: {key: Qt.Key_B, modifiers: ctrl},
+                written: "Say hello world", check: "hello", format: "bold", value: false},
+            {tag: "italic word at caret", body: "Say hello world", caret: "llo", command: {key: Qt.Key_I, modifiers: ctrl},
+                written: "Say *hello* world", check: "hello", format: "italic", value: true},
+            {tag: "inline code by button", body: "Run ls now", select: "ls", command: {button: "formatCode"},
+                written: "Run `ls` now", check: "ls", format: "code", value: true},
+            {tag: "bold placeholder where there is no word", body: "", caretAt: 0, command: {key: Qt.Key_B, modifiers: ctrl},
+                written: "**bold text**", check: "bold text", format: "bold", value: true, selected: "bold text"},
+            {tag: "bold keeps flanking valid", body: "(foo)bar", select: "(foo)", command: {button: "formatBold"},
+                written: "**(foo)**&#98;ar", check: "(foo)", format: "bold", value: true},
+            {tag: "link selection", body: "See docs here", select: "docs", command: {link: "https://example.com/a b"},
+                written: "See [docs](<https://example.com/a b>) here", check: "docs", format: "link", value: "https://example.com/a b"},
+            {tag: "link removed at caret", body: "See [the docs](https://example.com) here", caret: "e do", command: {link: ""},
+                written: "See the docs here", check: "the docs", format: "link", value: ""},
+            {tag: "heading by menu", body: "Title\n\nBody", caret: "itl", command: {heading: 2},
+                written: "## Title\n\nBody", check: "Title", format: "heading", value: 2},
+            {tag: "heading off by shortcut", body: "## Title\n\nBody", caret: "itl", command: {key: Qt.Key_0, modifiers: ctrl},
+                written: "Title\n\nBody", check: "Title", format: "heading", value: 0},
+            {tag: "repeated heading level makes text", body: "# Title", caret: "itl", command: {key: Qt.Key_1, modifiers: ctrl},
+                written: "Title", check: "Title", format: "heading", value: 0},
+            {tag: "bulleted list over blocks", body: "one\n\ntwo", select: "one\ntwo", command: {button: "formatBulletList"},
+                written: "- one\n- two", check: "two", format: "list", value: "bullet"},
+            {tag: "numbered list by shortcut", body: "one\n\ntwo", select: "one\ntwo", command: {key: Qt.Key_7, modifiers: ctrlShift},
+                written: "1. one\n2. two", check: "two", format: "list", value: "ordered"},
+            {tag: "numbered list continues the list before", body: "1. one\n\ntwo", caret: "tw", command: {button: "formatOrderedList"},
+                written: "1. one\n2. two", check: "two", format: "list", value: "ordered"},
+            {tag: "checklist", body: "milk", caret: "il", command: {button: "formatTaskList"},
+                written: "- [ ] milk", check: "milk", format: "task", value: true},
+            {tag: "list item keeps its bold text", body: "Buy **milk**", caret: "Bu", command: {button: "formatBulletList"},
+                written: "- Buy **milk**", check: "milk", format: "bold", value: true},
+            {tag: "normal text keeps its bold text", body: "Buy **milk**", caret: "Bu", command: {key: Qt.Key_0, modifiers: Qt.ControlModifier},
+                written: "Buy **milk**", check: "milk", format: "bold", value: true},
+            {tag: "list off", body: "- one\n- two", select: "one\ntwo", command: {key: Qt.Key_8, modifiers: ctrlShift},
+                written: "one\n\ntwo", check: "two", format: "list", value: ""},
+            {tag: "bullet list becomes numbered", body: "- one\n- two", caret: "tw", command: {button: "formatOrderedList"},
+                written: "- one\n1. two", check: "two", format: "list", value: "ordered"},
+            {tag: "code block", body: "ls -l\n\nAfter", caret: "ls", command: {button: "formatCodeBlock"},
+                written: "```\nls -l\n```\n\nAfter", check: "ls -l", format: "codeBlock", value: true},
+            {tag: "code block off", body: "```sh\nls -l\n```", caret: "ls", command: {key: Qt.Key_C, modifiers: ctrlShift},
+                written: "ls -l", check: "ls -l", format: "codeBlock", value: false},
+            {tag: "other blocks keep their source", body: "Keep  _this_  \n\n* one\n\nChange me", select: "Change", command: {button: "formatItalic"},
+                written: "Keep  _this_  \n\n* one\n\n*Change* me", check: "Change", format: "italic", value: true}
+        ]
+    }
+
+    function test_formattingCommands(data) {
+        editor.text = data.body
+        editor.forceActiveFocus()
+        if (data.select)
+            selectText(data.select)
+        else
+            editor.textArea.cursorPosition = data.caret ? positionOf(data.caret) + 1 : data.caretAt
+        runCommand(data.command)
+        compare(editor.text, data.written)
+        compare(editor.formatAt(positionOf(data.check))[data.format], data.value)
+        tryVerify(() => editor.textArea.activeFocus, 1000, "the editor keeps the focus")
+        if (data.selected)
+            compare(editor.textArea.selectedText, data.selected)
+        else if (data.select)
+            compare(editor.textArea.selectedText, data.select)
+        // The saved Markdown shows the same formatting when the note is opened again.
+        const written = editor.text
+        editor.text = ""
+        editor.text = written
+        compare(editor.formatAt(positionOf(data.check))[data.format], data.value)
+        compare(editor.text, written)
+        // One undo reverses the command, after the style has joined it.
+        editor.text = ""
+        editor.text = data.body
+        editor.forceActiveFocus()
+        if (data.select)
+            selectText(data.select)
+        else
+            editor.textArea.cursorPosition = data.caret ? positionOf(data.caret) + 1 : data.caretAt
+        runCommand(data.command)
+        compare(editor.text, data.written)
+        wait(0)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(editor.text, data.body)
+    }
+
+    // The buttons show the formatting of the selection or of the text at the caret.
+    function test_buttonsShowTheSelectionFormat() {
+        editor.text = "Some **bold *both*** text\n\n- [ ] task\n\n## Head\n\n```\ncode\n```"
+        editor.textArea.cursorPosition = positionOf("old")
+        verify(control("formatBold").checked)
+        verify(!control("formatItalic").checked)
+        selectText("bold both")
+        verify(control("formatBold").checked)
+        verify(!control("formatItalic").checked, "only part of the selection is italic")
+        selectText("both")
+        verify(control("formatItalic").checked)
+        selectText("Some bold")
+        verify(!control("formatBold").checked)
+        editor.textArea.cursorPosition = positionOf("ask")
+        verify(control("formatTaskList").checked)
+        verify(!control("formatBulletList").checked)
+        editor.textArea.cursorPosition = positionOf("ead")
+        verify(control("formatHeading").checked)
+        compare(control("formatHeading").text, "Heading 2")
+        verify(!control("formatBold").enabled, "a heading has no bold text")
+        editor.textArea.cursorPosition = positionOf("ode")
+        verify(control("formatCodeBlock").checked)
+        verify(!control("formatItalic").enabled, "code shows its text as written")
+        verify(!control("formatBulletList").enabled)
+    }
+
+    // Formats applied by commands look as they do when the note is loaded (JOPL-0165).
+    function test_commandsAreStyled() {
+        editor.text = "## Loaded\n\nMade\n\n```\nloaded code\n```\n\nmade code"
+        editor.textArea.cursorPosition = positionOf("Made") + 1
+        editor.setHeading(2)
+        const loaded = editor.textArea.positionToRectangle(positionOf("Loaded"))
+        const made = editor.textArea.positionToRectangle(positionOf("Made"))
+        compare(made.height, loaded.height, "a new heading has the size of a loaded one")
+        editor.textArea.cursorPosition = positionOf("made code") + 1
+        editor.toggleCodeBlock()
+        const style = editor.noteStyle
+        tryVerify(() => style.presentationOf(editor.textArea.textDocument, "made code").fontFamilies
+                  === style.presentationOf(editor.textArea.textDocument, "loaded code").fontFamilies)
+        const loadedCode = style.presentationOf(editor.textArea.textDocument, "loaded code")
+        const madeCode = style.presentationOf(editor.textArea.textDocument, "made code")
+        compare(madeCode.leftMargin, loadedCode.leftMargin)
+        compare(madeCode.fontPointSize, loadedCode.fontPointSize)
+        compare(editor.text, "## Loaded\n\n## Made\n\n```\nloaded code\n```\n\n```\nmade code\n```")
+    }
+
+    // The shortcuts act only while the editor or the bar has the focus.
+    function test_shortcutsNeedEditorFocus() {
+        editor.text = "Say hello"
+        selectText("hello")
+        bar.forceActiveFocus()
+        editor.textArea.focus = false
+        test.forceActiveFocus()
+        keyClick(Qt.Key_B, Qt.ControlModifier)
+        compare(editor.text, "Say hello")
+        control("formatBold").forceActiveFocus()
+        keyClick(Qt.Key_B, Qt.ControlModifier)
+        compare(editor.text, "Say **hello**")
+    }
+
+    // Space on a focused button runs its command; the focus then returns to the editor.
+    function test_keyboardButtons() {
+        editor.text = "Say hello"
+        selectText("hello")
+        control("formatItalic").forceActiveFocus(Qt.TabFocusReason)
+        verify(control("formatItalic").visualFocus)
+        keyClick(Qt.Key_Space)
+        compare(editor.text, "Say *hello*")
+        tryVerify(() => editor.textArea.activeFocus)
+        compare(editor.textArea.selectedText, "hello")
     }
 }

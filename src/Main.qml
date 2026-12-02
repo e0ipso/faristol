@@ -1336,7 +1336,7 @@ C.ApplicationWindow {
     Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
     Shortcut {
         sequence:"Escape"
-        enabled:!discard.visible&&!connection.visible&&!importer.visible&&!win.pending
+        enabled:!discard.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
         onActivated: {
             if (win.editing)
                 win.cancelEdit()
@@ -2369,7 +2369,7 @@ C.ApplicationWindow {
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         placeholderText:qsTr("Note title");enabled:!win.pending
                         Accessible.name:placeholderText
-                        KeyNavigation.tab:bodyInput
+                        KeyNavigation.tab:formatBar.firstControl
                         background:Rectangle {
                             objectName:"draftTitleFrame"
                             color:"transparent";radius:K.Units.cornerRadius
@@ -2384,8 +2384,12 @@ C.ApplicationWindow {
                         id:draftTools
                         objectName:"draftTools"
                         Layout.fillWidth:true;spacing:K.Units.mediumSpacing
-                        Caption {id:bodyCaption;text:qsTr("Note text")}
-                        Item {Layout.fillWidth:true}
+                        Caption {id:bodyCaption;text:qsTr("Note text");Layout.alignment:Qt.AlignTop|Qt.AlignLeft;Layout.topMargin:Math.max(0,(formatBar.rowHeight-implicitHeight)/2)}
+                        MarkdownFormatBar {
+                            id:formatBar;objectName:"formatBar"
+                            Layout.fillWidth:true
+                            editor:bodyInput;enabled:!win.pending;hideIcons:win.refreshingIcons
+                        }
                     }
                     // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).
                     MarkdownEditor {
