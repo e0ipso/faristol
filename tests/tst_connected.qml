@@ -307,6 +307,100 @@ TestCase {
         compare(fixture.createdNoteCount, 1)
     }
 
+    function draftAction(name) {
+        const action = findChild(win.contentItem, name)
+        verify(action, name)
+        return action
+    }
+
+    function checkDraftWorkspace(description) {
+        verify(waitForPolish(win), description)
+        const page = findChild(win.contentItem, "readerPage")
+        const column = findChild(win.contentItem, "draftColumn")
+        const title = findChild(win.contentItem, "draftTitle")
+        const body = findChild(win.contentItem, "draftBody")
+        const tools = findChild(win.contentItem, "draftTools")
+        verify(column.visible, description)
+        verify(column.width > 0 && column.width <= 48 * win.textHeight + 1, description + ": draft measure " + column.width)
+        verify(column.mapToItem(page, column.width, 0).x <= page.width, description + ": draft fits the page")
+        compare(title.font.pixelSize, Math.round(win.textHeight * 3.4), description + ": reader title scale")
+        verify(body.leftPadding >= 2 * K.Units.largeSpacing, description + ": padded source")
+        verify(body.topPadding >= K.Units.largeSpacing, description + ": padded source")
+        verify(body.height > title.height, description + ": the source has the work area")
+        verify(tools.width >= column.width - 1, description + ": room for authoring controls")
+        verify(tools.mapToItem(column, 0, 0).y < body.mapToItem(column, 0, 0).y, description + ": tools above the source")
+        compare(findChild(win.contentItem, "draftContext").text, "Editing in Fixture notebook")
+        for (const name of ["cancelDraft", "saveDraft", "draftState"]) {
+            const item = draftAction(name)
+            verify(item.visible, description + ": " + name)
+            const right = item.mapToItem(win.contentItem, item.width, item.height)
+            verify(right.x <= win.width + 1 && right.y <= win.height + 1, description + ": " + name + " fits the window")
+        }
+        verify(!findVisibleText(win.contentItem, "Search"), description + ": no disabled navigation")
+        const selected = findVisibleItem(win.contentItem, item => item instanceof Controls.ItemDelegate
+                                         && item.text === "Known title")
+        verify(selected && selected.highlighted && selected.enabled, description + ": the edited note stays selected")
+
+        title.forceActiveFocus()
+        const frame = findChild(title, "draftTitleFrame")
+        const focusColor = String(frame.border.color)
+        verify(frame.border.color.a > 0 && frame.border.width >= 2, description + ": visible title focus")
+        keyClick(Qt.Key_Tab)
+        tryCompare(body, "activeFocus", true)
+        verify(!Qt.colorEqual(frame.border.color, focusColor), description + ": focus leaves the title")
+    }
+
+    function test_draftWorkspace_data() {
+        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720}]
+    }
+
+    function test_draftWorkspace(data) {
+        resetFixture("Original Markdown")
+        connectFixture()
+        if (data.width) {
+            win.font = Qt.font({family: win.font.family, pointSize: 16})
+            win.width = data.width
+        }
+        openFixtureNotebook()
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        const state = draftAction("draftState")
+        const save = draftAction("saveDraft")
+        compare(state.text, "No changes to save")
+        verify(!save.enabled)
+        checkDraftWorkspace(data.tag)
+
+        body.text = "Changed Markdown"
+        compare(state.text, "Unsaved changes")
+        verify(save.enabled)
+        const title = findChild(win.contentItem, "draftTitle")
+        title.text = "  "
+        compare(state.text, "Add a title to save")
+        verify(!save.enabled)
+        title.text = "Known title"
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        compare(state.text, "Saving…")
+        verify(!save.enabled)
+        verify(!draftAction("cancelDraft").enabled)
+        tryCompare(win, "editing", false)
+        compare(fixture.storedNote().body, "Changed Markdown")
+
+        keyClick(Qt.Key_N, Qt.ControlModifier)
+        tryCompare(title, "activeFocus", true)
+        compare(findChild(win.contentItem, "draftContext").text, "New note in Fixture notebook")
+        compare(state.text, "Add a title to save")
+        verify(!findVisibleItem(win.contentItem, item => item instanceof Controls.ItemDelegate && item.highlighted))
+        title.text = "Draft title"
+        compare(state.text, "Not saved yet")
+        verify(save.enabled)
+        keyClick(Qt.Key_Escape)
+        tryVerify(() => !!findVisibleText(dialogOverlay(win.contentItem), "Discard"))
+        clickVisibleText("Discard", "text", dialogOverlay(win.contentItem))
+        tryCompare(win, "editing", false)
+        compare(fixture.createdNoteCount, 0)
+    }
+
     function openFidelityNote() {
         resetFixture(fidelityBody, {}, [], false, fidelityTitle)
         connectFixture()

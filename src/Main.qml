@@ -594,6 +594,14 @@ C.ApplicationWindow {
     readonly property bool canSave: editing && !pending && (creating || draftChanged)
         && canSaveNotes && (creating || canEdit)
         && ((!creating && !titleChanged) || !!titleInput.text.trim())
+    // Tells the writer why Save is or is not available.
+    readonly property string draftState: !editing ? ""
+        : pending ? qsTr("Saving…")
+        : !canSaveNotes || (!creating && !canEdit) ? qsTr("Saving is unavailable")
+        : (creating || titleChanged) && !titleInput.text.trim() ? qsTr("Add a title to save")
+        : creating ? qsTr("Not saved yet")
+        : draftChanged ? qsTr("Unsaved changes")
+        : qsTr("No changes to save")
     function edit(isNew){
         if(pending||!book||!canSaveNotes||(!isNew&&!canEdit))return
         openingNote=null
@@ -894,17 +902,18 @@ C.ApplicationWindow {
                 spacing:K.Units.mediumSpacing
                 Layout.fillWidth:toolbar.stacked
                 Layout.preferredWidth:Math.max(0,naturalWidth)
+                // Hide navigation while a draft is open, so Save and Cancel keep the action space.
                 Action {
                     objectName:"backToSearchResults"
-                    visible:win.searchOpened
-                    enabled:!win.editing&&!win.pending
+                    visible:win.searchOpened&&!win.editing
+                    enabled:!win.pending
                     text:qsTr("Back to results")
                     icon.name:win.themedIcon("go-previous")
                     onClicked:win.returnToSearch()
                 }
                 Action {
-                    visible:!win.searchOpened && (!!win.book || !!win.readerNote)
-                    enabled:!win.editing&&!win.pending
+                    visible:!win.searchOpened && !win.editing && (!!win.book || !!win.readerNote)
+                    enabled:!win.pending
                     text:qsTr("Search")
                     icon.name:win.themedIcon("search")
                     onClicked:win.startSearch()
@@ -921,8 +930,15 @@ C.ApplicationWindow {
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
                 Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
-                Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
-                Button {visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
+                Caption {
+                    objectName:"draftState"
+                    visible:win.editing
+                    height:saveAction.implicitHeight;verticalAlignment:Text.AlignVCenter
+                    rightPadding:K.Units.smallSpacing
+                    text:win.draftState
+                }
+                Action {objectName:"cancelDraft";visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");icon.name:win.themedIcon("dialog-cancel");onClicked:win.cancelEdit()}
+                Button {id:saveAction;objectName:"saveDraft";visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
             }
         }
         Rule {}
@@ -1016,8 +1032,10 @@ C.ApplicationWindow {
                                     readonly property var row:sidebarRow.modelData
                                     text:row.folder ? win.label(row.folder) : row.note.title
                                     icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
-                                    enabled:!win.editing&&!win.pending
-                                    highlighted:enabled && !!row.note && win.current?.id===row.note.id
+                                    // The note being edited keeps its selection, so the writer sees which note changes.
+                                    readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
+                                    enabled:selected || (!win.editing&&!win.pending)
+                                    highlighted:selected
                                     focusPolicy:Qt.StrongFocus
                                     // Leave room for the child notebook's forward cue.
                                     rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
@@ -1243,14 +1261,51 @@ C.ApplicationWindow {
                         }
                     }
                 }
+                // The draft keeps the reader's column and heading hierarchy.
                 ColumnLayout {
-                    anchors.fill:parent;anchors.margins:page.margin;visible:win.editing;spacing:K.Units.largeSpacing
-                    Txt {text:qsTr("Markdown")}
-                    C.TextField {id:titleInput;objectName:"draftTitle";Layout.fillWidth:true;font.family:"serif";font.pixelSize:Math.round(win.textHeight*1.95);placeholderText:qsTr("Note title");enabled:!win.pending}
+                    objectName:"draftColumn"
+                    visible:win.editing
+                    x:page.margin;y:page.margin
+                    width:Math.min(page.width-2*page.margin,page.measure);height:page.height-2*page.margin
+                    spacing:K.Units.gridUnit
+                    Txt {
+                        objectName:"draftContext"
+                        Layout.fillWidth:true;elide:Text.ElideRight
+                        color:K.Theme.disabledTextColor
+                        text:(win.creating?qsTr("New note in %1"):qsTr("Editing in %1")).arg(win.book?win.label(win.book):"")
+                    }
+                    C.TextField {
+                        id:titleInput;objectName:"draftTitle"
+                        Layout.fillWidth:true
+                        // Align the title text with the column, as in the reader.
+                        leftPadding:K.Units.smallSpacing;rightPadding:K.Units.smallSpacing
+                        Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
+                        font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal
+                        color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
+                        placeholderText:qsTr("Note title");enabled:!win.pending
+                        KeyNavigation.tab:bodyInput
+                        background:Rectangle {
+                            objectName:"draftTitleFrame"
+                            color:"transparent";radius:K.Units.cornerRadius
+                            border.width:titleInput.activeFocus ? 2 : 1
+                            border.color:titleInput.activeFocus ? K.Theme.focusColor
+                                : titleInput.hovered ? K.Theme.hoverColor : "transparent"
+                        }
+                    }
+                    Rule {}
+                    // A row for the source format and later authoring controls.
+                    RowLayout {
+                        objectName:"draftTools"
+                        Layout.fillWidth:true;spacing:K.Units.mediumSpacing
+                        Caption {id:bodyCaption;text:qsTr("Markdown source")}
+                        Item {Layout.fillWidth:true}
+                    }
                     C.ScrollView {Layout.fillWidth:true;Layout.fillHeight:true
                         C.TextArea {
                             id:bodyInput;objectName:"draftBody";selectByMouse:true;enabled:!win.pending
                             wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont
+                            leftPadding:2*K.Units.largeSpacing;rightPadding:leftPadding
+                            topPadding:K.Units.largeSpacing+K.Units.smallSpacing;bottomPadding:topPadding
                             placeholderText:qsTr("Write your note…")
                             color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         }
