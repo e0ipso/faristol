@@ -1359,6 +1359,9 @@ C.ApplicationWindow {
                                     focusPolicy:Qt.StrongFocus
                                     hoverEnabled:true;Accessible.name:win.label(modelData)
                                     onClicked:win.openBook(modelData)
+                                    // Return and Enter open a cover, as Space does and as on sidebar rows.
+                                    Keys.onReturnPressed:win.openBook(modelData)
+                                    Keys.onEnterPressed:win.openBook(modelData)
                                     onActiveFocusChanged:if (activeFocus) win.reveal(shelfScroll.contentItem, cover)
                                     background: Rectangle {
                                         color:cover.artwork.paper

@@ -441,6 +441,27 @@ TestCase {
         verify(list.contentY > list.originY, "The sidebar scrolled")
     }
 
+    function test_coverFocusRing_data() {
+        return [
+            {tag: "Return", key: Qt.Key_Return, properties: {}},
+            {tag: "Space", key: Qt.Key_Space, properties: {}},
+            {tag: "Return at 720 px with a 16 pt font", key: Qt.Key_Return,
+             properties: {width: 720, height: 600, font: Qt.font({pointSize: 16})}}
+        ]
+    }
+
+    function test_coverFocusRing(data) {
+        openWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        const work = cover("work")
+        const border = work.background.border
+        compare(border.width, 0, "An unfocused cover has no ring")
+        focusByTab(work, "Work cover")
+        verify(border.width > 0, "The focused cover has a ring")
+        verify(Qt.colorEqual(border.color, work.K.Theme.focusColor), "The ring uses the focus color, not " + border.color)
+        keyClick(data.key)
+        tryVerify(() => win.book?.id === "work", 5000, data.tag + " opens the notebook")
+    }
+
     function test_focusAfterAncestorMenu() {
         const books = Array.from({length: 40}, (_, index) => ({
             id: "nested-" + index, parent_id: index ? "nested-" + (index - 1) : "",
