@@ -914,7 +914,8 @@ C.ApplicationWindow {
         openingNote = null
         connectedLastReadId = ""
         problem = ""
-        library.openFixture(fixtureBooks, fixtureNotes)
+        // The sample library comes back with the edits and notes saved before Connect (JOPL-0119).
+        library.reopenFixture()
         home()
     }
     onClosing: event=>{

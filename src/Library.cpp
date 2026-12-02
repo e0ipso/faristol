@@ -100,6 +100,11 @@ void Library::openFixture(const QVariantList &folders, const QVariantList &notes
     fixture.open(folders, notes);
 }
 
+void Library::reopenFixture()
+{
+    fixture.reopen();
+}
+
 QString Library::openSyncFolder(const QString &path)
 {
     const auto status = SyncTarget::inspect(path);

@@ -29,6 +29,8 @@ public:
     Q_INVOKABLE int servicePort() const;
     // Opens the sample library with these rows. Edits stay in memory.
     Q_INVOKABLE void openFixture(const QVariantList &folders, const QVariantList &notes);
+    // Opens the sample library again as it is now, keeping the edits saved in this session.
+    Q_INVOKABLE void reopenFixture();
     // Validates the sync folder and, if it passes, makes it the open folder and reads its
     // notebooks and notes after control returns to the event loop. Returns why Folio cannot open
     // it, or an empty string. The folder is checked again before every save.

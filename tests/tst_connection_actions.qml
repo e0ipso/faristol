@@ -463,4 +463,44 @@ TestCase {
         mouseClick(disconnectAction())
         verifyActions("after Disconnect", "Connect Joplin", true, false)
     }
+
+    // JOPL-0119: Disconnect brings back the sample library with the edits and notes saved
+    // before Connect in the same session, and Resume still finds a new sample note.
+    function test_sampleEditsSurviveConnectAndDisconnect() {
+        win.openBook(win.books.find(book => book.id === "proc"))
+        verify(win.current)
+        const editedId = win.current.id
+        win.edit(false)
+        verify(win.editing)
+        findChild(win.contentItem, "draftBody").text = "Edited sample body"
+        win.save()
+        tryVerify(() => !win.editing && !win.pending)
+        compare(win.current.body, "Edited sample body")
+
+        win.edit(true)
+        verify(win.creating)
+        findChild(win.contentItem, "draftTitle").text = "Session note"
+        findChild(win.contentItem, "draftBody").text = "Created before Connect"
+        win.save()
+        tryVerify(() => !win.editing && !win.pending)
+        const createdId = win.current.id
+        verify(createdId && createdId !== editedId)
+        win.home()
+        compare(win.resumeNote?.id, createdId)
+
+        connectThroughDialog()
+        mouseClick(disconnectAction())
+        tryCompare(win, "librarySource", "fixture")
+        verify(!win.serviceLibrary)
+
+        compare(win.resumeNote?.id, createdId, "Resume resolves to the new sample note")
+        compare(win.resumeNote.title, "Session note")
+        win.openNoteInNotebook(win.resumeNote)
+        tryVerify(() => !win.pending && win.current?.id === createdId)
+        compare(win.current.body, "Created before Connect")
+
+        win.openNoteInNotebook(win.notes.find(note => note.id === editedId))
+        tryVerify(() => !win.pending && win.current?.id === editedId)
+        compare(win.current.body, "Edited sample body")
+    }
 }

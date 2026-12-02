@@ -9,6 +9,11 @@ void FixtureSource::open(const QVariantList &folderRows, const QVariantList &not
 {
     folders = folderRows;
     notes = noteRows;
+    reopen();
+}
+
+void FixtureSource::reopen()
+{
     listLibrary(
         [this](QVariantList listedFolders, QVariantList listedNotes) {
             Q_EMIT libraryReady(listedFolders, listedNotes);

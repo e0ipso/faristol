@@ -10,6 +10,9 @@ public:
 
     // Replaces the library with these rows, then emits libraryReady and the search bodies.
     void open(const QVariantList &folders, const QVariantList &notes);
+    // Emits libraryReady and the search bodies again from the rows it holds, with the edits and
+    // new notes saved since open.
+    void reopen();
 
     void loadNote(QString id, int requestId) override;
     void previewNote(QString id, int requestId) override;
