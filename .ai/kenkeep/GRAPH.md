@@ -1,11 +1,11 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:2d915be4b580842d7c681644092ffe2b255e78319a150e41a0f2d6ab970fe7af'
-node_count: 18
+nodes_hash: 'sha256:8e9d46c47a496861aea0376bd26c5403b8ab37a92d4d8251da51de4d61a21f42'
+node_count: 26
 ---
 # kenkeep Graph
 
-Total nodes: 18
+Total nodes: 26
 
 ## map-announcer-speaks-status-text-that-stays-shown
 
@@ -23,6 +23,22 @@ Total nodes: 18
 - **tags:** design-capture, accessibility, atspi
 - **relates_to:** practice-design-captures-write-qt6-font-strings, practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop
 
+## map-design-captures-serve-the-sample-library-through-fixture-py
+
+- **kind:** map
+- **title:** Design captures serve src/Sample.js through fixture.py
+- **path:** map-design-captures-serve-the-sample-library-through-fixture-py.md
+- **tags:** design-capture, fixtures, testing
+- **relates_to:** map-design-captures-press-controls-by-atspi-name
+
+## map-markdowndocument-registers-images-under-two-resource-names
+
+- **kind:** map
+- **title:** MarkdownDocument registers each note image under two resource names
+- **path:** map-markdowndocument-registers-images-under-two-resource-names.md
+- **tags:** cpp, qt6, qtextdocument, images, editor
+- **relates_to:** map-notestyle-is-the-single-note-content-stylesheet
+
 ## map-markdownwriter-keeps-emphasis-flanking-with-character-references
 
 - **kind:** map
@@ -38,6 +54,14 @@ Total nodes: 18
 - **path:** map-notesections-are-the-single-note-body-render-path.md
 - **tags:** qml, reader, search, rendering
 - **relates_to:** practice-qml-javascript-engine-limits
+
+## map-notestyle-is-the-single-note-content-stylesheet
+
+- **kind:** map
+- **title:** NoteStyle is the one stylesheet for note content
+- **path:** map-notestyle-is-the-single-note-content-stylesheet.md
+- **tags:** qml, cpp, rendering, editor, reader, kde
+- **relates_to:** map-notesections-are-the-single-note-body-render-path
 
 ## map-qml-tests-load-product-qml-from-src
 
@@ -79,12 +103,36 @@ Total nodes: 18
 - **tags:** design-capture, fonts, qt6, kde
 - **relates_to:** map-qml-tests-load-product-qml-from-src
 
+## practice-fail-ctest-on-qml-binding-loop-warnings
+
+- **kind:** practice
+- **title:** Fail QML suites on binding-loop warnings with ctest FAIL_REGULAR_EXPRESSION
+- **path:** practice-fail-ctest-on-qml-binding-loop-warnings.md
+- **tags:** testing, qml, ctest, bindings
+- **relates_to:** map-notestyle-is-the-single-note-content-stylesheet
+
 ## practice-joplin-file-sync-applies-only-newer-updated-time
 
 - **kind:** practice
 - **title:** Joplin file sync applies a file only when its updated_time is newer
 - **path:** practice-joplin-file-sync-applies-only-newer-updated-time.md
 - **tags:** joplin, sync, filesystem
+
+## practice-keep-text-positions-not-qtextblock-handles-across-edits
+
+- **kind:** practice
+- **title:** Keep text positions, not QTextBlock handles, across document edits
+- **path:** practice-keep-text-positions-not-qtextblock-handles-across-edits.md
+- **tags:** cpp, qt6, editor, qtextdocument, tables
+- **relates_to:** map-markdowndocument-registers-images-under-two-resource-names
+
+## practice-measure-streaming-memory-with-peak-resident-reset
+
+- **kind:** practice
+- **title:** Measure streaming memory with a peak-resident reset and sparse files
+- **path:** practice-measure-streaming-memory-with-peak-resident-reset.md
+- **tags:** testing, memory, linux, attachments
+- **relates_to:** practice-simulate-file-drops-with-the-harness-dragfiles
 
 ## practice-qml-javascript-engine-limits
 
@@ -109,6 +157,14 @@ Total nodes: 18
 - **tags:** cpp, qt6, filesystem, sync
 - **relates_to:** practice-joplin-file-sync-applies-only-newer-updated-time
 
+## practice-run-joplin-desktop-offline-in-bubblewrap
+
+- **kind:** practice
+- **title:** Run Joplin Desktop offline in Bubblewrap for sync round-trip checks
+- **path:** practice-run-joplin-desktop-offline-in-bubblewrap.md
+- **tags:** joplin, sync, testing, sandbox
+- **relates_to:** practice-joplin-file-sync-applies-only-newer-updated-time, practice-write-joplin-sync-item-files-without-a-final-newline
+
 ## practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop
 
 - **kind:** practice
@@ -131,6 +187,14 @@ Total nodes: 18
 - **path:** practice-show-help-text-in-a-focusable-label.md
 - **tags:** qml, accessibility, fonts, kde
 - **relates_to:** map-announcer-speaks-status-text-that-stays-shown
+
+## practice-simulate-file-drops-with-the-harness-dragfiles
+
+- **kind:** practice
+- **title:** Simulate file drops in QML tests with fixture.dragFiles
+- **path:** practice-simulate-file-drops-with-the-harness-dragfiles.md
+- **tags:** testing, qml, drag-and-drop, harness
+- **relates_to:** practice-bind-harness-objects-to-testcase-properties
 
 ## practice-wait-for-layout-and-fresh-values-in-qml-tests
 

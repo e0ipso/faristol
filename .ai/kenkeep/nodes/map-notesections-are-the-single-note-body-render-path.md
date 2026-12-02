@@ -17,7 +17,7 @@ kk_relates_to:
 kk_depends_on: []
 kk_confidence: high
 ---
-`src/Main.qml` declares two inline components. `NoteSections` takes a `note` and splits its body with `MarkdownSections.sections()` (from `src/MarkdownSections.js`). It draws one `NoteSection` for each prose, HTML or fenced code section. The reader and the search preview both use `NoteSections`; their differences are properties: `keyboardLinks`, `copyable`, `bodyName` and `highlighter`.
+`src/Main.qml` declares two inline components. `NoteSections` takes a `note` and splits its body with `MarkdownSections.sections()` (from `src/MarkdownSections.js`). It draws one `NoteSection` for each prose, HTML or fenced code section. The reader, the search preview and the import wizard preview (Main.qml passes one to `src/ImportWizard.qml` as `previewComponent`) use `NoteSections`; their differences are properties: `keyboardLinks`, `copyable`, `bodyName` and `highlighter`.
 
 When note bodies must show something new, such as tags, images or attachments, add it to `MarkdownSections.js` and `NoteSection`. Then the reader and the search preview stay the same. Do not add a second body renderer for one view.
 
