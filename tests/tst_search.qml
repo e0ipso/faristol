@@ -301,6 +301,33 @@ TestCase {
         compare(win.current.id, "guide")
     }
 
+    function test_accentInsensitiveMatch() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const paella = sampleNote("paella", "Sopar de diumenge", "Cal posar el pebrot vermell i l'**arròs** a la paella.")
+        // Decomposed text keeps each accent as a separate combining mark.
+        const decomposed = sampleNote("decomposed", "Arro\u0300s negre", "Tinta de sípia.")
+        openWindow({fixtureBooks: books, fixtureNotes: [paella, decomposed].concat(Sample.notes())})
+        startSearch()
+
+        for (const term of ["arros", "arròs", "ARROS", "Arro\u0300s"]) {
+            enterQuery(term)
+            const results = win.searchResults.notes
+            compare(results.map(result => result.id).sort(), ["decomposed", "paella", "rice"], term)
+            const rice = results.find(result => result.id === "rice")
+            compare(rice.matchRanges.title.map(range => rice.title.substr(range.start, range.length)), ["Arròs"], term)
+            const negre = results.find(result => result.id === "decomposed")
+            compare(negre.matchRanges.title.map(range => negre.title.substr(range.start, range.length)), ["Arro\u0300s"], term)
+            const body = results.find(result => result.id === "paella")
+            compare(body.matchRanges.excerpt.map(range => body.excerpt.substr(range.start, range.length)), ["arròs"], term)
+            verify(!body.titleMatch)
+        }
+        const row = resultRows().find(result => result.modelData.id === "rice")
+        verify(/<font color='[^']+'>Arròs<\/font>/.test(row.contentItem.children[0].text), row.contentItem.children[0].text)
+
+        enterQuery("sipia")
+        compare(win.searchResults.notes.map(result => result.id), ["decomposed"])
+    }
+
     function test_narrowPreviewAndFocus() {
         openSample()
         startSearch()

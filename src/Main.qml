@@ -185,12 +185,46 @@ C.ApplicationWindow {
             updateSearchSelection()
     }
 
-    function matchRanges(text, matcher) {
+    // Search ignores accents: compare each character without its combining marks.
+    function foldCharacter(character) {
+        return character.normalize("NFD").replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/g, "")
+    }
+
+    function foldSearchText(text) {
+        let folded = ""
+        for (const character of text)
+            folded += foldCharacter(character)
+        return folded
+    }
+
+    // The original offset where each folded code unit starts, followed by the text length.
+    function foldedStarts(text) {
+        const starts = []
+        let index = 0
+        for (const character of text) {
+            const length = foldCharacter(character).length
+            for (let unit = 0; unit < length; ++unit)
+                starts.push(index)
+            index += character.length
+        }
+        starts.push(text.length)
+        return starts
+    }
+
+    // Ranges in the original text, so highlights cover the accented characters as written.
+    function matchRanges(text, matcher, folded = foldSearchText(text), limit = Infinity) {
         matcher.lastIndex = 0
         const ranges = []
+        let starts = null
         let hit
-        while ((hit = matcher.exec(text)) !== null)
-            ranges.push({start: hit.index, length: hit[0].length})
+        while (ranges.length < limit && (hit = matcher.exec(folded)) !== null) {
+            starts = starts ?? foldedStarts(text)
+            let end = hit.index + hit[0].length
+            // A match that ends inside one character's expansion covers the whole character.
+            while (end < starts.length - 1 && starts[end] === starts[end - 1])
+                ++end
+            ranges.push({start: starts[hit.index], length: starts[end] - starts[hit.index]})
+        }
         return ranges
     }
 
@@ -207,7 +241,10 @@ C.ApplicationWindow {
         if (!term)
             return results
 
-        const matcher = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
+        const foldedTerm = foldSearchText(term)
+        if (!foldedTerm)
+            return results
+        const matcher = new RegExp(foldedTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
         const bodyOnly = []
         const noteCounts = new Map()
         for (const note of notes) {
@@ -215,14 +252,13 @@ C.ApplicationWindow {
             noteCounts.set(notebookId, (noteCounts.get(notebookId) || 0) + 1)
             const title = note.title || ""
             const titleRanges = matchRanges(title, matcher)
-            const text = canSearchBodies ? searchBodies.get(note.id)?.text : undefined
-            const passage = typeof text === "string" ? text : ""
-            matcher.lastIndex = 0
-            const firstHit = matcher.exec(passage)
+            const entry = canSearchBodies ? searchBodies.get(note.id) : undefined
+            const passage = typeof entry?.text === "string" ? entry.text : ""
+            const firstHit = passage ? matchRanges(passage, matcher, entry.folded, 1)[0] : undefined
             if (!titleRanges.length && !firstHit)
                 continue
 
-            const start = firstHit ? excerptStart(passage, firstHit.index) : 0
+            const start = firstHit ? excerptStart(passage, firstHit.start) : 0
             const end = Math.min(passage.length, start + 160)
             const excerptBody = passage.slice(start, end)
             const prefix = start ? "…" : ""
@@ -258,8 +294,8 @@ C.ApplicationWindow {
     // Search matches and excerpts use the note's readable text, without Markdown syntax.
     // Body batches have no markup language, so they are read as Markdown.
     function searchBodyEntry(body, markup, generation) {
-        return {body: body, text: typeof body === "string" ? MarkdownSections.readableText(body, markup) : undefined,
-                generation: generation}
+        const text = typeof body === "string" ? MarkdownSections.readableText(body, markup) : undefined
+        return {body: body, text: text, folded: text === undefined ? undefined : foldSearchText(text), generation: generation}
     }
 
     function recordSearchBody(note) {
