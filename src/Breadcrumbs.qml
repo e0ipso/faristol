@@ -9,6 +9,8 @@ Item {
     id: bar
     required property var trail
     signal navigate(var notebook)
+    Accessible.role: Accessible.Grouping
+    Accessible.name: qsTr("Notebook path")
     implicitWidth: trail.length ? 9 * K.Units.gridUnit : 0
     implicitHeight: trail.length ? overflow.implicitHeight : 0
     readonly property real labelLimit: 12 * K.Units.gridUnit

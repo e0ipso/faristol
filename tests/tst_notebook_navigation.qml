@@ -329,6 +329,18 @@ TestCase {
         }
     }
 
+    function test_breadcrumbGroup() {
+        const bar = openBreadcrumbs()
+        compare(bar.Accessible.role, Accessible.Grouping)
+        compare(bar.Accessible.name, qsTr("Notebook path"))
+        verify(bar.Accessible.name.length > 0)
+        // Qt Quick builds the accessibility tree from the item tree.
+        const names = collectItems(bar, item => item.clicked !== undefined)
+            .map(button => button.Accessible.name)
+        for (const name of [qsTr("Show notebook path"), "Alpha", "Bravo", "Charlie"])
+            verify(names.includes(name), name + " is inside the notebook path group")
+    }
+
     function test_sidebarHierarchy() {
         // The narrow review width with a larger desktop font.
         openWindow({width: 720, height: 600, font: Qt.font({pointSize: 16}),
