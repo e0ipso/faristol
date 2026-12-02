@@ -1022,25 +1022,32 @@ C.ApplicationWindow {
             }
             Rectangle {
                 id:page
+                objectName:"readerPage"
                 visible:!win.onShelf
                 Layout.fillWidth:true;Layout.fillHeight:true
                 K.Theme.colorSet:K.Theme.View
                 K.Theme.inherit:false
                 color:K.Theme.backgroundColor
                 readonly property real margin:Math.min(width*.10,4*win.u)
+                // A comfortable reading measure that follows the desktop font.
+                readonly property real measure:48*win.textHeight
                 C.ScrollView {
                     id:readerScroll;anchors.fill:parent;visible:!win.editing
                     contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
                     ColumnLayout {
                         width:readerScroll.availableWidth;spacing:0
                         ColumnLayout {
-                            Layout.fillWidth:true;Layout.margins:page.margin;spacing:K.Units.largeSpacing
+                            objectName:"readerColumn"
+                            Layout.fillWidth:true;Layout.maximumWidth:page.measure;Layout.margins:page.margin
+                            spacing:K.Units.gridUnit
                             Txt {
                                 objectName:"noteDate"
+                                color:K.Theme.disabledTextColor
                                 text:win.readerNote?.updated_time>0?Qt.formatDate(new Date(win.readerNote.updated_time),"d MMMM yyyy"):win.sourceName
                             }
                             BigTitle {
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
+                                Layout.bottomMargin:K.Units.largeSpacing
                                 text:win.readerNote ? (win.readerNote.title || qsTr("Untitled note"))
                                     : win.emptyNotebook ? qsTr("Empty notebook") : qsTr("Select a note")
                             }
@@ -1082,14 +1089,23 @@ C.ApplicationWindow {
                                         onLinkActivated: link=>win.followLink(link)
                                     }
                                     Rectangle {
+                                        objectName:"codeBlock"
                                         visible:section.modelData.kind==="code";Layout.fillWidth:true
-                                        implicitHeight:block.implicitHeight+2*K.Units.mediumSpacing
+                                        readonly property real insetX:2*K.Units.largeSpacing
+                                        readonly property real insetY:K.Units.largeSpacing+K.Units.smallSpacing
+                                        implicitHeight:block.implicitHeight+2*insetY
                                         color:K.Theme.alternateBackgroundColor
+                                        // Set fenced code apart from prose with an accent rule, as in the reader design.
+                                        Rectangle {
+                                            objectName:"codeAccent"
+                                            width:Math.max(2,Math.round(K.Units.smallSpacing*.75));height:parent.height
+                                            color:K.Theme.highlightColor
+                                        }
                                         ColumnLayout {
-                                            id:block;x:K.Units.mediumSpacing;y:K.Units.mediumSpacing
-                                            width:parent.width-2*x;spacing:K.Units.smallSpacing
+                                            id:block;x:parent.insetX;y:parent.insetY
+                                            width:parent.width-x-K.Units.largeSpacing;spacing:K.Units.smallSpacing
                                             RowLayout {Layout.fillWidth:true
-                                                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:section.modelData.lang==="sh"?qsTr("Shell"):(section.modelData.lang||qsTr("Code")).toUpperCase();font.bold:true}
+                                                Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:section.modelData.lang==="sh"?qsTr("Shell"):(section.modelData.lang||qsTr("Code")).toUpperCase();font.pointSize:K.Theme.smallFont.pointSize;font.bold:true;color:K.Theme.disabledTextColor}
                                                 Action {icon.name:win.themedIcon("edit-copy");display:C.AbstractButton.IconOnly;text:qsTr("Copy code");onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
                                             }
                                             ReadOnlyText {

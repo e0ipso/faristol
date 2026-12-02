@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import org.kde.kirigami as K
 import "../src" as Folio
 
 TestCase {
@@ -158,6 +159,40 @@ TestCase {
             mouseClick(copy)
             tryCompare(fixture, "clipboard", block.code)
         }
+    }
+
+    function checkReaderLayout(description) {
+        verify(waitForPolish(win), description)
+        const column = findChild(win.contentItem, "readerColumn")
+        const page = findChild(win.contentItem, "readerPage")
+        verify(column.width > 0, description)
+        verify(column.width <= 48 * win.textHeight + 1, description + ": reading measure " + column.width)
+        verify(column.mapToItem(page, column.width, 0).x <= page.width, description + ": column fits the page")
+        const date = findChild(win.contentItem, "noteDate")
+        const body = findChild(win.contentItem, "noteBody")
+        verify(!Qt.colorEqual(date.color, body.color), description + ": the date is set apart from prose")
+        verify(body.selectByMouse, description)
+        const block = findVisibleItem(win.contentItem, item => item.objectName === "codeBlock")
+        const accent = findVisibleItem(block, item => item.objectName === "codeAccent")
+        verify(accent.width >= 2, description)
+        compare(accent.height, block.height)
+        verify(!Qt.colorEqual(accent.color, block.color), description + ": the accent stands out from the fill")
+        verify(!Qt.colorEqual(block.color, page.color), description + ": code has its own fill")
+        const code = findVisibleText(block, "  indented\n\tline")
+        verify(code, description)
+        verify(code.mapToItem(block, 0, 0).x >= accent.width + K.Units.largeSpacing, description + ": code inset")
+        verify(block.mapToItem(column, block.width, 0).x <= column.width + 1, description + ": code fits the column")
+    }
+
+    function test_readerTypography() {
+        open("Opening paragraph with a [link](https://example.test/).\n\n" +
+             "```py\n  indented\n\tline\n```\n\n" +
+             "| Tier | Term ID |\n| --- | --- |\n| OG | 20237 |")
+        win.width = 1600
+        checkReaderLayout("Wide window")
+        win.font = Qt.font({family: win.font.family, pointSize: 16})
+        win.width = 720
+        checkReaderLayout("720 px with a larger font")
     }
 
     function clickNoteLink(label) {
