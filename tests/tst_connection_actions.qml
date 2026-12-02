@@ -452,25 +452,6 @@ TestCase {
             verify(disconnect.enabled, state + ": Disconnect enabled")
     }
 
-    function test_connectionActionVisibility() {
-        verifyActions("sample shelf", "Connect Joplin", true, false)
-
-        win.openBook(win.books.find(book => book.id === "proc"))
-        compare(win.book.id, "proc")
-        verifyActions("sample notebook", "", false, false)
-        win.home()
-        verifyActions("sample shelf again", "Connect Joplin", true, false)
-
-        connectThroughDialog()
-        verifyActions("connected shelf", "Joplin connection", true, true)
-        win.openBook(win.books.find(book => book.id === folderId))
-        tryVerify(() => !win.pending && win.current?.id === noteId)
-        verifyActions("connected notebook", "Joplin connection", true, true)
-
-        mouseClick(disconnectAction())
-        verifyActions("after Disconnect", "Connect Joplin", true, false)
-    }
-
     // JOPL-0105 replaces JOPL-0119: edits made in the fixture library before Connect never come
     // back after Disconnect, because Disconnect never reloads that library.
     function test_disconnectNeverReloadsFixtureEdits() {
@@ -556,6 +537,59 @@ TestCase {
         verify(findVisibleItem(win.contentItem, item => item.text === "Sync folder"), "The status bar names the folder")
         verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
         verify(!disconnectAction().visible)
+    }
+
+    // The first-run state offers the service from its own action as well as from the toolbar (JOPL-0104).
+    function verifyFirstRunActions(state) {
+        verify(win.firstRun, state + ": first-run state")
+        verifyActions(state, "Connect Joplin", true, false)
+        const connect = findChild(win.contentItem, "connectServiceAction")
+        verify(connect, state + ": first-run connect action")
+        verify(connect.visible, state + ": first-run connect action visibility")
+        verify(connect.enabled, state + ": first-run connect action enabled")
+    }
+
+    // The connected states are reached through the dialog, as a user does.
+    function verifyConnectedActions() {
+        connectThroughDialog()
+        verifyActions("connected shelf", "Joplin connection", true, true)
+        win.openBook(win.books.find(book => book.id === folderId))
+        tryVerify(() => !win.pending && win.current?.id === noteId)
+        verifyActions("connected notebook", "Joplin connection", true, true)
+    }
+
+    // JOPL-0113: with a sync folder configured, the folder shelf offers Connect and Disconnect
+    // returns to that shelf (JOPL-0111).
+    function test_connectionActionVisibilityWithSyncFolder() {
+        openFolderWindow()
+        verifyActions("folder shelf", "Connect Joplin", true, false)
+
+        win.openBook(win.books.find(book => book.id === folderBook))
+        tryVerify(() => !win.pending && win.book?.id === folderBook && win.current?.id === folderNote)
+        verifyActions("folder notebook", "", false, false)
+        win.home()
+        verifyActions("folder shelf again", "Connect Joplin", true, false)
+
+        verifyConnectedActions()
+        mouseClick(disconnectAction())
+        verifyFolderLibraryAfterDisconnect([folderNote])
+        verifyActions("folder shelf after Disconnect", "Connect Joplin", true, false)
+    }
+
+    // JOPL-0113: with no sync folder, Folio starts in the first-run state and Disconnect
+    // returns to it (JOPL-0111).
+    function test_connectionActionVisibilityWithoutSyncFolder() {
+        win.destroy()
+        fixture.clearSettings()
+        win = folio.createObject(test)
+        verify(win)
+        compare(win.librarySource, "none")
+        verifyFirstRunActions("first run")
+
+        verifyConnectedActions()
+        mouseClick(disconnectAction())
+        verifyNoLibraryAfterDisconnect()
+        verifyFirstRunActions("first run after Disconnect")
     }
 
     function test_disconnectReopensTheSyncFolder() {
