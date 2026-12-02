@@ -534,6 +534,106 @@ TestCase {
         compare(lib.source, "fixture")
     }
 
+    // JOPL-0141: a large folder is read off the GUI thread. The folder is made when the test
+    // runs, in the harness's temporary directory.
+    readonly property int largeCount: 4000
+    readonly property int largeBooks: 10
+
+    // An item ID: `kind` and `index` in 32 hexadecimal digits.
+    function largeId(kind, index) {
+        const digits = index.toString(16)
+        return kind + "0".repeat(31 - digits.length) + digits
+    }
+
+    // Note `index` is newer than note `index - 1`, so the library lists the notes from the last
+    // to the first.
+    function largeFolder() {
+        const files = {}
+        for (let book = 0; book < largeBooks; ++book)
+            files[largeId("a", book) + ".md"] = notebook(largeId("a", book), "Shelf " + (100 + book), {})
+        for (let index = 0; index < largeCount; ++index) {
+            const id = largeId("e", index)
+            const updated = new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString()
+            files[id + ".md"] = note(id, largeId("a", index % largeBooks), "Note " + index, "Body " + index + " lighthouse", updated, {})
+        }
+        return makeFolder(files)
+    }
+
+    // The times at which the GUI thread ran a timer, and the time the library arrived.
+    property var ticks: []
+    property real readyAt: 0
+    Timer { id: ticker; interval: 5; repeat: true; onTriggered: test.ticks.push(Date.now()) }
+    Connections {
+        target: test.lib
+        function onLibraryReady() { test.readyAt = Date.now() }
+    }
+
+    function test_largeFolderKeepsTheWindowResponsive() {
+        const path = largeFolder()
+        ticks = []
+        const started = Date.now()
+        compare(lib.openSyncFolder(path), "")
+        ticker.start()
+        tryCompare(ready, "count", 1, 120000)
+        ticker.stop()
+        // The longest time in which the GUI thread handled no event, from the open to the library.
+        const times = [started].concat(ticks.filter(time => time < readyAt), [readyAt])
+        let longest = 0
+        for (let i = 1; i < times.length; ++i)
+            longest = Math.max(longest, times[i] - times[i - 1])
+        const total = readyAt - started
+        verify(times.length > 4, "The GUI thread ran " + (times.length - 2) + " timer ticks in " + total + " ms of loading")
+        verify(longest < total / 2, "The GUI thread was blocked for " + longest + " ms of " + total + " ms")
+    }
+
+    function test_largeFolderMatchesItsFiles() {
+        const library = load(largeFolder())
+        compare(ids(library.folders), Array.from({length: largeBooks}, (_, book) => largeId("a", book)))
+        compare(library.notes.length, largeCount)
+        const expected = []
+        for (let index = largeCount - 1; index >= 0; --index)
+            expected.push(largeId("e", index))
+        compare(ids(library.notes), expected)
+        const last = library.notes[0]
+        compare(last.title, "Note " + (largeCount - 1))
+        compare(last.parent_id, largeId("a", (largeCount - 1) % largeBooks))
+        compare(last.updated_time, Date.UTC(2026, 0, 1) + (largeCount - 1) * 1000)
+        verify(!("body" in last))
+        compare(failures.count, 0)
+        tryCompare(bodies, "count", 1)
+        const batch = bodies.signalArguments[0][0]
+        compare(Object.keys(batch).length, largeCount)
+        compare(batch[largeId("e", 7)].body, "Body 7 lighthouse")
+    }
+
+    function test_anotherFolderReplacesALargeRead() {
+        const large = largeFolder()
+        // The time a whole read takes, so the test waits for the dropped read below to finish.
+        const started = Date.now()
+        load(large)
+        const duration = Date.now() - started
+        tryCompare(bodies, "count", 1)
+        init()
+
+        compare(lib.openSyncFolder(large), "")
+        const library = load(libraryFolder())
+        compare(ids(library.notes), [packing, route, htmlNote, lockedNote])
+        wait(2 * duration + 200)
+        compare(ready.count, 1, "The dropped read of the large folder never replaces the small one")
+        compare(bodies.count, 1)
+        compare(Object.keys(bodies.signalArguments[0][0]).sort(), [htmlNote, packing, route].sort())
+        compare(lib.source, "folder")
+        opened.clear()
+        lib.loadNote(largeId("e", 1), 1)
+        compare(openFailures.count, 1, "A note of the dropped folder does not open")
+
+        compare(lib.openSyncFolder(large), "")
+        lib.openFixture([{id: "f", title: "Sample"}], [])
+        wait(2 * duration + 200)
+        compare(ready.count, 2, "The dropped read never replaces the sample library")
+        compare(lib.source, "fixture")
+    }
+
     function test_mainShowsTheFolderLibrary() {
         const path = libraryFolder()
         fixture.clearSettings()

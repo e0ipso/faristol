@@ -32,8 +32,9 @@ public:
     // Opens the sample library again as it is now, keeping the edits saved in this session.
     Q_INVOKABLE void reopenFixture();
     // Validates the sync folder and, if it passes, makes it the open folder and reads its
-    // notebooks and notes after control returns to the event loop. Returns why Folio cannot open
-    // it, or an empty string. The folder is checked again before every save.
+    // notebooks and notes on a worker thread. They arrive after control returns to the event loop.
+    // Returns why Folio cannot open it, or an empty string. The folder is checked again before
+    // every save.
     Q_INVOKABLE QString openSyncFolder(const QString &path);
 
     Q_INVOKABLE void loadNote(const QString &id, int requestId);

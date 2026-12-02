@@ -1,7 +1,9 @@
 #pragma once
 #include "LibrarySource.h"
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHash>
+#include <QPromise>
 #include <optional>
 
 // A Joplin File system sync target, read as a library. docs/research/joplin-filesystem-sync.md
@@ -12,6 +14,7 @@ class SyncFolderSource : public LibrarySource
     Q_OBJECT
 public:
     using LibrarySource::LibrarySource;
+    ~SyncFolderSource() override;
 
     // A parsed item file. `fields` holds the item's properties as the reader gets them.
     struct Item {
@@ -19,12 +22,13 @@ public:
         QVariantMap fields;
     };
 
-    // Reads the folder at `path`, which SyncTarget::inspect has accepted, after control returns
-    // to the event loop. Then emits libraryReady, the search bodies and, when it skipped files,
-    // failed with their count. A folder that is not `writable` (end-to-end encryption) opens
+    // Reads the folder at `path`, which SyncTarget::inspect has accepted, on a worker thread, so a
+    // large folder does not freeze the window. Then emits libraryReady, the search bodies and,
+    // when it skipped files, failed with their count, on the GUI thread and never before control
+    // returns to the event loop. A folder that is not `writable` (end-to-end encryption) opens
     // read-only.
     void open(const QString &path, bool writable);
-    // Forgets the folder and drops a read that has not run yet.
+    // Forgets the folder and drops a read that has not finished.
     void close();
 
     void loadNote(QString id, int requestId) override;
@@ -63,7 +67,19 @@ private:
     // same note again, so a retry never makes a second note.
     QString unconfirmedCreate;
 
-    void load(const QString &folder);
+    // The item files of a folder, as the worker thread read them.
+    struct Scan {
+        QHash<QString, QVariantMap> folders;
+        QHash<QString, QVariantMap> notes;
+        int skipped = 0;
+    };
+    // The read of the open folder, or nothing when no read is running.
+    QFutureWatcher<Scan> *reading = nullptr;
+
+    // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
+    static Scan scan(const QString &folder, const QPromise<Scan> &promise);
+    // Runs on the GUI thread. Keeps the items of a finished read and emits them.
+    void load(Scan items);
     // Reads the item file `id` again, so an opened note shows its current content.
     std::optional<QVariantMap> readNote(const QString &id) const;
     QVariantMap forReader(QVariantMap note) const;

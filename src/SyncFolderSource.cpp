@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QThreadPool>
 #include <QTimeZone>
 #include <QUuid>
 #include <algorithm>
@@ -234,24 +235,46 @@ std::optional<SyncFolderSource::Item> SyncFolderSource::parseItem(const QByteArr
     return item;
 }
 
+SyncFolderSource::~SyncFolderSource()
+{
+    close();
+}
+
 void SyncFolderSource::open(const QString &folder, bool canWrite)
 {
     close();
     path = folder;
     writable = canWrite;
-    // Main.qml resets its lists after openSyncFolder returns, so the library arrives later.
-    QMetaObject::invokeMethod(
-        this,
-        [this, folder, expected = generation]() {
-            if (expected == generation)
-                load(folder);
-        },
-        Qt::QueuedConnection);
+    // Main.qml resets its lists after openSyncFolder returns. The watcher reports a finished read
+    // through the event loop, so the library always arrives later.
+    auto promise = std::make_shared<QPromise<Scan>>();
+    promise->start();
+    auto *watcher = new QFutureWatcher<Scan>(this);
+    reading = watcher;
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, expected = generation]() {
+        watcher->deleteLater();
+        if (watcher != reading || expected != generation || watcher->isCanceled())
+            return;
+        reading = nullptr;
+        load(watcher->result());
+    });
+    watcher->setFuture(promise->future());
+    // The worker gets only the folder path and the promise, never this object.
+    QThreadPool::globalInstance()->start([promise, folder]() {
+        promise->addResult(scan(folder, *promise));
+        promise->finish();
+    });
 }
 
 void SyncFolderSource::close()
 {
     ++generation;
+    if (reading) {
+        // The worker stops at its next file. A result it still reports is never used.
+        reading->cancel();
+        reading->deleteLater();
+        reading = nullptr;
+    }
     path.clear();
     writable = false;
     unconfirmedCreate.clear();
@@ -260,18 +283,21 @@ void SyncFolderSource::close()
     skipped = 0;
 }
 
-void SyncFolderSource::load(const QString &folder)
+SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, const QPromise<Scan> &promise)
 {
+    Scan items;
     // Only root files are items. locks/, .resource/, temp/ and other directories are never read.
     const auto entries = QDir(folder).entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::Name);
     for (const auto &entry : entries) {
+        if (promise.isCanceled())
+            return {};
         const auto name = entry.fileName();
         if (!itemFileName().match(name).hasMatch())
             continue;
         const auto content = readItemFile(entry);
         const auto item = content ? parseItem(*content, name.chopped(3)) : std::nullopt;
         if (!item) {
-            ++skipped;
+            ++items.skipped;
             continue;
         }
         const auto id = item->fields.value(u"id"_s).toString();
@@ -280,11 +306,19 @@ void SyncFolderSource::load(const QString &folder)
             row.remove(cipherText);
             if (flag(row, u"encryption_applied"_s))
                 row.insert(u"title"_s, tr("Encrypted notebook"));
-            folders.insert(id, row);
+            items.folders.insert(id, row);
         } else if (item->type == noteType) {
-            notes.insert(id, item->fields);
+            items.notes.insert(id, item->fields);
         }
     }
+    return items;
+}
+
+void SyncFolderSource::load(Scan items)
+{
+    folders = std::move(items.folders);
+    notes = std::move(items.notes);
+    skipped = items.skipped;
 
     listLibrary(
         [this](QVariantList listedFolders, QVariantList listedNotes) {
