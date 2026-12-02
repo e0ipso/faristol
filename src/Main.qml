@@ -1267,6 +1267,7 @@ C.ApplicationWindow {
                                     readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
                                     enabled:selected || (!win.editing&&!win.pending)
                                     highlighted:selected
+                                    Accessible.selected:highlighted
                                     focusPolicy:Qt.StrongFocus
                                     // The list gives focus to its current row through this row's loader.
                                     focus:true

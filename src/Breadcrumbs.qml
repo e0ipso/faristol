@@ -145,6 +145,7 @@ Item {
                 width: ListView.view.width
                 text: modelData.label
                 highlighted: list.currentIndex===index
+                Accessible.selected: highlighted
                 onClicked: list.choose(index)
             }
         }

@@ -93,11 +93,15 @@ TestCase {
         tryVerify(() => win.current?.id === "sso")
         verify(sso.highlighted)
         verify(!cache.highlighted)
+        verify(sso.Accessible.selected, "The open note's row is selected for assistive technology")
+        verify(!cache.Accessible.selected, "Other rows are not selected for assistive technology")
         fuzzyCompare(sidebar.contentY, scrolled, 1)
         mouseClick(cache)
         tryVerify(() => win.current?.id === "cache")
         verify(!sso.highlighted)
         verify(cache.highlighted)
+        verify(!sso.Accessible.selected)
+        verify(cache.Accessible.selected)
         fuzzyCompare(sidebar.contentY, scrolled, 1)
 
         keyClick(Qt.Key_Up, Qt.AltModifier)
@@ -155,6 +159,11 @@ TestCase {
         tryVerify(() => list.currentItem?.modelData.id === notebooks[index].id)
         compare(list.currentItem.text, notebooks[index].title)
         verify(list.currentItem.highlighted)
+        for (let row = 0; row < list.count; ++row) {
+            const item = list.itemAtIndex(row)
+            if (item)
+                compare(item.Accessible.selected, row === index, "Accessible selection of menu row " + row)
+        }
         verify(list.activeFocus)
     }
 
