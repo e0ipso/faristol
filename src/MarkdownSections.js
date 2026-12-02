@@ -156,11 +156,45 @@ function tags(body, markup) {
     return found
 }
 
+// Named character references that readable text decodes (JOPL-0175). Other names stay as written,
+// as CommonMark keeps a name that HTML does not define.
+const namedReferences = {
+    amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", shy: "­",
+    copy: "©", reg: "®", trade: "™", deg: "°", plusmn: "±", times: "×", divide: "÷", micro: "µ",
+    middot: "·", bull: "•", hellip: "…", ndash: "–", mdash: "—", minus: "−",
+    lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„", laquo: "«", raquo: "»",
+    sect: "§", para: "¶", dagger: "†", Dagger: "‡", permil: "‰", prime: "′", Prime: "″",
+    cent: "¢", pound: "£", yen: "¥", euro: "€", curren: "¤", iexcl: "¡", iquest: "¿",
+    frac14: "¼", frac12: "½", frac34: "¾", sup1: "¹", sup2: "²", sup3: "³", ordf: "ª", ordm: "º",
+    larr: "←", uarr: "↑", rarr: "→", darr: "↓", harr: "↔", rArr: "⇒", lArr: "⇐", hArr: "⇔",
+    le: "≤", ge: "≥", ne: "≠", asymp: "≈", infin: "∞", check: "✓", hearts: "♥",
+    Agrave: "À", Aacute: "Á", Acirc: "Â", Atilde: "Ã", Auml: "Ä", Aring: "Å", AElig: "Æ", Ccedil: "Ç",
+    Egrave: "È", Eacute: "É", Ecirc: "Ê", Euml: "Ë", Igrave: "Ì", Iacute: "Í", Icirc: "Î", Iuml: "Ï",
+    Ntilde: "Ñ", Ograve: "Ò", Oacute: "Ó", Ocirc: "Ô", Otilde: "Õ", Ouml: "Ö", Oslash: "Ø",
+    Ugrave: "Ù", Uacute: "Ú", Ucirc: "Û", Uuml: "Ü", Yacute: "Ý", szlig: "ß",
+    agrave: "à", aacute: "á", acirc: "â", atilde: "ã", auml: "ä", aring: "å", aelig: "æ", ccedil: "ç",
+    egrave: "è", eacute: "é", ecirc: "ê", euml: "ë", igrave: "ì", iacute: "í", icirc: "î", iuml: "ï",
+    ntilde: "ñ", ograve: "ò", oacute: "ó", ocirc: "ô", otilde: "õ", ouml: "ö", oslash: "ø",
+    ugrave: "ù", uacute: "ú", ucirc: "û", uuml: "ü", yacute: "ý", yuml: "ÿ", OElig: "Œ", oelig: "œ"
+}
+
+// Decode decimal, hexadecimal and named character references, as CommonMark reads them.
+// A code point that is 0, a surrogate or past U+10FFFF becomes U+FFFD.
+function decodeReferences(text) {
+    return text.replace(/&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));/g, (reference, decimal, hex, name) => {
+        if (name)
+            return Object.prototype.hasOwnProperty.call(namedReferences, name) ? namedReferences[name] : reference
+        const code = decimal ? parseInt(decimal, 10) : parseInt(hex, 16)
+        return String.fromCodePoint(code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? 0xfffd : code)
+    })
+}
+
 // Remove inline Markdown syntax from text outside code spans. Keep link text and drop destinations.
 // Drop images with their alt text, so neither shows in excerpts nor matches a search.
+// Decode character references after the syntax rules, so a decoded character is never syntax.
 function plainInline(text) {
-    // Hold escaped punctuation in the Private Use Area so syntax rules skip it.
-    return text
+    // Hold escaped punctuation in the Private Use Area so syntax rules and decoding skip it.
+    return decodeReferences(text
         .replace(/\\([!-\/:-@\[-`{-~])/g, (_, mark) => String.fromCharCode(0xE000 + mark.charCodeAt(0)))
         .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, "")
         .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -169,7 +203,7 @@ function plainInline(text) {
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/(\*\*|__|~~)(\S(?:.*?\S)?)\1/g, "$2")
         .replace(/(^|[^\w*])\*(\S(?:.*?\S)?)\*(?![\w*])/g, "$1$2")
-        .replace(/(^|[^\w])_(\S(?:.*?\S)?)_(?!\w)/g, "$1$2")
+        .replace(/(^|[^\w])_(\S(?:.*?\S)?)_(?!\w)/g, "$1$2"))
         .replace(/[\uE021-\uE07E]/g, mark => String.fromCharCode(mark.charCodeAt(0) - 0xE000))
 }
 

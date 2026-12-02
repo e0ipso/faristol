@@ -54,7 +54,14 @@ TestCase {
             {tag: "prose pipe", body: "Use a || b here", expected: "Use a || b here"},
             {tag: "fence", body: "Drop into a console:\n\n~~~sh\nddev drush\n~~~\n\nThen load", expected: "Drop into a console: ddev drush Then load"},
             {tag: "backtick fence", body: "```php\n$v->save();\n```", expected: "$v->save();"},
-            {tag: "escape", body: "A \\*literal\\* star", expected: "A *literal* star"}
+            {tag: "escape", body: "A \\*literal\\* star", expected: "A *literal* star"},
+            // JOPL-0175: character references show the character, as the reader does.
+            {tag: "decimal reference", body: "**(foo)**&#98;ar", expected: "(foo)bar"},
+            {tag: "hex reference", body: "&#x61;**(b)**", expected: "a(b)"},
+            {tag: "named references", body: "Fish &amp; rice &copy; &eacute;t&eacute; &bogus; &#0;", expected: "Fish & rice © été &bogus; �"},
+            {tag: "decoded syntax stays text", body: "&#42;not em&#42; and &lt;b&gt;", expected: "*not em* and <b>"},
+            {tag: "escaped reference", body: "Keep \\&#98; and \\&amp; literal", expected: "Keep &#98; and &amp; literal"},
+            {tag: "code span reference", body: "Run `&#98;` and `&amp;`", expected: "Run &#98; and &amp;"}
         ]
     }
 
