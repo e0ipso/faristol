@@ -2,7 +2,7 @@
 set -euo pipefail
 
 capture_session() {
-    local capture_dir=$1 folio_binary=$2 tools_path=$3 window port
+    local capture_dir=$1 folio_binary=$2 tools_path=$3 window port desktop_weight fixed_weight
     app_pid='' fixture_pid=''
     kwin_x11 --no-kactivities > "$capture_dir/kwin.log" 2>&1 &
     wm_pid=$!
@@ -23,10 +23,27 @@ capture_session() {
         local scheme=$1 font=$2 fixed=$3
         cp "/usr/share/color-schemes/$scheme.colors" "$XDG_CONFIG_HOME/kdeglobals"
         kwriteconfig6 --file kdeglobals --group General --key ColorScheme "$scheme"
-        kwriteconfig6 --file kdeglobals --group General --key font "DejaVu Sans,$font,-1,5,400,0,0,0,0,0"
-        kwriteconfig6 --file kdeglobals --group General --key fixed "DejaVu Sans Mono,$fixed,-1,5,400,0,0,0,0,0"
+        # Qt 6 reads a 10-field string as the Qt 5 format, where weight 400 becomes Black.
+        kwriteconfig6 --file kdeglobals --group General --key font "DejaVu Sans,$font,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
+        kwriteconfig6 --file kdeglobals --group General --key fixed "DejaVu Sans Mono,$fixed,-1,5,400,0,0,0,0,0,0,0,0,0,0,1"
         kwriteconfig6 --file kdeglobals --group Icons --key Theme breeze
-        printf '%s\t%s\t%s\n' "$scheme" "$font" "$fixed" > "$XDG_RUNTIME_DIR/theme.tsv"
+        read_font_weights
+        printf '%s\t%s\t%s\t%s\t%s\n' "$scheme" "$font" "$fixed" "$desktop_weight" "$fixed_weight" > "$XDG_RUNTIME_DIR/theme.tsv"
+    }
+
+    read_font_weights() {
+        local probe
+        probe=$("$(qtpaths6 --query QT_INSTALL_BINS)/qmltestrunner" -platform offscreen \
+            -input "$tools_path/font-weight.qml" 2>&1) || {
+            printf 'Font weight probe failed.\n%s\n' "$probe" >&2
+            return 1
+        }
+        read -r desktop_weight fixed_weight < <(awk -F '\t' '$1 ~ /font-weights$/ {print $2, $3}' <<< "$probe") || true
+        printf 'Effective font weights: desktop %s, fixed %s\n' "${desktop_weight:-unknown}" "${fixed_weight:-unknown}"
+        if [[ "${desktop_weight:-}" != 400 || "${fixed_weight:-}" != 400 ]]; then
+            printf 'Expected regular (400) desktop and fixed font weights.\n%s\n' "$probe" >&2
+            return 1
+        fi
     }
 
     launch() {
@@ -100,7 +117,7 @@ capture_session() {
         type_keys 'keydown Control_L' 'key k' 'keyup Control_L' 'str gate'
     }
 
-    printf 'image\tscheme\tdesktop_font_pt\tfixed_font_pt\tcontent_size_px\tscale\tstate\n' > "$capture_dir/native-states.tsv"
+    printf 'image\tscheme\tdesktop_font_pt\tfixed_font_pt\tdesktop_font_weight\tfixed_font_weight\tcontent_size_px\tscale\tstate\n' > "$capture_dir/native-states.tsv"
     xdpyinfo | awk '/dimensions:|resolution:/{print}'
     fc-match 'DejaVu Sans'
     fc-match 'DejaVu Sans Mono'
@@ -186,7 +203,7 @@ BUS
 
 {
     git -C "$root" rev-parse HEAD
-    sha256sum "$app" "$tools"/{capture.sh,fixture.py,gate-a-video.md,resize.py}
+    sha256sum "$app" "$tools"/{capture.sh,fixture.py,font-weight.qml,gate-a-video.md,resize.py}
     printf 'Platform: XCB · style: Breeze · icons: breeze · display scale: 1 · timezone: UTC\n'
     env -i PATH="$PATH" HOME="$profile" XDG_CONFIG_HOME="$profile/config" \
         XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" XDG_RUNTIME_DIR="$profile/run" \

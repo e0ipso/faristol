@@ -4,9 +4,9 @@ Build Folio from a clean checkout with the development preset. Run these
 commands from the repository root on Linux with Qt's KDE platform plugin,
 Breeze, KWin X11, DejaVu Sans and DejaVu Sans Mono. The capture uses Bash,
 Python 3.9+, Xvfb with `xvfb-run` and `xauth`, `dbus-run-session`,
-`kwriteconfig6`, `qtpaths6`, Fontconfig, `xdpyinfo`, `xprop`, `xwininfo`,
-`xte` from xautomation, ImageMagick, and Tesseract with English data. Firefox
-renders the local HTML references.
+`kwriteconfig6`, `qtpaths6`, Qt's `qmltestrunner` with Kirigami, Fontconfig,
+`xdpyinfo`, `xprop`, `xwininfo`, `xte` from xautomation, ImageMagick, and
+Tesseract with English data. Firefox renders the local HTML references.
 
 ```sh
 cmake --preset dev
@@ -61,7 +61,12 @@ preview, and the separate narrow states including the returned selection.
 Compare KDE palette and focus colors within the same scheme.
 
 The logs and `native-states.tsv` record the fixture, Qt and KWin versions,
-font settings, DPI, scale, viewport dimensions and source hashes.
+font settings, DPI, scale, viewport dimensions and source hashes. The
+script writes the fonts as Qt 6 font strings. Qt 6 reads the older
+10-field form as Qt 5 data and renders weight 400 as Black. Before each
+launch, [the font probe](font-weight.qml) reads the effective desktop and
+fixed font weights. The script records them in `native-states.tsv` and
+stops if either weight is not 400 (regular).
 `reference/states.tsv` records each local reference and its framing. Use
 the logs to diagnose capture failures. Keep the images and metadata with
 the review evidence outside the checkout.
