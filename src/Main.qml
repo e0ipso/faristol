@@ -816,6 +816,21 @@ C.ApplicationWindow {
     // The active source decides which notes Folio may edit.
     readonly property bool canEdit: !!current && canSaveNotes && current.parent_id === book?.id
         && library.editable(current)
+    // Why the open note cannot be edited, from the source's read_only_reason, or "" when it can be
+    // edited. The reader notice, the Edit tooltip and the draft state show it (JOPL-0137).
+    readonly property string readOnlyText: !current || canEdit ? ""
+        : readOnlyMessage(current.read_only_reason || (canSaveNotes ? "" : "library"))
+    function readOnlyMessage(reason) {
+        switch (reason) {
+        case "encrypted": return qsTr("This note is encrypted or locked, so Folio cannot show or edit it.")
+        case "format": return qsTr("Folio cannot show or edit notes in this format.")
+        case "trash": return qsTr("This note is in the trash. Restore it in Joplin to edit it.")
+        case "shared": return qsTr("This note is shared. Folio does not edit shared notes.")
+        case "html": return qsTr("This is an HTML note. Folio edits Markdown notes only.")
+        case "library": return qsTr("Folio does not edit notes in this library.")
+        default: return ""
+        }
+    }
     readonly property bool titleChanged: titleInput.text !== draftTitleBaseline
     readonly property bool bodyChanged: bodyInput.text !== draftBodyBaseline
     readonly property bool draftChanged: titleChanged || bodyChanged
@@ -825,7 +840,7 @@ C.ApplicationWindow {
     // Tells the writer why Save is or is not available.
     readonly property string draftState: !editing ? ""
         : pending ? qsTr("Saving…")
-        : !canSaveNotes || (!creating && !canEdit) ? qsTr("Saving is unavailable")
+        : !canSaveNotes || (!creating && !canEdit) ? (!creating && readOnlyText) || qsTr("Saving is unavailable")
         : (creating || titleChanged) && !titleInput.text.trim() ? qsTr("Add a title to save")
         : creating ? qsTr("Not saved yet")
         : draftChanged ? qsTr("Unsaved changes")
@@ -1441,7 +1456,12 @@ C.ApplicationWindow {
                 }
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
-                Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
+                Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
+                    // A disabled button gets no hover, but its handler does, so the reason still shows.
+                    HoverHandler {id:editHover}
+                    C.ToolTip.text:win.readOnlyText || win.withShortcut(text, shortcut)
+                    C.ToolTip.visible:win.readOnlyText ? editHover.hovered : !!shortcut && (hovered || visualFocus)
+                    Accessible.description:win.readOnlyText}
                 Caption {
                     objectName:"draftState"
                     visible:win.editing
@@ -1775,6 +1795,21 @@ C.ApplicationWindow {
                                 visible:win.noteOpenFailed;enabled:!win.pending
                                 text:qsTr("Retry");icon.name:win.themedIcon("view-refresh")
                                 onClicked:win.retryNoteOpen()
+                            }
+                            K.InlineMessage {
+                                objectName:"readOnlyNotice"
+                                Layout.fillWidth:true
+                                visible:!!win.readOnlyText && !win.editing
+                                type:K.MessageType.Information
+                                text:win.readOnlyText
+                                actions: [
+                                    K.Action {
+                                        text:qsTr("Open in Joplin")
+                                        icon.name:win.themedIcon("document-open")
+                                        visible:win.canOpenInJoplin
+                                        onTriggered:win.openInJoplin(win.current.id)
+                                    }
+                                ]
                             }
                             Txt {
                                 visible:!!win.current && typeof win.current.body !== "string" && !win.problem

@@ -29,6 +29,11 @@ public:
     // Whether Folio may edit this note, as loaded by loadNote or returned by saved.
     Q_INVOKABLE virtual bool editable(const QVariantMap &note) const = 0;
 
+    // Why Folio cannot edit a note, or an empty string when it can. Reader rows carry it as
+    // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that
+    // Folio cannot show, then "trash", "shared" and "html".
+    static QString readOnlyReason(bool locked, qint64 markup, bool trashed, bool shared);
+
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
     // Maps each note ID to {body, markup_language}, so excerpts read HTML notes as HTML.

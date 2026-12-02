@@ -42,12 +42,16 @@ QVariantMap noteForReader(const QJsonObject &note)
 {
     const bool valid = validNoteDetails(note);
     const auto markup = note[u"markup_language"_s].toInteger();
-    const bool readable = valid && note[u"is_locked"_s].toInteger() == 0 && note[u"encryption_applied"_s].toInteger() == 0 && (markup == 1 || markup == 2);
+    const bool locked = note[u"is_locked"_s].toInteger() != 0 || note[u"encryption_applied"_s].toInteger() != 0;
+    const bool readable = valid && !locked && (markup == 1 || markup == 2);
     auto result = note.toVariantMap();
     if (!readable)
         result.remove(u"body"_s);
     // The REST API exposes the share ID, but share write permissions live in Joplin's state.
-    result.insert(u"editable"_s, readable && markup == 1 && note[u"deleted_time"_s].toInteger() == 0 && note[u"share_id"_s].toString().isEmpty());
+    const auto reason =
+        LibrarySource::readOnlyReason(locked, valid ? markup : -1, note[u"deleted_time"_s].toInteger() != 0, !note[u"share_id"_s].toString().isEmpty());
+    result.insert(u"editable"_s, reason.isEmpty());
+    result.insert(u"read_only_reason"_s, reason);
     return result;
 }
 }

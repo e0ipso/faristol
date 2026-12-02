@@ -191,9 +191,11 @@ bool FixtureSource::hasFolder(const QString &id) const
 QVariantMap FixtureSource::forReader(QVariantMap note) const
 {
     const auto markup = note.value(u"markup_language"_s, 1).toInt();
-    const bool readable = !note.value(u"is_locked"_s).toBool() && !note.value(u"encryption_applied"_s).toBool() && (markup == 1 || markup == 2);
-    if (!readable)
+    const bool locked = note.value(u"is_locked"_s).toBool() || note.value(u"encryption_applied"_s).toBool();
+    if (locked || (markup != 1 && markup != 2))
         note.remove(u"body"_s);
-    note.insert(u"editable"_s, readable && markup == 1 && !note.value(u"deleted_time"_s).toLongLong() && note.value(u"share_id"_s).toString().isEmpty());
+    const auto reason = readOnlyReason(locked, markup, note.value(u"deleted_time"_s).toLongLong() != 0, !note.value(u"share_id"_s).toString().isEmpty());
+    note.insert(u"editable"_s, reason.isEmpty());
+    note.insert(u"read_only_reason"_s, reason);
     return note;
 }

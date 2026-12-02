@@ -2,6 +2,21 @@
 
 using namespace Qt::StringLiterals;
 
+QString LibrarySource::readOnlyReason(bool locked, qint64 markup, bool trashed, bool shared)
+{
+    if (locked)
+        return u"encrypted"_s;
+    if (markup != 1 && markup != 2)
+        return u"format"_s;
+    if (trashed)
+        return u"trash"_s;
+    if (shared)
+        return u"shared"_s;
+    if (markup == 2)
+        return u"html"_s;
+    return {};
+}
+
 QVariantMap LibrarySource::searchBodyEntry(const QVariantMap &note)
 {
     return {{u"body"_s, note.value(u"body"_s)}, {u"markup_language"_s, note.value(u"markup_language"_s, 1)}};

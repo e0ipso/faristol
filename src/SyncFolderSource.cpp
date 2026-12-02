@@ -346,8 +346,12 @@ QVariantMap SyncFolderSource::forReader(QVariantMap note) const
     if (!note.contains(u"markup_language"_s))
         note.insert(u"markup_language"_s, 1);
     const auto markup = note.value(u"markup_language"_s).toInt();
-    if (encrypted || flag(note, u"is_locked"_s) || (markup != 1 && markup != 2))
+    const bool locked = encrypted || flag(note, u"is_locked"_s);
+    if (locked || (markup != 1 && markup != 2))
         note.remove(u"body"_s);
+    // The folder source saves nothing, so a note with no other reason is read-only as part of the library.
+    const auto reason = readOnlyReason(locked, markup, flag(note, u"deleted_time"_s), !note.value(u"share_id"_s).toString().isEmpty());
     note.insert(u"editable"_s, false);
+    note.insert(u"read_only_reason"_s, reason.isEmpty() ? u"library"_s : reason);
     return note;
 }

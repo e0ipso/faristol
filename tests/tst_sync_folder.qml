@@ -255,6 +255,24 @@ TestCase {
         verify(!lib.editable({id: packing, parent_id: travel}))
     }
 
+    // JOPL-0137: each folder note says why Folio cannot edit it.
+    function test_readOnlyReasons() {
+        const path = libraryFolder()
+        load(path)
+        const reasons = {}
+        reasons[packing] = "library"
+        reasons[htmlNote] = "html"
+        reasons[lockedNote] = "encrypted"
+        for (const id of Object.keys(reasons)) {
+            opened.clear()
+            lib.loadNote(id, 7)
+            tryCompare(opened, "count", 1)
+            const note = opened.signalArguments[0][1]
+            compare(note.read_only_reason, reasons[id], id)
+            compare(note.editable, false, id)
+        }
+    }
+
     function test_anotherLibraryReplacesAPendingRead() {
         const path = libraryFolder()
         compare(lib.openSyncFolder(path), "")
