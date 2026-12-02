@@ -5,6 +5,8 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -19,7 +21,9 @@
 #include <QPointer>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QRegularExpression>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -425,6 +429,38 @@ public:
             });
         }
         return children;
+    }
+
+    // Switches the KDE colour scheme as System Settings does: it writes an installed scheme such
+    // as BreezeDark into kdeglobals and sends the KGlobalSettings palette notification on the
+    // session bus. It writes only to an XDG_CONFIG_HOME inside the temporary directory, which
+    // tests/color-scheme-session.sh provides. Returns an empty string, or the reason it failed.
+    Q_INVOKABLE QString applyColorScheme(const QString &scheme) const
+    {
+        static const QRegularExpression schemeName(u"^[A-Za-z]+$"_s);
+        if (!schemeName.match(scheme).hasMatch())
+            return u"Invalid colour scheme name"_s;
+        const QString configHome = QDir(qEnvironmentVariable("XDG_CONFIG_HOME")).canonicalPath();
+        const QString temporary = QDir(QDir::tempPath()).canonicalPath();
+        if (configHome.isEmpty() || !configHome.startsWith(temporary + u'/'))
+            return u"XDG_CONFIG_HOME is not a disposable directory; run through tests/color-scheme-session.sh"_s;
+        const QString source = QStandardPaths::locate(QStandardPaths::GenericDataLocation, u"color-schemes/%1.colors"_s.arg(scheme));
+        QFile colors(source);
+        if (source.isEmpty() || !colors.open(QIODevice::ReadOnly))
+            return u"The %1 colour scheme is not installed"_s.arg(scheme);
+        QFile globals(configHome + u"/kdeglobals"_s);
+        if (!globals.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return u"Could not write the disposable kdeglobals"_s;
+        globals.write(colors.readAll());
+        globals.write(u"\n[General]\nColorScheme=%1\n"_s.arg(scheme).toUtf8());
+        globals.close();
+        auto bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected())
+            return u"No session bus; run through tests/color-scheme-session.sh"_s;
+        // KGlobalSettings::PaletteChanged is 0. The KDE platform theme reloads kdeglobals on it.
+        auto changed = QDBusMessage::createSignal(u"/KGlobalSettings"_s, u"org.kde.KGlobalSettings"_s, u"notifyChange"_s);
+        changed << 0 << 0;
+        return bus.send(changed) ? QString() : u"Could not send the palette notification"_s;
     }
 
     // The resource metadata from tests/data/attachments/attachments.json, with each file's size.

@@ -34,10 +34,12 @@ the AT-SPI bus and KWin, then removes the temporary directories.
 loopback port. It waits 1.5 seconds before it answers `/folders`, so the
 connection shows its progress bar. It waits 4 seconds before each note body,
 so search shows **Loading note contents…**, and it fails the body of
-**Publishing checklist**, so search then shows **Some note contents could not
-be loaded.** The script writes the fixture's port to Folio's private
-settings. It confirms the port in the connection dialog before it sends the
-token.
+**Publishing checklist** with HTTP 500, so search then shows **Some note
+contents could not be loaded.** The same failure makes the preview and the
+opened note of **Publishing checklist** show **Joplin returned HTTP 500.
+Check Joplin and try again.** It refuses every token except `folio-orca`.
+The script writes the fixture's port to Folio's private settings. It confirms
+the port in the connection dialog before it sends a token.
 
 [`atspi.py`](atspi.py) reads Folio's accessibility tree to open the
 connection dialog, to wait for each state and to list the headings on
@@ -47,11 +49,14 @@ screen. Key presses go through XTest, so Orca receives them as a user's keys.
 
 | Phase | Keys | Check |
 | --- | --- | --- |
-| `progress` | Type the token and press Return | `status-progress`: Orca speaks **Working…** once. |
+| `connection-error` | Type a wrong token and press Return | `status-connection-error`: Orca speaks **Joplin rejected the request. Check the authorization token and try again.** once. |
+| `progress` | Select the wrong token, type the token and press Return | `status-progress`: Orca speaks **Working…** once. |
 | `loading` | Ctrl+K, type `gate`, wait for the load error | `status-loading` and `status-error`: Orca speaks **Loading note contents…** once and **Some note contents could not be loaded.** once. |
 | `selection` | Down, Down, Up | `search-selection`: Orca speaks title, path and position for each move: **Gate a release, FOSS Dev › Procedures, 2 of 3**, then **Release gates, FOSS Dev, 3 of 3**, then the first again. |
 | `headings` | Escape twice, then H, H, Shift+H | `heading-navigation`: Orca speaks at least two headings that AT-SPI shows on screen. |
 | `flat-review` | Keypad 8, then keypad 7 three times | `flat-review`: information only. It records the lines that Orca's flat review reads. |
+| `preview-error` | Ctrl+K, select the query, type `checklist`, wait for the preview error | `status-preview-error`: Orca speaks **Joplin returned HTTP 500. Check Joplin and try again.** once. |
+| `note-open-error` | Return to open **Publishing checklist**, wait for the note error | `status-note-open-error`: Orca speaks the same HTTP 500 message once, from the reader's alert. |
 
 ## Output
 

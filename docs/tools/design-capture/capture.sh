@@ -99,7 +99,8 @@ capture_session() {
     }
 
     connect_fixture() {
-        click_client 1174 27
+        # Connect Joplin sits left of Configure Folio in the 1240 px header.
+        click_client 1013 27
         type_keys 'str folio-capture' 'key Tab' 'keydown Control_L' 'key a' 'keyup Control_L' "str $port"
         type_keys 'key Tab' 'key Tab'
         # Confirm the typed port before submitting so a failed replay cannot use
@@ -142,6 +143,11 @@ capture_session() {
     apply_theme BreezeDark 10 10
     launch dark
     screenshot shelf-dark 1240x812 'Sample library · six covers · Resume Gate a video'
+    type_keys 'keydown Control_L' 'key k' 'keyup Control_L' 'str console' 'key Return'
+    type_keys 'key Escape'
+    click_client 1085 128
+    type_keys 'keydown Alt_L' 'key Up' 'keyup Alt_L'
+    screenshot bravo-dark 1240x812 'Sample library · Work › Bravo · dark sidebar with Procedures, Tickets and Project handoff'
     close_app
 
     coproc SEARCH_SERVER { exec python3 "$tools_path/fixture.py" 2> "$capture_dir/fixture.log"; }
@@ -153,6 +159,12 @@ capture_session() {
     launch wide-search
     connect_fixture
     screenshot search-wide 1240x812 'Loopback fixture · gate · 3 notes, 1 notebook · Gate a video preview'
+    close_app
+
+    apply_theme BreezeDark 10 10
+    launch wide-search-dark
+    connect_fixture
+    screenshot search-wide-dark 1240x812 'Loopback fixture · gate · 3 notes, 1 notebook · dark Gate a video preview'
     close_app
 
     apply_theme BreezeLight 16 14

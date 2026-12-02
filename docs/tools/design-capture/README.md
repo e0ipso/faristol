@@ -28,13 +28,14 @@ directory for each revision and record the commit before building.
 | Native capture | State | Reference |
 | --- | --- | --- |
 | `shelf-light.png`, `shelf-dark.png` | Open **Gate a video**, then return home. The six sample covers and **Resume · Gate a video** appear in each scheme. | **Library.png**, **Library dark.png** |
+| `bravo-dark.png` | In Breeze Dark, open **Gate a video** and go up to **Work › Bravo**. The sidebar shows the dark Bravo banner, Procedures, Tickets and Project handoff. | **Sidebar mockup.html** in its dark scheme (`sidebar-bravo-dark.png`) |
 | `bravo.png` | Go up from Procedures to **Work › Bravo**. Procedures and Tickets are children. Project handoff is a direct note. | **Sidebar mockup.html** for the persistent sidebar, **Notebook hierarchy.png** for the right-hand shelf |
 | `reader.png`, `editor.png` | Open **Gate a video** in Procedures and press F2 to capture the unchanged Markdown draft. Cancel the draft after capture. | **Notebook.png** and the Procedures state of **Sidebar mockup.html**. Compare the editor's title scale, content column and sidebar with the reader. |
-| `search-wide.png` | Search `gate` and preview the first hit, **Gate a video**. Notes has two title hits and one body hit. Notebooks has **Release gates**. | **Search mockup.html** seeded with `gate` at 1240 px |
+| `search-wide.png`, `search-wide-dark.png` | Search `gate` and preview the first hit, **Gate a video**, in Breeze Light and in Breeze Dark. Notes has two title hits and one body hit. Notebooks has **Release gates**. | **Search mockup.html** seeded with `gate` at 1240 px, in its light and dark schemes (`search-wide.png`, `search-wide-dark.png`) |
 | `search-narrow-results.png`, `search-narrow-preview.png`, `search-narrow-return.png` | At 720 px with 16 pt DejaVu Sans and 14 pt DejaVu Sans Mono, show the results, Tab past **Clear search** to **Preview**, press Space, then press Space on **Results** to return. The query and selected note persist. | **Search mockup.html** at 720 px for the matched viewport and at 540 px for the separate results and preview states |
 
-The first five captures use Folio's built-in sample library. The search
-captures use [the fixture](fixture.py), which serves the search mockup's
+The shelf, reader, editor and Bravo captures use Folio's built-in sample
+library. The search captures use [the fixture](fixture.py), which serves the search mockup's
 notebook tree and four notes from a random loopback port. Its `gate` query
 matches **Gate a video**, **Gate a release**, **Publishing checklist** and
 **Release gates**. The fixture also has three Work notes with attachments,
@@ -52,7 +53,9 @@ Compare the PNGs at 100% in pairs using the state table. Folio's light
 desktop and fixed fonts are both 10 pt for the 1240 × 812 content captures.
 All native images exclude the title bar and window borders. The reference
 command crops the 28 px title bar from the tracked 1240 × 840 PNGs and
-renders the HTML in headless Firefox at scale 1. The HTML has its own fixed
+renders the HTML in headless Firefox at scale 1, in the light scheme and,
+for `sidebar-bravo-dark.png` and `search-wide-dark.png`, in the mockups'
+dark scheme. The HTML has its own fixed
 workspace height and switches to one pane at 540 px. Compare the 720 px
 frames for the same width, then the 540 px frames for the narrow
 interaction. Avoid stretching one image to match the other.

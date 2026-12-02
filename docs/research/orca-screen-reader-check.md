@@ -1,5 +1,23 @@
 # Orca screen-reader check
 
+## Connection, preview and note-open errors
+
+On 2 December 2026 the check was extended to the connection error, the search
+preview error and the note-open error. Orca spoke **Joplin rejected the
+request. Check the authorization token and try again.** once in the
+connection dialog, and **Joplin returned HTTP 500. Check Joplin and try
+again.** once from the search preview and once from the reader. All three
+messages reached Orca as `object:announcement` events from alerts. The
+earlier status checks and `search-selection` still passed, and
+`heading-navigation` still failed for the cause given below.
+
+Four of five runs completed, with the same verdicts. In the first run the
+session stopped at the `loading` phase: **Some note contents could not be
+loaded.** did not appear within 20 seconds, although the fixture had failed
+the body. The later runs did not repeat it. The runs used Folio built from
+`ab8534bc64e7e23d4ea3771b554047bc340fd831`, Orca 46.1, Qt 6.10.2, AT-SPI
+2.52.0, speech-dispatcher 0.12.0-rc2 and KWin 6.6.4 (X11).
+
 ## Result after JOPL-0142
 
 On 2 December 2026, after JOPL-0142, Orca spoke **Working…**, **Loading note
@@ -14,8 +32,9 @@ KWin 6.6.4 (X11).
 Folio now calls `Accessible.announce` from `src/Announcer.qml` when a
 progress, loading or error message appears or its text changes. Errors use
 assertive politeness and other messages use polite politeness. The status
-bar and alert roles and names did not change. The Orca check does not drive
-the connection error, the note-open error or the search preview messages.
+bar and alert roles and names did not change. At that point the Orca check
+did not drive the connection error, the note-open error or the search preview
+messages; the section above records that result.
 The `folio.announcements` test (`tests/tst_announcements.qml`) checks that
 each of them is announced once, through the same `Accessible.announce` call.
 

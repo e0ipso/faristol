@@ -10,11 +10,18 @@ from pathlib import Path
 
 SPEECH = re.compile(r"^(\d\d:\d\d:\d\d\.\d{6}) - SPEECH OUTPUT: '(.*)'(?: \{.*)?$")
 
-# Each fixture string the user must hear once while it is shown.
+# The fixture refuses the wrong token and fails the body of Publishing checklist with HTTP 500.
+CONNECTION_ERROR = "Joplin rejected the request. Check the authorization token and try again."
+NOTE_ERROR = "Joplin returned HTTP 500. Check Joplin and try again."
+
+# Each fixture string the user must hear once while it is shown, as (check, phase, text).
 STATUS_TEXT = [
+    ("connection-error", "connection-error", CONNECTION_ERROR),
     ("progress", "progress", "Working…"),
     ("loading", "loading", "Loading note contents…"),
     ("error", "loading", "Some note contents could not be loaded."),
+    ("preview-error", "preview-error", NOTE_ERROR),
+    ("note-open-error", "note-open-error", NOTE_ERROR),
 ]
 
 # Down, Down, Up from the first of the three "gate" results.

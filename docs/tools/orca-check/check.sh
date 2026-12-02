@@ -71,6 +71,13 @@ orca_session() {
     sleep 1
     # Never send the token to a port other than the fixture's.
     [[ $(atspi value "Local port") == "$port" ]] || { printf 'The dialog does not show the fixture port.\n' >&2; return 1; }
+    # A wrong token first, so the dialog shows its connection error.
+    mark connection-error
+    press 'str folio-wrong'
+    press 'key Return'
+    atspi wait-name "Joplin rejected the request. Check the authorization token and try again." 10
+    sleep 2
+    press 'keydown Control_L' 'key a' 'keyup Control_L'
     press 'str folio-orca'
     mark progress
     press 'key Return'
@@ -102,6 +109,20 @@ orca_session() {
     press 'key KP_Home'
     press 'key KP_Home'
     sleep 1
+
+    # The fixture fails the body of Publishing checklist, so its preview and the note both fail.
+    mark preview-error
+    press 'keydown Control_L' 'key k' 'keyup Control_L'
+    press 'keydown Control_L' 'key a' 'keyup Control_L'
+    press 'str checklist'
+    atspi wait-name "Joplin returned HTTP 500. Check Joplin and try again." 20
+    sleep 2
+
+    mark note-open-error
+    press 'key Return'
+    atspi wait-name "Opening note…" 10
+    atspi wait-name "Joplin returned HTTP 500. Check Joplin and try again." 20
+    sleep 2
     mark end
     cleanup_session
     trap - EXIT

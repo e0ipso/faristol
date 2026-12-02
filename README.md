@@ -21,7 +21,7 @@ ctest --preset dev
 ./build/dev/bin/joplin-folio
 ```
 
-The development build writes a compilation database in `build/dev`. Open the root CMake project in your IDE. With clang-format installed, `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The tests use the Qt offscreen platform and sample data.
+The development build writes a compilation database in `build/dev`. Open the root CMake project in your IDE. With clang-format installed, `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The tests use the Qt offscreen platform and sample data. The `folio.color-scheme` test also needs `dbus-run-session` and the KDE Plasma platform theme (plasma-integration): it switches a disposable kdeglobals between Breeze Light and Breeze Dark on a private session bus.
 
 To install the executable, icon, desktop launcher and AppStream metadata for your user, run `cmake --install build/dev --prefix "$HOME/.local"`. Make sure `~/.local/bin` is on your desktop session's PATH.
 
