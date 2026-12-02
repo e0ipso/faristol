@@ -205,6 +205,54 @@ TestCase {
         tryCompare(resultsView, "contentY", position)
     }
 
+    function test_workspaceProportions() {
+        openSample()
+        win.width = 1240
+        tryCompare(win.contentItem, "width", 1240)
+        startSearch()
+        enterQuery("premiere")
+        verify(waitForPolish(win))
+
+        // The field and the results pane are bounded, as in the Search design.
+        const field = control("searchField")
+        const results = control("searchResultsScroll")
+        verify(field.width < win.width / 2, "Search field fills the top bar: " + field.width)
+        verify(results.width > win.width * .3 && results.width < win.width * .4,
+               "Results pane width is out of proportion: " + results.width)
+
+        // The count is a compact summary, not a display heading.
+        const count = control("searchResultCount")
+        verify(count.font.bold)
+        compare(count.font.pointSize, win.font.pointSize)
+        verify(visibleItems(results.parent, item => item.text === "Search results").length === 0)
+
+        // Each row separates the title, the path and the excerpt.
+        const row = resultRows().find(result => result.modelData.id === "publishing")
+        const texts = visibleItems(row.contentItem, item => typeof item.text === "string" && !!item.text)
+        compare(texts.length, 3)
+        verify(texts[0].font.bold)
+        verify(!texts[1].font.bold && !texts[2].font.bold)
+        verify(texts[1].font.pointSize < texts[2].font.pointSize, "Path should be smaller than the excerpt")
+        verify(String(texts[1].color) !== String(texts[2].color), "Path should be dimmer than the excerpt")
+
+        // The preview has an inset column, a compact swatch and an enabled Open action.
+        for (let step = 0; step < titleMatchCount; ++step)
+            keyClick(Qt.Key_Down)
+        tryCompare(control("searchPreviewTitle"), "text", "Publishing checklist")
+        const preview = control("searchPreviewScroll")
+        const title = control("searchPreviewTitle")
+        const inset = title.mapToItem(preview, 0, 0).x
+        verify(inset >= 16, "Preview content sits against the pane edge: " + inset)
+        verify(title.width <= preview.width - 2 * inset)
+        const swatch = control("searchPreviewSwatch")
+        verify(swatch.visible)
+        verify(swatch.height <= control("searchPreviewPath").height * 1.5,
+               "Notebook swatch is larger than a compact identity mark: " + swatch.height)
+        const open = control("openSearchSelection")
+        verify(open.visible && open.enabled)
+        compare(open.text, "Open note")
+    }
+
     function test_narrowPreviewAndFocus() {
         openSample()
         startSearch()

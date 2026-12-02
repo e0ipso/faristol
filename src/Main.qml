@@ -725,6 +725,11 @@ C.ApplicationWindow {
         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
         textFormat:Text.PlainText
     }
+    // Secondary text, such as paths, that scales with the window font.
+    component Caption: Txt {
+        font.pointSize:win.font.pointSize*.85
+        color:K.Theme.disabledTextColor
+    }
     component ReadOnlyText: TextEdit {
         readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
         color:K.Theme.textColor
@@ -800,6 +805,8 @@ C.ApplicationWindow {
                     visible:win.searchActive || (!win.searchOpened&&!win.book&&!win.readerNote)
                     enabled:!win.pending&&!win.editing
                     Layout.fillWidth:win.searchActive
+                    // The search workspace bounds the field, as in the Search design.
+                    Layout.maximumWidth:win.searchActive ? 32*win.u : Number.POSITIVE_INFINITY
                     // Leave room for the whole prompt, as in the Library design, without crowding the actions.
                     Layout.preferredWidth:Math.min(Math.max(findBox.implicitWidth,
                         Math.ceil(findMetrics.advanceWidth(placeholderText))+leftPadding+rightPadding+3*win.u),win.width*.4)
@@ -817,6 +824,7 @@ C.ApplicationWindow {
                     Keys.onUpPressed:win.moveSearchSelection(-1)
                     Keys.onDownPressed:win.moveSearchSelection(1)
                 }
+                Item {visible:win.searchActive;Layout.fillWidth:true}
                 Action {
                     id:showSearchPreviewAction
                     objectName:"showSearchPreview"
@@ -1220,124 +1228,146 @@ C.ApplicationWindow {
                     findBox.forceActiveFocus(Qt.OtherFocusReason)
             }
 
-            C.ScrollView {
-                id:resultsScroll
-                objectName:"searchResultsScroll"
+            ColumnLayout {
+                id:resultsPane
                 visible:!searchPanes.previewOnly
                 Layout.fillWidth:searchPanes.narrow
-                Layout.preferredWidth:win.width*.4
+                // The Search design gives results about a third of the workspace.
+                Layout.preferredWidth:Math.max(win.width*.35, 20*win.u)
                 Layout.fillHeight:true
-                clip:true
-                contentWidth:availableWidth
-                C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
-                ColumnLayout {
-                    id:resultsColumn
-                    x:K.Units.largeSpacing
-                    width:Math.max(0, resultsScroll.availableWidth - 2*x)
-                    spacing:K.Units.smallSpacing
-
-                    BigTitle {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Search results")}
+                spacing:0
+                RowLayout {
+                    Layout.fillWidth:true
+                    Layout.margins:K.Units.largeSpacing
+                    // Keep the summary row's height when there is no query.
+                    Layout.minimumHeight:win.textHeight
+                    spacing:K.Units.largeSpacing
                     Txt {
                         objectName:"searchResultCount"
                         visible:!!win.query
+                        font.bold:true
                         text:win.resultCountText(win.searchCount, win.searchState === "complete")
                     }
-                    Txt {
+                    Caption {
                         Layout.fillWidth:true
-                        visible:!win.query || !win.searchCount
-                        wrapMode:Text.Wrap
-                        text:!win.query ? qsTr("Enter a note title, notebook name, or phrase.")
-                             : win.searchState === "complete" ? qsTr("No matches.") : qsTr("No matches so far.")
+                        visible:!!win.query
+                        elide:Text.ElideRight
+                        text:qsTr("All notebooks")
                     }
-                    K.InlineMessage {
-                        objectName:"searchLoadMessage"
-                        Layout.fillWidth:true
-                        visible:!!win.query && win.searchState !== "complete"
-                        type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
-                        text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
-                                                           : qsTr("Loading note contents…")
-                        actions: [
-                            K.Action {
-                                text:qsTr("Retry")
-                                icon.name:win.themedIcon("view-refresh")
-                                visible:win.searchState === "failed"
-                                onTriggered:win.retrySearch()
-                            }
-                        ]
-                    }
-                    Repeater {
-                        id:searchGroups
-                        model:[
-                            {title:qsTr("Notes"), results:win.searchResults.notes},
-                            {title:qsTr("Notebooks"), results:win.searchResults.notebooks}
-                        ]
-                        ColumnLayout {
-                            required property var modelData
-                            id:group
-                            property alias rows:resultRows
+                }
+                Rule {}
+                C.ScrollView {
+                    id:resultsScroll
+                    objectName:"searchResultsScroll"
+                    Layout.fillWidth:true
+                    Layout.fillHeight:true
+                    clip:true
+                    contentWidth:availableWidth
+                    C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+                    ColumnLayout {
+                        id:resultsColumn
+                        x:K.Units.largeSpacing
+                        width:Math.max(0, resultsScroll.availableWidth - 2*x)
+                        spacing:K.Units.smallSpacing
+
+                        Item {Layout.preferredHeight:K.Units.smallSpacing}
+                        Txt {
                             Layout.fillWidth:true
-                            spacing:0
-                            visible:modelData.results.length>0
-                            RowLayout {
+                            visible:!win.query || !win.searchCount
+                            wrapMode:Text.Wrap
+                            text:!win.query ? qsTr("Enter a note title, notebook name, or phrase.")
+                                 : win.searchState === "complete" ? qsTr("No matches.") : qsTr("No matches so far.")
+                        }
+                        K.InlineMessage {
+                            objectName:"searchLoadMessage"
+                            Layout.fillWidth:true
+                            visible:!!win.query && win.searchState !== "complete"
+                            type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
+                            text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
+                                                               : qsTr("Loading note contents…")
+                            actions: [
+                                K.Action {
+                                    text:qsTr("Retry")
+                                    icon.name:win.themedIcon("view-refresh")
+                                    visible:win.searchState === "failed"
+                                    onTriggered:win.retrySearch()
+                                }
+                            ]
+                        }
+                        Repeater {
+                            id:searchGroups
+                            model:[
+                                {title:qsTr("Notes"), results:win.searchResults.notes},
+                                {title:qsTr("Notebooks"), results:win.searchResults.notebooks}
+                            ]
+                            ColumnLayout {
+                                required property var modelData
+                                id:group
+                                property alias rows:resultRows
                                 Layout.fillWidth:true
-                                Txt {text:group.modelData.title;font.bold:true}
-                                Rule {}
-                            }
-                            Repeater {
-                                id:resultRows
-                                model:group.modelData.results
-                                C.ItemDelegate {
-                                    required property var modelData
-                                    id:result
-                                    objectName:"searchResultRow"
+                                spacing:0
+                                visible:modelData.results.length>0
+                                RowLayout {
                                     Layout.fillWidth:true
-                                    focusPolicy:Qt.NoFocus
-                                    highlighted:win.isSearchSelected(modelData)
-                                    Accessible.selected:highlighted
-                                    readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
-                                    readonly property bool selectedColors: highlighted || down
-                                    readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
-                                    readonly property color matchColor: selectedColors ? foreground : K.Theme.activeTextColor
-                                    text:titlePrefix + modelData.title
-                                    Accessible.description:modelData.path
-                                    C.ToolTip.visible:hovered && resultPath.truncated
-                                    C.ToolTip.text:modelData.path
-                                    onClicked: {
-                                        win.selectSearchResult(modelData)
-                                        if (searchPanes.narrow)
-                                            win.showSearchPreview(Qt.OtherFocusReason)
-                                        else
-                                            findBox.forceActiveFocus(Qt.MouseFocusReason)
-                                    }
-                                    contentItem:ColumnLayout {
-                                        spacing:0
-                                        Txt {
-                                            Layout.fillWidth:true
-                                            font.bold:true
-                                            textFormat:Text.StyledText
-                                            elide:Text.ElideRight
-                                            color:result.foreground
-                                            text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
-                                                                           result.matchColor, result.titlePrefix)
+                                    Txt {text:group.modelData.title;font.bold:true}
+                                    Rule {}
+                                }
+                                Repeater {
+                                    id:resultRows
+                                    model:group.modelData.results
+                                    C.ItemDelegate {
+                                        required property var modelData
+                                        id:result
+                                        objectName:"searchResultRow"
+                                        Layout.fillWidth:true
+                                        focusPolicy:Qt.NoFocus
+                                        highlighted:win.isSearchSelected(modelData)
+                                        Accessible.selected:highlighted
+                                        readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
+                                        readonly property bool selectedColors: highlighted || down
+                                        readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
+                                        readonly property color matchColor: selectedColors ? foreground : K.Theme.activeTextColor
+                                        text:titlePrefix + modelData.title
+                                        Accessible.description:modelData.path
+                                        C.ToolTip.visible:hovered && resultPath.truncated
+                                        C.ToolTip.text:modelData.path
+                                        onClicked: {
+                                            win.selectSearchResult(modelData)
+                                            if (searchPanes.narrow)
+                                                win.showSearchPreview(Qt.OtherFocusReason)
+                                            else
+                                                findBox.forceActiveFocus(Qt.MouseFocusReason)
                                         }
-                                        Txt {
-                                            Layout.fillWidth:true
-                                            visible:!!text
-                                            id:resultPath
-                                            elide:Text.ElideMiddle
-                                            color:result.foreground
-                                            text:result.modelData.path
-                                        }
-                                        Txt {
-                                            Layout.fillWidth:true
-                                            visible:!!text
-                                            wrapMode:Text.Wrap
-                                            color:result.foreground
-                                            textFormat:Text.StyledText
-                                            text:result.modelData.kind === "notebook"
-                                                 ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
-                                                    : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
-                                                 : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
+                                        contentItem:ColumnLayout {
+                                            spacing:K.Units.smallSpacing/2
+                                            Txt {
+                                                Layout.fillWidth:true
+                                                font.bold:true
+                                                textFormat:Text.StyledText
+                                                elide:Text.ElideRight
+                                                color:result.foreground
+                                                text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
+                                                                               result.matchColor, result.titlePrefix)
+                                            }
+                                            Caption {
+                                                Layout.fillWidth:true
+                                                visible:!!text
+                                                id:resultPath
+                                                elide:Text.ElideMiddle
+                                                color:result.selectedColors ? result.foreground : K.Theme.disabledTextColor
+                                                text:result.modelData.path
+                                            }
+                                            Txt {
+                                                Layout.fillWidth:true
+                                                visible:!!text
+                                                wrapMode:Text.Wrap
+                                                color:result.foreground
+                                                textFormat:Text.StyledText
+                                                text:result.modelData.kind === "notebook"
+                                                     ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
+                                                        : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
+                                                     : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
+                                            }
                                         }
                                     }
                                 }
@@ -1359,11 +1389,13 @@ C.ApplicationWindow {
 
                 ColumnLayout {
                     anchors.fill:parent
-                    anchors.margins:K.Units.largeSpacing
-                    spacing:K.Units.smallSpacing
+                    spacing:0
 
                     RowLayout {
                         Layout.fillWidth:true
+                        Layout.margins:K.Units.smallSpacing
+                        Layout.leftMargin:K.Units.largeSpacing
+                        Layout.rightMargin:K.Units.largeSpacing
                         Action {
                             id:backFromSearchPreview
                             objectName:"backFromSearchPreview"
@@ -1378,11 +1410,11 @@ C.ApplicationWindow {
                         Txt {
                             Layout.fillWidth:true
                             visible:!searchPanes.narrow
-                            font.bold:true
+                            color:K.Theme.disabledTextColor
                             text:qsTr("Preview")
                         }
                         Item {visible:searchPanes.narrow;Layout.fillWidth:true}
-                        Action {
+                        Button {
                             id:openSearchSelection
                             objectName:"openSearchSelection"
                             visible:!!win.selectedSearchResult
@@ -1395,14 +1427,20 @@ C.ApplicationWindow {
                     C.ScrollView {
                         id:previewScroll
                         objectName:"searchPreviewScroll"
+                        // An inset reading column, as in the Search design and the reader.
+                        readonly property real inset:Math.min(width*.06, 2*win.u)
                         Layout.fillWidth:true
                         Layout.fillHeight:true
                         clip:true
                         contentWidth:availableWidth
+                        contentHeight:previewColumn.implicitHeight + 2*inset
                         C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
 
                         ColumnLayout {
-                            width:previewScroll.availableWidth
+                            id:previewColumn
+                            x:previewScroll.inset
+                            y:previewScroll.inset
+                            width:Math.max(0, Math.min(previewScroll.availableWidth - 2*x, 40*win.textHeight))
                             spacing:K.Units.largeSpacing
 
                             RowLayout {
@@ -1412,14 +1450,15 @@ C.ApplicationWindow {
                                     objectName:"searchPreviewSwatch"
                                     readonly property var artwork:win.previewBook ? NotebookArtwork.forNotebook(win.previewBook) : null
                                     visible:!!artwork
-                                    Layout.preferredWidth:3*win.u
-                                    Layout.preferredHeight:2*win.u
+                                    // A compact identity mark beside the path, not a cover.
+                                    Layout.preferredWidth:Math.round(1.5*K.Units.iconSizes.sizeForLabels)
+                                    Layout.preferredHeight:K.Units.iconSizes.sizeForLabels
                                     motif:artwork?.motif ?? 0
                                     paper:artwork?.paper ?? K.Theme.backgroundColor
                                     ink:artwork?.ink ?? K.Theme.textColor
                                     spot:artwork?.spot ?? K.Theme.highlightColor
                                 }
-                                Txt {
+                                Caption {
                                     objectName:"searchPreviewPath"
                                     Layout.fillWidth:true
                                     wrapMode:Text.Wrap
@@ -1434,6 +1473,7 @@ C.ApplicationWindow {
                                 text:(win.searchPreviewNote?.title ?? win.selectedSearchResult?.title ?? "")
                                      || qsTr("Untitled note")
                             }
+                            Rule {visible:!!win.selectedSearchResult}
                             Txt {
                                 objectName:"searchPreviewLoading"
                                 visible:win.searchPreviewLoading
