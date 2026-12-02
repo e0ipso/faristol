@@ -6,7 +6,7 @@ A native KDE desktop app for browsing nested Joplin notebooks and editing Markdo
 2. Enable the service. The same section shows its port and authorization token.
 3. In Folio, choose **Connect Joplin** and enter the token. The port starts at 41184, Joplin's usual port. Change it if Joplin shows a different one.
 
-Folio keeps the token and the port only for the current session. They are not saved, so after a restart you enter the token again and the port starts at 41184. **Disconnect** forgets the token and returns to the sample library.
+Folio keeps the token only for the current session, so after a restart you enter it again. It remembers the port of the last successful connection and offers it next time; the port starts at 41184 until then. Folio never connects on its own at start-up. **Disconnect** forgets the token and returns to the sample library.
 
 The [product requirements](PRD.md) distinguish the working prototype from planned features. The [sidebar](<docs/design/Sidebar mockup.html>) and [search](<docs/design/Search mockup.html>) designs open locally in a browser.
 

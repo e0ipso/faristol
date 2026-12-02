@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import QtCore
 import QtTest
 import "../src" as Folio
@@ -19,8 +20,18 @@ TestCase {
 
     Component { id: folio; Folio.Main {} }
 
+    readonly property string noteId: "11111111111111111111111111111111"
+    readonly property string folderId: "22222222222222222222222222222222"
+    readonly property string token: "port-test-token-7f3a"
+
     function init() {
         fixture.clearSettings()
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "Known title", body: "Original Markdown",
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        fixture.setToken(token)
     }
 
     function cleanup() {
@@ -71,7 +82,6 @@ TestCase {
         compare(win.books.length, 0)
     }
 
-    // Settings in Main.qml writes every property, defaults included, when it is destroyed.
     function storedFolder() {
         return stored.value("syncFolder", "")
     }
@@ -83,10 +93,10 @@ TestCase {
         const folder = existingFolder()
         verify(win.openSyncFolder(folder))
         compare(win.librarySource, "folder")
-        tryVerify(() => storedFolder() === folder, 5000)
+        compare(storedFolder(), folder)
         win.destroy()
         win = null
-        tryVerify(() => connectionKeys().length > 0)
+        wait(0)
         compare(connectionKeys(), ["Connection/syncFolder"])
         compare(fixture.settingsKeys().filter(key => /token|secret|password|host/i.test(key)), [])
     }
@@ -98,8 +108,165 @@ TestCase {
         compare(win.librarySource, "none")
         win.destroy()
         win = null
-        tryVerify(() => connectionKeys().length > 0)
-        compare(storedFolder(), "")
+        wait(0)
+        compare(connectionKeys(), [])
+    }
+
+    function findVisibleItem(item, matches) {
+        if (!item.visible)
+            return null
+        if (matches(item))
+            return item
+        for (const child of item.children) {
+            const match = findVisibleItem(child, matches)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    function overlayOf(content: Item): Item {
+        return content.Controls.Overlay.overlay
+    }
+
+    function overlay() {
+        return overlayOf(win.contentItem)
+    }
+
+    function clickVisibleText(text, root = win.contentItem) {
+        let item
+        tryVerify(() => !!(item = findVisibleItem(root, child => child.text === text)), 5000, text)
+        verify(waitForPolish(win), text)
+        mouseClick(item)
+    }
+
+    function connectionDialog() {
+        for (let i = 0; i < win.contentData.length; ++i) {
+            const child = win.contentData[i]
+            if (child instanceof Controls.Dialog && child.title === "Connect to local Joplin")
+                return child
+        }
+        return null
+    }
+
+    function portField() {
+        return findVisibleItem(overlay(), item => item instanceof Controls.SpinBox)
+    }
+
+    function tokenField() {
+        return findVisibleItem(overlay(), item => item.placeholderText === "Authorization token")
+    }
+
+    // Opens the connect dialog and returns the port it offers.
+    function offeredPort() {
+        clickVisibleText(win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
+        tryCompare(connectionDialog(), "opened", true)
+        verify(portField())
+        return portField().value
+    }
+
+    function submitConnection(port, secret) {
+        portField().value = port
+        tokenField().text = secret
+        clickVisibleText("Connect", overlay())
+    }
+
+    function restart() {
+        win.destroy()
+        win = null
+        wait(0)
+        fixture.requests = []
+        win = folio.createObject(test)
+        verify(win)
+    }
+
+    function test_successfulConnectionRemembersPort() {
+        win = folio.createObject(test)
+        verify(win)
+        compare(offeredPort(), 41184)
+        submitConnection(fixture.port, token)
+        tryCompare(connectionDialog(), "visible", false)
+        verify(win.serviceLibrary)
+        compare(Number(stored.value("port", 0)), fixture.port)
+
+        restart()
+        compare(win.connectedPort, fixture.port)
+        compare(offeredPort(), fixture.port)
+        // Remembering the port never connects on its own.
+        compare(win.librarySource, "fixture")
+        compare(fixture.requests.length, 0)
+    }
+
+    function test_failedConnectionKeepsStoredPort() {
+        fixture.setSetting("Connection/port", 12345)
+        win = folio.createObject(test)
+        verify(win)
+        compare(offeredPort(), 12345)
+        submitConnection(fixture.closedPort, token)
+        tryVerify(() => !win.pending && !!connectionDialog().problem, 10000)
+        verify(!win.serviceLibrary)
+        submitConnection(fixture.port, "rejected-token")
+        tryVerify(() => !win.pending && !!connectionDialog().problem, 10000)
+        verify(!win.serviceLibrary)
+
+        restart()
+        compare(Number(stored.value("port")), 12345)
+        compare(offeredPort(), 12345)
+    }
+
+    // QSettings reads an INI file back as strings after a real restart.
+    function test_storedPortAsText() {
+        fixture.setSetting("Connection/port", String(fixture.port))
+        win = folio.createObject(test)
+        verify(win)
+        compare(win.connectedPort, fixture.port)
+        compare(offeredPort(), fixture.port)
+    }
+
+    function test_invalidStoredPortUsesDefault_data() {
+        return [
+            {tag: "missing", port: undefined},
+            {tag: "zero", port: 0},
+            {tag: "negative", port: -5},
+            {tag: "too large", port: 65536},
+            {tag: "fraction", port: 4118.5},
+            {tag: "text", port: "joplin"},
+            {tag: "empty text", port: ""},
+            {tag: "boolean", port: true}
+        ]
+    }
+
+    function test_invalidStoredPortUsesDefault(data) {
+        if (data.port !== undefined)
+            fixture.setSetting("Connection/port", data.port)
+        win = folio.createObject(test)
+        verify(win)
+        compare(win.connectedPort, 41184)
+        compare(offeredPort(), 41184)
+        compare(fixture.requests.length, 0)
+    }
+
+    function test_storeHoldsNoTokenOrHost() {
+        win = folio.createObject(test)
+        verify(win)
+        verify(win.openSyncFolder(existingFolder()))
+        offeredPort()
+        submitConnection(fixture.port, token)
+        tryCompare(connectionDialog(), "visible", false)
+        verify(win.serviceLibrary)
+        win.destroy()
+        win = null
+        wait(0)
+
+        compare(connectionKeys(), ["Connection/port", "Connection/syncFolder"])
+        const values = fixture.settingsValues()
+        for (const key of Object.keys(values)) {
+            verify(!/token|secret|password|host/i.test(key), key)
+            const value = String(values[key])
+            verify(!value.includes(token), key)
+            verify(!value.includes("127.0.0.1") && !value.includes("localhost"), key)
+        }
+        compare(Number(values["Connection/port"]), fixture.port)
     }
 
     Settings { id: stored; category: "Connection" }

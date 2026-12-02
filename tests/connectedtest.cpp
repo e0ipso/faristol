@@ -266,6 +266,15 @@ public:
         return QSettings().allKeys();
     }
 
+    Q_INVOKABLE QVariantMap settingsValues() const
+    {
+        QSettings settings;
+        QVariantMap values;
+        for (const auto &key : settings.allKeys())
+            values.insert(key, settings.value(key));
+        return values;
+    }
+
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value)
     {
         QSettings().setValue(key, value);

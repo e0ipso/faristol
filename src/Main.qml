@@ -81,19 +81,29 @@ C.ApplicationWindow {
         folder: qsTr("Sync folder"), service: qsTr("Local Joplin"), fixture: qsTr("Sample library")
     })[librarySource] ?? ""
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
-    // Connection preferences, kept apart from the sample data. Tokens and other credentials are never stored.
-    Settings { id: connectionPrefs; category: "Connection"; property string syncFolder: "" }
+    // Connection preferences, kept apart from the sample data: the sync folder path and the port of
+    // the last successful connection. Tokens and other credentials are never stored, and the host is
+    // always the loopback address. Keys are read and written explicitly: declared Settings properties
+    // would write every default back whenever one key is missing, which erases stored values.
+    Settings { id: connectionPrefs; category: "Connection" }
     Component.onCompleted: {
         loadStoredSampleNotes()
-        if (connectionPrefs.syncFolder)
-            openSyncFolder(connectionPrefs.syncFolder)
+        const port = connectionPrefs.value("port")
+        connectedPort = validPort(port) ? Number(port) : 41184
+        const folder = connectionPrefs.value("syncFolder", "")
+        if (folder)
+            openSyncFolder(String(folder))
+    }
+    function validPort(value) {
+        const port = typeof value === "string" && value.trim() ? Number(value) : value
+        return Number.isInteger(port) && port >= 1 && port <= 65535
     }
     // Opens the sync folder if it passes validation and remembers it. A folder that fails
     // leaves an empty library with the reason. JOPL-0101 loads the folder's notebooks and notes.
     function openSyncFolder(folder) {
         const reason = service.syncFolderProblem(folder)
         if (!reason)
-            connectionPrefs.syncFolder = folder
+            connectionPrefs.setValue("syncFolder", folder)
         librarySource = reason ? "none" : "folder"
         books = []
         notes = []
@@ -630,6 +640,7 @@ C.ApplicationWindow {
             win.openingNote=null
             win.connectedLastReadId=""
             win.librarySource="service";win.connectedPort=portBox.value;win.problem=""
+            if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
             win.books=f.slice().sort((a,b)=>a.title.localeCompare(b.title))
             win.notes=n.slice().sort((a,b)=>b.updated_time-a.updated_time)
             if(win.editing) {
@@ -1542,7 +1553,7 @@ C.ApplicationWindow {
             C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText;onAccepted:connection.submit()}
             RowLayout {Txt {id:portLabel;text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:portLabel.text
                     Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}}
-            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Folio keeps the token and port only for this session.")}
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Folio remembers the port. It keeps the token only for this session.")}
             K.InlineMessage {visible:!!connection.problem;text:connection.problem;type:K.MessageType.Error;Layout.fillWidth:true}
             RowLayout {Layout.alignment:Qt.AlignRight
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
