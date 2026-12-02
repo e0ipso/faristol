@@ -8,8 +8,9 @@ import org.kde.kirigami as K
 import com.canpicasoft.folio.markdown
 import "MarkdownSections.js" as MarkdownSections
 
-// Imports a Markdown file as a new note (JOPL-0138) in three steps: choose the file and confirm
-// its type, choose the notebook, then review the title and a preview. The dialog only collects
+// Imports a Markdown file (JOPL-0138) or a Word document (JOPL-0139) as a new note in three steps:
+// choose the file and confirm its type, choose the notebook, then review the title and a preview.
+// pandoc converts a Word document to Markdown; without pandoc the wizard explains how to get it. The dialog only collects
 // the choices; it asks for the note with importRequested, and the window saves it. Closing the
 // dialog at any step creates nothing.
 C.Dialog {
@@ -31,10 +32,13 @@ C.Dialog {
 
     // 0: file, 1: notebook, 2: review.
     property int step: 0
-    // The chosen file as MarkdownFile.read() returns it, or null.
+    // The chosen file as MarkdownFile.read() or WordFile.finished() gives it, or null.
     property var file: null
     property string notebookId: ""
-    readonly property bool fileReady: file?.type === "markdown"
+    // Converts Word documents with pandoc.
+    readonly property alias wordFile: wordFile
+    readonly property bool fileReady: file?.type === "markdown" || file?.type === "word"
+    readonly property int skippedImages: fileReady ? file.skippedImages ?? 0 : 0
     readonly property var resourceLinks: fileReady ? MarkdownSections.resourceLinks(file.text) : []
     readonly property var previewNote: fileReady ? {body: file.text, markup_language: 1} : null
     readonly property string chosenTitle: titleField.text.trim()
@@ -44,6 +48,8 @@ C.Dialog {
 
     // Starts the wizard again at the first step with nothing chosen.
     function start() {
+        wordFile.cancel()
+        wordFile.refresh()
         step = 0
         file = null
         problem = ""
@@ -52,12 +58,24 @@ C.Dialog {
         open()
     }
 
-    // Reads the file the file dialog returned. A file Folio cannot import shows why.
+    // Reads the file the file dialog returned, or starts to convert a Word document. A file Folio
+    // cannot import shows why.
     function chooseFile(url) {
         if (busy)
             return
-        file = MarkdownFile.read(url)
         problem = ""
+        if (wordFile.accepts(url)) {
+            file = null
+            titleField.text = ""
+            wordFile.convert(url)
+            return
+        }
+        wordFile.cancel()
+        showFile(MarkdownFile.read(url))
+    }
+
+    function showFile(result) {
+        file = result
         titleField.text = fileReady ? MarkdownSections.importTitle(file.text, file.fileName) : ""
     }
 
@@ -85,15 +103,22 @@ C.Dialog {
 
     onStepChanged: Qt.callLater(focusStep)
     onOpened: focusStep()
+    onClosed: wordFile.cancel()
     closePolicy: busy ? C.Popup.NoAutoClose : C.Popup.CloseOnEscape
+
+    WordFile {
+        id: wordFile
+        onFinished: result => wizard.showFile(result)
+    }
 
     // The desktop's file dialog. On KDE and in a sandbox it is the portal's native dialog.
     D.FileDialog {
         id: fileDialog
         objectName: "importFileDialog"
-        title: qsTr("Choose a Markdown file to import")
+        title: wordFile.available ? qsTr("Choose a document to import") : qsTr("Choose a Markdown file to import")
         fileMode: D.FileDialog.OpenFile
-        nameFilters: [qsTr("Markdown files (*.md *.markdown *.mdown *.mkd *.mkdn *.mdwn *.mdtext *.mdtxt *.txt *.text)"), qsTr("All files (*)")]
+        nameFilters: (wordFile.available ? [qsTr("Documents (*.md *.markdown *.mdown *.mkd *.mkdn *.mdwn *.mdtext *.mdtxt *.txt *.text *.docx)"), qsTr("Word documents (*.docx)")] : [])
+            .concat([qsTr("Markdown files (*.md *.markdown *.mdown *.mkd *.mkdn *.mdwn *.mdtext *.mdtxt *.txt *.text)"), qsTr("All files (*)")])
         onAccepted: wizard.chooseFile(selectedFile)
         onRejected: wizard.focusStep()
     }
@@ -122,7 +147,14 @@ C.Dialog {
                 C.Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: qsTr("Folio imports a Markdown file as a new note. The file stays as it is.")
+                    text: wordFile.available ? qsTr("Folio imports a Markdown file or a Word document as a new note. The file stays as it is.") : qsTr("Folio imports a Markdown file as a new note. The file stays as it is.")
+                }
+                K.InlineMessage {
+                    objectName: "importPandocHint"
+                    Layout.fillWidth: true
+                    visible: !wordFile.available
+                    type: K.MessageType.Information
+                    text: qsTr("To import Word documents, install pandoc with Discover or your distribution's package manager. The package is usually named “pandoc”. Then open this dialog again.")
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -142,11 +174,18 @@ C.Dialog {
                     }
                 }
                 K.InlineMessage {
+                    objectName: "importConverting"
+                    Layout.fillWidth: true
+                    visible: wordFile.converting
+                    type: K.MessageType.Information
+                    text: qsTr("Converting the Word document with pandoc…")
+                }
+                K.InlineMessage {
                     objectName: "importDetectedType"
                     Layout.fillWidth: true
                     visible: wizard.fileReady
                     type: K.MessageType.Information
-                    text: qsTr("Folio detected a Markdown document. Choose Next to import it as Markdown.")
+                    text: wizard.file?.type === "word" ? qsTr("Folio converted the Word document to Markdown. Choose Next to import it.") : qsTr("Folio detected a Markdown document. Choose Next to import it as Markdown.")
                 }
                 K.InlineMessage {
                     objectName: "importFileProblem"
@@ -235,6 +274,13 @@ C.Dialog {
                     visible: wizard.resourceLinks.length > 0
                     type: K.MessageType.Warning
                     text: qsTr("This file links %n Joplin attachment(s) that Folio does not import. The links stay in the note, but they open only where Joplin has those attachments.", "", wizard.resourceLinks.length)
+                }
+                K.InlineMessage {
+                    objectName: "importImageWarning"
+                    Layout.fillWidth: true
+                    visible: wizard.skippedImages > 0
+                    type: K.MessageType.Warning
+                    text: qsTr("Folio skipped %n image(s) in this Word document. The note gets the text only.", "", wizard.skippedImages)
                 }
                 C.ScrollView {
                     objectName: "importPreview"

@@ -73,6 +73,7 @@ class ConnectedFixture : public QObject
     Q_PROPERTY(int createdNoteCount READ createdNoteCount)
     Q_PROPERTY(QString clipboard READ clipboard WRITE setClipboard)
     Q_PROPERTY(int heldDetailCount READ heldDetailCount)
+    Q_PROPERTY(QString wordFolder READ wordFolder CONSTANT)
 
 public:
     ConnectedFixture()
@@ -333,6 +334,28 @@ public:
     Q_INVOKABLE void clearSettings()
     {
         QSettings().clear();
+    }
+
+    // The Word import fixtures (JOPL-0139), such as report.docx.
+    QString wordFolder() const
+    {
+        return QStringLiteral(FOLIO_WORD_DIR);
+    }
+
+    // Puts the stub pandoc in tests/data/word/bin first on the search path, or, with `stub` false,
+    // leaves only an empty folder on it, so that the import wizard finds no pandoc.
+    Q_INVOKABLE void usePandoc(bool stub)
+    {
+        if (!emptyBin.isValid())
+            qFatal("Could not create an empty search path folder");
+        const auto path = stub ? QStringLiteral(FOLIO_WORD_DIR "/bin").toLocal8Bit() + ':' + originalPath : emptyBin.path().toLocal8Bit();
+        qputenv("PATH", path);
+    }
+
+    // Gives the search path back its value from when the tests started.
+    Q_INVOKABLE void restorePath()
+    {
+        qputenv("PATH", originalPath);
     }
 
     // Creates a disposable sync folder inside a temporary directory, never in a Joplin profile.
@@ -746,6 +769,8 @@ private:
     bool denyDetails = false;
     QString handoff;
     QTemporaryDir syncFolders;
+    QTemporaryDir emptyBin;
+    const QByteArray originalPath = qgetenv("PATH");
     int syncFolderCount = 0;
     QDir attachmentDir{QStringLiteral(FOLIO_ATTACHMENTS_DIR)};
     QMap<QString, QJsonObject> attachments;

@@ -1,0 +1,30 @@
+#!/bin/sh
+# Stands in for pandoc in the import tests (JOPL-0139). The harness puts this folder first on the
+# search path. It checks the arguments that Folio passes and answers by the input file's name:
+#   report.docx  prints report.md, the GitHub Markdown that pandoc writes for report.docx
+#   broken.docx  fails as pandoc does for a file that is not a Word document
+#   slow.docx    never finishes, so Folio's timeout stops it
+PATH=/usr/bin:/bin
+here=$(dirname "$0")
+if [ "$#" -ne 4 ] || [ "$1" != --from=docx ] || [ "$2" != --to=gfm ] || [ "$3" != --wrap=none ]; then
+    echo "pandoc stub: unexpected arguments: $*" >&2
+    exit 99
+fi
+case "$4" in
+/*) ;;
+*) echo "pandoc stub: the input path is not absolute: $4" >&2; exit 99 ;;
+esac
+case "$(basename "$4")" in
+report.docx)
+    # Fail if Folio passed some other file with the same name.
+    cmp -s "$4" "$here/../report.docx" || { echo "pandoc stub: unexpected report.docx" >&2; exit 99; }
+    exec cat "$here/../report.md" ;;
+broken.docx)
+    echo "Couldn't parse docx file: Did not find end of central directory signature" >&2
+    exit 65 ;;
+slow.docx)
+    exec sleep 600 ;;
+*)
+    echo "pandoc stub: no answer for $4" >&2
+    exit 99 ;;
+esac

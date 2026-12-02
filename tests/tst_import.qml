@@ -3,8 +3,9 @@ import QtTest
 import "../src" as Folio
 import "../src/Sample.js" as Sample
 
-// Importing a Markdown file through the wizard (JOPL-0138). The files to import are written in a
-// disposable folder that the harness creates in a temporary directory.
+// Importing a Markdown file (JOPL-0138) or a Word document (JOPL-0139) through the wizard. The files
+// to import are written in a disposable folder that the harness creates in a temporary directory.
+// Word tests run a stub pandoc from tests/data/word/bin, or an empty search path without pandoc.
 TestCase {
     id: test
     name: "Import"
@@ -35,6 +36,7 @@ TestCase {
             win.destroy()
         win = null
         fixture.clearSettings()
+        fixture.restorePath()
     }
 
     function control(name) {
@@ -63,11 +65,15 @@ TestCase {
         mouseClick(button)
     }
 
+    function fileUrl(path) {
+        return "file://" + path.split("/").map(encodeURIComponent).join("/")
+    }
+
     // Writes a file to import and returns its file URL.
     function importFile(name, text) {
         const folder = fixture.makeSyncFolder("")
         fixture.writeSyncFile(folder, name, text)
-        return "file://" + (folder + "/" + name).split("/").map(encodeURIComponent).join("/")
+        return fileUrl(folder + "/" + name)
     }
 
     function openSample() {
@@ -103,6 +109,101 @@ TestCase {
         chooseNotebook(notebookId)
         win.importWizard.next()
         compare(win.importWizard.step, 2)
+    }
+
+    // Chooses a Word document and waits until the conversion ends.
+    function convertWord(url) {
+        win.importWizard.chooseFile(url)
+        verify(win.importWizard.wordFile.converting)
+        verify(wizardControl("importConverting").visible)
+        verify(!wizardControl("importNext").enabled)
+        tryCompare(win.importWizard.wordFile, "converting", false)
+    }
+
+    function test_importsAWordDocument() {
+        fixture.usePandoc(true)
+        openSample()
+        const before = win.notes.length
+        openWizardWithKeyboard()
+        verify(win.importWizard.wordFile.available)
+        verify(!wizardControl("importPandocHint").visible)
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        verify(win.importWizard.fileReady, win.importWizard.file?.reason ?? "")
+        compare(win.importWizard.file.type, "word")
+        compare(wizardControl("importDetectedType").text, "Folio converted the Word document to Markdown. Choose Next to import it.")
+        win.importWizard.next()
+        chooseNotebook(win.importWizard.notebookId)
+        win.importWizard.next()
+        compare(win.importWizard.step, 2)
+        compare(wizardControl("importTitle").text, "Quarterly report")
+        const warning = wizardControl("importImageWarning")
+        verify(warning.visible)
+        compare(warning.text, "Folio skipped 1 image(s) in this Word document. The note gets the text only.")
+        win.importWizard.next()
+
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(win, "pending", false)
+        compare(win.notes.length, before + 1)
+        // pandoc's headings, lists, table and link stay; the link to the image it did not extract goes.
+        compare(win.current.body, "# Quarterly report\n\nRead the [full plan](https://example.com/plan) before the meeting.\n\n"
+            + "## Goals\n\n- Ship the importer\n- Fix the sync\n\n1.  Draft\n2.  Review\n\n"
+            + "| Team  | Score |\n|-------|-------|\n| North | 12    |\n| South | 9     |\n\n")
+        compare(win.current.title, "Quarterly report")
+    }
+
+    function test_withoutPandocExplainsHowToInstallIt() {
+        fixture.usePandoc(false)
+        openSample()
+        const before = JSON.stringify(win.notes)
+        openWizardWithKeyboard()
+        verify(!win.importWizard.wordFile.available)
+        const hint = wizardControl("importPandocHint")
+        verify(hint.visible)
+        verify(hint.text.includes("install pandoc"), hint.text)
+        win.importWizard.chooseFile(fileUrl(fixture.wordFolder + "/report.docx"))
+        verify(!win.importWizard.wordFile.converting)
+        verify(!win.importWizard.fileReady)
+        compare(wizardControl("importFileProblem").text, "Folio needs pandoc to import Word documents. Install pandoc, then choose the file again.")
+        verify(!wizardControl("importNext").enabled)
+        win.importWizard.next()
+        compare(win.importWizard.step, 0)
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        compare(JSON.stringify(win.notes), before)
+        compare(win.current, null)
+    }
+
+    function test_reportsConversionErrorsAndTimeouts() {
+        fixture.usePandoc(true)
+        openSample()
+        const before = JSON.stringify(win.notes)
+        openWizardWithKeyboard()
+        convertWord(importFile("broken.docx", "not a zip file"))
+        verify(!win.importWizard.fileReady)
+        compare(wizardControl("importFileProblem").text, "pandoc could not convert this file: Couldn't parse docx file: Did not find end of central directory signature")
+
+        win.importWizard.wordFile.timeout = 300
+        convertWord(importFile("slow.docx", "never ends"))
+        verify(!win.importWizard.fileReady)
+        compare(wizardControl("importFileProblem").text, "pandoc did not finish converting this file in 1 second(s), so Folio stopped it.")
+        verify(!wizardControl("importNext").enabled)
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        compare(JSON.stringify(win.notes), before)
+    }
+
+    function test_closingTheWizardStopsTheConversion() {
+        fixture.usePandoc(true)
+        openSample()
+        const before = JSON.stringify(win.notes)
+        openWizardWithKeyboard()
+        win.importWizard.chooseFile(importFile("slow.docx", "never ends"))
+        verify(win.importWizard.wordFile.converting)
+        keyClick(Qt.Key_Escape)
+        tryCompare(win.importWizard, "visible", false)
+        verify(!win.importWizard.wordFile.converting)
+        compare(win.importWizard.file, null)
+        compare(JSON.stringify(win.notes), before)
     }
 
     function test_toolbarActionAndShortcut() {
