@@ -1057,6 +1057,36 @@ TestCase {
         compare(visibleArtwork(label), artwork)
     }
 
+    // The service library follows the stored sort orders (JOPL-0135). The service lists no
+    // notebook times and no note creation time, so those orders fall back to the title.
+    function test_serviceLibraryFollowsTheSortOrder() {
+        const archiveId = "33333333333333333333333333333333"
+        const newerId = "44444444444444444444444444444444"
+        resetFixture("Older body")
+        fixture.setNotebookList([
+            {id: folderId, title: "Fixture notebook", parent_id: "", icon: "", deleted_time: 0},
+            {id: archiveId, title: "Archive", parent_id: "", icon: "", deleted_time: 0}
+        ])
+        fixture.setSecondNote({
+            id: newerId, parent_id: folderId, title: "Aardvark notes", body: "Newer body",
+            updated_time: detailTime + 1, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        })
+        fixture.setSetting("Shelf/notebookOrder", "title-desc")
+        fixture.setSetting("Shelf/noteOrder", "updated-asc")
+        connectFixture()
+        tryCompare(win, "pending", false)
+        compare(win.subbooks(null).map(book => book.id), [folderId, archiveId])
+        const notebook = win.byId.get(folderId)
+        compare(win.children(notebook).map(note => note.id), [noteId, newerId])
+        win.setSortPreference("noteOrder", "title-asc")
+        compare(win.children(notebook).map(note => note.id), [newerId, noteId])
+        win.setSortPreference("noteOrder", "created-desc")
+        compare(win.children(notebook).map(note => note.id), [newerId, noteId], "No creation time: by title")
+        win.setSortPreference("notebookOrder", "updated-desc")
+        compare(win.subbooks(null).map(book => book.id), [archiveId, folderId], "No notebook times: by title")
+    }
+
     function test_resumeUsesLastReadNote() {
         const newerId = "44444444444444444444444444444444"
         const olderBody = "Text of the older note"

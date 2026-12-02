@@ -122,6 +122,8 @@ TestCase {
         // Per-notebook covers (JOPL-0069) live in their own category and survive Restore defaults.
         fixture.setSetting("NotebookCovers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 3)
         fixture.setSetting("Shelf/cardSize", "large")
+        fixture.setSetting("Shelf/notebookOrder", "created-desc")
+        fixture.setSetting("Shelf/noteOrder", "title-asc")
         openWindow()
         compare(win.librarySource, "folder")
         const dialog = openWithShortcut()
@@ -131,6 +133,10 @@ TestCase {
         const cardSize = findChild(dialog.contentItem, "cardSizePreference")
         compare(win.cardSize, "large")
         compare(cardSize.currentValue, "large")
+        const notebookOrder = findChild(dialog.contentItem, "notebookOrderPreference")
+        const noteOrder = findChild(dialog.contentItem, "noteOrderPreference")
+        compare(notebookOrder.currentValue, "created-desc")
+        compare(noteOrder.currentValue, "title-asc")
 
         dialog.reset()
         const stored = fixture.settingsValues()
@@ -141,6 +147,13 @@ TestCase {
         compare(stored["Shelf/cardSize"], "medium")
         compare(win.cardSize, "medium")
         compare(cardSize.currentValue, "medium")
+        // The earlier orders are the defaults (JOPL-0135).
+        compare(stored["Shelf/notebookOrder"], "title-asc")
+        compare(stored["Shelf/noteOrder"], "updated-desc")
+        compare(win.notebookOrder, "title-asc")
+        compare(win.noteOrder, "updated-desc")
+        compare(notebookOrder.currentValue, "title-asc")
+        compare(noteOrder.currentValue, "updated-desc")
         compare(stored["Connection/syncFolder"], folder)
         compare(stored["SampleLibrary/last"], "sample-note")
         compare(Number(stored["Window/width"]), 760)
@@ -186,6 +199,30 @@ TestCase {
         compare(findChild(configureDialog().contentItem, "cardSizePreference").currentValue, "large")
     }
 
+    // The sort order controls offer every order, store the choice and keep it in a new window (JOPL-0135).
+    function test_sortOrderChoicesAreStored() {
+        openWindow()
+        const dialog = openWithShortcut()
+        const orders = ["title-asc", "title-desc", "updated-desc", "updated-asc", "created-desc", "created-asc"]
+        for (const name of ["notebookOrder", "noteOrder"]) {
+            const control = findChild(dialog.contentItem, name + "Preference")
+            compare(control.model.map(entry => entry.value), orders)
+            compare(control.currentValue, win[name])
+            control.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_End)
+            compare(control.currentValue, "created-asc")
+            compare(win[name], "created-asc")
+            compare(fixture.settingsValues()["Shelf/" + name], "created-asc")
+        }
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+        win.destroy()
+        win = null
+        openWindow()
+        compare(win.notebookOrder, "created-asc", "The notebook order persists across restarts")
+        compare(win.noteOrder, "created-asc", "The note order persists across restarts")
+    }
+
     // The dialog fits the narrow 720 px window with a 16 pt font.
     function test_dialogFitsTheNarrowWindow() {
         fixture.setSetting("Window/width", 720)
@@ -196,7 +233,7 @@ TestCase {
         const dialog = openWithShortcut()
         verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
         verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
-        for (const name of ["portPreference", "cardSizePreference"]) {
+        for (const name of ["portPreference", "cardSizePreference", "notebookOrderPreference", "noteOrderPreference"]) {
             const control = findChild(dialog.contentItem, name)
             const corner = control.mapToItem(dialog.contentItem, 0, 0)
             verify(corner.y + control.height <= dialog.contentItem.height + 0.5, name + " is inside the dialog")

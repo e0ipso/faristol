@@ -104,10 +104,12 @@ TestCase {
 
     function test_mixedBravo() {
         const notes = Sample.notes()
-        // Keep the sample notes and give the Procedures sidebar enough rows to scroll.
+        // Keep the sample notes and give the Procedures sidebar enough rows to scroll. Their update
+        // times sit between "gate" and "sso", so the default newest-first order (JOPL-0135) lists
+        // them after "gate".
         const extra = Array.from({length: 24}, (_, index) => ({
             id: "procedure-" + index, parent_id: "proc", title: "Procedure " + index,
-            body: "Additional procedure.", markup_language: 1
+            body: "Additional procedure.", markup_language: 1, updated_time: notes[0].updated_time - 1000 * (index + 1)
         }))
         notes.splice(1, 0, ...extra)
         openSizedWindow({height: 510, fixtureBooks: Sample.books, fixtureNotes: notes})
@@ -751,7 +753,8 @@ TestCase {
     // Shelf columns, gutters, artwork height and caption position (JOPL-0037).
     function test_shelfLayout(data) {
         openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
-        const covers = Sample.books.filter(book => !book.parent_id).map(book => shelfCover(book.id))
+        // The covers in shelf order, which follows the notebook sort order (JOPL-0135).
+        const covers = win.subbooks(null).map(book => shelfCover(book.id))
         const grid = covers[0].parent
         // The shelf reflows after the resize; wait for the layout to settle.
         tryCompare(grid, "cols", data.columns)
@@ -835,6 +838,71 @@ TestCase {
         compare(fixture.settingsValues()["Shelf/cardSize"], "large")
         win.setCardSizePreference("huge")
         compare(win.cardSize, "large", "An unknown size is ignored")
+    }
+
+    // Rows with titles, creation and update times in three different orders (JOPL-0135).
+    readonly property var orderedBooks: [
+        {id: "b1", title: "Beta", created_time: 3000, updated_time: 1000},
+        {id: "b2", title: "alpha", created_time: 1000, updated_time: 2000},
+        {id: "b3", title: "Gamma", created_time: 2000, updated_time: 3000},
+        {id: "b1a", title: "Inner Zeta", parent_id: "b1", created_time: 1000, updated_time: 2000},
+        {id: "b1b", title: "Inner Eta", parent_id: "b1", created_time: 2000, updated_time: 1000}
+    ]
+    readonly property var orderedNotes: [
+        {id: "n1", parent_id: "b1", title: "Delta", body: "", markup_language: 1, created_time: 2000, updated_time: 1000},
+        {id: "n2", parent_id: "b1", title: "charlie", body: "", markup_language: 1, created_time: 1000, updated_time: 3000},
+        {id: "n3", parent_id: "b1", title: "Echo", body: "", markup_language: 1, created_time: 3000, updated_time: 2000}
+    ]
+
+    function test_sortOrders_data() {
+        return [
+            {tag: "title-asc", shelf: ["b2", "b1", "b3"], inner: ["b1b", "b1a"], notes: ["n2", "n1", "n3"]},
+            {tag: "title-desc", shelf: ["b3", "b1", "b2"], inner: ["b1a", "b1b"], notes: ["n3", "n1", "n2"]},
+            {tag: "updated-desc", shelf: ["b3", "b2", "b1"], inner: ["b1a", "b1b"], notes: ["n2", "n3", "n1"]},
+            {tag: "updated-asc", shelf: ["b1", "b2", "b3"], inner: ["b1b", "b1a"], notes: ["n1", "n3", "n2"]},
+            {tag: "created-desc", shelf: ["b1", "b3", "b2"], inner: ["b1b", "b1a"], notes: ["n3", "n1", "n2"]},
+            {tag: "created-asc", shelf: ["b2", "b3", "b1"], inner: ["b1a", "b1b"], notes: ["n2", "n1", "n3"]}
+        ]
+    }
+
+    // Each stored sort order (JOPL-0135) orders the shelf, the sidebar notebooks and the notes.
+    function test_sortOrders(data) {
+        fixture.setSetting("Shelf/notebookOrder", data.tag)
+        fixture.setSetting("Shelf/noteOrder", data.tag)
+        openWindow({fixtureBooks: orderedBooks, fixtureNotes: orderedNotes})
+        compare(win.notebookOrder, data.tag)
+        compare(win.noteOrder, data.tag)
+        compare(win.subbooks(null).map(book => book.id), data.shelf)
+        const shelf = data.shelf.map(id => shelfCover(id))
+        for (let i = 1; i < shelf.length; ++i)
+            verify(shelf[i].y > shelf[i - 1].y || (shelf[i].y === shelf[i - 1].y && shelf[i].x > shelf[i - 1].x),
+                   data.shelf[i] + " is after " + data.shelf[i - 1] + " on the shelf")
+        win.showBook(win.byId.get("b1"))
+        tryVerify(() => win.book?.id === "b1")
+        const rows = win.sidebarRows.filter(row => row.folder || row.note).map(row => (row.folder ?? row.note).id)
+        compare(rows, data.inner.concat(data.notes))
+    }
+
+    // A changed order applies at once, ties keep a stable order, and an unknown order is ignored.
+    function test_sortOrderChangeAppliesAtOnce() {
+        openWindow({fixtureBooks: orderedBooks, fixtureNotes: orderedNotes})
+        compare(win.notebookOrder, "title-asc")
+        compare(win.noteOrder, "updated-desc")
+        compare(win.subbooks(null).map(book => book.id), ["b2", "b1", "b3"])
+        win.setSortPreference("notebookOrder", "updated-desc")
+        compare(win.subbooks(null).map(book => book.id), ["b3", "b2", "b1"])
+        compare(win.books.filter(book => !book.parent_id).map(book => book.id), ["b3", "b2", "b1"])
+        win.setSortPreference("noteOrder", "created-asc")
+        compare(win.children(win.byId.get("b1")).map(note => note.id), ["n2", "n1", "n3"])
+        const stored = fixture.settingsValues()
+        compare(stored["Shelf/notebookOrder"], "updated-desc")
+        compare(stored["Shelf/noteOrder"], "created-asc")
+        win.setSortPreference("noteOrder", "size-asc")
+        compare(win.noteOrder, "created-asc")
+        // Rows without the key's time follow the rows with one, then sort by title.
+        compare(win.sortedRows([{title: "b"}, {title: "a"}, {title: "c", created_time: 5}], "created-desc")
+                .map(row => row.title), ["c", "a", "b"])
+        compare(win.sortedRows([{id: 1, title: "Same"}, {id: 2, title: "Same"}], "title-desc").map(row => row.id), [1, 2])
     }
 
     TextMetrics { id: promptMetrics }

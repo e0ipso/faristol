@@ -115,7 +115,9 @@ C.ApplicationWindow {
     // covers alone, and never touches notes.
     readonly property var appPreferences: [
         {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value},
-        {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value}
+        {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value},
+        {settings: shelfPrefs, key: "notebookOrder", defaultValue: "title-asc", apply: value => win.setSortOrder("notebookOrder", value)},
+        {settings: shelfPrefs, key: "noteOrder", defaultValue: "updated-desc", apply: value => win.setSortOrder("noteOrder", value)}
     ]
     function restoreDefaultPreferences() {
         for (const preference of appPreferences) {
@@ -142,6 +144,57 @@ C.ApplicationWindow {
             return
         shelfPrefs.setValue("cardSize", size)
         cardSize = size
+    }
+    // Notebook and note sort orders (JOPL-0135), as "<key>-<direction>". Every library source uses
+    // the same order. The defaults keep the earlier order: notebooks by title, notes newest first.
+    readonly property var sortKeys: ({title: "title", updated: "updated_time", created: "created_time"})
+    property string notebookOrder: "title-asc"
+    property string noteOrder: "updated-desc"
+    function validSortOrder(order) {
+        const parts = typeof order === "string" ? order.split("-") : []
+        return parts.length === 2 && Object.keys(sortKeys).includes(parts[0]) && ["asc", "desc"].includes(parts[1])
+    }
+    // Rows in the given order. A row without the sort key's time comes after rows that have one,
+    // equal keys fall back to the title, and the source's order breaks any remaining tie.
+    function sortedRows(rows, order) {
+        const [key, direction] = (validSortOrder(order) ? order : "title-asc").split("-")
+        const sign = direction === "desc" ? -1 : 1
+        const field = sortKeys[key]
+        const time = row => {
+            const value = Number(row[field])
+            return Number.isFinite(value) && value > 0 ? value : null
+        }
+        const byTitle = (a, b) => String(a.title ?? "").localeCompare(String(b.title ?? ""))
+        return rows.map((row, index) => ({row: row, index: index})).sort((a, b) => {
+            let order = 0
+            if (key === "title") {
+                order = sign * byTitle(a.row, b.row)
+            } else {
+                const left = time(a.row), right = time(b.row)
+                if (left === null || right === null)
+                    order = left === right ? 0 : left === null ? 1 : -1
+                else
+                    order = sign * (left - right)
+                if (!order)
+                    order = byTitle(a.row, b.row)
+            }
+            return order || a.index - b.index
+        }).map(entry => entry.row)
+    }
+    function setSortOrder(name, order) {
+        if (!validSortOrder(order))
+            return
+        win[name] = order
+        if (name === "notebookOrder")
+            books = sortedRows(books, order)
+        else
+            notes = sortedRows(notes, order)
+    }
+    function setSortPreference(name, order) {
+        if (!validSortOrder(order))
+            return
+        shelfPrefs.setValue(name, order)
+        setSortOrder(name, order)
     }
     function setPortPreference(port) {
         if (!validPort(port))
@@ -237,6 +290,11 @@ C.ApplicationWindow {
         connectedPort = validPort(port) ? Number(port) : 41184
         const size = shelfPrefs.value("cardSize")
         cardSize = validCardSize(size) ? size : "medium"
+        for (const name of ["notebookOrder", "noteOrder"]) {
+            const order = shelfPrefs.value(name)
+            if (validSortOrder(order))
+                win[name] = order
+        }
         const folder = connectionPrefs.value("syncFolder", "")
         if (folder)
             openSyncFolder(String(folder))
@@ -310,7 +368,7 @@ C.ApplicationWindow {
     }
     readonly property var byParent: {
         const groups=new Map()
-        for (const b of books) {
+        for (const b of sortedRows(books, notebookOrder)) {
             const parent=byId.has(b.parent_id) ? b.parent_id : ""
             if (!groups.has(parent)) groups.set(parent,[])
             groups.get(parent).push(b)
@@ -329,7 +387,7 @@ C.ApplicationWindow {
     }
     function path(b){return lineage(b).map(p=>p.label).join("  ›  ")}
     function subbooks(b){return byParent.get(b?b.id:"")||[]}
-    function children(b){return b ? notes.filter(n=>n.parent_id===b.id) : []}
+    function children(b){return b ? sortedRows(notes.filter(n=>n.parent_id===b.id), noteOrder) : []}
     readonly property var contents: children(book)
     readonly property bool emptyNotebook: !!book && !contents.length && !subbooks(book).length
     readonly property var sidebarRows: {
@@ -590,7 +648,7 @@ C.ApplicationWindow {
 
     function addNotebook(notebook) {
         if (!byId.has(notebook.id))
-            books = books.concat([notebook]).sort((a, b) => a.title.localeCompare(b.title))
+            books = sortedRows(books.concat([notebook]), notebookOrder)
     }
 
     function retrySearch() {
@@ -1111,9 +1169,9 @@ C.ApplicationWindow {
                 win.connectedPort=library.servicePort()
                 if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
             }
-            // The sample library keeps the order of its rows.
-            win.books=connected?f.slice().sort((a,b)=>a.title.localeCompare(b.title)):f
-            win.notes=connected?n.slice().sort((a,b)=>b.updated_time-a.updated_time):n
+            // Every source uses the chosen sort orders (JOPL-0135).
+            win.books=win.sortedRows(f,win.notebookOrder)
+            win.notes=win.sortedRows(n,win.noteOrder)
             if(win.editing) {
                 win.book=win.byId.get(win.book.id)
             } else {
@@ -2665,14 +2723,18 @@ C.ApplicationWindow {
         property string syncFolder: ""
         contentItem:ConfigurePage {
             id:configurePage
-            implicitHeight:15*win.u
+            implicitHeight:19*win.u
             port:win.connectedPort
             cardSize:win.cardSize
+            notebookOrder:win.notebookOrder
+            noteOrder:win.noteOrder
             syncFolder:configure.syncFolder
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             onPortEdited: port => win.setPortPreference(port)
             onCardSizeEdited: size => win.setCardSizePreference(size)
+            onNotebookOrderEdited: order => win.setSortPreference("notebookOrder", order)
+            onNoteOrderEdited: order => win.setSortPreference("noteOrder", order)
             onChooseSyncFolder:{
                 configure.close()
                 win.showSyncFolderDialog()

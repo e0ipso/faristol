@@ -650,6 +650,46 @@ TestCase {
         fixture.clearSettings()
     }
 
+    // JOPL-0135: the folder library follows the stored sort orders, using the item files' times.
+    function test_folderLibraryFollowsTheSortOrder() {
+        const first = "d123456789abcdef0123456789abcdef"
+        const second = "e123456789abcdef0123456789abcdef"
+        const third = "f123456789abcdef0123456789abcdef"
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {created_time: "2026-11-03T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z"})
+        files[archive + ".md"] = notebook(archive, "Archive", {created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-02T09:00:00.000Z"})
+        files[first + ".md"] = note(first, travel, "Bravo", "x", "2026-11-01T10:00:00.000Z", {created_time: "2026-11-02T09:00:00.000Z"})
+        files[second + ".md"] = note(second, travel, "alpha", "x", "2026-11-03T10:00:00.000Z", {created_time: "2026-11-01T09:00:00.000Z"})
+        files[third + ".md"] = note(third, travel, "Charlie", "x", "2026-11-02T10:00:00.000Z", {created_time: "2026-11-03T09:00:00.000Z"})
+        const path = makeFolder(files)
+        const expected = {
+            "title-asc": {books: [archive, travel], notes: [second, first, third]},
+            "title-desc": {books: [travel, archive], notes: [third, first, second]},
+            "updated-desc": {books: [archive, travel], notes: [second, third, first]},
+            "updated-asc": {books: [travel, archive], notes: [first, third, second]},
+            "created-desc": {books: [travel, archive], notes: [third, first, second]},
+            "created-asc": {books: [archive, travel], notes: [second, first, third]}
+        }
+        for (const order of Object.keys(expected)) {
+            openFolderWindow(path)
+            win.setSortPreference("notebookOrder", order)
+            win.setSortPreference("noteOrder", order)
+            compare(win.subbooks(null).map(book => book.id), expected[order].books, order + " notebooks")
+            compare(win.children(win.byId.get(travel)).map(row => row.id), expected[order].notes, order + " notes")
+            // A new window reads the stored orders before the folder loads.
+            win.destroy()
+            win = null
+            fixture.setSetting("Connection/syncFolder", path)
+            win = folio.createObject(test)
+            tryVerify(() => win.books.length > 0)
+            compare(win.books.map(book => book.id), expected[order].books, order + " stored notebooks")
+            compare(win.notes.map(row => row.id), expected[order].notes, order + " stored notes")
+            win.destroy()
+            win = null
+        }
+        fixture.clearSettings()
+    }
+
     // JOPL-0140: search matches the note bodies that the folder source indexes.
     function test_searchFindsFolderNoteBodies() {
         const path = libraryFolder()

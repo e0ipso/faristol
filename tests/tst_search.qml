@@ -28,8 +28,12 @@ TestCase {
     SignalSpy { id: previewReady; target: test.service; signalName: "notePreviewReady" }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
+    // Counts the notes sampleNote() made in this test.
+    property int sampleNoteCount: 0
+
     function init() {
         fixture.clearSettings()
+        sampleNoteCount = 0
     }
 
     function cleanup() {
@@ -40,9 +44,11 @@ TestCase {
         fixture.releaseNoteDetails(false)
     }
 
+    // Each note is one second older than the one before, so the default newest-first note order
+    // (JOPL-0135) keeps the order in which a test makes them.
     function sampleNote(id, title, body) {
         return {id: id, parent_id: "foss-procedures", title: title, body: body,
-                updated_time: 1716897780000, markup_language: 1}
+                updated_time: 1716897780000 - 1000 * ++sampleNoteCount, markup_language: 1}
     }
 
     function openSample() {
