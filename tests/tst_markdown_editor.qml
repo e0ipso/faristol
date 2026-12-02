@@ -171,6 +171,50 @@ TestCase {
         compare(editor.text, data.written)
     }
 
+    // Formatting that starts or ends with punctuation next to a letter still shows after saving:
+    // CommonMark reads **(foo)**bar as text, so the letter saves as a character reference (JOPL-0174).
+    function test_emphasisNextToPunctuation_data() {
+        return [
+            {tag: "bold then letter", body: "**(foo)** bar", joined: ["bar"], written: "**(foo)**&#98;ar",
+                shows: "(foo)bar", format: "bold", formatted: "(foo)", unformatted: "bar"},
+            {tag: "letter then bold", body: "a **(b)**", joined: ["(b)"], written: "&#97;**(b)**",
+                shows: "a(b)", format: "bold", formatted: "(b)", unformatted: "a"},
+            {tag: "italic then letter", body: "*(foo)* bar", joined: ["bar"], written: "*(foo)*&#98;ar",
+                shows: "(foo)bar", format: "italic", formatted: "(foo)", unformatted: "bar"},
+            {tag: "letter then italic", body: "a *(b)*", joined: ["(b)"], written: "&#97;*(b)*",
+                shows: "a(b)", format: "italic", formatted: "(b)", unformatted: "a"},
+            {tag: "strikethrough then letter", body: "~~(foo)~~ bar", joined: ["bar"], written: "~~(foo)~~&#98;ar",
+                shows: "(foo)bar", format: "strikethrough", formatted: "(foo)", unformatted: "bar"},
+            {tag: "letter then strikethrough", body: "a ~~(b)~~", joined: ["(b)"], written: "&#97;~~(b)~~",
+                shows: "a(b)", format: "strikethrough", formatted: "(b)", unformatted: "a"},
+            {tag: "letters on both sides", body: "word **(both)** sides", joined: ["(both)", "sides"],
+                written: "wor&#100;**(both)**&#115;ides", shows: "word(both)sides", format: "bold", formatted: "(both)", unformatted: "sides"},
+            {tag: "bold ending in a link then letter", body: "**see [x](https://example.com)** bar", joined: ["bar"],
+                written: "**see [x](https://example.com)**&#98;ar", shows: "see xbar", format: "bold", formatted: "see x", unformatted: "bar"},
+            {tag: "backslash before the letter", body: "\\a **(b)**", joined: ["(b)"], written: "\\\\&#97;**(b)**",
+                shows: "\\a(b)", format: "bold", formatted: "(b)", unformatted: "\\a"},
+            {tag: "emoji then bold", body: "\uD83D\uDE00 **(b)**", joined: ["(b)"], written: "&#128512;**(b)**",
+                shows: "\uD83D\uDE00(b)", format: "bold", formatted: "(b)", unformatted: "\uD83D\uDE00"},
+            {tag: "letters need no reference", body: "**foo** bar", joined: ["bar"], written: "**foo**bar",
+                shows: "foobar", format: "bold", formatted: "foo", unformatted: "bar"}
+        ]
+    }
+
+    function test_emphasisNextToPunctuation(data) {
+        editor.text = data.body
+        for (const text of data.joined) {
+            const position = positionOf(text)
+            editor.textArea.remove(position - 1, position)
+        }
+        compare(editor.text, data.written)
+        editor.text = ""
+        editor.text = data.written
+        compare(shown(), data.shows, "the saved Markdown shows the same text")
+        verify(editor.formatAt(positionOf(data.formatted))[data.format], data.formatted + " keeps its " + data.format + " formatting")
+        verify(editor.formatAt(positionOf(data.formatted) + data.formatted.length - 1)[data.format])
+        verify(!editor.formatAt(positionOf(data.unformatted))[data.format], data.unformatted + " stays unformatted")
+    }
+
     function test_newNote() {
         compare(editor.text, "")
         typeText("First line")

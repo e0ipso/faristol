@@ -254,6 +254,101 @@ void splitSpace(const QString &text, QString *lead, QString *core, QString *trai
     *trail = text.sliced(last);
 }
 
+// An emphasis delimiter written at [start, end) of the inline Markdown.
+struct Delimiter {
+    qsizetype start;
+    qsizetype end;
+    bool opens;
+};
+
+// A range of the inline Markdown that holds escaped plain text.
+struct PlainRange {
+    qsizetype start;
+    qsizetype end;
+};
+
+// The code point that starts at index, or that ends at index when backward is true.
+char32_t codePointAt(const QString &text, qsizetype index, bool backward, qsizetype *first)
+{
+    *first = index;
+    if (backward && text[index].isLowSurrogate() && index > 0 && text[index - 1].isHighSurrogate()) {
+        *first = index - 1;
+        return QChar::surrogateToUcs4(text[index - 1], text[index]);
+    }
+    if (!backward && text[index].isHighSurrogate() && index + 1 < text.size() && text[index + 1].isLowSurrogate())
+        return QChar::surrogateToUcs4(text[index], text[index + 1]);
+    return text[index].unicode();
+}
+
+// Punctuation for CommonMark flanking. Unicode symbols count, so the check never misses one.
+bool mayBePunctuation(char32_t code)
+{
+    return (code < 0x80 && isAsciiPunctuation(QChar(code))) || QChar::isPunct(code) || QChar::isSymbol(code);
+}
+
+// A character beside a delimiter that stops it from opening or closing emphasis when the other side
+// is punctuation. Any character that is not whitespace or ASCII punctuation may be one.
+bool mayBlockFlanking(char32_t code)
+{
+    return !QChar::isSpace(code) && !(code < 0x80 && isAsciiPunctuation(QChar(code)));
+}
+
+// Writes the plain characters that keep emphasis delimiters from opening or closing as numeric
+// character references, which are punctuation in the Markdown source but show the same character. A
+// closing ** after punctuation must not be followed by a letter, and an opening ** before
+// punctuation must not follow a letter (CommonMark flanking rules).
+QString keepDelimitersFlanking(const QString &markdown, const QList<Delimiter> &delimiters, const QList<PlainRange> &plain)
+{
+    const auto isPlain = [&plain](qsizetype index) {
+        return std::any_of(plain.begin(), plain.end(), [index](const PlainRange &range) {
+            return index >= range.start && index < range.end;
+        });
+    };
+    QList<qsizetype> encode;
+    for (const Delimiter &delimiter : delimiters) {
+        // Adjacent delimiters of the same character form one delimiter run.
+        const QChar mark = markdown[delimiter.start];
+        qsizetype start = delimiter.start;
+        while (start > 0 && markdown[start - 1] == mark)
+            --start;
+        qsizetype end = delimiter.end;
+        while (end < markdown.size() && markdown[end] == mark)
+            ++end;
+        if (start == 0 || end == markdown.size())
+            continue;
+        qsizetype before = 0;
+        qsizetype after = 0;
+        const char32_t previous = codePointAt(markdown, start - 1, true, &before);
+        const char32_t next = codePointAt(markdown, end, false, &after);
+        if (delimiter.opens && mayBePunctuation(next) && mayBlockFlanking(previous) && isPlain(before))
+            encode.append(before);
+        else if (!delimiter.opens && mayBePunctuation(previous) && mayBlockFlanking(next) && isPlain(after))
+            encode.append(after);
+    }
+    if (encode.isEmpty())
+        return markdown;
+    std::sort(encode.begin(), encode.end());
+    encode.erase(std::unique(encode.begin(), encode.end()), encode.end());
+    QString out;
+    qsizetype copied = 0;
+    for (const qsizetype index : std::as_const(encode)) {
+        out += QStringView(markdown).sliced(copied, index - copied);
+        // In escaped plain text a backslash before a letter is literal; it needs its own escape
+        // once the letter becomes a reference, which starts with punctuation.
+        qsizetype backslashes = 0;
+        while (index - backslashes > 0 && markdown[index - backslashes - 1] == u'\\')
+            ++backslashes;
+        if (backslashes % 2 == 1)
+            out += u'\\';
+        qsizetype first = 0;
+        const char32_t code = codePointAt(markdown, index, false, &first);
+        out += u"&#"_s + QString::number(code) + u';';
+        copied = index + (QChar::requiresSurrogates(code) ? 2 : 1);
+    }
+    out += QStringView(markdown).sliced(copied);
+    return out;
+}
+
 // Inline Markdown for one block's runs. continuation starts each line after a hard break.
 QString writeInline(const QList<Run> &runs, const QString &continuation, bool lineBreaks, bool table)
 {
@@ -261,6 +356,14 @@ QString writeInline(const QList<Run> &runs, const QString &continuation, bool li
     QList<Open> stack;
     QString pending;
     bool lineStart = true;
+    QList<Delimiter> delimiters;
+    QList<PlainRange> plain;
+    const auto writeDelimiter = [&out, &delimiters](const Open &open, bool opens) {
+        const qsizetype start = out.size();
+        out += opens ? opener(open) : closer(open);
+        if (open.mark != Mark::Link)
+            delimiters.append({start, out.size(), opens});
+    };
     // How many of the following non-space runs keep a mark, so the longest-lasting mark opens first.
     const auto persistence = [&runs](qsizetype from, const Open &open) {
         qsizetype count = 0;
@@ -287,7 +390,7 @@ QString writeInline(const QList<Run> &runs, const QString &continuation, bool li
         while (keep < stack.size() && hasMark(run, stack[keep]))
             ++keep;
         for (qsizetype open = stack.size() - 1; open >= keep; --open)
-            out += closer(stack[open]);
+            writeDelimiter(stack[open], false);
         stack.resize(keep);
         if (!lineStart)
             out += pending + lead;
@@ -311,22 +414,25 @@ QString writeInline(const QList<Run> &runs, const QString &continuation, bool li
             return persistence(index, left) > persistence(index, right);
         });
         for (const Open &open : std::as_const(missing)) {
-            out += opener(open);
+            writeDelimiter(open, true);
             stack.append(open);
         }
 
+        const qsizetype contentStart = out.size();
         if (run.raw)
             out += QString(core).replace(lineSeparator, u'\n');
         else if (run.code)
             out += codeSpan(core);
         else
             out += escapePlain(core, lineStart && stack.isEmpty(), continuation, lineBreaks, table);
+        if (!run.raw && !run.code)
+            plain.append({contentStart, out.size()});
         lineStart = !run.raw && !run.code && lineBreaks && core.endsWith(lineSeparator);
         pending = trail;
     }
     for (qsizetype open = stack.size() - 1; open >= 0; --open)
-        out += closer(stack[open]);
-    return out;
+        writeDelimiter(stack[open], false);
+    return keepDelimitersFlanking(out, delimiters, plain);
 }
 
 QString quotePrefix(const QTextBlockFormat &format)
