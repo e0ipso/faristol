@@ -24,12 +24,21 @@ const palettes = [
     ["#c4dfec", "#214d65", "#598fb5"]
 ]
 
+function forMotif(motif) {
+    const [paper, ink, spot] = palettes[motif]
+    return {motif, paper, ink, spot}
+}
+
 function forNotebookId(id) {
     // FNV-1a over the identifier. Neither library metadata nor list order participates.
     let hash = 2166136261
     for (let i = 0; i < id.length; ++i)
         hash = Math.imul(hash ^ id.charCodeAt(i), 16777619)
-    const motif = (hash >>> 0) % palettes.length
-    const [paper, ink, spot] = palettes[motif]
-    return {motif, paper, ink, spot}
+    return forMotif((hash >>> 0) % palettes.length)
+}
+
+// Only the built-in sample notebooks carry a cover. Connected notebooks keep the ID-based allocator.
+function forNotebook(book) {
+    return Number.isInteger(book.cover) && book.cover >= 0 && book.cover < palettes.length
+        ? forMotif(book.cover) : forNotebookId(book.id)
 }

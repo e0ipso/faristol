@@ -763,7 +763,7 @@ C.ApplicationWindow {
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
             Rectangle {
                 id:sidebar
-                readonly property var artwork:win.book ? NotebookArtwork.forNotebookId(win.book.id) : null
+                readonly property var artwork:win.book ? NotebookArtwork.forNotebook(win.book) : null
                 readonly property var parentBook:win.byId.get(win.book?.parent_id)
                 visible:!!win.book
                 Layout.preferredWidth:Math.min(win.width*.29,20*win.u);Layout.fillHeight:true
@@ -887,7 +887,7 @@ C.ApplicationWindow {
                                 C.AbstractButton {
                                     id:cover
                                     required property var modelData
-                                    readonly property var artwork:NotebookArtwork.forNotebookId(modelData.id)
+                                    readonly property var artwork:NotebookArtwork.forNotebook(modelData)
                                     width:(coverGrid.width-(coverGrid.cols-1)*coverGrid.columnSpacing)/coverGrid.cols
                                     height:Math.max(coverGrid.cardHeight,
                                                     coverArt.height+coverDetails.implicitHeight+2*padding+3*K.Units.largeSpacing)
@@ -1251,7 +1251,7 @@ C.ApplicationWindow {
                                 visible:!!win.selectedSearchResult
                                 Jacket {
                                     objectName:"searchPreviewSwatch"
-                                    readonly property var artwork:win.previewBook ? NotebookArtwork.forNotebookId(win.previewBook.id) : null
+                                    readonly property var artwork:win.previewBook ? NotebookArtwork.forNotebook(win.previewBook) : null
                                     visible:!!artwork
                                     Layout.preferredWidth:3*win.u
                                     Layout.preferredHeight:2*win.u

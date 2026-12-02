@@ -1,11 +1,12 @@
 .pragma library
+// The six top-level covers use fixed motifs from the Library design. Other notebooks use their IDs.
 var books = [
-    {id:"work",title:"Work",emoji:"🦐"},
-    {id:"digital",title:"Digital Setup"},
-    {id:"prompts",title:"Prompts",emoji:"✨"},
-    {id:"foss",title:"FOSS Dev"},
-    {id:"recipes",title:"Receptes"},
-    {id:"personal",title:"Personal"},
+    {id:"work",title:"Work",emoji:"🦐",cover:0},
+    {id:"digital",title:"Digital Setup",cover:1},
+    {id:"prompts",title:"Prompts",emoji:"✨",cover:2},
+    {id:"foss",title:"FOSS Dev",cover:3},
+    {id:"recipes",title:"Receptes",cover:4},
+    {id:"personal",title:"Personal",cover:5},
     {id:"bravo",title:"Bravo",parent_id:"work"},
     {id:"proc",title:"Procedures",parent_id:"bravo"},
     {id:"tickets",title:"Tickets",parent_id:"bravo"}
