@@ -863,7 +863,8 @@ TestCase {
         tryCompare(win, "searchActive", false)
         tryVerify(() => win.current?.id === "tagged")
         const reader = visibleItems(control("readerScroll"), item => item.objectName === "noteBody")[0]
-        tryCompare(reader.links, "length", 2)
+        // findLinks() assigns a new array after layout, so read reader.links on each try (JOPL-0151).
+        tryVerify(() => reader.links.length === 2, 5000, "The reader finds its tag links")
         compare(reader.links.map(link => link.href), ["folio-tag:work", "folio-tag:work-log"])
         for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
             keyClick(Qt.Key_Tab)
