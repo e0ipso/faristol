@@ -2,6 +2,7 @@ import QtQuick
 import QtTest
 import org.kde.kirigami as Kirigami
 import "../src" as Folio
+import "../src/MarkdownSections.js" as MarkdownSections
 
 // The WYSIWYG Markdown editor (JOPL-0132): formatted display, byte-for-byte saves of untouched
 // text, the Markdown it writes for edited text, and video shown as its source. Dropped attachments
@@ -560,16 +561,34 @@ TestCase {
         editor.anchors.rightMargin = 0
     }
 
-    // A video shows and saves as its Markdown image syntax, as source; other files are links.
+    // A video shows and saves as its Markdown image syntax, as source; other files are links. Both
+    // go in a paragraph of their own, so the reader shows a player and a card (JOPL-0191). A video
+    // embed is an image section until its resource loads as a video.
     function test_insertedVideoAndFile() {
         editor.text = "Notes here"
         const video = editor.reserveInsertion(editor.textArea.length)
         const file = editor.reserveInsertion(positionOf("here"))
         verify(editor.insertResource(video, {id: "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", title: "tour.webm", mime: "video/webm"}, ""))
         verify(editor.insertResource(file, {id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", title: "warranty.pdf", mime: "application/pdf"}, ""))
-        compare(editor.text, "Notes [warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3) here\n\n![tour.webm](:/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2)")
+        compare(editor.text, "Notes\n\n[warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)\n\nhere\n\n![tour.webm](:/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2)")
         verify(editor.formatAt(positionOf("![tour")).source)
         compare(editor.formatAt(positionOf("warranty")).link, ":/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3")
+        compare(MarkdownSections.displaySections(editor.text, 1, () => true).map(section => section.kind),
+                ["markdown", "attachment", "markdown", "image"])
+    }
+
+    // JOPL-0191: a document dropped inside the words of a formatted paragraph splits it. The link
+    // takes none of the text's format, and one Undo restores the paragraph.
+    function test_insertedFileSplitsTheParagraph() {
+        editor.text = "Keep **these papers** together"
+        const reservation = editor.reserveInsertion(positionOf("papers"))
+        verify(editor.insertResource(reservation, {id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", title: "warranty.pdf", mime: "application/pdf"}, ""))
+        compare(editor.text, "Keep **these**\n\n[warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)\n\n**papers** together")
+        const sections = MarkdownSections.displaySections(editor.text, 1, id => id === "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3")
+        compare(sections[1], {kind: "attachment", id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", alt: "warranty.pdf",
+                              text: "[warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)"})
+        editor.textArea.undo()
+        compare(editor.text, "Keep **these papers** together")
     }
 
     // The position follows text typed while the file is stored, and a new body ends the reservation.
@@ -578,7 +597,7 @@ TestCase {
         const reservation = editor.reserveInsertion(positionOf("beta"))
         editor.textArea.insert(0, "New ")
         verify(editor.insertResource(reservation, {id: "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", title: "inventory.odt", mime: "application/vnd.oasis.opendocument.text"}, ""))
-        compare(editor.text, "New Alpha [inventory.odt](:/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4) beta")
+        compare(editor.text, "New Alpha\n\n[inventory.odt](:/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4)\n\nbeta")
         const stale = editor.reserveInsertion(0)
         editor.text = "Other note"
         verify(!editor.insertResource(stale, {id: "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", title: "x", mime: "text/plain"}, ""))

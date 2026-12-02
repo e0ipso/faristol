@@ -308,15 +308,6 @@ QString attachmentLabel(QString title)
     return title.trimmed();
 }
 
-// Whether the block holds only images. The reader shows such a line as images, so text stays out.
-bool holdsOnlyImages(const QTextBlock &block)
-{
-    const QString text = block.text();
-    return !text.isEmpty() && std::all_of(text.cbegin(), text.cend(), [](QChar character) {
-        return character == QChar::ObjectReplacementCharacter;
-    });
-}
-
 // Whether the block is part of a run that only shows source or code, where an attachment cannot go.
 bool keepsSource(const QTextBlock &block)
 {
@@ -838,21 +829,21 @@ QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap 
 
     const QScopedValueRollback commanding(m_commanding, true);
     cursor.beginEditBlock();
-    if (media || !takesInlineFormat(cursor.block()) || cursor.currentTable() || holdsOnlyImages(cursor.block())) {
-        // An empty paragraph of its own at the position, without the format of the text around it.
-        cursor = blockInsertionPoint(cursor);
-        if (!cursor.atBlockStart() || !cursor.block().text().isEmpty()) {
-            if (!cursor.atBlockStart())
-                cursor.insertBlock();
-            if (!cursor.block().text().isEmpty()) {
-                cursor.insertBlock();
-                cursor.movePosition(QTextCursor::PreviousBlock);
-            }
+    // An empty paragraph of its own at the position, without the format of the text around it.
+    // The reader shows a resource as an image, a player or a card only on a line of its own
+    // (JOPL-0191).
+    cursor = blockInsertionPoint(cursor);
+    if (!cursor.atBlockStart() || !cursor.block().text().isEmpty()) {
+        if (!cursor.atBlockStart())
+            cursor.insertBlock();
+        if (!cursor.block().text().isEmpty()) {
+            cursor.insertBlock();
+            cursor.movePosition(QTextCursor::PreviousBlock);
         }
-        if (QTextList *list = cursor.block().textList())
-            list->remove(cursor.block());
-        makeParagraph(cursor);
     }
+    if (QTextList *list = cursor.block().textList())
+        list->remove(cursor.block());
+    makeParagraph(cursor);
     if (!picture.isNull()) {
         // The document draws the image from its resources, under the link's name.
         addPicture(target, href, picture);
@@ -867,21 +858,9 @@ QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap 
     } else if (media) {
         cursor.insertText(syntax, rawFormat({}));
     } else {
-        // A link in running text keeps a space from the words around it.
-        QTextCharFormat format = cursor.charFormat();
-        if (format.isImageFormat())
-            format = QTextCharFormat();
-        format.clearProperty(MarkdownWriter::RawTextProperty);
-        setInline(format, u"link"_s, false);
-        QTextCharFormat plain = format;
+        QTextCharFormat format;
         setInline(format, u"link"_s, true, href);
-        const QString text = cursor.block().text();
-        const int offset = cursor.position() - cursor.block().position();
-        if (offset > 0 && !text.at(offset - 1).isSpace())
-            cursor.insertText(u" "_s, plain);
         cursor.insertText(label.isEmpty() ? href : label, format);
-        if (offset < text.size() && !text.at(offset).isSpace())
-            cursor.insertText(u" "_s, plain);
     }
     cursor.endEditBlock();
     return selection(cursor.position(), cursor.position());

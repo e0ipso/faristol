@@ -1213,11 +1213,11 @@ TestCase {
         compare(body.text, "My draft")
         compare(fixture.syncFolderSnapshot(path), before, "Nothing is left in the folder")
 
-        // A later drop works, and its link replaces nothing.
+        // A later drop works, and its link replaces nothing. It goes in a paragraph of its own (JOPL-0191).
         verify(dropAtEnd(body, "warranty.pdf"))
         tryVerify(() => !win.attaching, 5000, win.problem)
         compare(win.problem, "")
-        verify(body.text.startsWith("My draft [warranty.pdf](:/"), body.text)
+        verify(/^My draft\n\n\[warranty\.pdf\]\(:\/[0-9a-f]{32}\)$/.test(body.text), body.text)
         fixture.clearSettings()
     }
 

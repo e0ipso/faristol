@@ -84,7 +84,8 @@ public:
     // undo step, and ends the reservation. An image shows as an image, as wide as it is but at most
     // maxWidth, and saves as ![title](:/id); `image` is the dropped file, read for the picture
     // only. A video shows and saves as that image syntax, written as source. Any other file is a
-    // link, [title](:/id). An image or a video is a paragraph of its own, so the reader shows it.
+    // link, [title](:/id). Each one is a paragraph of its own, splitting the paragraph at the
+    // position, so the reader shows it as an image, a player or an attachment card (JOPL-0191).
     // Returns the caret position after the insertion, {start, end}, or an empty map when the
     // reservation has ended.
     Q_INVOKABLE QVariantMap insertResource(int reservation, const QVariantMap &resource, const QUrl &image, qreal maxWidth);
