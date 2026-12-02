@@ -63,6 +63,12 @@ C.ApplicationWindow {
     property bool creating: false
     property string draftTitleBaseline: ""
     property string draftBodyBaseline: ""
+    // The save preflight found a newer version of the open note, so Reload is offered (JOPL-0136).
+    property bool saveConflicted: false
+    // The request ID of a running reload, or 0.
+    property int reloadRequestId: 0
+    // The draft as it was before a reload replaced the editor text, as {title, body}, or null.
+    property var reloadedDraft: null
     property string problem: ""
     // A brief confirmation, such as "Saved", that hides itself and never takes focus.
     property string confirmation: ""
@@ -851,7 +857,46 @@ C.ApplicationWindow {
         creating=isNew; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
         draftTitleBaseline=titleInput.text
         draftBodyBaseline=bodyInput.text
-        editing=true;problem=""; if(isNew)titleInput.forceActiveFocus();else bodyInput.forceActiveFocus()
+        editing=true;problem="";clearReload(); if(isNew)titleInput.forceActiveFocus();else bodyInput.forceActiveFocus()
+    }
+    function clearReload() {
+        saveConflicted = false
+        reloadRequestId = 0
+        reloadedDraft = null
+    }
+    // Reads the current version of the note whose save found a conflict. Nothing is written.
+    function reloadNote() {
+        if (!saveConflicted || !editing || creating || pending || !current)
+            return
+        reloadRequestId = ++noteOpenRequestId
+        pending = true
+        library.loadNote(current.id, reloadRequestId)
+    }
+    // Shows the current version in the editor and keeps the replaced draft to copy or reapply.
+    function finishReload(note) {
+        reloadedDraft = {title: titleInput.text, body: bodyInput.text}
+        reloadRequestId = 0
+        saveConflicted = false
+        pending = false
+        problem = ""
+        notes = notes.map(row => row.id === note.id
+            ? Object.assign({}, row, {parent_id: note.parent_id, title: note.title, updated_time: note.updated_time})
+            : row)
+        recordSearchBody(note)
+        current = note
+        titleInput.text = note.title
+        bodyInput.text = typeof note.body === "string" ? note.body : ""
+        draftTitleBaseline = titleInput.text
+        draftBodyBaseline = bodyInput.text
+        confirm(qsTr("Reloaded the current version"))
+    }
+    function reapplyDraft() {
+        if (!reloadedDraft || pending)
+            return
+        titleInput.text = reloadedDraft.title
+        bodyInput.text = reloadedDraft.body
+        reloadedDraft = null
+        bodyInput.forceActiveFocus()
     }
     function save(){
         if(!canSave)return
@@ -874,7 +919,7 @@ C.ApplicationWindow {
             problem=qsTr("Joplin confirmed the original save. Your newer edits are still unsaved.")
             return
         }
-        editing=false;creating=false;problem="";readNote(n)
+        editing=false;creating=false;problem="";clearReload();readNote(n)
         confirm(qsTr("Saved"))
     }
     function confirm(text) {
@@ -885,7 +930,7 @@ C.ApplicationWindow {
     }
     function discardDraft(){
         if(creating)library.discardCreateDraft()
-        editing=false;creating=false
+        editing=false;creating=false;clearReload()
         // The editor hides; focus the open note as the Save path does.
         restoreFocus("reader")
     }
@@ -973,6 +1018,10 @@ C.ApplicationWindow {
             win.searchPreviewError = reason
         }
         function onNoteReady(requestId, note) {
+            if (requestId === win.reloadRequestId && win.reloadRequestId) {
+                win.finishReload(note)
+                return
+            }
             if (!win.isOpeningNote(requestId))
                 return
             if (win.byId.has(note.parent_id)) {
@@ -999,6 +1048,13 @@ C.ApplicationWindow {
             win.finishNoteOpen(win.openingNote.details, reason)
         }
         function onNoteOpenFailed(requestId, reason) {
+            if (requestId === win.reloadRequestId && win.reloadRequestId) {
+                // Keep the conflict, so Reload stays offered.
+                win.reloadRequestId = 0
+                win.pending = false
+                win.problem = reason
+                return
+            }
             if (!win.isOpeningNote(requestId))
                 return
             const request = win.openingNote
@@ -1009,6 +1065,11 @@ C.ApplicationWindow {
             retryOpen.forceActiveFocus(Qt.TabFocusReason)
         }
         function onSaved(n){win.pending=false;win.applySave(n)}
+        function onSaveConflict(reason){
+            win.pending=false
+            win.saveConflicted=win.editing&&!win.creating
+            win.problem=reason
+        }
         function onFailed(reason){
             win.pending=false
             if(connection.visible)connection.problem=reason
@@ -1475,7 +1536,18 @@ C.ApplicationWindow {
             }
         }
         Rule {}
-        Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive;text:win.problem;Layout.fillWidth:true}
+        Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive;text:win.problem;Layout.fillWidth:true
+            actions: [
+                K.Action {
+                    objectName:"reloadNote"
+                    text:qsTr("Reload")
+                    icon.name:win.themedIcon("view-refresh")
+                    visible:win.saveConflicted
+                    enabled:!win.pending
+                    onTriggered:win.reloadNote()
+                }
+            ]
+        }
         C.ProgressBar {id:pendingProgress;objectName:"pendingProgress";visible:win.pending;indeterminate:true;Layout.fillWidth:true
             Accessible.role:Accessible.StatusBar;Accessible.name:qsTr("Working…")
             Announcer {target:pendingProgress}}
@@ -1839,6 +1911,36 @@ C.ApplicationWindow {
                         Layout.fillWidth:true;elide:Text.ElideRight
                         color:K.Theme.disabledTextColor
                         text:(win.creating?qsTr("New note in %1"):qsTr("Editing in %1")).arg(win.book?win.label(win.book):"")
+                    }
+                    // After a reload the editor shows the current version; the replaced draft stays recoverable.
+                    K.InlineMessage {
+                        objectName:"reloadedDraftNotice"
+                        Layout.fillWidth:true
+                        visible:!!win.reloadedDraft
+                        type:K.MessageType.Information
+                        text:qsTr("This is the current version of the note. Your draft is kept: reapply it or copy it.")
+                        actions: [
+                            K.Action {
+                                objectName:"reapplyDraft"
+                                text:qsTr("Reapply draft")
+                                icon.name:win.themedIcon("edit-undo")
+                                enabled:!win.pending
+                                onTriggered:win.reapplyDraft()
+                            },
+                            K.Action {
+                                objectName:"copyDraft"
+                                text:qsTr("Copy draft")
+                                icon.name:win.themedIcon("edit-copy")
+                                onTriggered:draftCopy.copyAll()
+                            }
+                        ]
+                    }
+                    // Holds the replaced draft text for the clipboard.
+                    TextEdit {
+                        id:draftCopy
+                        visible:false
+                        text:win.reloadedDraft?.body ?? ""
+                        function copyAll(){selectAll();copy();deselect()}
                     }
                     C.TextField {
                         id:titleInput;objectName:"draftTitle"

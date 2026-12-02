@@ -38,6 +38,7 @@ void Library::attach(LibrarySource *source)
     relay(source, &LibrarySource::notePreviewFailed, &Library::notePreviewFailed);
     relay(source, &LibrarySource::notebookResolved, &Library::notebookResolved);
     relay(source, &LibrarySource::saved, &Library::saved);
+    relay(source, &LibrarySource::saveConflict, &Library::saveConflict);
 }
 
 void Library::activate(LibrarySource *source)

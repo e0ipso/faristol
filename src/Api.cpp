@@ -503,7 +503,7 @@ void Api::preflight(const Credentials &connection, const QString &folder, const 
             return;
         }
         if (version <= 0 || head[u"updated_time"_s].toInteger() != version) {
-            Q_EMIT failed(tr("This note changed in Joplin. Copy your draft before reopening the note."));
+            Q_EMIT saveConflict(tr("This note changed in Joplin, so Folio did not save it. Reload to see the current version. Your draft stays available."));
             return;
         }
         proceed();

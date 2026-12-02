@@ -906,6 +906,49 @@ TestCase {
         compare(writes.map(request => request.path), ["/notes/" + noteId])
     }
 
+    // A save that finds a newer version offers Reload, keeps the draft and writes nothing (JOPL-0136).
+    function test_reloadAfterSaveConflict() {
+        resetFixture("Original Markdown")
+        connectFixture()
+        openFixtureNotebook()
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        body.text = "My draft"
+
+        fixture.editStoredNote({body: "Changed in Joplin"})
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryVerify(() => !win.pending && /changed in Joplin.*Reload/i.test(win.problem))
+        verify(win.editing)
+        compare(body.text, "My draft")
+        compare(fixture.storedNote().body, "Changed in Joplin")
+
+        clickVisibleText("Reload")
+        tryVerify(() => !win.pending && body.text === "Changed in Joplin")
+        verify(win.editing)
+        compare(win.problem, "")
+        compare(win.current.body, "Changed in Joplin")
+        compare(win.current.updated_time, detailTime + 1)
+        compare(win.draftChanged, false)
+        verify(findChild(win.contentItem, "reloadedDraftNotice").visible)
+
+        fixture.clipboard = "clipboard before copy"
+        clickVisibleText("Copy draft")
+        tryCompare(fixture, "clipboard", "My draft")
+        compare(fixture.requests.filter(request => request.method === "PUT").length, 0, "No write before the next save")
+
+        clickVisibleText("Reapply draft")
+        compare(body.text, "My draft")
+        verify(!findChild(win.contentItem, "reloadedDraftNotice").visible)
+        compare(fixture.requests.filter(request => request.method === "PUT").length, 0, "Reapplying does not save")
+
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(win.current.body, "My draft")
+        compare(fixture.storedNote().body, "My draft")
+        compare(fixture.requests.filter(request => request.method === "PUT").length, 1)
+    }
+
     function visibleArtwork(title) {
         let jacket
         tryVerify(() => !!(jacket = findVisibleItem(win.contentItem, item =>

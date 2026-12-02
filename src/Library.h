@@ -57,6 +57,7 @@ Q_SIGNALS:
     void notePreviewFailed(int requestId, QString reason);
     void notebookResolved(int requestId, QVariantMap notebook, QString reason);
     void saved(QVariantMap note);
+    void saveConflict(QString reason);
     void failed(QString reason);
 
 private:

@@ -261,6 +261,14 @@ public:
         stored.insert(u"updated_time"_s, stored.value(u"updated_time"_s).toInteger() + 1);
     }
 
+    // Changes the stored note as an edit in Joplin would, which also advances its version.
+    Q_INVOKABLE void editStoredNote(const QVariantMap &fields)
+    {
+        for (auto field = fields.cbegin(); field != fields.cend(); ++field)
+            stored.insert(field.key(), QJsonValue::fromVariant(field.value()));
+        advanceVersion();
+    }
+
     Q_INVOKABLE QVariantMap storedNote() const
     {
         return stored.toVariantMap();

@@ -32,6 +32,7 @@ TestCase {
     SignalSpy { id: opened; target: test.service; signalName: "noteReady" }
     SignalSpy { id: saved; target: test.service; signalName: "saved" }
     SignalSpy { id: failed; target: test.service; signalName: "failed" }
+    SignalSpy { id: conflict; target: test.service; signalName: "saveConflict" }
 
     function waitForSignal(spy) {
         tryCompare(spy, "count", 1)
@@ -45,7 +46,7 @@ TestCase {
             is_locked: 0, deleted_time: 0, share_id: ""
         }, metadata), {}, [], false)
         service.discardCreateDraft()
-        for (const spy of [library, search, reconciled, bodies, opened, saved, failed])
+        for (const spy of [library, search, reconciled, bodies, opened, saved, failed, conflict])
             spy.clear()
     }
 
@@ -295,15 +296,28 @@ TestCase {
         compare(failed.count, 0)
     }
 
+    // A newer version blocks the save as a conflict, and a reload reads that version (JOPL-0136).
     function test_newerVersionAtPreflight() {
         connectFixture()
         const original = loadOriginal()
-        fixture.advanceVersion()
+        fixture.editStoredNote({body: "Changed in Joplin"})
         service.saveNote(folderId, original, {body: "Draft"})
-        verify(/changed in Joplin/i.test(waitForSignal(failed)[0]))
+        verify(/changed in Joplin.*Reload/i.test(waitForSignal(conflict)[0]))
+        compare(failed.count, 0)
         compare(saved.count, 0)
         compare(requests("PUT", notePath).length, 0)
-        compare(fixture.storedNote().body, originalBody)
+        compare(fixture.storedNote().body, "Changed in Joplin")
+
+        opened.clear()
+        const reloaded = loadDetail(noteId)
+        compare(reloaded.body, "Changed in Joplin")
+        compare(reloaded.updated_time, detailTime + 1)
+        compare(requests("PUT", notePath).length, 0)
+
+        service.saveNote(folderId, reloaded, {body: "Draft"})
+        compare(waitForSignal(saved)[0].body, "Draft")
+        compare(conflict.count, 1)
+        compare(requests("PUT", notePath).length, 1)
     }
 
     function test_uncertainEdit_data() {

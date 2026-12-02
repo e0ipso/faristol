@@ -116,7 +116,8 @@ void FixtureSource::savePreflight(const QString &folder, const QString &id, qint
         return;
     }
     if (version <= 0 || note.value(u"updated_time"_s).toLongLong() != version) {
-        Q_EMIT failed(tr("This note changed in the sample library. Copy your draft before reopening the note."));
+        Q_EMIT saveConflict(
+            tr("This note changed in the sample library, so Folio did not save it. Reload to see the current version. Your draft stays available."));
         return;
     }
     proceed();

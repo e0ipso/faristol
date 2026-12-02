@@ -47,6 +47,9 @@ Q_SIGNALS:
     void notePreviewFailed(int requestId, QString reason);
     void notebookResolved(int requestId, QVariantMap notebook, QString reason);
     void saved(QVariantMap note);
+    // The save preflight found a newer version of the note, so nothing was written. The draft
+    // stays open, and loadNote reads the current version for a reload.
+    void saveConflict(QString reason);
     void failed(QString reason);
 
 protected:
@@ -62,7 +65,8 @@ protected:
     // searchNotesReconciled and, last, searchLoadFinished.
     virtual void searchBodies(QVariantList notes) = 0;
     // Save preflight: checks that the note `id` is still in `folder` at `version`, or, when `id`
-    // is empty, that `folder` still exists. Calls `proceed` or emits failed.
+    // is empty, that `folder` still exists. Calls `proceed`, emits saveConflict when the note has a
+    // newer version, or emits failed.
     virtual void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed) = 0;
 
     // Lists the folders, then the notes, and gives both lists to `listed`.
