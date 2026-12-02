@@ -1,4 +1,6 @@
 #include "Api.h"
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
@@ -135,6 +137,21 @@ void Api::request(const Credentials &connection,
         done(doc.object());
     });
 }
+QString Api::syncFolderProblem(const QString &path) const
+{
+    const QFileInfo folder(path);
+    const auto shown = QDir::toNativeSeparators(path);
+    if (path.isEmpty() || folder.isRelative())
+        return tr("The stored sync folder is not a full path. Choose the Joplin sync folder again.");
+    if (!folder.exists())
+        return tr("Folio cannot find the sync folder %1. Connect its drive or choose the folder again.").arg(shown);
+    if (!folder.isDir())
+        return tr("%1 is not a folder. Choose the Joplin sync folder again.").arg(shown);
+    if (!folder.isReadable() || !folder.isExecutable())
+        return tr("Folio cannot read the sync folder %1. Check its permissions.").arg(shown);
+    return {};
+}
+
 QString Api::requestFailureMessage(int status)
 {
     if (status == 401 || status == 403)

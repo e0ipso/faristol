@@ -260,6 +260,22 @@ public:
         return false;
     }
 
+    // The disposable settings store that connectedtest.cpp points QSettings at.
+    Q_INVOKABLE QStringList settingsKeys() const
+    {
+        return QSettings().allKeys();
+    }
+
+    Q_INVOKABLE void setSetting(const QString &key, const QVariant &value)
+    {
+        QSettings().setValue(key, value);
+    }
+
+    Q_INVOKABLE void clearSettings()
+    {
+        QSettings().clear();
+    }
+
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
     {
         unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};

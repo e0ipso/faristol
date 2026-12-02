@@ -79,7 +79,27 @@ C.ApplicationWindow {
         folder: qsTr("Sync folder"), service: qsTr("Local Joplin"), fixture: qsTr("Sample library")
     })[librarySource] ?? ""
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
-    Component.onCompleted: loadStoredSampleNotes()
+    // Connection preferences, kept apart from the sample data. Tokens and other credentials are never stored.
+    Settings { id: connectionPrefs; category: "Connection"; property string syncFolder: "" }
+    Component.onCompleted: {
+        loadStoredSampleNotes()
+        if (connectionPrefs.syncFolder)
+            openSyncFolder(connectionPrefs.syncFolder)
+    }
+    // Opens the sync folder if it passes validation and remembers it. A folder that fails
+    // leaves an empty library with the reason. JOPL-0101 loads the folder's notebooks and notes.
+    function openSyncFolder(folder) {
+        const reason = service.syncFolderProblem(folder)
+        if (!reason)
+            connectionPrefs.syncFolder = folder
+        librarySource = reason ? "none" : "folder"
+        books = []
+        notes = []
+        book = null
+        current = null
+        problem = reason
+        return !reason
+    }
     function loadStoredSampleNotes() {
         if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
     }

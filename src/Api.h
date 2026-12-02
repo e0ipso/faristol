@@ -20,6 +20,8 @@ public:
     Q_INVOKABLE void loadNotebook(QString id, int requestId);
     Q_INVOKABLE void saveNote(QString folder, QVariantMap original, QVariantMap edits);
     Q_INVOKABLE void discardCreateDraft();
+    // Returns why Folio cannot open this sync folder, or an empty string. JOPL-0100 adds format checks.
+    Q_INVOKABLE QString syncFolderProblem(const QString &path) const;
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
     void searchBodiesReady(QVariantMap bodies);
