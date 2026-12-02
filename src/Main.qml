@@ -1458,7 +1458,7 @@ C.ApplicationWindow {
         property string bodyName:"noteBody"
         // Marks search matches in prose and code; see ReadOnlyText.highlighter. The reader marks none.
         property var highlighter:null
-        readonly property var sections:typeof note?.body === "string" ? MarkdownSections.sections(note.body, note.markup_language) : []
+        readonly property var sections:typeof note?.body === "string" ? MarkdownSections.displaySections(note.body, note.markup_language) : []
         signal linkActivated(string link)
         signal linkFocused(Item text, rect area)
 
@@ -1477,10 +1477,10 @@ C.ApplicationWindow {
             }
         }
     }
-    // One section from MarkdownSections.sections(): prose, HTML or a fenced code block.
+    // One section from MarkdownSections.displaySections(): prose, HTML, a fenced code block or an image.
     component NoteSection: ColumnLayout {
         id:section
-        // {kind, text, lang}
+        // {kind, text, lang} or, for an image, {kind, id, alt}
         required property var modelData
         property bool keyboardLinks:false
         property bool copyable:true
@@ -1494,15 +1494,20 @@ C.ApplicationWindow {
         NoteText {
             id:bodyText
             objectName:section.bodyName
-            visible:section.modelData.kind!=="code";Layout.fillWidth:true
+            visible:section.modelData.kind==="markdown"||section.modelData.kind==="html";Layout.fillWidth:true
             font:win.font
             textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
-            sourceText:section.modelData.kind==="code" ? "" : section.modelData.kind==="markdown"
-                ? MarkdownSections.linkTags(section.modelData.text) : section.modelData.text
+            sourceText:section.modelData.kind==="markdown" ? MarkdownSections.linkTags(section.modelData.text)
+                : section.modelData.kind==="html" ? section.modelData.text : ""
             keyboardLinks:section.keyboardLinks
             highlighter:section.modelData.kind==="code" ? null : section.highlighter
             onLinkActivated: link=>section.linkActivated(link)
             onLinkFocused: area=>section.linkFocused(bodyText, area)
+        }
+        NoteImage {
+            visible:section.modelData.kind==="image"
+            resourceId:section.modelData.kind==="image" ? section.modelData.id : ""
+            alt:section.modelData.alt ?? ""
         }
         Rectangle {
             objectName:"codeBlock"
@@ -1539,6 +1544,83 @@ C.ApplicationWindow {
                     textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont;text:section.modelData.text
                     highlighter:section.modelData.kind==="code" ? section.highlighter : null
                     function copyAll(){selectAll();copy();deselect()}
+                }
+            }
+        }
+    }
+    // An image from a Joplin resource link, loaded through the library. It is never wider than the
+    // reading column. A missing or unreadable resource shows a placeholder with its name.
+    component NoteImage: ColumnLayout {
+        id:noteImage
+        property string resourceId
+        property string alt
+        // See Library.resource().
+        property var resource:({state: "loading"})
+        readonly property string name:resource.title || alt || resourceId
+        readonly property bool failed:resource.state === "failed" || picture.status === Image.Error
+
+        objectName:"noteImage"
+        Layout.fillWidth:true;spacing:K.Units.smallSpacing
+        function refresh() {
+            resource = resourceId ? library.resource(resourceId) : {state: "loading"}
+        }
+        onResourceIdChanged:refresh()
+        Component.onCompleted:refresh()
+        Connections {
+            target:library
+            function onResourceChanged(id) {
+                if (id === noteImage.resourceId)
+                    noteImage.refresh()
+            }
+        }
+        Image {
+            id:picture
+            objectName:"noteImagePicture"
+            visible:noteImage.resource.state === "ready" && status === Image.Ready
+            source:noteImage.resource.state === "ready" ? noteImage.resource.source : ""
+            asynchronous:true
+            fillMode:Image.PreserveAspectFit
+            // Scale a wide image down to the column, keeping its aspect ratio; never scale up.
+            Layout.preferredWidth:Math.min(implicitWidth, noteImage.width)
+            Layout.preferredHeight:implicitWidth > 0 ? Layout.preferredWidth * implicitHeight / implicitWidth : 0
+            Accessible.role:Accessible.Graphic
+            Accessible.name:noteImage.alt || noteImage.name
+        }
+        Caption {
+            objectName:"noteImageLoading"
+            visible:!noteImage.failed && !picture.visible
+            text:qsTr("Loading image “%1”…").arg(noteImage.name)
+        }
+        Rectangle {
+            objectName:"noteImagePlaceholder"
+            visible:noteImage.failed
+            Layout.fillWidth:true
+            implicitHeight:placeholderText.implicitHeight + 2 * K.Units.largeSpacing
+            color:K.Theme.alternateBackgroundColor
+            border.width:1
+            border.color:K.Theme.disabledTextColor
+            radius:K.Units.cornerRadius
+            Accessible.role:Accessible.StaticText
+            Accessible.name:placeholderText.text
+            ColumnLayout {
+                id:placeholderText
+                readonly property string text:qsTr("Image not available: %1").arg(noteImage.name)
+                x:K.Units.largeSpacing;y:K.Units.largeSpacing
+                width:parent.width - 2 * K.Units.largeSpacing
+                spacing:K.Units.smallSpacing
+                RowLayout {
+                    Layout.fillWidth:true
+                    K.Icon {
+                        source:win.themedIcon("image-missing")
+                        implicitWidth:K.Units.iconSizes.small;implicitHeight:K.Units.iconSizes.small
+                    }
+                    Txt {objectName:"noteImagePlaceholderName";Layout.fillWidth:true;wrapMode:Text.Wrap;text:placeholderText.text}
+                }
+                Caption {
+                    Layout.fillWidth:true;wrapMode:Text.Wrap
+                    visible:!!text
+                    text:noteImage.resource.state === "failed" ? noteImage.resource.reason
+                        : picture.status === Image.Error ? qsTr("Folio cannot read this image file.") : ""
                 }
             }
         }

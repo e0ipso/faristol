@@ -115,6 +115,25 @@ void Api::request(const Credentials &connection,
                   Callback done,
                   RequestFailure onFailure)
 {
+    auto req = serviceRequest(connection, path, fields, page);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
+    auto reply = method == "GET" ? network.get(req) : network.sendCustomRequest(req, method, QJsonDocument(data).toJson(QJsonDocument::Compact));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done, onFailure]() {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto doc = QJsonDocument::fromJson(reply->readAll());
+        if (reply->error() || status / 100 != 2 || !doc.isObject()) {
+            if (onFailure)
+                onFailure(status);
+            else
+                requestFailed(status);
+            return;
+        }
+        done(doc.object());
+    });
+}
+QNetworkRequest Api::serviceRequest(const Credentials &connection, const QString &path, const QString &fields, int page)
+{
     QUrl url;
     url.setScheme(u"http"_s);
     url.setHost(u"127.0.0.1"_s);
@@ -132,21 +151,59 @@ void Api::request(const Credentials &connection,
     QNetworkRequest req(url);
     req.setTransferTimeout(15000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
-    auto reply = method == "GET" ? network.get(req) : network.sendCustomRequest(req, method, QJsonDocument(data).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, done, onFailure]() {
-        reply->deleteLater();
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const auto doc = QJsonDocument::fromJson(reply->readAll());
-        if (reply->error() || status / 100 != 2 || !doc.isObject()) {
-            if (onFailure)
-                onFailure(status);
-            else
-                requestFailed(status);
+    return req;
+}
+void Api::loadResource(QString id)
+{
+    const auto revision = libraryRevision;
+    auto fail = [this, id, revision](const QString &title, int status) {
+        if (libraryRevision != revision)
             return;
-        }
-        done(doc.object());
-    });
+        Q_EMIT resourceFailed(id, title, status == 404 ? tr("Joplin has no attachment with this ID.") : requestFailureMessage(status));
+    };
+    if (!validResourceId(id)) {
+        fail({}, 404);
+        return;
+    }
+    request(
+        credentials,
+        u"resources/"_s + id,
+        u"id,title,mime,filename"_s,
+        0,
+        "GET",
+        {},
+        [this, id, revision, fail](QJsonObject metadata) {
+            if (libraryRevision != revision)
+                return;
+            const auto details = metadata.toVariantMap();
+            const auto title = resourceEntry(id, details, {}).value(u"title"_s).toString();
+            if (metadata[u"id"_s] != QJsonValue(id)) {
+                Q_EMIT resourceFailed(id, title, tr("Joplin did not return valid details for this attachment."));
+                return;
+            }
+            auto *reply = network.get(serviceRequest(credentials, u"resources/"_s + id + u"/file"_s, {}, 0));
+            // Stop a download that grows past the limit instead of holding it in memory.
+            connect(reply, &QNetworkReply::downloadProgress, reply, [reply](qint64 received) {
+                if (received > maxResourceSize)
+                    reply->abort();
+            });
+            connect(reply, &QNetworkReply::finished, this, [this, reply, id, revision, details, title, fail]() {
+                reply->deleteLater();
+                if (libraryRevision != revision)
+                    return;
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const auto data = reply->error() ? QByteArray() : reply->read(maxResourceSize + 1);
+                if (reply->error() == QNetworkReply::OperationCanceledError || data.size() > maxResourceSize)
+                    Q_EMIT resourceFailed(id, title, tr("This attachment is too large to show."));
+                else if (reply->error() || status / 100 != 2)
+                    fail(title, status);
+                else
+                    Q_EMIT resourceLoaded(id, resourceEntry(id, details, data));
+            });
+        },
+        [fail](int status) {
+            fail({}, status);
+        });
 }
 QString Api::requestFailureMessage(int status)
 {

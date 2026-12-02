@@ -28,6 +28,9 @@ public:
     Q_INVOKABLE virtual void discardCreateDraft() = 0;
     // Whether Folio may edit this note, as loaded by loadNote or returned by saved.
     Q_INVOKABLE virtual bool editable(const QVariantMap &note) const = 0;
+    // Load resource: reads the metadata and bytes of the resource `id`, a 32-digit hex ID, and
+    // emits resourceLoaded (see resourceEntry) or resourceFailed with the same ID.
+    virtual void loadResource(QString id) = 0;
 
     // Why Folio cannot edit a note, or an empty string when it can. Reader rows carry it as
     // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that
@@ -51,6 +54,15 @@ Q_SIGNALS:
     // stays open, and loadNote reads the current version for a reload.
     void saveConflict(QString reason);
     void failed(QString reason);
+    void resourceLoaded(QString id, QVariantMap resource);
+    // `title` is the resource's title or file name, or empty when the source does not know it.
+    void resourceFailed(QString id, QString title, QString reason);
+
+public:
+    // Folio does not read a larger resource file into memory.
+    static constexpr qint64 maxResourceSize = 32 * 1024 * 1024;
+    // Whether `id` is a Joplin item ID: 32 hexadecimal digits.
+    static bool validResourceId(const QString &id);
 
 protected:
     using RowsReady = std::function<void(QVariantList)>;
@@ -73,4 +85,6 @@ protected:
     void listLibrary(LibraryListed listed, Failure failure);
     // One searchBodiesReady entry for a note as the reader gets it.
     static QVariantMap searchBodyEntry(const QVariantMap &note);
+    // One resourceLoaded entry: {id, title, mime, data}. `title` falls back to `filename`.
+    static QVariantMap resourceEntry(const QString &id, const QVariantMap &metadata, const QByteArray &data);
 };

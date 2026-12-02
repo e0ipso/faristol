@@ -40,6 +40,44 @@ function sections(body,markup) {
     return out
 }
 
+// A Joplin resource image: ![alt](:/<32 hex digits>), with an optional link title. The slash is
+// in a class because QV4 writes an escaped \/ as \\/ in RegExp.source, which resourceImageLine reuses.
+const resourceImage = /!\[([^\]]*)\]\([ \t]*:[/]([0-9a-fA-F]{32})(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\)/g
+const resourceImageLine = new RegExp("^ {0,3}(?:" + resourceImage.source + "[ \t]*)+$")
+
+// The sections that NoteSections draws: sections() with each prose line that holds only resource
+// images replaced by one {kind: "image", id, alt, text} section per image. The importer would
+// read a :/ link as a qrc path, so the reader loads these images from the library instead.
+function displaySections(body, markup) {
+    const out = []
+    for (const section of sections(body, markup)) {
+        if (section.kind !== "markdown") {
+            out.push(section)
+            continue
+        }
+        let prose = []
+        const addProse = () => {
+            const text = prose.join("\n")
+            if (text.trim())
+                out.push({kind: "markdown", text: text})
+            prose = []
+        }
+        for (const entry of tagLines(section.text)) {
+            if (!entry.prose || !resourceImageLine.test(entry.line)) {
+                prose.push(entry.line)
+                continue
+            }
+            addProse()
+            let match
+            resourceImage.lastIndex = 0
+            while ((match = resourceImage.exec(entry.line)) !== null)
+                out.push({kind: "image", id: match[2].toLowerCase(), alt: match[1], text: match[0]})
+        }
+        addProse()
+    }
+    return out
+}
+
 // A tag is # and a word: a letter or symbol first, then letters, digits, - or _. The engine has no \p{L}.
 var tagCharacter = "(?:[-_0-9]|[^\\s!-@\\[-`{-~\\u2000-\\u206f\\u3000-\\u303f])"
 const tagToken = new RegExp("(^|[\\s(])#([^\\s!-@\\[-`{-~\\u2000-\\u206f\\u3000-\\u303f]" + tagCharacter + "*)", "g")

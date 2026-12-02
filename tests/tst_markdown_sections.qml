@@ -18,6 +18,25 @@ TestCase {
         compare(MarkdownSections.sections("", 1), [])
     }
 
+    // JOPL-0128: lines that hold only resource images become image sections.
+    function test_displaySectionsSplitResourceImages() {
+        const a = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", b = "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2"
+        const body = "Intro\n![First](:/" + a + ")\n\n  ![](:/" + b + " \"Title\") ![Second](:/" + a + ")\n\n" +
+            "Inline ![kept](:/" + a + ") text\n\n    ![indented code](:/" + a + ")\n\n![web](https://example.com/a.png)\n\n" +
+            "~~~\n![fenced](:/" + a + ")\n~~~"
+        compare(MarkdownSections.displaySections(body, 1), [
+            {kind: "markdown", text: "Intro"},
+            {kind: "image", id: a, alt: "First", text: "![First](:/" + a + ")"},
+            {kind: "image", id: b.toLowerCase(), alt: "", text: "![](:/" + b + " \"Title\")"},
+            {kind: "image", id: a, alt: "Second", text: "![Second](:/" + a + ")"},
+            {kind: "markdown", text: "\nInline ![kept](:/" + a + ") text\n\n    ![indented code](:/" + a + ")\n\n![web](https://example.com/a.png)\n"},
+            {kind: "code", lang: "", text: "![fenced](:/" + a + ")"}
+        ])
+        // Search text and tags still come from sections(), which keeps image lines in the prose.
+        compare(MarkdownSections.sections(body, 1)[0].kind, "markdown")
+        compare(MarkdownSections.displaySections("<p><img src=\":/" + a + "\"></p>", 2), [{kind: "html", text: "<p><img src=\":/" + a + "\"></p>"}])
+    }
+
     function test_readableTextDropsMarkdownSyntax_data() {
         return [
             {tag: "link", body: "Read the [console guide](https://example.com/a \"Title\") first.", expected: "Read the console guide first."},

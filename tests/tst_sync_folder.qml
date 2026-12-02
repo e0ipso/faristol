@@ -928,4 +928,68 @@ TestCase {
         verify(fixture.announcements().every(entry => entry.message.indexOf(secret) < 0))
         fixture.clearSettings()
     }
+    // JOPL-0128: a note's resource images load from .resource/<id>. They are never wider than the
+    // reading column, and a resource that cannot load shows a placeholder with its name.
+    function test_folderNoteImages() {
+        const imaged = "a223456789abcdef0123456789abcdef"
+        const map = "b223456789abcdef0123456789abcdef"
+        const locked = "c223456789abcdef0123456789abcdef"
+        const missing = "d223456789abcdef0123456789abcdef"
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[imaged + ".md"] = note(imaged, travel, "Route map",
+                                     "Before\n\n![Coast map](:/" + map + ")\n\n![](:/" + resource + ")\n\n" +
+                                     "![Sealed](:/" + locked + ") ![Gone](:/" + missing + ")\n\nAfter",
+                                     "2026-11-03T10:00:00.000Z", {})
+        files[map + ".md"] = item("map.svg", "", {id: map, mime: "image/svg+xml", type_: 4})
+        files[".resource/" + map] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4000\" height=\"1000\">" +
+                                    "<rect width=\"4000\" height=\"1000\" fill=\"#3070b0\"/></svg>"
+        // The resource item exists, but its file has not synced yet.
+        files[resource + ".md"] = item("photo.jpg", "", {id: resource, mime: "image/jpeg", type_: 4})
+        files[locked + ".md"] = item("sealed.png", "", {id: locked, mime: "image/png", type_: 4, encryption_blob_encrypted: 1})
+        files[".resource/" + locked] = "JED01" + secret
+        const path = makeFolder({})
+        fixture.makeSyncDirectory(path, ".resource")
+        for (const name of Object.keys(files))
+            fixture.writeSyncFile(path, name, files[name])
+        const before = fixture.syncFolderSnapshot(path)
+        openFolderWindow(path)
+
+        win.openNoteInNotebook(win.notes.find(row => row.id === imaged))
+        tryVerify(() => win.current?.id === imaged && !win.pending)
+        const reader = control("readerScroll")
+        const images = () => findVisibleItems(reader, child => child.objectName === "noteImage")
+        tryCompare(images(), "length", 4)
+        let picture
+        tryVerify(() => !!(picture = findVisibleItem(reader, child => child.objectName === "noteImagePicture")), 5000,
+                  "The SVG resource renders")
+        compare(picture.status, Image.Ready)
+        verify(waitForPolish(win))
+        const column = control("readerColumn")
+        verify(picture.width > 0 && picture.width <= column.width, picture.width + " fits in " + column.width)
+        fuzzyCompare(picture.height, picture.width / 4, 1, "The image keeps its aspect ratio")
+
+        const names = findVisibleItems(reader, child => child.objectName === "noteImagePlaceholderName").map(label => label.text)
+        compare(names.sort(), ["Image not available: Gone", "Image not available: photo.jpg", "Image not available: sealed.png"])
+        verify(JSON.stringify(findVisibleItems(reader, child => typeof child.text === "string").map(child => child.text))
+               .indexOf(secret) < 0, "The encrypted file never reaches the reader")
+        // The prose around the images still renders.
+        const prose = findVisibleItems(reader, child => child.objectName === "noteBody").map(text => text.getText(0, text.length))
+        compare(prose, ["Before", "After"])
+
+        // IDs from QML never reach a path unless they are item IDs.
+        compare(lib.resource("../" + map).state, "failed")
+        compare(lib.resource("locks/" + map).state, "failed")
+        compare(fixture.syncFolderSnapshot(path), before, "Showing images changes nothing in the folder")
+        fixture.clearSettings()
+    }
+
+    function findVisibleItems(item, matches) {
+        if (!item.visible)
+            return []
+        const found = matches(item) ? [item] : []
+        for (const child of item.children)
+            found.push(...findVisibleItems(child, matches))
+        return found
+    }
 }

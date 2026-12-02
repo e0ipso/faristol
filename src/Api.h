@@ -23,6 +23,8 @@ public:
     void discardCreateDraft() override;
     // Joplin's REST rows carry the `editable` flag that noteForReader sets.
     bool editable(const QVariantMap &note) const override;
+    // Reads GET /resources/:id for the title and MIME type, then GET /resources/:id/file.
+    void loadResource(QString id) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;
@@ -75,6 +77,8 @@ private:
                  QJsonObject data,
                  Callback done,
                  RequestFailure onFailure = {});
+    // A request to the service at `path` with the token and, when set, `fields` and `page`.
+    static QNetworkRequest serviceRequest(const Credentials &connection, const QString &path, const QString &fields, int page);
     static QString requestFailureMessage(int status);
     void requestFailed(int status);
 };

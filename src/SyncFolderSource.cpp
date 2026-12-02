@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QThreadPool>
 #include <QTimeZone>
+#include <QTimer>
 #include <QUuid>
 #include <algorithm>
 #include <filesystem>
@@ -22,6 +23,7 @@ namespace
 // Joplin item types (BaseModel.ts).
 constexpr int noteType = 1;
 constexpr int folderType = 2;
+constexpr int resourceType = 4;
 // A larger file is not a note that Folio can show. It is skipped like a malformed file.
 constexpr qint64 maxItemSize = 32 * 1024 * 1024;
 // Encrypted data that Folio cannot read. It never reaches QML.
@@ -612,6 +614,50 @@ bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, c
 void SyncFolderSource::discardCreateDraft()
 {
     unconfirmedCreate.clear();
+}
+
+void SyncFolderSource::loadResource(QString id)
+{
+    // Images are read when a note shows them, on the GUI thread; a resource is at most
+    // maxResourceSize bytes. The answer waits for the event loop, as from the other sources.
+    QTimer::singleShot(0, this, [this, id, expected = generation]() {
+        if (expected != generation)
+            return;
+        const auto resource = readResource(id);
+        if (resource.contains(u"reason"_s))
+            Q_EMIT resourceFailed(id, resource.value(u"title"_s).toString(), resource.value(u"reason"_s).toString());
+        else
+            Q_EMIT resourceLoaded(id, resource);
+    });
+}
+
+QVariantMap SyncFolderSource::readResource(const QString &id) const
+{
+    auto failure = [](const QString &title, const QString &reason) {
+        return QVariantMap{{u"title"_s, title}, {u"reason"_s, reason}};
+    };
+    if (path.isEmpty() || !itemId().match(id).hasMatch())
+        return failure({}, tr("The sync folder has no attachment with this ID."));
+    // The resource item <id>.md holds the metadata; .resource/<id>, without an extension, holds
+    // the bytes (docs/research/joplin-filesystem-sync.md).
+    const QDir folder(path);
+    const auto content = readItemFile(QFileInfo(folder.filePath(id + u".md"_s)));
+    const auto item = content ? parseItem(*content, id) : std::nullopt;
+    if (!item || item->type != resourceType)
+        return failure({}, tr("The sync folder has no attachment with this ID."));
+    const auto title = resourceEntry(id, item->fields, {}).value(u"title"_s).toString();
+    if (flag(item->fields, u"encryption_applied"_s) || flag(item->fields, u"encryption_blob_encrypted"_s))
+        return failure(title, tr("This attachment is encrypted."));
+    const QFileInfo blob(folder.filePath(u".resource/"_s + id));
+    if (blob.size() > maxResourceSize)
+        return failure(title, tr("This attachment is too large to show."));
+    const auto data = readItemFile(blob);
+    if (!data)
+        return failure(title, tr("The sync folder does not have this attachment’s file yet."));
+    // An encrypted blob keeps its name and starts with Joplin's encryption header.
+    if (data->startsWith("JED01"))
+        return failure(title, tr("This attachment is encrypted."));
+    return resourceEntry(id, item->fields, *data);
 }
 
 bool SyncFolderSource::editable(const QVariantMap &note) const

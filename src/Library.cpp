@@ -26,6 +26,12 @@ void Library::attach(LibrarySource *source)
 {
     connect(source, &LibrarySource::libraryReady, this, [this, source](const QVariantList &folders, const QVariantList &notes) {
         activate(source);
+        // A reopened or reconnected library may now have the resources that failed to load. Its
+        // source drops the answers to loads that started before, so those loads start again.
+        loadingResources.clear();
+        resources.removeIf([](const auto &entry) {
+            return entry.value().value(u"state"_s) == u"failed"_s;
+        });
         Q_EMIT libraryReady(folders, notes);
     });
     connect(source, &LibrarySource::failed, this, &Library::failed);
@@ -39,6 +45,58 @@ void Library::attach(LibrarySource *source)
     relay(source, &LibrarySource::notebookResolved, &Library::notebookResolved);
     relay(source, &LibrarySource::saved, &Library::saved);
     relay(source, &LibrarySource::saveConflict, &Library::saveConflict);
+    connect(source, &LibrarySource::resourceLoaded, this, [this, source](const QString &id, const QVariantMap &resource) {
+        const auto mime = resource.value(u"mime"_s).toString();
+        const auto title = resource.value(u"title"_s).toString();
+        if (!mime.startsWith(u"image/"_s)) {
+            settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, tr("This attachment is not an image.")}});
+            return;
+        }
+        const auto data = resource.value(u"data"_s).toByteArray();
+        const QString url = u"data:"_s + mime + u";base64,"_s + QString::fromLatin1(data.toBase64());
+        settleResource(source, id, {{u"state"_s, u"ready"_s}, {u"title"_s, title}, {u"mime"_s, mime}, {u"source"_s, url}});
+    });
+    connect(source, &LibrarySource::resourceFailed, this, [this, source](const QString &id, const QString &title, const QString &reason) {
+        settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, reason}});
+    });
+}
+
+QString Library::resourceKey(const LibrarySource *source, const QString &id) const
+{
+    QString library;
+    if (source == service)
+        library = u"service:"_s + QString::number(service->connectedPort());
+    else if (source == &folder)
+        library = u"folder:"_s + syncFolder;
+    else
+        library = u"fixture:"_s;
+    return library + u'/' + id.toLower();
+}
+
+void Library::settleResource(LibrarySource *source, const QString &id, const QVariantMap &entry)
+{
+    // A load for a library that has closed since then is dropped with its key.
+    const auto key = resourceKey(source, id);
+    if (!loadingResources.remove(key))
+        return;
+    resources.insert(key, entry);
+    if (source == active)
+        Q_EMIT resourceChanged(id);
+}
+
+QVariantMap Library::resource(const QString &id)
+{
+    if (!active)
+        return {{u"state"_s, u"failed"_s}, {u"title"_s, QString()}, {u"reason"_s, tr("No library is open.")}};
+    if (!LibrarySource::validResourceId(id))
+        return {{u"state"_s, u"failed"_s}, {u"title"_s, QString()}, {u"reason"_s, tr("This link is not a Joplin resource.")}};
+    const auto key = resourceKey(active, id);
+    if (!resources.contains(key) && !loadingResources.contains(key)) {
+        loadingResources.insert(key);
+        // A source that answers at once settles the entry before this returns.
+        active->loadResource(id);
+    }
+    return resources.value(key, {{u"state"_s, u"loading"_s}});
 }
 
 void Library::activate(LibrarySource *source)

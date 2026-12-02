@@ -177,6 +177,38 @@ TestCase {
         verify(/\| *Status *\| *Ready *\|/.test(markdown), markdown)
     }
 
+    // JOPL-0128: resource images load through GET /resources/:id and /resources/:id/file, stay
+    // cached for the session, and a missing resource shows a placeholder with its name.
+    function test_readerResourceImages() {
+        const image = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        resetFixture("Sketch:\n\n![Desk layout sketch](:/" + image + ")\n\n![Lost photo](:/ffffffffffffffffffffffffffffffff)")
+        connectFixture()
+        openFixtureNotebook()
+
+        const reader = findChild(win.contentItem, "readerScroll")
+        let picture
+        tryVerify(() => !!(picture = findVisibleItem(reader, item => item.objectName === "noteImagePicture")), 5000,
+                  "The fixture image renders")
+        compare(picture.status, Image.Ready)
+        compare(picture.implicitWidth, 96)
+        compare(picture.Accessible.name, "Desk layout sketch")
+        verify(picture.width <= findChild(win.contentItem, "readerColumn").width)
+        let missing
+        tryVerify(() => !!(missing = findVisibleItem(reader, item => item.objectName === "noteImagePlaceholderName")), 5000,
+                  "The missing resource shows a placeholder")
+        compare(missing.text, "Image not available: Lost photo")
+        verify(!findVisibleItem(reader, item => item.objectName === "noteImagePlaceholderName" && item !== missing),
+               "Only the missing resource has a placeholder")
+
+        const files = () => fixture.requests.filter(request => request.path === "/resources/" + image + "/file").length
+        compare(files(), 1)
+        // Opening the note again uses the cached image.
+        win.home()
+        openFixtureNotebook()
+        tryVerify(() => !!findVisibleItem(reader, item => item.objectName === "noteImagePicture" && item.status === Image.Ready))
+        compare(files(), 1, "The image bytes are fetched once per session")
+    }
+
     function test_copyCodeBlocks() {
         resetFixture("```js\n  closed  \n\tline two\n```\n\n" +
                      "  ~~~py\n    indented  \n  \tline two\n  ~~~\n\n" +

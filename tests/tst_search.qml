@@ -189,6 +189,35 @@ TestCase {
         expectFocus(control(data.target), data.tag)
     }
 
+    // JOPL-0128: the preview draws resource images through the same sections as the reader. The
+    // sample library reads its attachments from the program.
+    function test_previewShowsResourceImages() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes().concat([
+            sampleNote("lost-image", "Lost whiteboard", "![Old sketch](:/ffffffffffffffffffffffffffffffff)")
+        ])})
+        startSearch()
+        enterQuery("whiteboard")
+        tryVerify(() => win.searchHits.some(hit => hit.id === "whiteboard"))
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "whiteboard"))
+        tryVerify(() => win.searchPreviewNote?.id === "whiteboard")
+        const preview = control("searchPreviewScroll")
+        let picture
+        tryVerify(() => !!(picture = visibleItems(preview, item => item.objectName === "noteImagePicture")[0]), 5000,
+                  "The sample image renders in the preview")
+        compare(picture.status, Image.Ready)
+        compare(picture.implicitWidth, 96)
+        compare(picture.Accessible.name, "Desk layout sketch")
+        // The image section has a hidden prose text, so read the shown ones.
+        compare(visibleItems(preview, item => item.objectName === "searchPreviewBody").map(body => body.getText(0, body.length)),
+                ["The sketch from the planning session."])
+
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "lost-image"))
+        tryVerify(() => win.searchPreviewNote?.id === "lost-image")
+        tryVerify(() => visibleItems(preview, item => item.objectName === "noteImagePlaceholderName")
+                  .some(item => item.text === "Image not available: Old sketch"), 5000, "The missing image shows a placeholder")
+        compare(visibleItems(preview, item => item.objectName === "noteImagePicture").length, 0)
+    }
+
     function test_previewKeyboardScroll() {
         const paragraphs = Array.from({length: 80}, (_, index) => "Paragraph " + index + " of a long preview.")
         openWindow({fixtureBooks: Sample.books, fixtureNotes: [

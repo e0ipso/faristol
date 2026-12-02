@@ -1,5 +1,9 @@
 #include "FixtureSource.h"
 #include <QDateTime>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUuid>
 #include <algorithm>
 
@@ -168,6 +172,28 @@ void FixtureSource::saveNote(QString folder, QVariantMap original, QVariantMap e
 void FixtureSource::discardCreateDraft()
 {
     // A new note is stored as soon as it is saved, so no unconfirmed draft remains.
+}
+
+void FixtureSource::loadResource(QString id)
+{
+    // The sample attachments from tests/data/attachments, compiled into the program (JOPL-0126).
+    const auto directory = u":/folio/attachments/"_s;
+    QFile manifest(directory + u"attachments.json"_s);
+    QVariantMap metadata;
+    if (manifest.open(QIODevice::ReadOnly)) {
+        for (const auto &value : QJsonDocument::fromJson(manifest.readAll()).array()) {
+            if (value.toObject().value(u"id"_s).toString() == id)
+                metadata = value.toObject().toVariantMap();
+        }
+    }
+    const auto title = resourceEntry(id, metadata, {}).value(u"title"_s).toString();
+    // The file name comes from the compiled-in manifest, never from a note.
+    QFile file(directory + metadata.value(u"filename"_s).toString());
+    if (metadata.isEmpty() || !file.open(QIODevice::ReadOnly)) {
+        Q_EMIT resourceFailed(id, title, tr("The sample library has no attachment with this ID."));
+        return;
+    }
+    Q_EMIT resourceLoaded(id, resourceEntry(id, metadata, file.readAll()));
 }
 
 bool FixtureSource::editable(const QVariantMap &note) const

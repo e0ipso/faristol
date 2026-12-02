@@ -21,6 +21,8 @@ public:
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void discardCreateDraft() override;
     bool editable(const QVariantMap &note) const override;
+    // Reads the sample attachments compiled in under :/folio/attachments.
+    void loadResource(QString id) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;

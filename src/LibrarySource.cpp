@@ -1,4 +1,5 @@
 #include "LibrarySource.h"
+#include <QRegularExpression>
 
 using namespace Qt::StringLiterals;
 
@@ -33,4 +34,18 @@ void LibrarySource::listLibrary(LibraryListed listed, Failure failure)
                 failure);
         },
         failure);
+}
+
+bool LibrarySource::validResourceId(const QString &id)
+{
+    static const QRegularExpression pattern(u"^[0-9a-fA-F]{32}$"_s);
+    return pattern.match(id).hasMatch();
+}
+
+QVariantMap LibrarySource::resourceEntry(const QString &id, const QVariantMap &metadata, const QByteArray &data)
+{
+    auto title = metadata.value(u"title"_s).toString();
+    if (title.isEmpty())
+        title = metadata.value(u"filename"_s).toString();
+    return {{u"id"_s, id}, {u"title"_s, title}, {u"mime"_s, metadata.value(u"mime"_s).toString()}, {u"data"_s, data}};
 }

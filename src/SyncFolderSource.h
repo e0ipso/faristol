@@ -38,6 +38,8 @@ public:
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void discardCreateDraft() override;
     bool editable(const QVariantMap &note) const override;
+    // Reads the resource item <id>.md and its file .resource/<id>.
+    void loadResource(QString id) override;
 
     // Parses one item file. Returns nothing when the content is not a valid Joplin item or its
     // ID differs from `id`, the ID in the file name.
@@ -83,6 +85,8 @@ private:
     // Reads the item file `id` again, so an opened note shows its current content.
     std::optional<QVariantMap> readNote(const QString &id) const;
     QVariantMap forReader(QVariantMap note) const;
+    // A resourceLoaded entry for the resource `id`, or {title, reason} when it cannot be read.
+    QVariantMap readResource(const QString &id) const;
     // An item file as the save preflight read it.
     struct ItemFile {
         QFileInfo file;

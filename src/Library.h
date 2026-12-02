@@ -1,7 +1,9 @@
 #pragma once
 #include "FixtureSource.h"
 #include "SyncFolderSource.h"
+#include <QHash>
 #include <QObject>
+#include <QSet>
 
 class Api;
 
@@ -44,6 +46,11 @@ public:
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits);
     Q_INVOKABLE void discardCreateDraft();
     Q_INVOKABLE bool editable(const QVariantMap &note) const;
+    // The resource `id` of the open library, for an image in a note: {state: "loading"},
+    // {state: "ready", title, mime, source} with the image as a data URL, or {state: "failed",
+    // title, reason}. Starts a load when needed and emits resourceChanged when it ends. Loaded
+    // images stay cached for the session; a failure is tried again after the next libraryReady.
+    Q_INVOKABLE QVariantMap resource(const QString &id);
 
 Q_SIGNALS:
     void sourceChanged();
@@ -60,6 +67,7 @@ Q_SIGNALS:
     void saved(QVariantMap note);
     void saveConflict(QString reason);
     void failed(QString reason);
+    void resourceChanged(QString id);
 
 private:
     Api *service;
@@ -68,10 +76,17 @@ private:
     LibrarySource *active = nullptr;
     QString syncFolder;
     bool syncFolderEncrypted = false;
+    // Resource entries by resourceKey, and the keys of loads that have not ended.
+    QHash<QString, QVariantMap> resources;
+    QSet<QString> loadingResources;
 
     void attach(LibrarySource *source);
     void activate(LibrarySource *source);
     void setSyncFolder(const QString &path, bool encrypted);
+    // Names the resource `id` of `source` with the library it belongs to, so two libraries that
+    // use the same ID never share an entry.
+    QString resourceKey(const LibrarySource *source, const QString &id) const;
+    void settleResource(LibrarySource *source, const QString &id, const QVariantMap &entry);
     template<typename... Args>
     void relay(LibrarySource *source, void (LibrarySource::*from)(Args...), void (Library::*to)(Args...));
 };
