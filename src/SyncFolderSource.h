@@ -1,10 +1,12 @@
 #pragma once
 #include "LibrarySource.h"
+#include <QFileInfo>
 #include <QHash>
 #include <optional>
 
 // A Joplin File system sync target, read as a library. docs/research/joplin-filesystem-sync.md
-// is the format contract. The source only reads: it never writes, renames or deletes a file.
+// is the format contract. A save writes one note item file atomically through temp/ and reads it
+// back. The source never deletes or renames an item file, except to replace it with that write.
 class SyncFolderSource : public LibrarySource
 {
     Q_OBJECT
@@ -19,8 +21,9 @@ public:
 
     // Reads the folder at `path`, which SyncTarget::inspect has accepted, after control returns
     // to the event loop. Then emits libraryReady, the search bodies and, when it skipped files,
-    // failed with their count.
-    void open(const QString &path);
+    // failed with their count. A folder that is not `writable` (end-to-end encryption) opens
+    // read-only.
+    void open(const QString &path, bool writable);
     // Forgets the folder and drops a read that has not run yet.
     void close();
 
@@ -35,6 +38,13 @@ public:
     // Parses one item file. Returns nothing when the content is not a valid Joplin item or its
     // ID differs from `id`, the ID in the file name.
     static std::optional<Item> parseItem(const QByteArray &content, const QString &id);
+    // The item file content of a new note, as Joplin's BaseItem.serialize writes it: every
+    // property a Joplin note has, in Joplin's order, and no final newline.
+    static QByteArray newNoteContent(const QString &id, const QString &folder, const QString &title, const QString &body, qint64 time);
+    // The item file content after an edit: `content` with a new title and body, and
+    // `updated_time` and `user_updated_time` set to `time`. Every other byte of the property
+    // block stays the same. Returns nothing when `content` is not a note item file.
+    static std::optional<QByteArray> editedNoteContent(const QByteArray &content, const QString &title, const QString &body, qint64 time);
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;
@@ -44,13 +54,32 @@ protected:
 
 private:
     QString path;
+    bool writable = false;
     quint64 generation = 0;
     QHash<QString, QVariantMap> folders;
     QHash<QString, QVariantMap> notes;
     int skipped = 0;
+    // The ID of a new note whose save was not confirmed. The next save of the draft writes the
+    // same note again, so a retry never makes a second note.
+    QString unconfirmedCreate;
 
     void load(const QString &folder);
     // Reads the item file `id` again, so an opened note shows its current content.
     std::optional<QVariantMap> readNote(const QString &id) const;
     QVariantMap forReader(QVariantMap note) const;
+    // An item file as the save preflight read it.
+    struct ItemFile {
+        QFileInfo file;
+        QByteArray content;
+        Item item;
+    };
+    // Save preflight: reads the note `id` in `folder` at `version` again, or the notebook
+    // `folder` when `id` is empty. Emits failed or saveConflict and returns nothing when Folio
+    // must not write.
+    std::optional<ItemFile> verifyTarget(const QString &folder, const QString &id, qint64 version);
+    void updateNote(const ItemFile &note, const QVariantMap &edits);
+    void createNote(const QString &folder, const QString &title, const QString &body);
+    // Writes `content` as the item file `id` through temp/, then reads it back. Emits saved and
+    // returns true only when the file holds exactly `content`; otherwise emits failed.
+    bool writeNote(const QString &id, const QByteArray &content, const QFileInfo &previous);
 };

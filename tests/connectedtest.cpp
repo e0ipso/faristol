@@ -368,6 +368,30 @@ public:
             qFatal("Could not create a directory in a disposable sync folder");
     }
 
+    // Reads a file in a folder that makeSyncFolder created, exactly as it is on disk.
+    Q_INVOKABLE QString readSyncFile(const QString &folder, const QString &name) const
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
+            qFatal("Only disposable sync folders are inspected");
+        QFile in(QDir(folder).filePath(name));
+        if (!in.open(QIODevice::ReadOnly))
+            return {};
+        return QString::fromUtf8(in.readAll());
+    }
+
+    // Lets Folio create, rename and remove entries in a folder that makeSyncFolder created, or
+    // stops it, so a save fails at its rename.
+    Q_INVOKABLE void setSyncFolderWritable(const QString &folder, bool writable)
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
+            qFatal("Only disposable sync folders change permissions");
+        auto permissions = QFile::ReadOwner | QFile::ExeOwner;
+        if (writable)
+            permissions |= QFile::WriteOwner;
+        if (!QFile::setPermissions(folder, permissions))
+            qFatal("Could not change the permissions of a disposable sync folder");
+    }
+
     // Maps every entry under a disposable sync folder to its modification time, size and, for a
     // file, a SHA-256 hash of its content. Two equal snapshots mean nothing was written,
     // renamed, created or deleted.

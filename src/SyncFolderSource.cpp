@@ -4,8 +4,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QTimeZone>
+#include <QUuid>
 #include <algorithm>
+#include <filesystem>
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -18,6 +25,12 @@ constexpr int folderType = 2;
 constexpr qint64 maxItemSize = 32 * 1024 * 1024;
 // Encrypted data that Folio cannot read. It never reaches QML.
 const auto cipherText = u"encryption_cipher_text"_s;
+// Joplin reads a file only when its mtime differs from the one it recorded. File systems may
+// keep the mtime to the second, so a write moves it forward by at least this much.
+constexpr qint64 mtimeStep = 1000;
+// Folio's temporary files. Joplin reads only root files named <id>.md as items.
+const auto tempDirName = u"temp"_s;
+const auto tempSuffix = u".folio-tmp-"_s;
 
 // Joplin writes these properties as `YYYY-MM-DDTHH:mm:ss.SSSZ`, and 0 as an empty value.
 const QStringList timeFields{u"created_time"_s, u"updated_time"_s, u"sync_time"_s, u"user_created_time"_s, u"user_updated_time"_s};
@@ -91,6 +104,71 @@ std::optional<QByteArray> readItemFile(const QFileInfo &info)
     return content;
 }
 
+// Joplin's time format: `YYYY-MM-DDTHH:mm:ss.SSSZ` in UTC.
+QString joplinTime(qint64 time)
+{
+    return QDateTime::fromMSecsSinceEpoch(time, QTimeZone::UTC).toString(Qt::ISODateWithMs);
+}
+
+// The next `updated_time` of an item: now, but always later than the item's current times.
+qint64 nextTime(const QVariantMap &fields)
+{
+    const auto previous = std::max(fields.value(u"updated_time"_s).toLongLong(), fields.value(u"user_updated_time"_s).toLongLong());
+    return std::max(QDateTime::currentMSecsSinceEpoch(), previous + 1);
+}
+
+// The parts of an item file, split as BaseItem.unserialize reads them. `properties` keeps each
+// property line exactly as it is in the file.
+struct ItemText {
+    QString title;
+    QString body;
+    QStringList properties;
+};
+
+std::optional<ItemText> splitItem(const QByteArray &content)
+{
+    const auto lines = QString::fromUtf8(content).split(u'\n');
+    qsizetype start = lines.size();
+    while (start > 0 && !lines.at(start - 1).trimmed().isEmpty())
+        --start;
+    // `start - 1` is the blank line above the properties. A note without a title line above it
+    // is not one that Folio writes.
+    const auto blank = start - 1;
+    if (blank < 1 || start == lines.size())
+        return std::nullopt;
+    return ItemText{lines.at(0), blank > 2 ? lines.mid(2, blank - 2).join(u'\n') : QString(), lines.mid(start)};
+}
+
+// BaseItem.serialize: the title, the body when it is not empty, then the properties, with a
+// blank line between them and no newline at the end.
+QByteArray serializeItem(const ItemText &item)
+{
+    QStringList parts{item.title};
+    if (!item.body.isEmpty())
+        parts.append(item.body);
+    parts.append(item.properties.join(u'\n'));
+    return parts.join(u"\n\n"_s).toUtf8();
+}
+
+// Replaces the value of the property `key`, or adds it above the last property, `type_`.
+void setItemProperty(QStringList &properties, const QString &key, const QString &value)
+{
+    const auto line = key + u": "_s + value;
+    for (auto &property : properties) {
+        if (property.left(property.indexOf(u':')).trimmed() == key) {
+            property = line;
+            return;
+        }
+    }
+    properties.insert(std::max<qsizetype>(properties.size() - 1, 0), line);
+}
+
+// A title is one line in the item file.
+bool validTitle(const QString &title)
+{
+    return !title.contains(u'\n') && !title.contains(u'\r');
+}
+
 QVariantList sortedFolders(const QHash<QString, QVariantMap> &folders)
 {
     QVariantList rows;
@@ -156,10 +234,11 @@ std::optional<SyncFolderSource::Item> SyncFolderSource::parseItem(const QByteArr
     return item;
 }
 
-void SyncFolderSource::open(const QString &folder)
+void SyncFolderSource::open(const QString &folder, bool canWrite)
 {
     close();
     path = folder;
+    writable = canWrite;
     // Main.qml resets its lists after openSyncFolder returns, so the library arrives later.
     QMetaObject::invokeMethod(
         this,
@@ -174,6 +253,8 @@ void SyncFolderSource::close()
 {
     ++generation;
     path.clear();
+    writable = false;
+    unconfirmedCreate.clear();
     folders.clear();
     notes.clear();
     skipped = 0;
@@ -314,25 +395,250 @@ void SyncFolderSource::loadNotebook(QString id, int requestId)
     Q_EMIT notebookResolved(requestId, *found, {});
 }
 
-void SyncFolderSource::savePreflight(const QString &, const QString &, qint64, std::function<void()>)
+std::optional<SyncFolderSource::ItemFile> SyncFolderSource::verifyTarget(const QString &folder, const QString &id, qint64 version)
 {
-    Q_EMIT failed(tr("Folio cannot save notes to the sync folder yet. Edit this note in Joplin Desktop."));
+    const bool creating = id.isEmpty();
+    const auto target = creating ? folder : id;
+    // IDs come from QML, so they must be item IDs before they become part of a path.
+    std::optional<ItemFile> found;
+    if (!path.isEmpty() && itemId().match(folder).hasMatch() && itemId().match(target).hasMatch()) {
+        const QFileInfo file(QDir(path).filePath(target + u".md"_s));
+        if (const auto content = readItemFile(file)) {
+            if (auto item = parseItem(*content, target))
+                found = ItemFile{file, *content, std::move(*item)};
+        }
+    }
+    const auto &fields = found ? found->item.fields : QVariantMap();
+    if (creating) {
+        if (!found || found->item.type != folderType || flag(fields, u"deleted_time"_s) || flag(fields, u"encryption_applied"_s)) {
+            Q_EMIT failed(tr("The draft’s original notebook could not be verified in the sync folder."));
+            return std::nullopt;
+        }
+        return found;
+    }
+    if (!found || found->item.type != noteType || fields.value(u"parent_id"_s).toString() != folder || flag(fields, u"deleted_time"_s)) {
+        Q_EMIT failed(tr("The draft’s original note could not be verified in its notebook."));
+        return std::nullopt;
+    }
+    if (flag(fields, u"encryption_applied"_s)) {
+        Q_EMIT failed(tr("This note is encrypted, so Folio cannot save it. Edit it in Joplin Desktop."));
+        return std::nullopt;
+    }
+    if (!forReader(fields).value(u"editable"_s).toBool()) {
+        Q_EMIT failed(tr("Folio cannot save this note. Edit it in Joplin Desktop."));
+        return std::nullopt;
+    }
+    if (version <= 0 || fields.value(u"updated_time"_s).toLongLong() != version) {
+        Q_EMIT saveConflict(
+            tr("This note changed in the sync folder, so Folio did not save it. Reload to see the current version. Your draft stays available."));
+        return std::nullopt;
+    }
+    return found;
 }
 
-void SyncFolderSource::saveNote(QString folder, QVariantMap original, QVariantMap)
+void SyncFolderSource::savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed)
 {
-    // The source is read-only, so the preflight always refuses.
-    savePreflight(folder, original.value(u"id"_s).toString(), original.value(u"updated_time"_s).toLongLong(), {});
+    if (verifyTarget(folder, id, version) && proceed)
+        proceed();
+}
+
+void SyncFolderSource::saveNote(QString folder, QVariantMap original, QVariantMap edits)
+{
+    if (!writable) {
+        Q_EMIT failed(tr("Folio cannot save notes to this sync folder. Edit this note in Joplin Desktop."));
+        return;
+    }
+    const bool creating = original.isEmpty();
+    const auto id = original.value(u"id"_s).toString();
+    auto expected = original;
+    for (const auto &field : {u"title"_s, u"body"_s}) {
+        if (edits.contains(field))
+            expected.insert(field, edits.value(field));
+    }
+    const bool changed = edits.contains(u"title"_s) || edits.contains(u"body"_s);
+    if ((!creating && id.isEmpty()) || !changed || expected.value(u"title"_s).typeId() != QMetaType::QString
+        || expected.value(u"body"_s).typeId() != QMetaType::QString) {
+        Q_EMIT failed(tr("The draft is missing its original note or edited content."));
+        return;
+    }
+    if (!validTitle(expected.value(u"title"_s).toString())) {
+        Q_EMIT failed(tr("A note title cannot contain a line break."));
+        return;
+    }
+    if (creating) {
+        createNote(folder, expected.value(u"title"_s).toString(), expected.value(u"body"_s).toString());
+        return;
+    }
+    if (const auto note = verifyTarget(folder, id, original.value(u"updated_time"_s).toLongLong()))
+        updateNote(*note, edits);
+}
+
+void SyncFolderSource::updateNote(const ItemFile &note, const QVariantMap &edits)
+{
+    // Only the edited values change. The title and body that the draft did not edit come from
+    // the file, not from QML.
+    const auto &fields = note.item.fields;
+    const auto title = edits.value(u"title"_s, fields.value(u"title"_s)).toString();
+    const auto body = edits.value(u"body"_s, fields.value(u"body"_s)).toString();
+    const auto content = editedNoteContent(note.content, title, body, nextTime(fields));
+    if (!content) {
+        Q_EMIT failed(tr("The draft’s original note could not be verified in its notebook."));
+        return;
+    }
+    writeNote(fields.value(u"id"_s).toString(), *content, note.file);
+}
+
+void SyncFolderSource::createNote(const QString &folder, const QString &title, const QString &body)
+{
+    if (!verifyTarget(folder, {}, 0))
+        return;
+    const bool retrying = !unconfirmedCreate.isEmpty();
+    const auto id = retrying ? unconfirmedCreate : QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+    const QFileInfo file(QDir(path).filePath(id + u".md"_s));
+    QByteArray content;
+    if (file.exists() || file.isSymLink()) {
+        // Only an earlier write of this draft can have made the file. Folio never replaces
+        // another item with a new note.
+        const auto earlier = retrying ? readItemFile(file) : std::nullopt;
+        const auto item = earlier ? parseItem(*earlier, id) : std::nullopt;
+        const bool ours = item && item->type == noteType && item->fields.value(u"parent_id"_s).toString() == folder && !flag(item->fields, u"deleted_time"_s)
+            && !flag(item->fields, u"encryption_applied"_s);
+        const auto edited = ours ? editedNoteContent(*earlier, title, body, nextTime(item->fields)) : std::nullopt;
+        if (!edited) {
+            Q_EMIT failed(tr("Folio could not save the new note because its file in the sync folder changed. Copy your draft, then reopen the sync folder."));
+            return;
+        }
+        content = *edited;
+    } else {
+        content = newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch());
+    }
+    unconfirmedCreate = id;
+    if (writeNote(id, content, file))
+        unconfirmedCreate.clear();
+}
+
+bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, const QFileInfo &previous)
+{
+    const auto unsaved = tr("Folio could not save the note to the sync folder. Check the folder’s permissions and free space. Your draft stays available.");
+    const QDir root(path);
+    const QFileInfo tempDir(root.filePath(tempDirName));
+    // The rename must stay on the target's file system, so temp/ must be a real folder in it.
+    if (tempDir.isSymLink() || (tempDir.exists() && !tempDir.isDir()) || (!tempDir.exists() && !root.mkdir(tempDirName))) {
+        Q_EMIT failed(unsaved);
+        return false;
+    }
+    const bool replacing = previous.exists();
+    const auto previousTime = replacing ? previous.lastModified().toMSecsSinceEpoch() : 0;
+    const auto time = std::max(QDateTime::currentMSecsSinceEpoch(), previousTime + mtimeStep);
+
+    // A random suffix keeps the name unique. NewOnly never opens a file that exists.
+    QFile temp;
+    bool opened = false;
+    for (int attempt = 0; attempt < 8 && !opened; ++attempt) {
+        temp.setFileName(QDir(tempDir.filePath()).filePath(id + u".md"_s + tempSuffix + QString::number(QRandomGenerator::global()->generate(), 16)));
+        opened = temp.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+    }
+    if (!opened) {
+        Q_EMIT failed(unsaved);
+        return false;
+    }
+    // Joplin may read the item at any time, so the item file is replaced in one rename.
+    bool written = temp.write(content) == content.size() && temp.flush();
+#ifdef Q_OS_UNIX
+    written = written && ::fsync(temp.handle()) == 0;
+#endif
+    if (replacing)
+        written = written && temp.setPermissions(previous.permissions());
+    written = written && temp.setFileTime(QDateTime::fromMSecsSinceEpoch(time, QTimeZone::UTC), QFileDevice::FileModificationTime);
+    temp.close();
+    std::error_code error;
+    if (written)
+        std::filesystem::rename(QFileInfo(temp.fileName()).filesystemFilePath(), QFileInfo(root.filePath(id + u".md"_s)).filesystemFilePath(), error);
+    if (!written || error) {
+        // Joplin never clears temp/, so Folio removes its own temporary file.
+        temp.remove();
+        Q_EMIT failed(unsaved);
+        return false;
+    }
+
+    // Success means the item file holds exactly what Folio wrote, as Joplin will read it.
+    const QFileInfo result(root.filePath(id + u".md"_s));
+    const auto readBack = readItemFile(result);
+    const auto item = readBack && *readBack == content ? parseItem(*readBack, id) : std::nullopt;
+    if (!item || item->type != noteType || result.lastModified().toMSecsSinceEpoch() <= previousTime) {
+        Q_EMIT failed(
+            tr("Folio could not confirm the save in the sync folder. Your draft stays available. Check the note in Joplin Desktop before you save again."));
+        return false;
+    }
+    notes.insert(id, item->fields);
+    Q_EMIT saved(forReader(item->fields));
+    return true;
 }
 
 void SyncFolderSource::discardCreateDraft()
 {
-    // The source never creates notes, so no draft remains.
+    unconfirmedCreate.clear();
 }
 
-bool SyncFolderSource::editable(const QVariantMap &) const
+bool SyncFolderSource::editable(const QVariantMap &note) const
 {
-    return false;
+    return writable && forReader(note).value(u"editable"_s).toBool();
+}
+
+QByteArray SyncFolderSource::newNoteContent(const QString &id, const QString &folder, const QString &title, const QString &body, qint64 time)
+{
+    // The properties of a note that Joplin Desktop 3.7.24 wrote, in its order. Joplin writes an
+    // empty value as `key: `.
+    const auto stamp = joplinTime(time);
+    const QList<std::pair<QString, QString>> values{
+        {u"id"_s, id},
+        {u"parent_id"_s, folder},
+        {u"created_time"_s, stamp},
+        {u"updated_time"_s, stamp},
+        {u"is_conflict"_s, u"0"_s},
+        {u"latitude"_s, u"0.00000000"_s},
+        {u"longitude"_s, u"0.00000000"_s},
+        {u"altitude"_s, u"0.0000"_s},
+        {u"author"_s, {}},
+        {u"source_url"_s, {}},
+        {u"is_todo"_s, u"0"_s},
+        {u"todo_due"_s, u"0"_s},
+        {u"todo_completed"_s, u"0"_s},
+        {u"source"_s, u"joplin-folio"_s},
+        {u"source_application"_s, u"com.canpicasoft.joplin-folio"_s},
+        {u"application_data"_s, {}},
+        {u"order"_s, QString::number(time)},
+        {u"user_created_time"_s, stamp},
+        {u"user_updated_time"_s, stamp},
+        {u"encryption_cipher_text"_s, {}},
+        {u"encryption_applied"_s, u"0"_s},
+        {u"markup_language"_s, u"1"_s},
+        {u"is_shared"_s, u"0"_s},
+        {u"share_id"_s, {}},
+        {u"conflict_original_id"_s, {}},
+        {u"master_key_id"_s, {}},
+        {u"user_data"_s, {}},
+        {u"deleted_time"_s, u"0"_s},
+        {u"is_locked"_s, u"0"_s},
+        {u"extracted_resource_ids"_s, {}},
+        {u"type_"_s, QString::number(noteType)},
+    };
+    ItemText item{title, body, {}};
+    for (const auto &[key, value] : values)
+        item.properties.append(key + u": "_s + value);
+    return serializeItem(item);
+}
+
+std::optional<QByteArray> SyncFolderSource::editedNoteContent(const QByteArray &content, const QString &title, const QString &body, qint64 time)
+{
+    auto item = splitItem(content);
+    if (!item || !validTitle(title))
+        return std::nullopt;
+    item->title = title;
+    item->body = body;
+    setItemProperty(item->properties, u"updated_time"_s, joplinTime(time));
+    setItemProperty(item->properties, u"user_updated_time"_s, joplinTime(time));
+    return serializeItem(*item);
 }
 
 // Applies the reader rules of the other sources: no body for encrypted or locked notes, or for
@@ -349,9 +655,9 @@ QVariantMap SyncFolderSource::forReader(QVariantMap note) const
     const bool locked = encrypted || flag(note, u"is_locked"_s);
     if (locked || (markup != 1 && markup != 2))
         note.remove(u"body"_s);
-    // The folder source saves nothing, so a note with no other reason is read-only as part of the library.
     const auto reason = readOnlyReason(locked, markup, flag(note, u"deleted_time"_s), !note.value(u"share_id"_s).toString().isEmpty());
-    note.insert(u"editable"_s, false);
-    note.insert(u"read_only_reason"_s, reason.isEmpty() ? u"library"_s : reason);
+    // A folder with end-to-end encryption is read-only as a whole.
+    note.insert(u"editable"_s, writable && reason.isEmpty());
+    note.insert(u"read_only_reason"_s, reason.isEmpty() && !writable ? u"library"_s : reason);
     return note;
 }

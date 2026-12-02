@@ -113,7 +113,7 @@ QString Library::openSyncFolder(const QString &path)
     folder.close();
     setSyncFolder(status.problem.isEmpty() ? path : QString(), status.encrypted);
     if (status.problem.isEmpty())
-        folder.open(path);
+        folder.open(path, !status.encrypted);
     return status.problem;
 }
 

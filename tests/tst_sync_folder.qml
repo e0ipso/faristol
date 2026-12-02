@@ -2,8 +2,9 @@ import QtQuick
 import QtTest
 import "../src" as Folio
 
-// Reading a Joplin sync folder as the library (JOPL-0101). Every folder is a disposable folder
-// that the harness creates in a temporary directory, never a Joplin profile.
+// Reading a Joplin sync folder as the library (JOPL-0101) and saving notes into it (JOPL-0102).
+// Every folder is a disposable folder that the harness creates in a temporary directory, never a
+// Joplin profile.
 TestCase {
     id: test
     name: "SyncFolder"
@@ -40,9 +41,11 @@ TestCase {
     SignalSpy { id: openFailures; target: test.lib; signalName: "noteOpenFailed" }
     SignalSpy { id: previews; target: test.lib; signalName: "notePreviewReady" }
     SignalSpy { id: notebooks; target: test.lib; signalName: "notebookResolved" }
+    SignalSpy { id: saves; target: test.lib; signalName: "saved" }
+    SignalSpy { id: conflicts; target: test.lib; signalName: "saveConflict" }
 
     function init() {
-        for (const spy of [ready, bodies, failures, opened, openFailures, previews, notebooks])
+        for (const spy of [ready, bodies, failures, opened, openFailures, previews, notebooks, saves, conflicts])
             spy.clear()
     }
 
@@ -177,7 +180,7 @@ TestCase {
         const packingNote = opened.signalArguments[0][1]
         compare(packingNote.body, "# Packing\n\nPassport and charger\n\nlast line")
         compare(packingNote.title, "Packing list")
-        compare(packingNote.editable, false)
+        compare(packingNote.editable, true)
 
         // Encrypted notes show as locked with no content.
         lib.loadNote(lockedNote, 2)
@@ -248,12 +251,28 @@ TestCase {
         verify(failures.signalArguments[0][0].indexOf("skipped 1 file ") >= 0, failures.signalArguments[0][0])
     }
 
-    function test_foldersAreNotSaved() {
-        load(libraryFolder())
+    // A folder with end-to-end encryption opens read-only, and nothing in it is written.
+    function test_encryptedFoldersAreNotSaved() {
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[packing + ".md"] = note(packing, travel, "Packing list", "Body", "2026-11-03T10:00:00.000Z", {})
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: true, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        for (const name of Object.keys(files))
+            fixture.writeSyncFile(path, name, files[name])
+        const before = fixture.syncFolderSnapshot(path)
+        load(path)
+        compare(lib.syncFolderReadOnly, true)
+        lib.loadNote(packing, 1)
+        const loaded = opened.signalArguments[0][1]
+        compare(loaded.editable, false)
+        compare(loaded.read_only_reason, "library")
+        verify(!lib.editable(loaded))
+        lib.saveNote(travel, loaded, {body: "Changed"})
         lib.saveNote(travel, {}, {title: "New", body: "Body"})
-        compare(failures.count, 1)
-        verify(failures.signalArguments[0][0].indexOf("cannot save") >= 0, failures.signalArguments[0][0])
-        verify(!lib.editable({id: packing, parent_id: travel}))
+        compare(failures.count, 2)
+        verify(failures.signalArguments[0][0].indexOf("end-to-end encryption") >= 0, failures.signalArguments[0][0])
+        compare(saves.count, 0)
+        compare(fixture.syncFolderSnapshot(path), before)
     }
 
     // JOPL-0137: each folder note says why Folio cannot edit it.
@@ -261,7 +280,7 @@ TestCase {
         const path = libraryFolder()
         load(path)
         const reasons = {}
-        reasons[packing] = "library"
+        reasons[packing] = ""
         reasons[htmlNote] = "html"
         reasons[lockedNote] = "encrypted"
         for (const id of Object.keys(reasons)) {
@@ -270,8 +289,238 @@ TestCase {
             tryCompare(opened, "count", 1)
             const note = opened.signalArguments[0][1]
             compare(note.read_only_reason, reasons[id], id)
-            compare(note.editable, false, id)
+            compare(note.editable, reasons[id] === "", id)
         }
+    }
+
+    // The property lines of an item file: every line below the last blank line.
+    function properties(text) {
+        const lines = text.split("\n")
+        let start = lines.length
+        while (start > 0 && lines[start - 1].trim() !== "")
+            --start
+        return lines.slice(start)
+    }
+
+    function property(text, key) {
+        const line = properties(text).find(entry => entry.startsWith(key + ":"))
+        return line === undefined ? undefined : line.slice(key.length + 1).trim()
+    }
+
+    function withoutTimes(lines) {
+        return lines.filter(line => !/^(user_)?updated_time:/.test(line))
+    }
+
+    function modified(path, name) {
+        return Number(fixture.syncFolderSnapshot(path)[name].split(":")[0])
+    }
+
+    function tempEntries(path) {
+        return Object.keys(fixture.syncFolderSnapshot(path)).filter(name => name.startsWith("temp/"))
+    }
+
+    function reload(path) {
+        ready.clear()
+        return load(path)
+    }
+
+    // A note as Joplin Desktop writes it, with a key Folio does not know, escaped and empty
+    // values, and resource references in the body.
+    function richNote() {
+        return item("Packing list", "# Packing\n\n![photo](:/" + resource + ")\n\n[Ticket](:/" + route + ")", {
+            id: packing, parent_id: travel, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-03T10:00:00.000Z",
+            is_conflict: 0, latitude: "0.00000000", longitude: "0.00000000", altitude: "0.0000", author: "First\\nSecond",
+            source_url: "", is_todo: 0, todo_due: 0, todo_completed: 0, source: "joplin-desktop",
+            source_application: "net.cozic.joplin-desktop", application_data: "", order: 1796205558819,
+            user_created_time: "2026-11-01T09:00:00.000Z", user_updated_time: "2026-11-03T10:00:00.000Z",
+            encryption_cipher_text: "", encryption_applied: 0, markup_language: 1, is_shared: 0, share_id: "",
+            conflict_original_id: "", master_key_id: "", user_data: "", deleted_time: 0, is_locked: 0,
+            extracted_resource_ids: "", plugin_future_key: "kept value", type_: 1
+        })
+    }
+
+    function richFolder() {
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[packing + ".md"] = richNote()
+        return makeFolder(files)
+    }
+
+    function loaded(id) {
+        opened.clear()
+        lib.loadNote(id, 1)
+        compare(opened.count, 1)
+        return opened.signalArguments[0][1]
+    }
+
+    // JOPL-0102: an edit replaces the title or body and the two update times, and nothing else.
+    function test_savesAnEditedNote() {
+        const path = richFolder()
+        const name = packing + ".md"
+        const before = fixture.readSyncFile(path, name)
+        const beforeTime = modified(path, name)
+        load(path)
+        const original = loaded(packing)
+        verify(lib.editable(original))
+        const body = original.body + "\n\nAdded line."
+        lib.saveNote(travel, original, {body: body})
+        compare(failures.count, 0, failures.count ? failures.signalArguments[0][0] : "")
+        compare(saves.count, 1)
+
+        const after = fixture.readSyncFile(path, name)
+        verify(after.endsWith("type_: 1"), "The file ends with the last value and no newline")
+        verify(after.startsWith("Packing list\n\n" + body + "\n\nid: " + packing + "\n"))
+        verify(after.indexOf(":/" + resource + ")") >= 0 && after.indexOf(":/" + route + ")") >= 0)
+        compare(withoutTimes(properties(after)), withoutTimes(properties(before)), "Other properties keep every byte")
+        verify(properties(after).includes("author: First\\nSecond"))
+        verify(properties(after).includes("source_url: "), "An empty value keeps its space")
+        const updated = Date.parse(property(after, "updated_time"))
+        verify(updated > Date.parse(property(before, "updated_time")))
+        compare(property(after, "user_updated_time"), property(after, "updated_time"))
+        verify(modified(path, name) > beforeTime, "The file mtime moves forward")
+        compare(tempEntries(path), [], "No temporary file stays in temp/")
+
+        const saved = saves.signalArguments[0][0]
+        compare(saved.id, packing)
+        compare(saved.body, body)
+        compare(saved.updated_time, updated)
+        verify(saved.editable)
+
+        // A title edit keeps the body bytes and moves the times again.
+        const secondTime = modified(path, name)
+        lib.saveNote(travel, saved, {title: "Packing list, final"})
+        compare(saves.count, 2)
+        const again = fixture.readSyncFile(path, name)
+        verify(again.startsWith("Packing list, final\n\n" + body + "\n\nid: "))
+        compare(withoutTimes(properties(again)), withoutTimes(properties(before)))
+        verify(Date.parse(property(again, "updated_time")) > updated)
+        verify(modified(path, name) > secondTime)
+
+        const library = reload(path)
+        compare(failures.count, 0, "Folio reads its own file as a valid item")
+        compare(library.notes.find(row => row.id === packing).title, "Packing list, final")
+        compare(loaded(packing).body, body)
+    }
+
+    function test_saveConflictLeavesTheFileUntouched() {
+        const path = richFolder()
+        const name = packing + ".md"
+        load(path)
+        const original = loaded(packing)
+        fixture.writeSyncFile(path, name, richNote().replace("updated_time: 2026-11-03T10:00:00.000Z",
+                                                             "updated_time: 2026-11-04T10:00:00.000Z"))
+        const before = fixture.syncFolderSnapshot(path)
+        lib.saveNote(travel, original, {body: "Draft"})
+        compare(conflicts.count, 1)
+        compare(saves.count, 0)
+        compare(failures.count, 0)
+        compare(fixture.syncFolderSnapshot(path), before)
+
+        // The reload reads the current version, which then saves.
+        const current = loaded(packing)
+        compare(current.updated_time, Date.parse("2026-11-04T10:00:00.000Z"))
+        lib.saveNote(travel, current, {body: "Draft"})
+        compare(saves.count, 1)
+    }
+
+    function test_refusesNotesFolioMustNotWrite() {
+        const path = libraryFolder()
+        const before = fixture.syncFolderSnapshot(path)
+        load(path)
+        const locked = {id: lockedNote, parent_id: travel, updated_time: Date.parse("2026-11-01T08:00:00.000Z"), title: "x", body: "y"}
+        lib.saveNote(travel, locked, {body: "z"})
+        verify(failures.signalArguments[0][0].indexOf("encrypted") >= 0, failures.signalArguments[0][0])
+        lib.saveNote(travel, loaded(htmlNote), {body: "<p>z</p>"})
+        lib.saveNote(travel, loaded(trashedNote), {body: "z"})
+        lib.saveNote(archive, loaded(packing), {body: "Wrong notebook"})
+        lib.saveNote(travel, loaded(packing), {title: "Two\nlines"})
+        lib.saveNote(travel, Object.assign(loaded(packing), {id: "../" + packing}), {body: "z"})
+        lib.saveNote(trashedBook, {}, {title: "New", body: "In the trash"})
+        lib.saveNote(lockedBook, {}, {title: "New", body: "In an encrypted notebook"})
+        compare(failures.count, 8)
+        compare(saves.count, 0)
+        compare(fixture.syncFolderSnapshot(path), before)
+
+        // The target is checked again before every save (JOPL-0100).
+        fixture.writeSyncFile(path, "info.json", JSON.stringify({version: 4, e2ee: {value: false, updatedTime: 0}}))
+        const changed = fixture.syncFolderSnapshot(path)
+        failures.clear()
+        lib.saveNote(travel, loaded(packing), {body: "z"})
+        compare(failures.count, 1)
+        verify(failures.signalArguments[0][0].indexOf("newer Joplin sync format") >= 0, failures.signalArguments[0][0])
+        compare(saves.count, 0)
+        compare(fixture.syncFolderSnapshot(path), changed)
+    }
+
+    function test_createsANewNote() {
+        const path = richFolder()
+        load(path)
+        const body = "First line\n\n[file](:/" + resource + ")"
+        lib.saveNote(travel, {}, {title: "Fresh", body: body})
+        compare(failures.count, 0, failures.count ? failures.signalArguments[0][0] : "")
+        compare(saves.count, 1)
+        const created = saves.signalArguments[0][0]
+        verify(/^[0-9a-f]{32}$/.test(created.id), created.id)
+        compare(created.parent_id, travel)
+        compare(created.body, body)
+        verify(created.editable)
+
+        const text = fixture.readSyncFile(path, created.id + ".md")
+        verify(text.startsWith("Fresh\n\n" + body + "\n\nid: " + created.id + "\n"))
+        verify(text.endsWith("type_: 1"), "The file ends with the last value and no newline")
+        compare(properties(text).map(line => line.split(":")[0]), [
+            "id", "parent_id", "created_time", "updated_time", "is_conflict", "latitude", "longitude", "altitude", "author",
+            "source_url", "is_todo", "todo_due", "todo_completed", "source", "source_application", "application_data",
+            "order", "user_created_time", "user_updated_time", "encryption_cipher_text", "encryption_applied",
+            "markup_language", "is_shared", "share_id", "conflict_original_id", "master_key_id", "user_data",
+            "deleted_time", "is_locked", "extracted_resource_ids", "type_"
+        ])
+        compare(property(text, "parent_id"), travel)
+        verify(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(property(text, "updated_time")))
+        compare(property(text, "user_updated_time"), property(text, "updated_time"))
+        compare(tempEntries(path), [])
+
+        // A note with an empty body has no body section, as Joplin writes it.
+        lib.saveNote(travel, {}, {title: "Title only", body: ""})
+        compare(saves.count, 2)
+        const titleOnly = saves.signalArguments[1][0]
+        verify(titleOnly.id !== created.id)
+        verify(fixture.readSyncFile(path, titleOnly.id + ".md").startsWith("Title only\n\nid: " + titleOnly.id + "\n"))
+
+        const library = reload(path)
+        compare(failures.count, 0)
+        compare(library.notes.filter(row => row.id === created.id || row.id === titleOnly.id).length, 2)
+        compare(loaded(created.id).body, body)
+    }
+
+    function test_failedWriteKeepsTheFile() {
+        const path = richFolder()
+        const name = packing + ".md"
+        fixture.makeSyncDirectory(path, "temp")
+        load(path)
+        const original = loaded(packing)
+        const before = fixture.readSyncFile(path, name)
+        const items = Object.keys(fixture.syncFolderSnapshot(path)).filter(entry => entry.endsWith(".md"))
+        fixture.setSyncFolderWritable(path, false)
+        try {
+            lib.saveNote(travel, original, {body: "Draft"})
+            lib.saveNote(travel, {}, {title: "New", body: "Draft"})
+        } finally {
+            fixture.setSyncFolderWritable(path, true)
+        }
+        compare(saves.count, 0)
+        compare(failures.count, 2)
+        verify(failures.signalArguments[0][0].indexOf("Your draft stays available") >= 0, failures.signalArguments[0][0])
+        compare(fixture.readSyncFile(path, name), before)
+        compare(tempEntries(path), [], "Folio removes its temporary files")
+        compare(Object.keys(fixture.syncFolderSnapshot(path)).filter(entry => entry.endsWith(".md")), items)
+
+        // Retrying the unconfirmed new note writes one note, not two.
+        lib.saveNote(travel, {}, {title: "New", body: "Draft"})
+        compare(saves.count, 1)
+        lib.saveNote(travel, original, {body: "Draft"})
+        compare(saves.count, 2)
+        compare(Object.keys(fixture.syncFolderSnapshot(path)).filter(entry => entry.endsWith(".md")).length, items.length + 1)
     }
 
     function test_anotherLibraryReplacesAPendingRead() {
@@ -377,7 +626,9 @@ TestCase {
 
         win.openNoteInNotebook(win.notes.find(row => row.id === tagged))
         tryVerify(() => win.current?.id === tagged && !win.pending)
-        compare(win.current.read_only_reason, "library")
+        // The folder source can save this note (JOPL-0102), but Main.qml does not offer saving in
+        // a sync folder yet, so the window keeps the library notice.
+        compare(win.current.read_only_reason, "")
         verify(!win.canEdit)
         const text = "Folio does not edit notes in this library."
         compare(win.readOnlyText, text)
