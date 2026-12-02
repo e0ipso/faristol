@@ -738,6 +738,32 @@ TestCase {
         compare(win.current.body, "Intro! with **emphasis**" + rest)
     }
 
+    // JOPL-0174: joining a letter to bold text that ends in punctuation saves Markdown that the
+    // reader still shows as bold, not as literal asterisks.
+    function test_editorSavesEmphasisNextToPunctuation() {
+        resetFixture("**(foo)** bar")
+        connectFixture()
+        openFixtureNotebook()
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        const area = findChild(body, "markdownEditorArea")
+        compare(area.text, "(foo) bar")
+
+        area.cursorPosition = area.text.indexOf("bar")
+        keyClick(Qt.Key_Backspace)
+        compare(area.text, "(foo)bar")
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.storedNote().body, "**(foo)**&#98;ar")
+
+        const reader = findChild(win.contentItem, "noteBody")
+        tryCompare(reader, "visible", true)
+        compare(reader.getText(0, reader.length), "(foo)bar", "the reader shows no literal asterisks")
+        const markdown = reader.getFormattedText(0, reader.length)
+        verify(markdown.startsWith("**(foo)**"), "(foo) stays bold: " + markdown)
+    }
+
     function test_editorFidelityCancel() {
         openFidelityNote()
         const body = findChild(win.contentItem, "draftBody")
