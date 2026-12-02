@@ -1,6 +1,7 @@
 #include "Api.h"
 #include "Library.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -315,6 +316,28 @@ public:
         const auto bytes = text.toUtf8();
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(bytes) != bytes.size())
             qFatal("Could not write a disposable sync file");
+    }
+
+    // Reads the direct children of an item in the live QAccessible tree, the tree that
+    // platform bridges such as AT-SPI publish. Each entry has the child's name and role,
+    // and whether the child reports this item's interface as its parent.
+    Q_INVOKABLE QVariantList accessibleChildren(QObject *object) const
+    {
+        QVariantList children;
+        auto *interface = object ? QAccessible::queryAccessibleInterface(object) : nullptr;
+        if (!interface)
+            return children;
+        for (int i = 0; i < interface->childCount(); ++i) {
+            auto *child = interface->child(i);
+            if (!child)
+                continue;
+            children.append(QVariantMap{
+                {u"name"_s, child->text(QAccessible::Name)},
+                {u"role"_s, static_cast<int>(child->role())},
+                {u"parentIsItem"_s, child->parent() && child->parent()->object() == object},
+            });
+        }
+        return children;
     }
 
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)

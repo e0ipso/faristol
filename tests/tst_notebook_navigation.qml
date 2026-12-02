@@ -3,6 +3,7 @@ import QtQuick.Controls as Controls
 import QtTest
 import org.kde.kirigami as K
 import "../src" as Folio
+import "../src/NotebookArtwork.js" as NotebookArtwork
 import "../src/Sample.js" as Sample
 
 TestCase {
@@ -625,8 +626,8 @@ TestCase {
 
     function test_sidebarHierarchy() {
         // The narrow review width with a larger desktop font.
-        openWindow({width: 720, height: 600, font: Qt.font({pointSize: 16}),
-                    fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        openSizedWindow({width: 720, height: 600, font: Qt.font({pointSize: 16}),
+                         fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win.font.pointSize >= 16)
         win.openBook(win.byId.get("bravo"))
         tryVerify(() => win.book?.id === "bravo")
@@ -669,5 +670,178 @@ TestCase {
         verify(waitForPolish(win))
         compare(sidebar.width, mixedWidth)
         verify(sidebarEntry("gate", list).highlighted)
+    }
+
+    // Live accessibility tree (JOPL-0090): the tree that AT-SPI publishes, not only the item tree.
+    function test_breadcrumbGroupInAccessibilityTree() {
+        const bar = openBreadcrumbs()
+        const group = fixture.accessibleChildren(bar.Window.window)
+            .find(child => child.name === qsTr("Notebook path"))
+        verify(group, "The notebook path group is in the window's accessibility tree")
+        compare(group.role, Accessible.Grouping)
+        const crumbs = fixture.accessibleChildren(bar)
+        const names = crumbs.map(child => child.name)
+        for (const label of ["Alpha", "Bravo", "Charlie"])
+            verify(names.includes(label), label + " is an accessible child of the group: " + JSON.stringify(names))
+        verify(crumbs.every(child => child.parentIsItem), "Every crumb reports the group as its parent")
+        verify(!names.includes("›"), "Separators stay out of the accessibility tree: " + JSON.stringify(names))
+    }
+
+    // Main restores the stored or default window size on start and replaces a width or height
+    // given at creation, so the size goes into the disposable settings before the window opens.
+    function openSizedWindow(properties) {
+        const rest = Object.assign({}, properties)
+        if (properties.width !== undefined) {
+            fixture.setSetting("Window/width", properties.width)
+            fixture.setSetting("Window/height", properties.height)
+            delete rest.width
+            delete rest.height
+        }
+        openWindow(rest)
+        if (properties.width !== undefined) {
+            compare(win.width, properties.width)
+            compare(win.height, properties.height)
+        }
+        verify(waitForPolish(win))
+    }
+
+    function shelfCover(id) {
+        return visibleItem(item => item.modelData?.id === id && !!item.artwork, id + " cover")
+    }
+
+    function coverJacket(cover) {
+        return findVisibleItem(cover.contentItem, item => item.motif !== undefined && item.paper !== undefined)
+    }
+
+    // The six top-level sample notebooks use covers 0 to 5 from the Library design (JOPL-0038).
+    function test_sampleCoversFollowTheLibraryDesign() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        const topLevel = Sample.books.filter(book => !book.parent_id)
+        compare(topLevel.length, 6)
+        const motifs = topLevel.map(book => {
+            const cover = shelfCover(book.id)
+            compare(cover.artwork, NotebookArtwork.forNotebook(book), book.id + " artwork")
+            compare(coverJacket(cover).motif, cover.artwork.motif, book.id + " jacket motif")
+            return cover.artwork.motif
+        })
+        compare(motifs, [0, 1, 2, 3, 4, 5])
+
+        // A notebook without a cover keeps the ID-based motif.
+        win.openBook(win.byId.get("work"))
+        tryVerify(() => win.book?.id === "work")
+        compare(shelfCover("bravo").artwork, NotebookArtwork.forNotebookId("bravo"))
+
+        // The sidebar banner uses the same cover as the shelf card.
+        win.openBook(win.byId.get("digital"))
+        tryVerify(() => win.book?.id === "digital")
+        compare(visibleItem(item => item.objectName === "sidebarJacket", "Sidebar banner").motif, 1)
+    }
+
+    function test_shelfLayout_data() {
+        return [
+            {tag: "default window", properties: {}, columns: 3},
+            {tag: "720 px at 16 pt", properties: {width: 720, height: 600, font: Qt.font({pointSize: 16})}, columns: 1}
+        ]
+    }
+
+    // Shelf columns, gutters, artwork height and caption position (JOPL-0037).
+    function test_shelfLayout(data) {
+        openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        const covers = Sample.books.filter(book => !book.parent_id).map(book => shelfCover(book.id))
+        const grid = covers[0].parent
+        // The shelf reflows after the resize; wait for the layout to settle.
+        tryCompare(grid, "cols", data.columns)
+        verify(waitForPolish(win))
+        compare(new Set(covers.map(cover => cover.x)).size, data.columns, "Covers sit in " + data.columns + " columns")
+        const gutter = K.Units.gridUnit + K.Units.smallSpacing
+        compare(grid.columnSpacing, gutter)
+        compare(grid.rowSpacing, gutter)
+        if (data.columns > 1)
+            compare(covers[1].x - covers[0].x - covers[0].width, gutter)
+        compare(covers[data.columns].y - covers[0].y - covers[0].height, gutter)
+        for (const cover of covers) {
+            const name = cover.modelData.id
+            verify(cover.width >= grid.minimumCardWidth, name + " is at least the readable card width")
+            verify(cover.x + cover.width <= grid.width + 0.5, name + " fits the shelf")
+            const jacket = coverJacket(cover)
+            compare(jacket.height, Math.round(grid.cardHeight * .52), name + " artwork height")
+            const caption = findVisibleItem(cover.contentItem, item => item.objectName === "coverCounts").parent.parent
+            verify(caption.y >= jacket.y + jacket.height, name + " caption is below the artwork")
+            compare(caption.y + caption.height, cover.contentItem.height - K.Units.largeSpacing,
+                    name + " caption sits at the card's foot")
+        }
+    }
+
+    TextMetrics { id: promptMetrics }
+
+    function test_toolbarSpacing_data() {
+        return [
+            {tag: "default window", properties: {}},
+            {tag: "720 px at 16 pt", properties: {width: 720, height: 600, font: Qt.font({pointSize: 16})}}
+        ]
+    }
+
+    // Toolbar insets, item gaps and search field width (JOPL-0036).
+    function test_toolbarSpacing(data) {
+        openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        const library = visibleItem(item => item.objectName === "libraryAction", "Library action")
+        const navigation = library.parent
+        const toolbar = navigation.parent
+        compare(toolbar.x, K.Units.gridUnit)
+        compare(win.contentItem.width - toolbar.x - toolbar.width, K.Units.gridUnit)
+        compare(toolbar.y, K.Units.largeSpacing + K.Units.smallSpacing / 2)
+        compare(navigation.spacing, K.Units.largeSpacing)
+        compare(toolbar.columnSpacing, K.Units.largeSpacing)
+
+        const field = visibleItem(item => item.objectName === "searchField", "Search field")
+        verify(field.width <= win.width * .4 + .5, "Search width " + field.width + " is at most 40% of " + win.width)
+        promptMetrics.font = field.font
+        promptMetrics.text = field.placeholderText
+        const prompt = Math.ceil(promptMetrics.advanceWidth) + field.leftPadding + field.rightPadding
+        if (prompt <= win.width * .4)
+            verify(field.width >= prompt, "Search width " + field.width + " shows the whole prompt (" + prompt + ")")
+    }
+
+    // Sample library edits stay in memory and new notes get Joplin-style IDs (JOPL-0099).
+    function test_fixtureEditsStayInMemory() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        compare(win.librarySource, "fixture")
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "gate")
+        verify(win.canEdit)
+        const original = win.current.updated_time
+
+        win.edit(false)
+        visibleItem(item => item.objectName === "draftBody", "Draft body").text = "Edited in memory"
+        win.save()
+        tryVerify(() => !win.editing && !win.pending)
+        compare(win.problem, "")
+        compare(win.current.id, "gate")
+        compare(win.current.body, "Edited in memory")
+        verify(win.current.updated_time > original)
+
+        win.edit(true)
+        visibleItem(item => item.objectName === "draftTitle", "Draft title").text = "Created note"
+        visibleItem(item => item.objectName === "draftBody", "Draft body").text = "Created body"
+        win.save()
+        tryVerify(() => !win.editing && !win.pending)
+        compare(win.problem, "")
+        verify(/^[0-9a-f]{32}$/.test(win.current.id), "Created note ID " + win.current.id)
+        compare(win.current.parent_id, "proc")
+        compare(win.current.title, "Created note")
+        compare(win.notes[0].id, win.current.id)
+        verify(!win.notes.some(note => String(note.id).startsWith("local-")))
+        compare(win.buildSearchResults("Created body").notes.length, 1)
+        const keys = fixture.settingsKeys()
+        verify(!keys.some(key => /sample|stored/i.test(key)), "No sample edits in settings: " + JSON.stringify(keys))
+
+        // A new window opens the sample rows again: nothing was written outside memory.
+        win.destroy()
+        win = null
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "gate")
+        verify(win.current.body.indexOf("Edited in memory") < 0)
+        verify(!win.notes.some(note => note.title === "Created note"))
     }
 }

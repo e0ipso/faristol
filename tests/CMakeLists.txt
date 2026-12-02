@@ -20,7 +20,8 @@ add_test(NAME folio.search COMMAND folio-connected-tests -input "${CMAKE_CURRENT
 add_test(NAME folio.connection-actions COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connection_actions.qml")
 add_test(NAME folio.connection-preferences COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connection_preferences.qml")
 add_test(NAME folio.window-state COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_window_state.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state PROPERTIES
+add_test(NAME folio.sync-target COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_sync_target.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 find_program(APPSTREAMCLI appstreamcli)
