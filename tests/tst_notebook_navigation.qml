@@ -523,6 +523,10 @@ TestCase {
         openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
         const work = cover("work")
         const border = work.background.border
+        // A hovered cover also has a ring. Move the pointer out of the window so that the ring
+        // comes only from keyboard focus, wherever the pointer was when the window opened.
+        mouseMove(win.contentItem, -1, -1)
+        tryVerify(() => !work.hovered, 5000, "The pointer is not over the Work cover")
         compare(border.width, 0, "An unfocused cover has no ring")
         focusByTab(work, "Work cover")
         verify(border.width > 0, "The focused cover has a ring")
