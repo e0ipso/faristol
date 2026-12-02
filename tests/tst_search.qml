@@ -911,4 +911,85 @@ TestCase {
         verify(code.excerpt.includes("run quokka-tool now"), code.excerpt)
         compare(excerptRangeTexts(code), ["quokka"])
     }
+
+    function matchMarks(root) {
+        return visibleItems(root, item => item.objectName === "searchMatch")
+    }
+
+    // Each mark sits on the characters of a match in the text that draws it.
+    function verifyMarks(text, word, description) {
+        const marks = matchMarks(text)
+        verify(marks.length > 0, description + ": no match is marked")
+        const shown = text.getText(0, text.length).toLowerCase()
+        for (const mark of marks) {
+            const position = text.positionAt(mark.x + 1, mark.y + mark.height / 2)
+            compare(shown.substr(position, word.length), word, description + ": the mark covers the match")
+        }
+        verify(Qt.colorEqual(marks[0].color, marks[0].K.Theme.neutralBackgroundColor), description + ": marks use the theme")
+    }
+
+    function selectSearchResultById(id) {
+        const target = win.searchHits.findIndex(result => result.id === id)
+        verify(target >= 0, "No result " + id)
+        const steps = target - win.searchHits.findIndex(result => result.id === win.selectedSearchResult.id)
+        for (let step = 0; step < Math.abs(steps); ++step)
+            keyClick(steps > 0 ? Qt.Key_Down : Qt.Key_Up)
+        compare(win.selectedSearchResult.id, id)
+        tryVerify(() => win.searchPreviewNote?.id === id)
+        verify(waitForPolish(win))
+    }
+
+    function test_previewMarksMatches() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const linked = sampleNote("linked-console", "Linked console", "Open the [console page](https://example.test/console) **now**.")
+        openWindow({fixtureBooks: books, fixtureNotes: [linked].concat(Sample.notes())})
+        startSearch()
+
+        enterQuery("gate")
+        selectSearchResultById("gate")
+        const title = control("searchPreviewTitle")
+        compare(title.text, "Gate a video")
+        verifyMarks(title, "gate", "Title")
+        const code = visibleItems(control("searchPreviewScroll"), item => item.objectName === "codeBlock")
+            .map(block => visibleItems(block, item => item.textFormat === TextEdit.PlainText && matchMarks(item).length)[0])
+            .filter(item => !!item)
+        compare(code.length, 1, "One code block marks gated")
+        verifyMarks(code[0], "gate", "Code")
+
+        enterQuery("console")
+        selectSearchResultById("gate")
+        compare(matchMarks(title).length, 0, "The title has no console")
+        const prose = control("searchPreviewBody")
+        verifyMarks(prose, "console", "Prose")
+
+        // Formatting, links and selection survive the marks.
+        selectSearchResultById("linked-console")
+        const body = control("searchPreviewBody")
+        tryVerify(() => body.getText(0, body.length).includes("console page"))
+        verifyMarks(body, "console", "Linked prose")
+        const linkBox = body.positionToRectangle(body.getText(0, body.length).indexOf("console page") + 2)
+        compare(body.linkAt(linkBox.x + 1, linkBox.y + linkBox.height / 2), "https://example.test/console")
+        verify(body.text.includes("now"))
+        body.select(0, body.length)
+        verify(body.selectedText.includes("console page now"), body.selectedText)
+        const marksBefore = matchMarks(body).length
+        win.font = Qt.font({family: win.font.family, pointSize: win.font.pointSize + 4})
+        verify(waitForPolish(win))
+        compare(matchMarks(body).length, marksBefore, "The marks follow the new layout")
+        compare(body.selectionStart, 0, "Updating the marks keeps the selection")
+        compare(body.selectionEnd, body.length)
+        compare(win.searchPreviewNote.id, "linked-console", "Updating the marks keeps the preview")
+
+        // The reader shows the note without marks, and returning restores the search.
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === "linked-console")
+        verify(waitForPolish(win))
+        compare(matchMarks(control("readerScroll")).length, 0, "The reader marks nothing")
+        click(control("backToSearchResults"))
+        tryCompare(control("searchField"), "activeFocus", true)
+        compare(win.query, "console")
+        compare(win.selectedSearchResult.id, "linked-console")
+        tryVerify(() => matchMarks(control("searchPreviewBody")).length > 0)
+    }
 }

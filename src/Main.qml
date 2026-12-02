@@ -218,6 +218,11 @@ C.ApplicationWindow {
     }
     readonly property bool onShelf: !editing && !readerNote && (!book || subbooks(book).length > 0)
     readonly property var searchResults: buildSearchResults(query)
+    // The search preview marks the query in its title, prose and code. The reader marks nothing.
+    readonly property var previewHighlighter: {
+        const search = searchMatcher(query)
+        return search ? text => matchRanges(text, search.matcher) : null
+    }
     readonly property var searchHits: searchResults.notes.concat(searchResults.notebooks)
     readonly property int searchCount: searchHits.length
     readonly property var selectedSearchResult: searchHits.find(isSearchSelected) ?? null
@@ -1022,10 +1027,54 @@ C.ApplicationWindow {
         color:K.Theme.disabledTextColor
     }
     component ReadOnlyText: TextEdit {
+        id:readOnlyText
+        // Marks search matches behind the shown text: a function from that text to {start, length} ranges, or null.
+        property var highlighter:null
+        // The marked areas, one per match and line. The arguments make the binding follow text changes and line wrapping.
+        readonly property var matchAreas:highlighter && length ? markAreas(textRevision, width, contentHeight) : []
+        property int textRevision:0
         readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
+        onTextChanged:++textRevision
         color:K.Theme.textColor
         selectionColor:K.Theme.highlightColor
         selectedTextColor:K.Theme.highlightedTextColor
+
+        function markAreas() {
+            const areas = []
+            for (const range of highlighter(getText(0, length))) {
+                let area = null
+                for (let position = range.start; position < range.start + range.length; ++position) {
+                    const box = positionToRectangle(position)
+                    const next = positionToRectangle(position + 1)
+                    const right = next.y === box.y && next.x > box.x ? next.x : box.x + box.height / 2
+                    if (area && area.y === box.y) {
+                        area.width = right - area.x
+                    } else {
+                        area = {x: box.x, y: box.y, width: right - box.x, height: box.height}
+                        areas.push(area)
+                    }
+                }
+            }
+            return areas
+        }
+
+        Repeater {
+            model:readOnlyText.matchAreas
+            Rectangle {
+                required property var modelData
+                objectName:"searchMatch"
+                // Behind the text, so the marked characters keep their color and stay selectable.
+                z:-1
+                x:modelData.x;y:modelData.y;width:modelData.width;height:modelData.height
+                radius:K.Units.cornerRadius / 2
+                color:K.Theme.neutralBackgroundColor
+            }
+        }
+    }
+    // A selectable title that can mark search matches, styled as BigTitle.
+    component MarkedTitle: ReadOnlyText {
+        font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal
+        Accessible.role:Accessible.Heading;Accessible.name:text
     }
     component NoteText: ReadOnlyText {
         id:noteText
@@ -1134,6 +1183,8 @@ C.ApplicationWindow {
         property bool copyable:true
         // The objectName of each prose text, so tests and callers can find it.
         property string bodyName:"noteBody"
+        // Marks search matches in prose and code; see ReadOnlyText.highlighter. The reader marks none.
+        property var highlighter:null
         readonly property var sections:typeof note?.body === "string" ? MarkdownSections.sections(note.body, note.markup_language) : []
         signal linkActivated(string link)
         signal linkFocused(Item text, rect area)
@@ -1147,6 +1198,7 @@ C.ApplicationWindow {
                 keyboardLinks:noteSections.keyboardLinks
                 copyable:noteSections.copyable
                 bodyName:noteSections.bodyName
+                highlighter:noteSections.highlighter
                 onLinkActivated: link => noteSections.linkActivated(link)
                 onLinkFocused: (text, area) => noteSections.linkFocused(text, area)
             }
@@ -1160,6 +1212,7 @@ C.ApplicationWindow {
         property bool keyboardLinks:false
         property bool copyable:true
         property string bodyName:"noteBody"
+        property var highlighter:null
         signal linkActivated(string link)
         signal linkFocused(Item text, rect area)
 
@@ -1174,6 +1227,7 @@ C.ApplicationWindow {
             sourceText:section.modelData.kind==="code" ? "" : section.modelData.kind==="markdown"
                 ? MarkdownSections.linkTags(section.modelData.text) : section.modelData.text
             keyboardLinks:section.keyboardLinks
+            highlighter:section.modelData.kind==="code" ? null : section.highlighter
             onLinkActivated: link=>section.linkActivated(link)
             onLinkFocused: area=>section.linkFocused(bodyText, area)
         }
@@ -1210,6 +1264,7 @@ C.ApplicationWindow {
                 ReadOnlyText {
                     id:codeText;Layout.fillWidth:true
                     textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont;text:section.modelData.text
+                    highlighter:section.modelData.kind==="code" ? section.highlighter : null
                     function copyAll(){selectAll();copy();deselect()}
                 }
             }
@@ -2048,11 +2103,11 @@ C.ApplicationWindow {
                                     text:win.previewBook ? win.path(win.previewBook) : qsTr("Notebook unavailable")
                                 }
                             }
-                            BigTitle {
+                            MarkedTitle {
                                 objectName:"searchPreviewTitle"
                                 Layout.fillWidth:true
                                 visible:!!win.selectedSearchResult
-                                wrapMode:Text.Wrap
+                                highlighter:win.previewHighlighter
                                 text:(win.searchPreviewNote?.title ?? win.selectedSearchResult?.title ?? "")
                                      || qsTr("Untitled note")
                             }
@@ -2086,6 +2141,7 @@ C.ApplicationWindow {
                                 note:win.searchPreviewNote
                                 copyable:false
                                 bodyName:"searchPreviewBody"
+                                highlighter:win.previewHighlighter
                             }
                             ColumnLayout {
                                 id:previewContents
