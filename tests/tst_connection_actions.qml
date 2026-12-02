@@ -296,4 +296,55 @@ TestCase {
         compare(portField().Accessible.name, label.text)
         compare(tokenField().Accessible.name, "Authorization token")
     }
+
+    function findItem(item, matches) {
+        if (matches(item))
+            return item
+        for (const child of item.children) {
+            const match = findItem(child, matches)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    function connectionAction() {
+        const action = findItem(win.contentItem, item => item instanceof Controls.ToolButton
+            && (item.text === "Connect Joplin" || item.text === "Joplin connection"))
+        verify(action)
+        return action
+    }
+
+    function verifyActions(state, connectionText, connectionShown, disconnectShown) {
+        verify(waitForPolish(win))
+        const connection = connectionAction()
+        compare(connection.visible, connectionShown, state + ": connection action visibility")
+        if (connectionShown) {
+            compare(connection.text, connectionText, state + ": connection action text")
+            verify(connection.enabled, state + ": connection action enabled")
+        }
+        const disconnect = disconnectAction()
+        compare(disconnect.visible, disconnectShown, state + ": Disconnect visibility")
+        if (disconnectShown)
+            verify(disconnect.enabled, state + ": Disconnect enabled")
+    }
+
+    function test_connectionActionVisibility() {
+        verifyActions("sample shelf", "Connect Joplin", true, false)
+
+        win.openBook(win.books.find(book => book.id === "proc"))
+        compare(win.book.id, "proc")
+        verifyActions("sample notebook", "", false, false)
+        win.home()
+        verifyActions("sample shelf again", "Connect Joplin", true, false)
+
+        connectThroughDialog()
+        verifyActions("connected shelf", "Joplin connection", true, true)
+        win.openBook(win.books.find(book => book.id === folderId))
+        tryVerify(() => !win.pending && win.current?.id === noteId)
+        verifyActions("connected notebook", "Joplin connection", true, true)
+
+        mouseClick(disconnectAction())
+        verifyActions("after Disconnect", "Connect Joplin", true, false)
+    }
 }
