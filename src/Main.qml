@@ -673,13 +673,15 @@ C.ApplicationWindow {
             id:toolbar
             readonly property bool stacked:width < navigation.implicitWidth + actions.naturalWidth + columnSpacing
             columns:stacked ? 1 : 2
-            Layout.fillWidth:true;Layout.margins:K.Units.smallSpacing
-            columnSpacing:K.Units.mediumSpacing
+            Layout.fillWidth:true
+            Layout.leftMargin:K.Units.gridUnit;Layout.rightMargin:K.Units.gridUnit
+            Layout.topMargin:K.Units.largeSpacing+K.Units.smallSpacing/2;Layout.bottomMargin:Layout.topMargin
+            columnSpacing:K.Units.largeSpacing
             rowSpacing:K.Units.smallSpacing
             RowLayout {
                 id:navigation
                 Layout.fillWidth:true
-                spacing:K.Units.smallSpacing
+                spacing:K.Units.largeSpacing
                 Action {visible:!win.searchActive;text:qsTr("Library");icon.name:win.themedIcon("folder-home");font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
                 K.Separator {visible:!!win.book&&!win.searchActive;Layout.preferredHeight:win.textHeight}
                 Breadcrumbs {
@@ -696,9 +698,12 @@ C.ApplicationWindow {
                     visible:win.searchActive || (!win.searchOpened&&!win.book&&!win.readerNote)
                     enabled:!win.pending&&!win.editing
                     Layout.fillWidth:win.searchActive
-                    Layout.preferredWidth:Math.min(findBox.implicitWidth,win.width*.4)
+                    // Leave room for the whole prompt, as in the Library design, without crowding the actions.
+                    Layout.preferredWidth:Math.min(Math.max(findBox.implicitWidth,
+                        Math.ceil(findMetrics.advanceWidth(placeholderText))+leftPadding+rightPadding+3*win.u),win.width*.4)
                     Layout.minimumWidth:Math.min(Layout.preferredWidth,8*win.u)
                     placeholderText:qsTr("Find a notebook or note…")
+                    FontMetrics {id:findMetrics;font:findBox.font}
                     onTextChanged: {
                         if (text.length && visible && !win.searchActive)
                             win.startSearch()
