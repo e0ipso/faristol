@@ -7,6 +7,9 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QTimer>
+#include <QtQml/QQmlExtensionPlugin>
+
+Q_IMPORT_QML_PLUGIN(com_canpicasoft_folio_markdownPlugin)
 
 using namespace Qt::StringLiterals;
 

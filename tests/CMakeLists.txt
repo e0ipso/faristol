@@ -1,11 +1,12 @@
 find_package(Qt6 REQUIRED COMPONENTS QuickTest)
 qt_add_executable(folio-qml-tests quicktest.cpp)
-target_link_libraries(folio-qml-tests PRIVATE Qt6::QuickTest)
+target_link_libraries(folio-qml-tests PRIVATE Qt6::QuickTest folio-markdownplugin)
 add_test(NAME folio.fixture COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_fixture.qml")
 add_test(NAME folio.markdown-sections COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_markdown_sections.qml")
 add_test(NAME folio.artwork-catalog COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_artwork_catalog.qml")
 add_test(NAME folio.cover-contrast COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_cover_contrast.qml")
-set_tests_properties(folio.fixture folio.markdown-sections folio.artwork-catalog folio.cover-contrast PROPERTIES
+add_test(NAME folio.markdown-editor COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_markdown_editor.qml")
+set_tests_properties(folio.fixture folio.markdown-sections folio.artwork-catalog folio.cover-contrast folio.markdown-editor PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
@@ -13,7 +14,13 @@ qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/
     ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
 target_compile_definitions(folio-connected-tests PRIVATE FOLIO_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments")
-target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Network Qt6::Widgets Qt6::DBus)
+target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Network Qt6::Widgets Qt6::DBus folio-markdownplugin)
+# The runners link the Markdown editor's static QML module. Distribution Qt builds find their
+# shared QML plugins at run time, as the app does.
+get_target_property(qt_library_type Qt6::Core TYPE)
+if(qt_library_type STREQUAL "SHARED_LIBRARY")
+    set_target_properties(folio-qml-tests folio-connected-tests PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+endif()
 add_test(NAME folio.connected-reader COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connected.qml")
 add_test(NAME folio.loopback-api COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_loopback_api.qml")
 add_test(NAME folio.notebook-navigation COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_notebook_navigation.qml")

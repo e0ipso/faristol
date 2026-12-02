@@ -28,12 +28,15 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QUrlQuery>
+#include <QtQml/QQmlExtensionPlugin>
 #include <QtQuickTest/quicktest.h>
 #include <memory>
 #include <optional>
 #include <utility>
 
 using namespace Qt::StringLiterals;
+
+Q_IMPORT_QML_PLUGIN(com_canpicasoft_folio_markdownPlugin)
 
 namespace
 {

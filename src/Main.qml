@@ -2136,7 +2136,7 @@ C.ApplicationWindow {
                     width:Math.min(page.width-2*page.margin,page.measure);height:page.height-2*page.margin
                     spacing:K.Units.gridUnit
                     // The title uses the reader's title scale. On a short page with a large font it shrinks,
-                    // so the Markdown source keeps at least the title's height (JOPL-0146): the title gets at
+                    // so the note text keeps at least the title's height (JOPL-0146): the title gets at
                     // most half of the height left by the other rows. A serif line is up to 1.6 times its
                     // pixel size tall, plus the field's padding.
                     readonly property real chromeHeight:draftContext.implicitHeight+draftTools.implicitHeight+4*spacing+1
@@ -2201,24 +2201,24 @@ C.ApplicationWindow {
                         }
                     }
                     Rule {}
-                    // A row for the source format and later authoring controls.
+                    // A row for the editor's caption and the formatting controls (JOPL-0046).
                     RowLayout {
                         id:draftTools
                         objectName:"draftTools"
                         Layout.fillWidth:true;spacing:K.Units.mediumSpacing
-                        Caption {id:bodyCaption;text:qsTr("Markdown source")}
+                        Caption {id:bodyCaption;text:qsTr("Note text")}
                         Item {Layout.fillWidth:true}
                     }
-                    C.ScrollView {Layout.fillWidth:true;Layout.fillHeight:true
-                        C.TextArea {
-                            id:bodyInput;objectName:"draftBody";selectByMouse:true;enabled:!win.pending
-                            wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont
-                            leftPadding:2*K.Units.largeSpacing;rightPadding:leftPadding
-                            topPadding:K.Units.largeSpacing+K.Units.smallSpacing;bottomPadding:topPadding
-                            placeholderText:qsTr("Write your note…")
-                            Accessible.name:bodyCaption.text
-                            color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
-                        }
+                    // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).
+                    MarkdownEditor {
+                        id:bodyInput;objectName:"draftBody";enabled:!win.pending
+                        Layout.fillWidth:true;Layout.fillHeight:true
+                        font:win.font
+                        leftPadding:2*K.Units.largeSpacing;rightPadding:leftPadding
+                        topPadding:K.Units.largeSpacing+K.Units.smallSpacing;bottomPadding:topPadding
+                        placeholderText:qsTr("Write your note…")
+                        Accessible.name:bodyCaption.text
+                        color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                     }
                 }
             }

@@ -1,6 +1,19 @@
 qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibrarySource.cpp LibrarySource.h SyncFolderSource.cpp SyncFolderSource.h SyncTarget.cpp SyncTarget.h)
+# The Markdown editor's document model, shared with the QML tests.
+qt_add_library(folio-markdown STATIC)
+qt_add_qml_module(folio-markdown
+    URI com.canpicasoft.folio.markdown
+    VERSION 1.0
+    OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/com/canpicasoft/folio/markdown"
+    SOURCES
+        MarkdownDocument.cpp MarkdownDocument.h
+        MarkdownSource.cpp MarkdownSource.h
+        MarkdownWriter.cpp MarkdownWriter.h
+)
+target_link_libraries(folio-markdown PRIVATE Qt6::Gui Qt6::Quick)
+
 target_link_libraries(joplin-folio PRIVATE
-    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus KF6::Kirigami
+    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus KF6::Kirigami folio-markdownplugin
 )
 set_target_properties(joplin-folio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -14,6 +27,9 @@ qt_add_qml_module(joplin-folio
     URI com.canpicasoft.folio
     VERSION 1.0
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/com/canpicasoft/folio"
+    # qmllint finds the editor's document module in the build tree.
+    IMPORT_PATH "${CMAKE_BINARY_DIR}/qml"
+    DEPENDENCIES com.canpicasoft.folio.markdown
     QML_FILES
         Main.qml
         Announcer.qml
@@ -21,6 +37,7 @@ qt_add_qml_module(joplin-folio
         ConfigurePage.qml
         FirstRunPage.qml
         Jacket.qml
+        MarkdownEditor.qml
         MarkdownSections.js
         NotebookArtwork.js
         Sample.js

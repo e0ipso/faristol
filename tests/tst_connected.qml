@@ -631,7 +631,7 @@ TestCase {
         tryCompare(body, "activeFocus", true)
         compare(title.Accessible.name, "Note title")
         compare(title.Accessible.name, title.placeholderText)
-        compare(body.Accessible.name, "Markdown source")
+        compare(body.Accessible.name, "Note text")
         verify(findVisibleText(win.contentItem, body.Accessible.name), "the body name matches its visible caption")
         compare(body.placeholderText, "Write your note…")
     }
@@ -642,6 +642,35 @@ TestCase {
         openFixtureNotebook()
         compare(win.current.title, fidelityTitle)
         compare(win.current.body, fidelityBody)
+    }
+
+    // The editor shows formatting, shows a video as its source, and writes only the edited block
+    // again (JOPL-0132).
+    function test_editorKeepsVideoSource() {
+        const video = ":/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        const html = "<video src=\"" + video + "\" controls></video>"
+        const image = "![Desk tour](" + video + ")"
+        const rest = "\r\n\r\n" + html + "\r\n\r\nWatch " + image + " first.\r\n"
+        resetFixture("Intro with __emphasis__" + rest)
+        connectFixture()
+        openFixtureNotebook()
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        const area = findChild(body, "markdownEditorArea")
+        verify(area.text.indexOf("__") < 0, "emphasis shows formatted")
+        verify(body.formatAt(area.text.indexOf(html)).source, "the video HTML shows as source")
+        verify(body.formatAt(area.text.indexOf(image)).source, "the video image syntax shows as source")
+        verify(!win.draftChanged)
+        compare(findChild(win.contentItem, "draftState").text, "No changes to save")
+
+        area.cursorPosition = area.text.indexOf("Intro") + 5
+        keyClick(Qt.Key_Exclam)
+        verify(win.draftChanged)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.storedNote().body, "Intro! with _emphasis_" + rest)
+        compare(win.current.body, "Intro! with _emphasis_" + rest)
     }
 
     function test_editorFidelityCancel() {
