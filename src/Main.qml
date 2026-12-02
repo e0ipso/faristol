@@ -1230,8 +1230,15 @@ C.ApplicationWindow {
             if (keyboardLinks && textFormat !== TextEdit.PlainText) {
                 for (let position = 0; position < length; ++position) {
                     const box = positionToRectangle(position)
-                    const href = linkAt(box.x + 1, box.y + box.height / 2)
                     const last = found[found.length - 1]
+                    let href = linkAt(box.x + 1, box.y + box.height / 2)
+                    // A link that wraps at a space leaves that space at the end of the line, where
+                    // nothing can be hit. Keep the link whole when it goes on at the next line (JOPL-0146).
+                    if (!href && last?.end === position && /\s/.test(getText(position, position + 1))) {
+                        const next = positionToRectangle(position + 1)
+                        if (next.y > box.y && linkAt(next.x + 1, next.y + next.height / 2) === last.href)
+                            href = last.href
+                    }
                     if (href && last?.href === href && last.end === position)
                         last.end = position + 1
                     else if (href)
@@ -1982,12 +1989,22 @@ C.ApplicationWindow {
                 }
                 // The draft keeps the reader's column and heading hierarchy.
                 ColumnLayout {
+                    id:draftColumn
                     objectName:"draftColumn"
                     visible:win.editing
                     x:page.margin;y:page.margin
                     width:Math.min(page.width-2*page.margin,page.measure);height:page.height-2*page.margin
                     spacing:K.Units.gridUnit
+                    // The title uses the reader's title scale. On a short page with a large font it shrinks,
+                    // so the Markdown source keeps at least the title's height (JOPL-0146): the title gets at
+                    // most half of the height left by the other rows. A serif line is up to 1.6 times its
+                    // pixel size tall, plus the field's padding.
+                    readonly property real chromeHeight:draftContext.implicitHeight+draftTools.implicitHeight+4*spacing+1
+                        +(reloadedDraftNotice.visible ? reloadedDraftNotice.implicitHeight+spacing : 0)
+                    readonly property int titlePixelSize:Math.round(Math.min(win.textHeight*3.4,
+                        Math.max(win.textHeight,((height-chromeHeight)/2-titleInput.topPadding-titleInput.bottomPadding)/1.6)))
                     Txt {
+                        id:draftContext
                         objectName:"draftContext"
                         Layout.fillWidth:true;elide:Text.ElideRight
                         color:K.Theme.disabledTextColor
@@ -1995,6 +2012,7 @@ C.ApplicationWindow {
                     }
                     // After a reload the editor shows the current version; the replaced draft stays recoverable.
                     K.InlineMessage {
+                        id:reloadedDraftNotice
                         objectName:"reloadedDraftNotice"
                         Layout.fillWidth:true
                         visible:!!win.reloadedDraft
@@ -2029,7 +2047,7 @@ C.ApplicationWindow {
                         // Align the title text with the column, as in the reader.
                         leftPadding:K.Units.smallSpacing;rightPadding:K.Units.smallSpacing
                         Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
-                        font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal
+                        font.family:"serif";font.pixelSize:draftColumn.titlePixelSize;font.weight:Font.Normal
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         placeholderText:qsTr("Note title");enabled:!win.pending
                         Accessible.name:placeholderText
@@ -2045,6 +2063,7 @@ C.ApplicationWindow {
                     Rule {}
                     // A row for the source format and later authoring controls.
                     RowLayout {
+                        id:draftTools
                         objectName:"draftTools"
                         Layout.fillWidth:true;spacing:K.Units.mediumSpacing
                         Caption {id:bodyCaption;text:qsTr("Markdown source")}

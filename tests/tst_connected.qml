@@ -22,6 +22,8 @@ TestCase {
     readonly property double detailTime: 1711972800000
     // The tallest window the offscreen test screen allows, close to the 812 px default height.
     readonly property int narrowHeight: 800
+    // A short window, still above the 510 px minimum height (JOPL-0146).
+    readonly property int shortHeight: 600
     readonly property string fidelityTitle: "  Original title\t "
     readonly property string fidelityBody: " First\u00a0line  \r\n\r\n" +
         "```markdown\r\n\tplugin markup  \r\n```\r\n\r\n" +
@@ -65,8 +67,8 @@ TestCase {
     }
 
     // A width of 0 keeps the default size and font; another width opens a narrow window with a larger font.
-    function connectAtWidth(width) {
-        connectFixture(width ? {width: width, height: narrowHeight} : undefined)
+    function connectAtWidth(width, height = narrowHeight) {
+        connectFixture(width ? {width: width, height: height} : undefined)
         if (width)
             win.font = Qt.font({family: win.font.family, pointSize: 16})
     }
@@ -377,8 +379,10 @@ TestCase {
                && topLeft.y + link.height >= start.y + start.height, description + ": the ring surrounds the link")
     }
 
+    // At 720 x 600 px the reader column wraps "Project page" at its space; it stays one link.
     function test_keyboardLinks_data() {
-        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720}]
+        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720},
+                {tag: "720 x 600 px with a larger font", width: 720, height: shortHeight}]
     }
 
     function test_keyboardLinks(data) {
@@ -389,12 +393,14 @@ TestCase {
         fixture.setSecondNote(Object.assign(fixture.storedNote(), {
             id: targetId, parent_id: "33333333333333333333333333333333", title: "Referenced note", body: "Target content"
         }))
-        connectAtWidth(data.width)
+        connectAtWidth(data.width, data.height)
         openFixtureNotebook()
         expectWidth(data.width, data.tag)
         const reader = readerText()
         verify(reader)
         tryCompare(reader.links, "length", 3)
+        compare(reader.links.map(range => reader.getText(range.start, range.end)),
+                ["Referenced note", "Project page", "Missing note"])
 
         for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
             keyClick(Qt.Key_Tab)
@@ -532,7 +538,12 @@ TestCase {
         verify(column.visible, description)
         verify(column.width > 0 && column.width <= 48 * win.textHeight + 1, description + ": draft measure " + column.width)
         verify(column.mapToItem(page, column.width, 0).x <= page.width, description + ": draft fits the page")
-        compare(title.font.pixelSize, Math.round(win.textHeight * 3.4), description + ": reader title scale")
+        // The title keeps the reader's title scale when the window is at least 800 px tall. In a
+        // shorter window it shrinks, so the source keeps the work area (JOPL-0146).
+        if (win.height >= narrowHeight)
+            compare(title.font.pixelSize, Math.round(win.textHeight * 3.4), description + ": reader title scale")
+        else
+            verify(title.font.pixelSize <= Math.round(win.textHeight * 3.4), description + ": title scale at most the reader's")
         verify(body.leftPadding >= 2 * K.Units.largeSpacing, description + ": padded source")
         verify(body.topPadding >= K.Units.largeSpacing, description + ": padded source")
         verify(body.height > title.height, description + ": the source has the work area")
@@ -560,12 +571,13 @@ TestCase {
     }
 
     function test_draftWorkspace_data() {
-        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720}]
+        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720},
+                {tag: "720 x 600 px with a larger font", width: 720, height: shortHeight}]
     }
 
     function test_draftWorkspace(data) {
         resetFixture("Original Markdown")
-        connectAtWidth(data.width)
+        connectAtWidth(data.width, data.height)
         openFixtureNotebook()
         expectWidth(data.width, data.tag)
         keyClick(Qt.Key_F2)
