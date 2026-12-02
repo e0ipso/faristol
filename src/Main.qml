@@ -966,6 +966,49 @@ C.ApplicationWindow {
         onTextChanged: Qt.callLater(findLinks)
         onLinkColorChanged: Qt.callLater(updateLinkColors)
     }
+    // A scrolling reading area that keyboard users can focus and scroll.
+    component ReadingScroll: C.ScrollView {
+        id:reading
+        readonly property real lineStep:3*win.textHeight
+        // A ring for keyboard focus on the area itself, not for a click or a focused link inside it.
+        readonly property bool ownFocus:Window.activeFocusItem === reading && focusReason !== Qt.MouseFocusReason
+        focusPolicy:Qt.StrongFocus
+        contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+        background:Rectangle {
+            objectName:"readingFocus"
+            color:"transparent"
+            border.width:reading.ownFocus ? Math.max(1, K.Units.smallSpacing/2) : 0
+            border.color:K.Theme.focusColor
+        }
+
+        function scrollTo(y) {
+            const view = contentItem
+            view.contentY = Math.max(view.originY, Math.min(y, view.originY + view.contentHeight - view.height))
+        }
+
+        // Keys follow the existing key handlers; a focused link or button passes them on.
+        Keys.onPressed: event => {
+            const view = contentItem
+            const page = Math.max(lineStep, view.height - lineStep)
+            if (event.modifiers & ~Qt.KeypadModifier)
+                return
+            if (event.key === Qt.Key_Up)
+                scrollTo(view.contentY - lineStep)
+            else if (event.key === Qt.Key_Down)
+                scrollTo(view.contentY + lineStep)
+            else if (event.key === Qt.Key_PageUp)
+                scrollTo(view.contentY - page)
+            else if (event.key === Qt.Key_PageDown)
+                scrollTo(view.contentY + page)
+            else if (event.key === Qt.Key_Home)
+                scrollTo(view.originY)
+            else if (event.key === Qt.Key_End)
+                scrollTo(view.originY + view.contentHeight)
+            else
+                return
+            event.accepted = true
+        }
+    }
     component Action: C.ToolButton {
         display:C.AbstractButton.TextBesideIcon
         focusPolicy:Qt.StrongFocus
@@ -1344,9 +1387,9 @@ C.ApplicationWindow {
                 readonly property real margin:Math.min(width*.10,4*win.u)
                 // A comfortable reading measure that follows the desktop font.
                 readonly property real measure:48*win.textHeight
-                C.ScrollView {
-                    id:readerScroll;anchors.fill:parent;visible:!win.editing
-                    contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+                ReadingScroll {
+                    id:readerScroll;objectName:"readerScroll";anchors.fill:parent;visible:!win.editing
+                    Accessible.name:qsTr("Note")
                     ColumnLayout {
                         width:readerScroll.availableWidth;spacing:0
                         ColumnLayout {
@@ -1711,17 +1754,16 @@ C.ApplicationWindow {
                         }
                     }
                     Rule {}
-                    C.ScrollView {
+                    ReadingScroll {
                         id:previewScroll
                         objectName:"searchPreviewScroll"
+                        Accessible.name:qsTr("Note preview")
                         // An inset reading column, as in the Search design and the reader.
                         readonly property real inset:Math.min(width*.06, 2*win.u)
                         Layout.fillWidth:true
                         Layout.fillHeight:true
                         clip:true
-                        contentWidth:availableWidth
                         contentHeight:previewColumn.implicitHeight + 2*inset
-                        C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
 
                         ColumnLayout {
                             id:previewColumn

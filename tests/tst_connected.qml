@@ -275,6 +275,31 @@ TestCase {
         compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
     }
 
+    // Shared with the search preview test: each key scrolls the focused reading area.
+    function checkKeyboardScroll(scroll, description) {
+        const ring = findChild(scroll, "readingFocus")
+        verify(ring.border.width > 0, description + ": the focused area shows focus")
+        verify(Qt.colorEqual(ring.border.color, ring.K.Theme.focusColor), description + ": the ring uses the focus color")
+        const view = scroll.contentItem
+        verify(view.contentHeight > 2 * view.height, description + ": the note is longer than two screens")
+        compare(view.contentY, view.originY)
+        const moves = [
+            [Qt.Key_Down, y => y > view.originY],
+            [Qt.Key_PageDown, (y, before) => y - before > view.height / 2],
+            [Qt.Key_Up, (y, before) => y < before],
+            [Qt.Key_PageUp, y => y === view.originY],
+            [Qt.Key_End, () => view.atYEnd],
+            [Qt.Key_Home, y => y === view.originY]
+        ]
+        for (const [key, expected] of moves) {
+            const before = view.contentY
+            keyClick(key)
+            verify(view.contentY !== before, description + ": key " + key + " scrolls")
+            verify(expected(view.contentY, before), description + ": key " + key + " scrolls to " + view.contentY)
+        }
+        verify(win.activeFocusItem === scroll, description + ": the area keeps focus")
+    }
+
     function readerText() {
         return findVisibleItem(win.contentItem, item => item.objectName === "noteBody")
     }
@@ -340,6 +365,26 @@ TestCase {
         keyClick(Qt.Key_Return)
         tryVerify(() => !win.pending && win.current?.id === targetId)
         compare(win.current.body, "Target content")
+    }
+
+    function test_readerKeyboardScroll_data() {
+        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720}]
+    }
+
+    function test_readerKeyboardScroll(data) {
+        const paragraphs = Array.from({length: 80}, (_, index) => "Paragraph " + index + " of a long note.")
+        resetFixture(paragraphs.join("\n\n"))
+        connectFixture()
+        if (data.width) {
+            win.font = Qt.font({family: win.font.family, pointSize: 16})
+            win.width = data.width
+        }
+        openFixtureNotebook()
+        const scroll = findChild(win.contentItem, "readerScroll")
+        for (let step = 0; step < 40 && !(win.activeFocusItem === scroll); ++step)
+            keyClick(Qt.Key_Tab)
+        verify(win.activeFocusItem === scroll, "The reader is in the tab order")
+        checkKeyboardScroll(scroll, data.tag)
     }
 
     function test_editorShortcuts() {

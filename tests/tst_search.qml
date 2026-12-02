@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import org.kde.kirigami as K
 import "../src" as Folio
 import "../src/Sample.js" as Sample
 
@@ -153,6 +154,48 @@ TestCase {
         }
         tryCompare(win, "searchActive", false)
         expectFocus(control(data.target), data.tag)
+    }
+
+    function test_previewKeyboardScroll() {
+        const paragraphs = Array.from({length: 80}, (_, index) => "Paragraph " + index + " of a long preview.")
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: [
+            sampleNote("long-one", "Lengthy notes one", paragraphs.join("\n\n")),
+            sampleNote("long-two", "Lengthy notes two", "Short.")
+        ]})
+        startSearch()
+        enterQuery("lengthy")
+        compare(win.selectedSearchResult.id, "long-one")
+        // Up and Down in the search field still move the selection.
+        keyClick(Qt.Key_Down)
+        compare(win.selectedSearchResult.id, "long-two")
+        keyClick(Qt.Key_Up)
+        compare(win.selectedSearchResult.id, "long-one")
+        verify(control("searchField").activeFocus)
+        tryVerify(() => win.searchPreviewNote?.id === "long-one")
+
+        const scroll = control("searchPreviewScroll")
+        tabTo(scroll)
+        const ring = findChild(scroll, "readingFocus")
+        verify(ring.border.width > 0, "The focused preview shows focus")
+        verify(Qt.colorEqual(ring.border.color, ring.K.Theme.focusColor), "The ring uses the focus color")
+        const view = scroll.contentItem
+        tryVerify(() => view.contentHeight > 2 * view.height, 5000, "The preview is longer than two screens")
+        compare(view.contentY, view.originY)
+        const moves = [
+            [Qt.Key_Down, y => y > view.originY],
+            [Qt.Key_PageDown, (y, before) => y - before > view.height / 2],
+            [Qt.Key_Up, (y, before) => y < before],
+            [Qt.Key_PageUp, y => y === view.originY],
+            [Qt.Key_End, () => view.atYEnd],
+            [Qt.Key_Home, y => y === view.originY]
+        ]
+        for (const [key, expected] of moves) {
+            const before = view.contentY
+            keyClick(key)
+            verify(view.contentY !== before, "Key " + key + " scrolls the preview")
+            verify(expected(view.contentY, before), "Key " + key + " scrolls the preview to " + view.contentY)
+        }
+        compare(win.selectedSearchResult.id, "long-one")
     }
 
     // Users open the note in the reader to follow its links.
