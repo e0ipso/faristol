@@ -327,6 +327,144 @@ TestCase {
         checkReaderLayout("Wide window")
     }
 
+    readonly property string styledBody: "Opening paragraph with a [link](https://example.test/).\n\n" +
+        "## Section heading\n\n```py\nprint(\"ready\")\n```\n\n> Quoted line\n\n" +
+        "- First bullet\n- Second bullet\n\n1. First step\n2. Second step\n\n" +
+        "| Tier | Term |\n| --- | --- |\n| OG | 20237 |\n\n![Pic](https://example.test/pic.png)"
+    // Text in each element of styledBody, and the same element in the editor where it differs.
+    readonly property var styledElements: [
+        {name: "paragraph", text: "Opening paragraph"},
+        {name: "link", text: "link"},
+        {name: "heading", text: "Section heading"},
+        {name: "quote", text: "Quoted line"},
+        {name: "first bullet", text: "First bullet"},
+        {name: "last bullet", text: "Second bullet"},
+        {name: "numbered item", text: "First step"},
+        {name: "table cell", text: "OG"},
+        // The editor shows images as their source (JOPL-0132), so only the block compares.
+        {name: "image", text: "\ufffc", editorText: "![Pic]", blockOnly: true}
+    ]
+
+    function findVisibleItems(item, matches, found = []) {
+        if (!item.visible)
+            return found
+        if (matches(item))
+            found.push(item)
+        for (const child of item.children)
+            findVisibleItems(child, matches, found)
+        return found
+    }
+
+    // The note style's presentation of `text` in the reader's prose.
+    function readerPresentation(text) {
+        for (const body of findVisibleItems(findChild(win.contentItem, "readerScroll"), item => item.objectName === "noteBody")) {
+            const presentation = body.noteStyle.presentationOf(body.textDocument, text)
+            if (Object.keys(presentation).length)
+                return presentation
+        }
+        fail("The reader shows " + JSON.stringify(text))
+    }
+
+    function editorPresentation(text) {
+        const editor = findChild(win.contentItem, "draftBody")
+        const presentation = editor.noteStyle.presentationOf(editor.textArea.textDocument, text)
+        verify(Object.keys(presentation).length, "The editor shows " + JSON.stringify(text))
+        return presentation
+    }
+
+    // The visible treatment of the code block in `root`, relative to its frame.
+    function codeTreatment(root, codeArea) {
+        const frame = findVisibleItem(root, item => item.objectName === "codeBlock")
+        verify(frame, "a code block frame")
+        const accent = findVisibleItem(frame, item => item.objectName === "codeAccent")
+        const label = findVisibleItem(frame, item => item.objectName === "codeLanguage")
+        const code = codeArea(frame)
+        return {
+            fill: String(frame.color),
+            accentWidth: accent.width,
+            accentHeight: accent.height === frame.height,
+            accentColor: String(accent.color),
+            label: label.text,
+            labelX: label.mapToItem(frame, 0, 0).x,
+            codeX: code.x,
+            codeY: code.y,
+            codeFont: code.family
+        }
+    }
+
+    function textHeight(textEdit, text) {
+        const index = textEdit.getText(0, textEdit.length).indexOf(text)
+        verify(index >= 0, text)
+        return textEdit.positionToRectangle(index).height
+    }
+
+    // The reader and the editor apply one note style (JOPL-0165): every element has the same
+    // block margins, list indent, fonts, colours and table borders, and code blocks have the same
+    // fill, accent, label and inset. The style changes no saved Markdown.
+    function test_readerAndEditorShareNoteStyle() {
+        resetFixture(styledBody)
+        connectFixture()
+        openFixtureNotebook()
+        verify(waitForPolish(win))
+        const readerBody = findVisibleItem(findChild(win.contentItem, "readerScroll"), item => item.objectName === "noteBody")
+        const style = readerBody.noteStyle
+        const reader = {}
+        for (const element of styledElements)
+            reader[element.name] = readerPresentation(element.text)
+        const readerCode = codeTreatment(findChild(win.contentItem, "readerScroll"), frame => {
+            const code = findVisibleText(frame, "print(\"ready\")")
+            verify(code, "the reader shows the code")
+            const origin = code.mapToItem(frame, 0, 0)
+            return {x: origin.x, y: origin.y, family: code.font.family}
+        })
+        const readerHeading = textHeight(readerBody, "Section heading")
+
+        keyClick(Qt.Key_F2)
+        const editor = findChild(win.contentItem, "draftBody")
+        tryCompare(editor, "activeFocus", true)
+        verify(waitForPolish(win))
+        compare(editor.text, styledBody, "the style adds nothing to the Markdown")
+        for (const element of styledElements) {
+            const shown = editorPresentation(element.editorText ?? element.text)
+            const read = reader[element.name]
+            for (const key of element.blockOnly ? ["topMargin", "bottomMargin", "leftMargin", "rightMargin"] : Object.keys(read))
+                compare(shown[key], read[key], element.name + " " + key)
+        }
+        verify(Qt.colorEqual(reader.link.foreground, style.linkColor), "links take the style's colour")
+        verify(reader["first bullet"].listIndent > 0, "lists are indented")
+        verify(reader["first bullet"].bottomMargin < reader["last bullet"].bottomMargin, "list items sit closer than blocks")
+        verify(reader.quote.leftMargin > 0, "quotes are indented")
+        verify(reader["table cell"].tableBorder > 0 && reader["table cell"].tableCellPadding > 0, "tables have borders and padding")
+        const editorCode = codeTreatment(editor, frame => {
+            const area = editor.textArea
+            const position = area.text.indexOf("print(")
+            verify(position >= 0, "the editor shows the code")
+            const box = area.positionToRectangle(position)
+            const origin = area.mapToItem(frame, box.x, box.y)
+            return {x: origin.x, y: origin.y, family: editorPresentation("print(").fontFamilies.split(",")[0]}
+        })
+        compare(JSON.stringify(editorCode), JSON.stringify(readerCode), "the editor draws code blocks as the reader does")
+        verify(!Qt.colorEqual(readerCode.fill, "transparent") && readerCode.accentWidth >= 2 && readerCode.accentHeight,
+               "code has a fill and an accent rule")
+        compare(readerCode.label, "PY")
+
+        // Editing restyles the new text and still saves untouched Markdown byte for byte.
+        editor.textArea.insert(0, "x")
+        editor.textArea.remove(0, 1)
+        compare(editor.text, styledBody)
+
+        // A larger font restyles both views.
+        const editorHeading = textHeight(editor.textArea, "Section heading")
+        const defaultFont = win.font
+        win.font = Qt.font({family: win.font.family, pointSize: defaultFont.pointSize * 2})
+        tryVerify(() => textHeight(editor.textArea, "Section heading") > editorHeading, 5000, "the editor follows the font size")
+        keyClick(Qt.Key_Escape)
+        tryCompare(win, "editing", false)
+        const resized = findVisibleItem(findChild(win.contentItem, "readerScroll"), item => item.objectName === "noteBody")
+        tryVerify(() => textHeight(resized, "Section heading") > readerHeading, 5000, "the reader follows the font size")
+        win.font = defaultFont
+    }
+
     function clickNoteLink(label) {
         const reader = findChild(win.contentItem, "noteBody")
         verify(waitForPolish(win))

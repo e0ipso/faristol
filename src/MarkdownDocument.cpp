@@ -1,5 +1,6 @@
 #include "MarkdownDocument.h"
 #include "MarkdownImport.h"
+#include "MarkdownStyle.h"
 #include "MarkdownWriter.h"
 #include <QFont>
 #include <QFontDatabase>
@@ -147,6 +148,7 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument *textDocument)
         connect(current, &QTextDocument::contentsChanged, this, &MarkdownDocument::update);
         connect(current, &QTextDocument::contentsChange, this, [this](int position, int, int added) {
             endBlockFormatAfterBreak(position, added);
+            scheduleRestyle();
         });
     }
     load();
@@ -165,6 +167,33 @@ void MarkdownDocument::setMarkdown(const QString &markdown)
     m_markdown = markdown;
     load();
     Q_EMIT markdownChanged();
+}
+
+MarkdownStyle *MarkdownDocument::style() const
+{
+    return m_style;
+}
+
+void MarkdownDocument::setStyle(MarkdownStyle *style)
+{
+    if (m_style == style)
+        return;
+    if (m_style)
+        m_style->disconnect(this);
+    m_style = style;
+    if (m_style) {
+        // A theme change while editing joins the last edit, so it adds no undo step.
+        connect(m_style, &MarkdownStyle::restyleRequested, this, [this]() {
+            restyle(true);
+        });
+    }
+    restyle(true);
+    Q_EMIT styleChanged();
+}
+
+QVariantList MarkdownDocument::codeBlocks() const
+{
+    return m_codeBlocks;
 }
 
 QVariantMap MarkdownDocument::formatAt(int position) const
@@ -226,6 +255,7 @@ void MarkdownDocument::load()
         if (!build(split))
             build({{}, {{Segment::Raw, m_markdown, {}}}});
     }
+    restyle(false);
     target->setUndoRedoEnabled(true);
     target->setModified(false);
 }
@@ -400,4 +430,58 @@ void MarkdownDocument::endBlockFormatAfterBreak(int position, int added)
                 leaveBlockFormat(cursor);
         }
     });
+}
+
+// Applies the style after an edit, when the document has stopped changing. The restyle joins the
+// edit, so undo and redo restore styled text and need no restyle of their own; a restyle after
+// them would clear the redo history.
+void MarkdownDocument::scheduleRestyle()
+{
+    if (m_loading || m_styling || m_restylePending)
+        return;
+    m_restylePending = true;
+    QTimer::singleShot(0, this, [this]() {
+        m_restylePending = false;
+        restyle(true);
+    });
+}
+
+void MarkdownDocument::restyle(bool joinPrevious)
+{
+    QTextDocument *target = document();
+    if (!target)
+        return;
+    if (m_style) {
+        const QScopedValueRollback styling(m_styling, true);
+        const bool modified = target->isModified();
+        m_style->apply(target, joinPrevious);
+        target->setModified(modified);
+    }
+    updateCodeBlocks();
+}
+
+void MarkdownDocument::updateCodeBlocks()
+{
+    QVariantList found;
+    QTextDocument *target = document();
+    for (QTextBlock block = target ? target->begin() : QTextBlock(); block.isValid(); block = block.next()) {
+        if (!isCodeBlock(block) || QTextCursor(block).currentTable())
+            continue;
+        const QTextBlockFormat format = block.blockFormat();
+        const int quote = format.intProperty(QTextFormat::BlockQuoteLevel);
+        QTextBlock last = block;
+        while (last.next().isValid() && isCodeBlock(last.next()) && last.next().blockFormat().intProperty(QTextFormat::BlockQuoteLevel) == quote)
+            last = last.next();
+        found.append(QVariantMap{
+            {u"start"_s, block.position()},
+            {u"end"_s, last.position() + last.length() - 1},
+            {u"language"_s, format.stringProperty(QTextFormat::BlockCodeLanguage)},
+            {u"quoteLevel"_s, quote},
+        });
+        block = last;
+    }
+    if (found == m_codeBlocks)
+        return;
+    m_codeBlocks = found;
+    Q_EMIT codeBlocksChanged();
 }

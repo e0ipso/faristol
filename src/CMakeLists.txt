@@ -12,6 +12,7 @@ qt_add_qml_module(folio-markdown
         MarkdownImport.h
         MarkdownText.cpp MarkdownText.h
         MarkdownSource.cpp MarkdownSource.h
+        MarkdownStyle.cpp MarkdownStyle.h
         MarkdownWriter.cpp MarkdownWriter.h
         WordFile.cpp WordFile.h
 )
@@ -56,6 +57,8 @@ qt_add_qml_module(joplin-folio
         ImportWizard.qml
         Jacket.qml
         MarkdownEditor.qml
+        NoteCodeFrame.qml
+        NoteStyle.qml
         MarkdownSections.js
         NotebookArtwork.js
 )

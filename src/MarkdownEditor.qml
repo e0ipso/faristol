@@ -1,5 +1,8 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as C
+import org.kde.kirigami as K
 import com.canpicasoft.folio.markdown
 
 // Edits a Markdown note body as formatted text: headings, emphasis, lists, links, code and tables
@@ -19,6 +22,8 @@ FocusScope {
     property alias color: area.color
     // The editing surface, for controls that act on its selection, such as the formatting bar.
     readonly property alias textArea: area
+    // The note style that the reader also uses (JOPL-0165).
+    readonly property alias noteStyle: noteStyle
 
     // The formatting at a text position; see MarkdownDocument.formatAt().
     function formatAt(position: int): var {
@@ -33,6 +38,10 @@ FocusScope {
             area.forceActiveFocus()
     }
 
+    NoteStyle {
+        id: noteStyle
+    }
+
     C.ScrollView {
         anchors.fill: parent
         C.TextArea {
@@ -45,11 +54,43 @@ FocusScope {
             // Formatting comes from the document; pasted text arrives as plain text.
             textFormat: TextEdit.PlainText
             Accessible.name: editor.Accessible.name
+            // No box: the text sits in the reader's column. A frame shows focus and hover only.
+            background: Rectangle {
+                objectName: "markdownEditorFrame"
+                color: "transparent"
+                radius: K.Units.cornerRadius
+                border.width: area.activeFocus ? 2 : 1
+                border.color: area.activeFocus ? K.Theme.focusColor : area.hovered ? K.Theme.hoverColor : "transparent"
+            }
+
+            // The fill, accent and label of each code block, behind its text, as in the reader.
+            Repeater {
+                model: markdownDocument.codeBlocks
+                NoteCodeFrame {
+                    id: codeFrame
+                    required property var modelData
+                    // Reading the content size makes the area follow layout changes. After an edit the
+                    // positions can be past the end until the document reports its code blocks again.
+                    readonly property bool current: area.contentHeight + area.contentWidth >= 0 && codeFrame.modelData.end <= area.length
+                    readonly property rect first: codeFrame.current ? area.positionToRectangle(codeFrame.modelData.start) : Qt.rect(0, 0, 0, 0)
+                    readonly property rect last: codeFrame.current ? area.positionToRectangle(codeFrame.modelData.end) : Qt.rect(0, 0, 0, 0)
+                    visible: codeFrame.current
+                    noteStyle: editor.noteStyle
+                    language: codeFrame.modelData.language
+                    z: -0.5
+                    x: area.leftPadding + codeFrame.modelData.quoteLevel * codeFrame.noteStyle.quoteIndent
+                    y: codeFrame.first.y - codeFrame.noteStyle.codeTop
+                    width: area.width - area.rightPadding - codeFrame.x
+                    height: codeFrame.last.y + codeFrame.last.height + codeFrame.noteStyle.codeInsetY - codeFrame.y
+                    Accessible.ignored: true
+                }
+            }
         }
     }
     MarkdownDocument {
         id: markdownDocument
         textDocument: area.textDocument
+        style: noteStyle
         onMarkdownChanged: editor.text = markdownDocument.markdown
     }
 }

@@ -1409,7 +1409,9 @@ C.ApplicationWindow {
     component NoteText: ReadOnlyText {
         id:noteText
         property string sourceText
-        readonly property color linkColor:K.Theme.linkColor
+        // The note style shared with the editor (JOPL-0165).
+        required property MarkdownStyle noteStyle
+        readonly property color linkColor:noteStyle.linkColor
         // The reader lets keyboard users reach its links. Search-preview links stay inert.
         property bool keyboardLinks:false
         // Link ranges in document order: {start, end, href}.
@@ -1489,6 +1491,7 @@ C.ApplicationWindow {
         MarkdownText {
             id:markdownText
             textDocument:noteText.textDocument
+            style:noteText.noteStyle
         }
 
         // Resource images inside prose and in HTML notes load through the library's session cache,
@@ -1525,7 +1528,6 @@ C.ApplicationWindow {
                 return
             const start = selectionStart
             const end = selectionEnd
-            // The Markdown importer takes its link color from the application palette when it parses.
             render()
             select(start, end)
         }
@@ -1533,7 +1535,8 @@ C.ApplicationWindow {
         Component.onCompleted: render()
         onSourceTextChanged: render()
         onTextChanged: Qt.callLater(findLinks)
-        onLinkColorChanged: Qt.callLater(updateLinkColors)
+        // The note style restyles Markdown itself; HTML takes the link color in its style sheet.
+        onLinkColorChanged: if (textFormat === TextEdit.RichText) Qt.callLater(updateLinkColors)
         onWidthChanged: if (imageIds.length) Qt.callLater(fitImages)
     }
     // The sections of a note body, drawn and spaced the same way in the reader and the search preview.
@@ -1550,15 +1553,19 @@ C.ApplicationWindow {
         // Marks search matches in prose and code; see ReadOnlyText.highlighter. The reader marks none.
         property var highlighter:null
         readonly property var sections:typeof note?.body === "string" ? MarkdownSections.displaySections(note.body, note.markup_language) : []
+        // The note style that the editor also uses (JOPL-0165).
+        readonly property alias noteStyle:noteStyle
         signal linkActivated(string link)
         signal linkFocused(Item text, rect area)
 
         visible:sections.length > 0
         Layout.fillWidth:true
-        spacing:K.Units.gridUnit
+        spacing:noteStyle.sectionSpacing
+        NoteStyle {id:noteStyle}
         Repeater {
             model:noteSections.sections
             NoteSection {
+                noteStyle:noteSections.noteStyle
                 keyboardLinks:noteSections.keyboardLinks
                 copyable:noteSections.copyable
                 bodyName:noteSections.bodyName
@@ -1577,6 +1584,7 @@ C.ApplicationWindow {
         property bool copyable:true
         property string bodyName:"noteBody"
         property var highlighter:null
+        required property MarkdownStyle noteStyle
         signal linkActivated(string link)
         signal linkFocused(Item text, rect area)
 
@@ -1585,6 +1593,7 @@ C.ApplicationWindow {
         NoteText {
             id:bodyText
             objectName:section.bodyName
+            noteStyle:section.noteStyle
             visible:section.modelData.kind==="markdown"||section.modelData.kind==="html";Layout.fillWidth:true
             font:win.font
             textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
@@ -1600,42 +1609,21 @@ C.ApplicationWindow {
             resourceId:section.modelData.kind==="image" ? section.modelData.id : ""
             alt:section.modelData.alt ?? ""
         }
-        Rectangle {
-            objectName:"codeBlock"
+        NoteCodeFrame {
             visible:section.modelData.kind==="code";Layout.fillWidth:true
-            readonly property real insetX:2*K.Units.largeSpacing
-            readonly property real insetY:K.Units.largeSpacing+K.Units.smallSpacing
-            implicitHeight:block.implicitHeight+2*insetY
-            color:K.Theme.alternateBackgroundColor
-            // Set fenced code apart from prose with an accent rule, as in the reader design.
-            Rectangle {
-                objectName:"codeAccent"
-                width:Math.max(2,Math.round(K.Units.smallSpacing*.75));height:parent.height
-                color:K.Theme.highlightColor
+            noteStyle:section.noteStyle
+            language:section.modelData.lang ?? ""
+            copyable:section.copyable
+            copyIcon:win.themedIcon("edit-copy")
+            onCopyRequested: {
+                codeText.copyAll()
+                win.confirm(qsTr("Copied"))
             }
-            ColumnLayout {
-                id:block;x:parent.insetX;y:parent.insetY
-                width:parent.width-x-K.Units.largeSpacing;spacing:K.Units.smallSpacing
-                // A hidden Copy action keeps its row height, so the code sits at the same place either way.
-                RowLayout {Layout.fillWidth:true;Layout.minimumHeight:copyCode.implicitHeight
-                    Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:section.modelData.lang==="sh"?qsTr("Shell"):(section.modelData.lang||qsTr("Code")).toUpperCase();font.pointSize:K.Theme.smallFont.pointSize;font.bold:true;color:K.Theme.disabledTextColor}
-                    Action {
-                        id:copyCode
-                        visible:section.copyable
-                        icon.name:win.themedIcon("edit-copy");display:C.AbstractButton.IconOnly;text:qsTr("Copy code")
-                        C.ToolTip.text:text;C.ToolTip.visible:hovered
-                        onClicked: {
-                            codeText.copyAll()
-                            win.confirm(qsTr("Copied"))
-                        }
-                    }
-                }
-                ReadOnlyText {
-                    id:codeText;Layout.fillWidth:true
-                    textFormat:TextEdit.PlainText;font:K.Theme.fixedWidthFont;text:section.modelData.text
-                    highlighter:section.modelData.kind==="code" ? section.highlighter : null
-                    function copyAll(){selectAll();copy();deselect()}
-                }
+            ReadOnlyText {
+                id:codeText;Layout.fillWidth:true
+                textFormat:TextEdit.PlainText;font:section.noteStyle.fixedFont;text:section.modelData.text
+                highlighter:section.modelData.kind==="code" ? section.highlighter : null
+                function copyAll(){selectAll();copy();deselect()}
             }
         }
     }
@@ -2404,7 +2392,9 @@ C.ApplicationWindow {
                         id:bodyInput;objectName:"draftBody";enabled:!win.pending
                         Layout.fillWidth:true;Layout.fillHeight:true
                         font:win.font
+                        // Align the text with the column, as in the reader; the padding holds the focus frame.
                         leftPadding:2*K.Units.largeSpacing;rightPadding:leftPadding
+                        Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
                         topPadding:K.Units.largeSpacing+K.Units.smallSpacing;bottomPadding:topPadding
                         placeholderText:qsTr("Write your note…")
                         Accessible.name:bodyCaption.text

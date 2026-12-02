@@ -66,6 +66,16 @@ TestCase {
         return null
     }
 
+    function findVisibleItems(item, matches, found = []) {
+        if (!item.visible)
+            return found
+        if (matches(item))
+            found.push(item)
+        for (const child of item.children)
+            findVisibleItems(child, matches, found)
+        return found
+    }
+
     function artworkOf(jacket) {
         return [jacket.motif, String(jacket.paper), String(jacket.ink), String(jacket.spot)].join(" ")
     }
@@ -133,5 +143,59 @@ TestCase {
         // The same window stayed open throughout; nothing restarted.
         verify(win === opened)
         verify(win.searchActive && win.previewBook?.id === folderId)
+    }
+
+    // The note style (JOPL-0165) follows the scheme in the reader and the editor: link colour,
+    // code fill and table borders change without reopening the note.
+    function test_noteContentFollowsLiveSchemeSwitch() {
+        const markdown = "A [link](https://example.test/).\n\n```sh\nls\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |"
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "Known title", body: markdown,
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        win = folio.createObject(test)
+        verify(win)
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "serviceLibrary", true)
+        tryVerify(() => win.byId.has(folderId))
+        win.openBook(win.byId.get(folderId))
+        tryVerify(() => win.current?.id === noteId && !win.pending)
+
+        const scroll = findChild(win.contentItem, "readerScroll")
+        let bodies = []
+        tryVerify(() => (bodies = findVisibleItems(scroll, item => item.objectName === "noteBody")).length === 2)
+        const style = bodies[0].noteStyle
+        const readerFrame = findVisibleItem(scroll, item => item.objectName === "codeBlock")
+        // The presentation of `text` in the first of `documents` that shows it.
+        const presentation = (documents, text) => documents.map(document => style.presentationOf(document, text))
+            .find(found => Object.keys(found).length) ?? {}
+        const look = (documents, frame) => ({
+            link: presentation(documents, "link").foreground,
+            table: presentation(documents, "1").tableBorderColor,
+            fill: String(frame.color)
+        })
+        const readerDocuments = bodies.map(body => body.textDocument)
+        const light = look(readerDocuments, readerFrame)
+        verify(!isDark(light.fill), "light code fill " + light.fill)
+        verify(light.link && light.table, "the reader shows the link and the table")
+        setScheme("BreezeDark", Qt.ColorScheme.Dark)
+        let dark = null
+        tryVerify(() => {
+            dark = look(readerDocuments, readerFrame)
+            return isDark(dark.fill) && dark.link !== light.link && dark.table !== light.table
+        }, 5000, "the reader restyles in dark")
+        verify(Qt.colorEqual(dark.link, style.linkColor))
+
+        win.edit(false)
+        const editor = findChild(win.contentItem, "draftBody")
+        tryVerify(() => win.editing && !!findVisibleItem(editor, item => item.objectName === "codeBlock"))
+        const editorFrame = findVisibleItem(editor, item => item.objectName === "codeBlock")
+        const editorDocuments = [editor.textArea.textDocument]
+        compare(JSON.stringify(look(editorDocuments, editorFrame)), JSON.stringify(dark), "the editor shows the reader's dark style")
+        setScheme("BreezeLight", Qt.ColorScheme.Light)
+        tryVerify(() => JSON.stringify(look(editorDocuments, editorFrame)) === JSON.stringify(light), 5000,
+                  "the editor restyles in light")
+        compare(editor.text, markdown, "restyling changes no Markdown")
     }
 }

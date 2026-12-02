@@ -1,0 +1,44 @@
+import QtQuick
+import org.kde.kirigami as K
+import com.canpicasoft.folio.markdown
+
+// The values of the one note-content stylesheet (JOPL-0165), from the KDE theme and units. The
+// reader, the search preview and the editor each place one in their view, so the colours follow
+// that view's colour set. Change note-content styling here, not in a view.
+MarkdownStyle {
+    id: style
+    visible: false
+
+    linkColor: K.Theme.linkColor
+    codeBackground: K.Theme.alternateBackgroundColor
+    codeAccentColor: K.Theme.highlightColor
+    codeLabelColor: K.Theme.disabledTextColor
+    // The colour of K.Separator.
+    ruleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, K.Theme.frameContrast)
+    fixedFont: K.Theme.fixedWidthFont
+    codeLabelFont: Qt.font({pointSize: K.Theme.smallFont.pointSize, bold: true})
+
+    paragraphSpacing: K.Units.largeSpacing
+    listItemSpacing: K.Units.smallSpacing
+    sectionSpacing: K.Units.gridUnit
+    listIndent: 2 * K.Units.gridUnit
+    quoteIndent: K.Units.gridUnit
+    tableCellPadding: K.Units.smallSpacing
+
+    codeInsetLeft: 2 * K.Units.largeSpacing
+    codeInsetRight: K.Units.largeSpacing
+    codeInsetY: K.Units.largeSpacing + K.Units.smallSpacing
+    codeHeaderHeight: Math.max(labelMetrics.height, copyProbe.implicitHeight)
+    codeHeaderSpacing: K.Units.smallSpacing
+    codeAccentWidth: Math.max(2, Math.round(K.Units.smallSpacing * .75))
+
+    FontMetrics {
+        id: labelMetrics
+        font: style.codeLabelFont
+    }
+    NoteCodeFrame.CopyButton {
+        id: copyProbe
+        visible: false
+        icon.name: "edit-copy"
+    }
+}

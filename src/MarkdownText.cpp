@@ -1,5 +1,6 @@
 #include "MarkdownText.h"
 #include "MarkdownImport.h"
+#include "MarkdownStyle.h"
 #include <QImage>
 #include <QPixmap>
 #include <QTextBlock>
@@ -40,10 +41,36 @@ void MarkdownText::setTextDocument(QQuickTextDocument *textDocument)
     Q_EMIT textDocumentChanged();
 }
 
+MarkdownStyle *MarkdownText::style() const
+{
+    return m_style;
+}
+
+void MarkdownText::setStyle(MarkdownStyle *style)
+{
+    if (m_style == style)
+        return;
+    if (m_style)
+        m_style->disconnect(this);
+    m_style = style;
+    if (m_style)
+        connect(m_style, &MarkdownStyle::restyleRequested, this, &MarkdownText::restyle);
+    restyle();
+    Q_EMIT styleChanged();
+}
+
 void MarkdownText::load(const QString &markdown)
 {
-    if (QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr)
+    if (QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr) {
         document->setMarkdown(markdown, MarkdownImport::features);
+        restyle();
+    }
+}
+
+void MarkdownText::restyle()
+{
+    if (QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr; document && m_style)
+        m_style->apply(document);
 }
 
 void MarkdownText::fitImages(qreal maxWidth)
