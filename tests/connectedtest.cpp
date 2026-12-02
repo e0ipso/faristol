@@ -31,6 +31,27 @@
 
 using namespace Qt::StringLiterals;
 
+namespace
+{
+// Screen-reader announcements that QML sends with Accessible.announce while recording is on.
+QVariantList recordedAnnouncements;
+QAccessible::UpdateHandler previousAccessibilityHandler = nullptr;
+bool recordingAnnouncements = false;
+
+void recordAnnouncement(QAccessibleEvent *event)
+{
+    if (event->type() == QAccessible::Announcement) {
+        const auto *announcement = static_cast<QAccessibleAnnouncementEvent *>(event);
+        recordedAnnouncements.append(QVariantMap{
+            {u"message"_s, announcement->message()},
+            {u"assertive"_s, announcement->politeness() == QAccessible::AnnouncementPoliteness::Assertive},
+        });
+    }
+    if (previousAccessibilityHandler)
+        previousAccessibilityHandler(event);
+}
+} // namespace
+
 class ConnectedFixture : public QObject
 {
     Q_OBJECT
@@ -355,6 +376,27 @@ public:
         return snapshot;
     }
 
+    // Records each Accessible.announce call as {message, assertive} until recording stops.
+    // Starting clears the earlier record.
+    Q_INVOKABLE void recordAnnouncements(bool record)
+    {
+        if (record == recordingAnnouncements)
+            return;
+        recordingAnnouncements = record;
+        if (record) {
+            recordedAnnouncements.clear();
+            previousAccessibilityHandler = QAccessible::installUpdateHandler(recordAnnouncement);
+        } else {
+            QAccessible::installUpdateHandler(previousAccessibilityHandler);
+            previousAccessibilityHandler = nullptr;
+        }
+    }
+
+    Q_INVOKABLE QVariantList announcements() const
+    {
+        return recordedAnnouncements;
+    }
+
     // Reads the direct children of an item in the live QAccessible tree, the tree that
     // platform bridges such as AT-SPI publish. Each entry has the child's name and role,
     // and whether the child reports this item's interface as its parent.
@@ -666,6 +708,7 @@ public Q_SLOTS:
 
     void cleanupTestCase()
     {
+        fixture.recordAnnouncements(false);
         QDesktopServices::unsetUrlHandler(u"joplin"_s);
         QDesktopServices::unsetUrlHandler(u"https"_s);
     }

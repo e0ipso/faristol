@@ -16,6 +16,7 @@ qt_add_qml_module(joplin-folio
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/com/canpicasoft/folio"
     QML_FILES
         Main.qml
+        Announcer.qml
         Breadcrumbs.qml
         Jacket.qml
         MarkdownSections.js

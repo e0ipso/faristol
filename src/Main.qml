@@ -1336,7 +1336,8 @@ C.ApplicationWindow {
     }
     // Assistive technology hears a status or alert when its text changes, without a focus move.
     component StatusText: Txt {Accessible.role:Accessible.StatusBar;Accessible.name:text}
-    component Alert: K.InlineMessage {type:K.MessageType.Error;Accessible.role:Accessible.AlertMessage;Accessible.name:text}
+    component Alert: K.InlineMessage {id:alert;type:K.MessageType.Error;Accessible.role:Accessible.AlertMessage;Accessible.name:text
+        Announcer {target:alert}}
     // Page titles and section labels, reachable with screen-reader heading navigation.
     component Heading: Txt {Accessible.role:Accessible.Heading;Accessible.name:text}
     component BigTitle: Heading {font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal}
@@ -1454,8 +1455,9 @@ C.ApplicationWindow {
         }
         Rule {}
         Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive;text:win.problem;Layout.fillWidth:true}
-        C.ProgressBar {objectName:"pendingProgress";visible:win.pending;indeterminate:true;Layout.fillWidth:true
-            Accessible.role:Accessible.StatusBar;Accessible.name:qsTr("Working…")}
+        C.ProgressBar {id:pendingProgress;objectName:"pendingProgress";visible:win.pending;indeterminate:true;Layout.fillWidth:true
+            Accessible.role:Accessible.StatusBar;Accessible.name:qsTr("Working…")
+            Announcer {target:pendingProgress}}
         RowLayout {
             visible:!win.searchActive
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
@@ -1755,9 +1757,11 @@ C.ApplicationWindow {
                             }
                             Rule {}
                             StatusText {
+                                id:openingNoteStatus
                                 objectName:"openingNote"
                                 visible:!!win.openingNote && !win.noteOpenFailed
                                 text:qsTr("Opening note…")
+                                Announcer {target:openingNoteStatus}
                             }
                             Alert {
                                 objectName:"noteOpenError"
@@ -1913,6 +1917,7 @@ C.ApplicationWindow {
                                  : win.searchState === "complete" ? qsTr("No matches.") : qsTr("No matches so far.")
                         }
                         K.InlineMessage {
+                            id:searchLoadMessage
                             objectName:"searchLoadMessage"
                             Layout.fillWidth:true
                             visible:!!win.query && win.searchState !== "complete"
@@ -1921,6 +1926,7 @@ C.ApplicationWindow {
                                                                : qsTr("Loading note contents…")
                             Accessible.role:win.searchState === "failed" ? Accessible.AlertMessage : Accessible.StatusBar
                             Accessible.name:text
+                            Announcer {target:searchLoadMessage}
                             actions: [
                                 K.Action {
                                     text:qsTr("Retry")
@@ -2115,9 +2121,11 @@ C.ApplicationWindow {
                             }
                             Rule {visible:!!win.selectedSearchResult}
                             StatusText {
+                                id:searchPreviewLoadingStatus
                                 objectName:"searchPreviewLoading"
                                 visible:win.searchPreviewLoading
                                 text:qsTr("Loading note preview…")
+                                Announcer {target:searchPreviewLoadingStatus}
                             }
                             Alert {
                                 objectName:"searchPreviewError"

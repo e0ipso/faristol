@@ -24,7 +24,8 @@ add_test(NAME folio.window-state COMMAND folio-connected-tests -input "${CMAKE_C
 add_test(NAME folio.sync-target COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_sync_target.qml")
 add_test(NAME folio.fixture-attachments COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_fixture_attachments.qml")
 add_test(NAME folio.sync-folder COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_sync_folder.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder PROPERTIES
+add_test(NAME folio.announcements COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_announcements.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 find_program(APPSTREAMCLI appstreamcli)

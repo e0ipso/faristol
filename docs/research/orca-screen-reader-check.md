@@ -1,5 +1,26 @@
 # Orca screen-reader check
 
+## Result after JOPL-0142
+
+On 2 December 2026, after JOPL-0142, Orca spoke **Working…**, **Loading note
+contents…** and **Some note contents could not be loaded.** once each. The
+check reported `status-progress`, `status-loading` and `status-error` as pass
+in three consecutive runs. `search-selection` still passed and
+`heading-navigation` still failed, for the cause given below. The runs used
+Folio built from `fee4cb91ca9e541650dbf8dc4b1af895b09dc494` with the JOPL-0142
+change, Orca 46.1, Qt 6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2 and
+KWin 6.6.4 (X11).
+
+Folio now calls `Accessible.announce` from `src/Announcer.qml` when a
+progress, loading or error message appears or its text changes. Errors use
+assertive politeness and other messages use polite politeness. The status
+bar and alert roles and names did not change. The Orca check does not drive
+the connection error, the note-open error or the search preview messages.
+The `folio.announcements` test (`tests/tst_announcements.qml`) checks that
+each of them is announced once, through the same `Accessible.announce` call.
+
+## First result
+
 On 2 December 2026, Orca spoke the selected search result correctly. It did
 not speak the progress, loading or error text, and it had no heading
 navigation in Folio. Two of the three JOPL-0121 criteria failed. The run used
@@ -52,7 +73,7 @@ so it does not replace heading navigation.
 
 ## Follow-up
 
-- Announce Folio's progress, loading and error text with
+- Done in JOPL-0142: announce Folio's progress, loading and error text with
   `Accessible.announce`, then run the check again.
 - Decide whether the PRD's Orca row can require heading navigation while
   Orca's Qt support has none.
