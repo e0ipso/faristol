@@ -939,6 +939,63 @@ TestCase {
         verify(waitForPolish(win))
     }
 
+    // WCAG relative luminance contrast between two colours.
+    function contrast(first, second) {
+        const channel = value => value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+        const luminance = color => 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+        const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a)
+        return (light + 0.05) / (dark + 0.05)
+    }
+
+    function matchColors(text) {
+        const pattern = /<b><u><font color='([^']+)'>/g
+        const colors = []
+        for (let match = pattern.exec(text); match; match = pattern.exec(text))
+            colors.push(Qt.color(match[1]))
+        return colors
+    }
+
+    // The colour a row is drawn on: its own background, or the first opaque fill behind it.
+    function rowBackground(row) {
+        if (row.background?.color?.a > 0)
+            return row.background.color
+        for (let item = row.parent; item; item = item.parent) {
+            if (item.color?.a > 0)
+                return item.color
+        }
+        return win.color
+    }
+
+    // JOPL-0144: a matched word stays readable in a row that is not selected.
+    function test_unselectedMatchesContrastWithRow() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const linked = sampleNote("linked-console", "Linked console", "Open the [console page](https://example.test/console) **now**.")
+        openWindow({fixtureBooks: books, fixtureNotes: [linked].concat(Sample.notes())})
+        startSearch()
+        enterQuery("console")
+        selectSearchResultById("gate")
+
+        const rows = resultRows()
+        compare(rows.map(row => row.modelData.id).sort(), ["gate", "linked-console"])
+        verify(rows.some(row => !row.highlighted), "One row is not selected")
+        for (const row of rows) {
+            const background = rowBackground(row)
+            const texts = [row.contentItem.children[0].text, excerptItem(row).text]
+            const colors = [].concat(...texts.map(text => matchColors(text)))
+            verify(colors.length > 0, row.modelData.id + " marks its matches: " + texts)
+            for (const color of colors) {
+                verify(!Qt.colorEqual(color, background), row.modelData.id + " draws its match in the row background colour " + color)
+                if (row.highlighted) {
+                    // The selected row keeps its highlighted text colour for matches.
+                    verify(Qt.colorEqual(color, row.foreground), row.modelData.id + " selected match " + color)
+                } else {
+                    verify(contrast(color, background) >= 4.5,
+                           row.modelData.id + " match " + color + " on " + background + " has contrast " + contrast(color, background))
+                }
+            }
+        }
+    }
+
     function test_previewMarksMatches() {
         const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
         const linked = sampleNote("linked-console", "Linked console", "Open the [console page](https://example.test/console) **now**.")

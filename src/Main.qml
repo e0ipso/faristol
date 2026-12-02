@@ -1962,7 +1962,9 @@ C.ApplicationWindow {
                                         readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
                                         readonly property bool selectedColors: highlighted || down
                                         readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
-                                        readonly property color matchColor: selectedColors ? foreground : K.Theme.activeTextColor
+                                        // Matches keep the row's text colour, which always contrasts with the row
+                                        // background; bold and underline mark them (JOPL-0144).
+                                        readonly property color matchColor: foreground
                                         text:win.searchResultTitle(modelData)
                                         Accessible.description:modelData.path
                                         C.ToolTip.visible:hovered && resultPath.truncated
