@@ -1,0 +1,6 @@
+# Attachment fixtures are binary. A PDF cross-reference entry ends with a space,
+# so git must not diff these files or check them for whitespace (JOPL-0150).
+tests/data/attachments/*.pdf binary
+tests/data/attachments/*.odt binary
+tests/data/attachments/*.png binary
+tests/data/attachments/*.webm binary
