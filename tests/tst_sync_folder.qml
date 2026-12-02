@@ -634,6 +634,61 @@ TestCase {
         compare(lib.source, "fixture")
     }
 
+    // JOPL-0155: a large folder shows a loading status with its item count until the library is
+    // ready. Screen readers hear it once.
+    property int largestItemCount: 0
+    Connections {
+        target: test.lib
+        function onLoadingChanged() { test.largestItemCount = Math.max(test.largestItemCount, test.lib.itemCount) }
+    }
+
+    function test_largeFolderShowsLoadingStatus() {
+        const path = largeFolder()
+        largestItemCount = 0
+        fixture.recordAnnouncements(true)
+        fixture.clearSettings()
+        fixture.setSetting("Connection/syncFolder", path)
+        win = folio.createObject(test)
+        verify(win)
+        const status = control("libraryLoading")
+        verify(status.visible, "The status shows while the folder loads")
+        verify(lib.loading)
+        verify(status.text.startsWith("Loading the sync folder…"), status.text)
+        compare(status.Accessible.name, "Loading the sync folder…")
+        tryVerify(() => win.books.length > 0, 120000)
+        verify(!lib.loading)
+        verify(!status.visible, "The status clears when the library is ready")
+        compare(lib.loadedItems, 0)
+        compare(lib.itemCount, 0)
+        compare(largestItemCount, largeCount + largeBooks, "The read reports the number of item files")
+        wait(50)
+        const spoken = fixture.announcements().filter(entry => entry.message.startsWith("Loading the sync folder"))
+        compare(spoken.map(entry => entry.message + (entry.assertive ? " (assertive)" : "")), ["Loading the sync folder…"])
+        fixture.clearSettings()
+    }
+
+    function test_replacedFolderReadClearsLoadingStatus() {
+        const path = largeFolder()
+        // Recording starts before the window opens, as the screen reader is there before Folio.
+        fixture.recordAnnouncements(true)
+        openFolderWindow(libraryFolder())
+        const spoken = () => fixture.announcements().filter(entry => entry.message.startsWith("Loading the sync folder")).length
+        wait(50)
+        const before = spoken()
+        compare(lib.openSyncFolder(path), "")
+        const status = control("libraryLoading")
+        verify(status.visible)
+        tryVerify(() => spoken() === before + 1, 5000, "The status is announced")
+        verify(lib.loading, "The read is still running")
+        // Another library cancels the read and clears the status at once.
+        lib.openFixture([{id: "f", title: "Sample"}], [])
+        verify(!lib.loading)
+        verify(!status.visible)
+        wait(50)
+        compare(spoken(), before + 1, "Clearing the status says nothing more")
+        fixture.clearSettings()
+    }
+
     function test_mainShowsTheFolderLibrary() {
         const path = libraryFolder()
         fixture.clearSettings()

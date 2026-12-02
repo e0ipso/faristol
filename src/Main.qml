@@ -1838,6 +1838,22 @@ C.ApplicationWindow {
         C.ProgressBar {id:pendingProgress;objectName:"pendingProgress";visible:win.pending;indeterminate:true;Layout.fillWidth:true
             Accessible.role:Accessible.StatusBar;Accessible.name:qsTr("Working…")
             Announcer {target:pendingProgress}}
+        // A large sync folder takes a while to read (JOPL-0155). Screen readers hear the status once;
+        // the count changes only the shown text.
+        StatusText {
+            id:libraryLoadingStatus
+            objectName:"libraryLoading"
+            visible:library.loading
+            Layout.fillWidth:true
+            Layout.margins:K.Units.largeSpacing
+            wrapMode:Text.Wrap
+            text:library.itemCount > 0
+                ? qsTr("Loading the sync folder… %1 of %2 items").arg(Number(library.loadedItems).toLocaleString(Qt.locale(), "f", 0))
+                                                                 .arg(Number(library.itemCount).toLocaleString(Qt.locale(), "f", 0))
+                : qsTr("Loading the sync folder…")
+            Accessible.name:qsTr("Loading the sync folder…")
+            Announcer {target:libraryLoadingStatus}
+        }
         FirstRunPage {
             id:firstRunPage
             objectName:"firstRun"

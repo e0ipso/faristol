@@ -12,6 +12,7 @@
 #include <QUuid>
 #include <algorithm>
 #include <filesystem>
+#include <limits>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #endif
@@ -260,6 +261,15 @@ void SyncFolderSource::open(const QString &folder, bool canWrite)
         reading = nullptr;
         load(watcher->result());
     });
+    // The worker reports how many item files it has read. Progress reaches the GUI thread at most
+    // a few times a second.
+    auto report = [this, watcher]() {
+        if (watcher == reading)
+            Q_EMIT loadProgress(true, watcher->progressValue(), watcher->progressMaximum());
+    };
+    connect(watcher, &QFutureWatcherBase::progressRangeChanged, this, report);
+    connect(watcher, &QFutureWatcherBase::progressValueChanged, this, report);
+    Q_EMIT loadProgress(true, 0, 0);
     watcher->setFuture(promise->future());
     // The worker gets only the folder path and the promise, never this object.
     QThreadPool::globalInstance()->start([promise, folder]() {
@@ -276,6 +286,7 @@ void SyncFolderSource::close()
         reading->cancel();
         reading->deleteLater();
         reading = nullptr;
+        Q_EMIT loadProgress(false, 0, 0);
     }
     path.clear();
     writable = false;
@@ -285,17 +296,21 @@ void SyncFolderSource::close()
     skipped = 0;
 }
 
-SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, const QPromise<Scan> &promise)
+SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, QPromise<Scan> &promise)
 {
     Scan items;
     // Only root files are items. locks/, .resource/, temp/ and other directories are never read.
-    const auto entries = QDir(folder).entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::Name);
-    for (const auto &entry : entries) {
+    auto entries = QDir(folder).entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::Name);
+    entries.removeIf([](const QFileInfo &entry) {
+        return !itemFileName().match(entry.fileName()).hasMatch();
+    });
+    promise.setProgressRange(0, int(std::min<qsizetype>(entries.size(), std::numeric_limits<int>::max())));
+    int read = 0;
+    for (const auto &entry : std::as_const(entries)) {
         if (promise.isCanceled())
             return {};
+        promise.setProgressValue(int(std::min<qsizetype>(read++, std::numeric_limits<int>::max())));
         const auto name = entry.fileName();
-        if (!itemFileName().match(name).hasMatch())
-            continue;
         const auto content = readItemFile(entry);
         const auto item = content ? parseItem(*content, name.chopped(3)) : std::nullopt;
         if (!item) {
@@ -321,6 +336,7 @@ void SyncFolderSource::load(Scan items)
     folders = std::move(items.folders);
     notes = std::move(items.notes);
     skipped = items.skipped;
+    Q_EMIT loadProgress(false, 0, 0);
 
     listLibrary(
         [this](QVariantList listedFolders, QVariantList listedNotes) {

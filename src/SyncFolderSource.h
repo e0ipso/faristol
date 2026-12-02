@@ -26,9 +26,10 @@ public:
     // large folder does not freeze the window. Then emits libraryReady, the search bodies and,
     // when it skipped files, failed with their count, on the GUI thread and never before control
     // returns to the event loop. A folder that is not `writable` (end-to-end encryption) opens
-    // read-only.
+    // read-only. loadProgress reports the read, and ends just before libraryReady.
     void open(const QString &path, bool writable);
-    // Forgets the folder and drops a read that has not finished.
+    // Forgets the folder and drops a read that has not finished. Emits loadProgress(false) when it
+    // drops a read.
     void close();
 
     void loadNote(QString id, int requestId) override;
@@ -79,7 +80,8 @@ private:
     QFutureWatcher<Scan> *reading = nullptr;
 
     // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
-    static Scan scan(const QString &folder, const QPromise<Scan> &promise);
+    // Reports the number of item files as its progress range and the files read as its value.
+    static Scan scan(const QString &folder, QPromise<Scan> &promise);
     // Runs on the GUI thread. Keeps the items of a finished read and emits them.
     void load(Scan items);
     // Reads the item file `id` again, so an opened note shows its current content.

@@ -39,6 +39,10 @@ public:
 
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
+    // A source that reads its library in the background reports the read: `loading` is true until
+    // just before libraryReady or until the read is dropped. `total` is the number of items, or
+    // 0 while it is not known; `loaded` is the number read so far.
+    void loadProgress(bool loading, int loaded, int total);
     // Maps each note ID to {body, markup_language}, so excerpts read HTML notes as HTML.
     void searchBodiesReady(QVariantMap bodies);
     // Notes whose details no longer match the library list: moved or renamed rows, and IDs the source no longer has.

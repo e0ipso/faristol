@@ -19,11 +19,20 @@ class Library : public QObject
     Q_PROPERTY(QString source READ source NOTIFY sourceChanged)
     // The open sync folder uses end-to-end encryption, so Folio must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
+    // A source is reading its library in the background (the sync folder, JOPL-0155). It stays
+    // true until that library is ready or another library replaces it.
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    // How many items the read has done, and of how many; itemCount is 0 while it is not known.
+    Q_PROPERTY(int loadedItems READ loadedItems NOTIFY loadingChanged)
+    Q_PROPERTY(int itemCount READ itemCount NOTIFY loadingChanged)
 public:
     explicit Library(Api *service, QObject *parent = nullptr);
 
     QString source() const;
     bool syncFolderReadOnly() const;
+    bool loading() const;
+    int loadedItems() const;
+    int itemCount() const;
 
     Q_INVOKABLE void connectService(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void disconnectService();
@@ -55,6 +64,7 @@ public:
 Q_SIGNALS:
     void sourceChanged();
     void syncFolderChanged();
+    void loadingChanged();
     void libraryReady(QVariantList folders, QVariantList notes);
     void searchBodiesReady(QVariantMap bodies);
     void searchNotesReconciled(QVariantList updated, QStringList removed);
@@ -76,6 +86,12 @@ private:
     LibrarySource *active = nullptr;
     QString syncFolder;
     bool syncFolderEncrypted = false;
+    struct LoadProgress {
+        bool loading = false;
+        int loaded = 0;
+        int total = 0;
+        bool operator==(const LoadProgress &) const = default;
+    } load;
     // Resource entries by resourceKey, and the keys of loads that have not ended.
     QHash<QString, QVariantMap> resources;
     QSet<QString> loadingResources;

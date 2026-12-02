@@ -35,6 +35,13 @@ void Library::attach(LibrarySource *source)
         Q_EMIT libraryReady(folders, notes);
     });
     connect(source, &LibrarySource::failed, this, &Library::failed);
+    connect(source, &LibrarySource::loadProgress, this, [this](bool loading, int loaded, int total) {
+        const LoadProgress next{loading, loading ? loaded : 0, loading ? total : 0};
+        if (next == load)
+            return;
+        load = next;
+        Q_EMIT loadingChanged();
+    });
     relay(source, &LibrarySource::searchBodiesReady, &Library::searchBodiesReady);
     relay(source, &LibrarySource::searchNotesReconciled, &Library::searchNotesReconciled);
     relay(source, &LibrarySource::searchLoadFinished, &Library::searchLoadFinished);
@@ -121,6 +128,21 @@ void Library::setSyncFolder(const QString &path, bool encrypted)
     syncFolderEncrypted = encrypted;
     if (wasReadOnly != syncFolderReadOnly())
         Q_EMIT syncFolderChanged();
+}
+
+bool Library::loading() const
+{
+    return load.loading;
+}
+
+int Library::loadedItems() const
+{
+    return load.loaded;
+}
+
+int Library::itemCount() const
+{
+    return load.total;
 }
 
 bool Library::syncFolderReadOnly() const
