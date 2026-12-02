@@ -3,9 +3,9 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
-#include <QDesktopServices>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
