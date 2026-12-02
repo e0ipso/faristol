@@ -813,8 +813,13 @@ C.ApplicationWindow {
                 id:sidebar
                 readonly property var artwork:win.book ? NotebookArtwork.forNotebook(win.book) : null
                 readonly property var parentBook:win.byId.get(win.book?.parent_id)
+                // Match the list rows' text inset for the parent action, title and section headings.
+                readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
+                // Depend only on the window width, so mixed and leaf notebooks keep one sidebar width.
+                readonly property real fixedWidth:Math.round(Math.min(win.width*.29,20*win.u))
                 visible:!!win.book
-                Layout.preferredWidth:Math.min(win.width*.29,20*win.u);Layout.fillHeight:true
+                Layout.preferredWidth:fixedWidth;Layout.minimumWidth:fixedWidth;Layout.maximumWidth:fixedWidth
+                Layout.fillHeight:true
                 K.Theme.colorSet:K.Theme.Window
                 K.Theme.inherit:false
                 color:K.Theme.backgroundColor
@@ -823,6 +828,8 @@ C.ApplicationWindow {
                     Action {
                         id:parentAction
                         readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
+                        objectName:"sidebarParent"
+                        // The tool button's own padding aligns its icon with the list row icons.
                         Layout.margins:K.Units.smallSpacing
                         Layout.maximumWidth:sidebar.width-2*Layout.margins
                         text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
@@ -835,8 +842,10 @@ C.ApplicationWindow {
                         onClicked:win.up()
                     }
                     Jacket {
+                        objectName:"sidebarJacket"
                         Layout.fillWidth:true
-                        Layout.preferredHeight:Math.min(6*win.u,sidebar.height*.24)
+                        // A banner strip in the Sidebar mockup's proportions, not a cover.
+                        Layout.preferredHeight:Math.round(Math.min(sidebar.width*.23,sidebar.height*.24))
                         visible:!!sidebar.artwork
                         paper:sidebar.artwork?.paper ?? "transparent"
                         ink:sidebar.artwork?.ink ?? "transparent"
@@ -844,7 +853,9 @@ C.ApplicationWindow {
                         motif:sidebar.artwork?.motif ?? 0
                     }
                     Txt {
-                        Layout.fillWidth:true;Layout.margins:K.Units.largeSpacing
+                        objectName:"sidebarTitle"
+                        Layout.fillWidth:true;Layout.leftMargin:sidebar.inset;Layout.rightMargin:sidebar.inset
+                        Layout.topMargin:sidebar.inset;Layout.bottomMargin:K.Units.smallSpacing
                         text:win.book ? win.label(win.book) : ""
                         maximumLineCount:2;elide:Text.ElideRight
                         font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.Wrap
@@ -852,6 +863,7 @@ C.ApplicationWindow {
                     ListView {
                         id:toc
                         Layout.fillHeight:true;Layout.fillWidth:true;clip:true
+                        bottomMargin:sidebar.inset
                         model:win.sidebarRows
                         C.ScrollBar.vertical:C.ScrollBar {}
                         delegate:Loader {
@@ -862,23 +874,43 @@ C.ApplicationWindow {
                             Component {
                                 id:sidebarHeading
                                 RowLayout {
-                                    spacing:K.Units.smallSpacing
+                                    spacing:K.Units.largeSpacing
                                     Txt {
-                                        Layout.leftMargin:K.Units.largeSpacing;Layout.topMargin:K.Units.smallSpacing
+                                        objectName:"sidebarHeading"
+                                        Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
+                                        Layout.bottomMargin:K.Units.smallSpacing
                                         text:sidebarRow.modelData.heading;font.bold:true
                                     }
-                                    Rule {Layout.rightMargin:K.Units.largeSpacing;Layout.topMargin:K.Units.smallSpacing}
+                                    Rule {
+                                        Layout.rightMargin:sidebar.inset
+                                        Layout.topMargin:2*K.Units.largeSpacing;Layout.bottomMargin:K.Units.smallSpacing
+                                    }
                                 }
                             }
                             Component {
                                 id:sidebarEntry
                                 C.ItemDelegate {
+                                    id:entry
                                     readonly property var row:sidebarRow.modelData
                                     text:row.folder ? win.label(row.folder) : row.note.title
                                     icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
                                     enabled:!win.editing&&!win.pending
                                     highlighted:enabled && !!row.note && win.current?.id===row.note.id
+                                    focusPolicy:Qt.StrongFocus
+                                    // Leave room for the child notebook's forward cue.
+                                    rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
                                     onClicked:row.folder ? win.openBook(row.folder) : win.openNote(row.note)
+                                    K.Icon {
+                                        id:forward
+                                        objectName:"sidebarForward"
+                                        visible:!!entry.row.folder
+                                        anchors.right:parent.right;anchors.rightMargin:K.Units.largeSpacing
+                                        anchors.verticalCenter:entry.contentItem.verticalCenter
+                                        width:K.Units.iconSizes.sizeForLabels;height:width
+                                        source:win.themedIcon("go-next")
+                                        isMask:true
+                                        color:K.Theme.disabledTextColor
+                                    }
                                 }
                             }
                         }

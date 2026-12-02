@@ -255,4 +255,58 @@ TestCase {
         tryVerify(() => win.book?.id === notebooks[0].id)
         compare(win.current, null)
     }
+
+    function focusByTab(item, description) {
+        for (let step = 0; step < 40 && !item.activeFocus; ++step)
+            keyClick(Qt.Key_Tab)
+        verify(item.activeFocus, description + " is in the tab order")
+        verify(item.visualFocus, description + " shows keyboard focus")
+    }
+
+    function test_sidebarHierarchy() {
+        // The narrow review width with a larger desktop font.
+        openWindow({width: 720, height: 600, font: Qt.font({pointSize: 16})})
+        verify(win.font.pointSize >= 16)
+        win.openBook(win.byId.get("bravo"))
+        tryVerify(() => win.book?.id === "bravo")
+        const title = visibleItem(item => item.objectName === "sidebarTitle", "Sidebar title")
+        const sidebar = title.parent.parent
+        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar", sidebar)
+        const jacket = visibleItem(item => item.objectName === "sidebarJacket", "Sidebar banner", sidebar)
+        // The banner is a strip, not a cover.
+        verify(jacket.height > 0)
+        verify(jacket.height <= sidebar.width * .25, "Banner height " + jacket.height)
+        const mixedWidth = sidebar.width
+
+        for (const id of ["proc", "tickets"]) {
+            const row = sidebarEntry(id, list)
+            const cue = findVisibleItem(row, item => item.objectName === "sidebarForward")
+            verify(cue, "Child notebook " + id + " has a forward cue")
+            compare(String(cue.source), "go-next")
+            const cueTop = cue.mapToItem(row, 0, 0).y
+            verify(cueTop >= 0 && cueTop + cue.height <= row.height, "Forward cue fits its row")
+            verify(cue.mapToItem(sidebar, cue.width, 0).x <= sidebar.width, "Forward cue fits the sidebar")
+        }
+        const handoff = sidebarEntry("handoff", list)
+        verify(!findVisibleItem(handoff, item => item.objectName === "sidebarForward"),
+               "Notes have no forward cue")
+
+        // Parent, child and note actions stay keyboard reachable with visible focus.
+        focusByTab(visibleItem(item => item.objectName === "sidebarParent", "Parent action", sidebar),
+                   "Parent action")
+        const procedures = sidebarEntry("proc", list)
+        focusByTab(procedures, "Child notebook")
+        verify(procedures.mapToItem(sidebar, procedures.width, 0).x <= sidebar.width)
+        focusByTab(handoff, "Note")
+        keyClick(Qt.Key_Space)
+        tryVerify(() => win.current?.id === "handoff")
+        verify(handoff.highlighted)
+
+        // A leaf notebook keeps the mixed notebook's sidebar width.
+        mouseClick(sidebarEntry("proc", list))
+        tryVerify(() => win.book?.id === "proc" && win.current?.id === "gate")
+        verify(waitForPolish(win))
+        compare(sidebar.width, mixedWidth)
+        verify(sidebarEntry("gate", list).highlighted)
+    }
 }
