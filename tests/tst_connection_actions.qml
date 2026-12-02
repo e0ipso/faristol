@@ -209,4 +209,83 @@ TestCase {
         tryCompare(win, "online", false)
         compare(win.sourceName, "Sample library")
     }
+
+    function typeText(text) {
+        for (const character of text)
+            keyClick(character)
+    }
+
+    function connectAttempted() {
+        return fixture.requests.some(request => request.path === "/ping")
+    }
+
+    function test_returnInTokenFieldConnects_data() {
+        return [{tag: "return", key: Qt.Key_Return}, {tag: "enter", key: Qt.Key_Enter}]
+    }
+
+    function test_returnInTokenFieldConnects(data) {
+        const popup = openConnectionDialog()
+        portField().value = fixture.port
+        tryCompare(tokenField(), "activeFocus", true)
+        typeText("fixture")
+        compare(tokenField().text, "fixture")
+        keyClick(data.key)
+        tryCompare(popup, "visible", false)
+        verify(win.online)
+        verify(connectAttempted())
+    }
+
+    function test_returnInPortFieldConnects_data() {
+        return [{tag: "return", key: Qt.Key_Return}, {tag: "enter", key: Qt.Key_Enter}]
+    }
+
+    function test_returnInPortFieldConnects(data) {
+        const popup = openConnectionDialog()
+        tokenField().text = "fixture"
+        const port = portField()
+        port.contentItem.forceActiveFocus(Qt.TabFocusReason)
+        port.contentItem.selectAll()
+        typeText(String(fixture.port))
+        keyClick(data.key)
+        tryCompare(popup, "visible", false)
+        verify(win.online)
+        compare(win.connectedPort, fixture.port)
+        verify(connectAttempted())
+    }
+
+    function test_returnWithBlankTokenDoesNotConnect_data() {
+        return [
+            {tag: "empty token, token field", token: "", inPort: false},
+            {tag: "blank token, token field", token: "   ", inPort: false},
+            {tag: "empty token, port field", token: "", inPort: true},
+            {tag: "blank token, port field", token: "   ", inPort: true}
+        ]
+    }
+
+    function test_returnWithBlankTokenDoesNotConnect(data) {
+        const popup = openConnectionDialog()
+        portField().value = fixture.port
+        tokenField().text = data.token
+        if (data.inPort)
+            portField().contentItem.forceActiveFocus(Qt.TabFocusReason)
+        else
+            tokenField().forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        keyClick(Qt.Key_Enter)
+        verify(!win.pending)
+        verify(popup.opened)
+        verify(!win.online)
+        compare(fixture.requests.length, 0)
+    }
+
+    function test_escapeCancelsConnectDialog() {
+        const popup = openConnectionDialog()
+        tryCompare(tokenField(), "activeFocus", true)
+        typeText("fixture")
+        keyClick(Qt.Key_Escape)
+        tryCompare(popup, "visible", false)
+        verify(!win.online)
+        verify(!win.pending)
+        compare(fixture.requests.length, 0)
+    }
 }

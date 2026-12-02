@@ -1494,25 +1494,29 @@ C.ApplicationWindow {
     C.Dialog {
         id:connection;modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
         property string problem: ""
+        readonly property bool canConnect: !!token.text.trim()&&!win.pending
+        function submit() {
+            if(!canConnect)return
+            problem=""
+            win.pending=true
+            service.connectLibrary(token.text, portBox.value, win.editing ? win.book.id : "",
+                                   win.editing && !win.creating ? win.current.id : "")
+        }
         closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
         contentItem:ColumnLayout {
             spacing:K.Units.mediumSpacing
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service and copy its authorization token.")}
-            C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText}
-            RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing}}
+            C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText;onAccepted:connection.submit()}
+            RowLayout {Txt {text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing
+                    Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}}
             Txt {text:qsTr("The token is kept for this session.")}
             K.InlineMessage {visible:!!connection.problem;text:connection.problem;type:K.MessageType.Error;Layout.fillWidth:true}
             RowLayout {Layout.alignment:Qt.AlignRight
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
                 C.Button {
                     text:win.pending?qsTr("Connecting…"):qsTr("Connect")
-                    enabled:!!token.text.trim()&&!win.pending
-                    onClicked:{
-                        connection.problem=""
-                        win.pending=true
-                        service.connectLibrary(token.text, portBox.value, win.editing ? win.book.id : "",
-                                               win.editing && !win.creating ? win.current.id : "")
-                    }
+                    enabled:connection.canConnect
+                    onClicked:connection.submit()
                 }
             }
         }
