@@ -30,7 +30,7 @@ Folio’s primary library is the local folder that Joplin Desktop uses as its Fi
 
 - Opening, searching, reading, and saving work without an internet connection or cloud account. Folio reads and writes the folder that the user picks. It does not configure or run Joplin’s sync, and it has no remote endpoint, publishing, or collaboration flow in this release. Joplin picks up Folio’s changes on its next sync.
 - A successful save means Folio wrote the item into the folder atomically, then read it back and verified it. When Folio uses the Web Clipper service, it keeps the token in memory for the session and never stores it.
-- Folio keeps its own preferences on a **Configure Folio** page: the sync folder path, the Web Clipper port, the window state, and the sort order. The token, the host, and the KDE colors, fonts, icons, and spacing are never Folio preferences.
+- Folio keeps its own preferences on a **Configure Folio** page: the sync folder path, the Web Clipper port, the window state, the notebook and note sort order, and the notebook card size. The token, the host, and the KDE colors, fonts, icons, and spacing are never Folio preferences.
 - If the folder or the service is unavailable, the token is rejected, or a save fails, identify the problem and allow retry. Keep an unsaved draft available. Never report success for an unverified save. Folio refuses a folder whose sync target version it does not support and refuses to edit encrypted items. It never deletes or renames item files. If a note changed on disk after Folio loaded it, Folio keeps the draft and offers a reload. When Joplin syncs a note that also changed elsewhere, Joplin resolves the conflict with its auto-merge or a conflict copy.
 
 ### 2. Browse notebooks at any depth
@@ -67,9 +67,22 @@ Joplin’s custom notebook emoji is independent of the cover. Show it wherever t
 
 Render Markdown paragraphs, lists, links, tables, and fenced code. Preserve code whitespace and offer a copy action per block. Internal note links open the target in its actual notebook. The reader shows the title and modification date.
 
-**New note** or **Ctrl+N** creates a Markdown draft in the current notebook. **Edit note** or **F2** opens Markdown source. **Save** or **Ctrl+S** saves the title and body, then returns to reading. Canceling a changed draft or closing its window requires an explicit discard decision. A title or body edit preserves the note ID, notebook, tags, resource references, and unrelated metadata.
+The reader also shows inline #tags, images, video, and attachments:
 
-Full local Joplin feature coverage remains a longer-term goal. For this release, **Open in Joplin** opens the exact item for attachments, rich-text editing, history, tags, to-do management, and plugin-specific actions. Preserve imported HTML and unsupported markup. Offer read-only presentation or a handoff for content Folio cannot safely edit. Locked content keeps its existing restrictions. See the [earlier feature inventory](docs/research/joplin-feature-coverage.md) for future local coverage.
+- An inline `#tag` in the note body renders as a link. Activating it opens a search for that tag.
+- An image resource renders inline.
+- A video renders as an HTML video player.
+- Another attachment renders as an item that the user can open in the desktop's default application.
+
+**New note** or **Ctrl+N** creates a Markdown draft in the current notebook. **Edit note** or **F2** opens a WYSIWYG editor that shows formatting as it will read and saves Markdown. A button bar above the editor applies formatting. The editor has no separate preview in this release. A video shows in the editor as its Markdown or HTML source, as written. **Save** or **Ctrl+S** saves the title and body, then returns to reading. Canceling a changed draft or closing its window requires an explicit discard decision. A title or body edit preserves the note ID, notebook, tags, resource references, and unrelated metadata. A note that the user opens and saves without changes keeps its body byte for byte.
+
+To attach a file, the user drags it into the editor. Folio stores the file as a Joplin resource and puts a link to that resource in the note.
+
+Full local Joplin feature coverage remains a longer-term goal. For this release, **Open in Joplin** opens the exact item for history, Joplin tag management, to-do management, and plugin-specific actions. Preserve imported HTML and unsupported markup. Offer read-only presentation or a handoff for content Folio cannot safely edit. Locked content keeps its existing restrictions. See the [earlier feature inventory](docs/research/joplin-feature-coverage.md) for future local coverage.
+
+### 6. Import documents
+
+**Import** brings a Markdown (`.md`) or Word (`.docx`) file into the library as a new note. A wizard asks for the file, confirms the document type, lets the user choose the target notebook, and shows the title and a preview before it creates the note. Word import converts the document with pandoc when pandoc is installed. Without pandoc, the wizard explains how to install it and offers no Word import.
 
 ## Release acceptance
 
@@ -88,4 +101,4 @@ Full local Joplin feature coverage remains a longer-term goal. For this release,
 
 ## Delivery state
 
-The **native prototype** demonstrates local API access, the full catalog of 20 cover motifs, nested shelves, breadcrumb overflow, Markdown reading and editing, and title search. A 120-level API fixture exercised deep navigation. The **interactive HTML designs** demonstrate persistent sidebar navigation and full-text results with previews. Those interactions and validation against a disposable real Joplin profile are first-release work. The first release reads and writes the File system sync folder directly, so it does not need Joplin Desktop to run. The [Joplin sync-folder format](docs/research/joplin-filesystem-sync.md) records the rules Folio follows.
+The **native prototype** demonstrates local API access, the full catalog of 20 cover motifs, nested shelves, breadcrumb overflow, Markdown reading, Markdown source editing, and title search. A 120-level API fixture exercised deep navigation. The **interactive HTML designs** demonstrate persistent sidebar navigation and full-text results with previews. Those interactions, the WYSIWYG editor, attachments, the import wizard, the sort order and card size preferences, and validation against a disposable real Joplin profile are first-release work. The first release reads and writes the File system sync folder directly, so it does not need Joplin Desktop to run. The [Joplin sync-folder format](docs/research/joplin-filesystem-sync.md) records the rules Folio follows.
