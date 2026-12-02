@@ -30,10 +30,14 @@ TestCase {
         fuzzyCompare(contrast("#ffffff", "#ffffff"), 1, 0.001)
     }
 
-    function test_captionInkOnPaper() {
+    function test_captionInkOnPaper_data() {
+        return [{tag: "light", dark: false}, {tag: "dark", dark: true}]
+    }
+
+    function test_captionInkOnPaper(data) {
         const failures = []
         for (let motif = 0; motif < NotebookArtwork.palettes.length; ++motif) {
-            const artwork = NotebookArtwork.forMotif(motif)
+            const artwork = NotebookArtwork.forMotif(motif, data.dark)
             const ratio = contrast(artwork.ink, artwork.paper)
             if (ratio < minimumRatio)
                 failures.push("palette " + motif + " (ink " + artwork.ink + " on paper " + artwork.paper

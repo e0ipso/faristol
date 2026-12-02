@@ -24,21 +24,68 @@ const palettes = [
     ["#c4dfec", "#214d65", "#598fb5"]
 ]
 
-function forMotif(motif) {
-    const [paper, ink, spot] = palettes[motif]
+// docs/design/Library dark.png dims each paper channel to about 75.5%. The ink keeps its hue and
+// darkens only as far as WCAG AA text contrast on the dimmed paper needs. The spot stays unchanged.
+const darkPaperScale = 0.755
+const darkInkStep = 0.02
+const minimumInkContrast = 4.5
+
+function scaled(hex, factor) {
+    return "#" + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * factor)
+                                .toString(16).padStart(2, "0")).join("")
+}
+
+function luminance(hex) {
+    const [r, g, b] = [1, 3, 5].map(i => {
+        const value = parseInt(hex.slice(i, i + 2), 16) / 255
+        return value <= 0.03928 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrast(first, second) {
+    const a = luminance(first)
+    const b = luminance(second)
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+function dimmed([paper, ink, spot]) {
+    const darkPaper = scaled(paper, darkPaperScale)
+    let factor = 1
+    let darkInk = ink
+    while (contrast(darkInk, darkPaper) < minimumInkContrast && factor > darkInkStep) {
+        factor -= darkInkStep
+        darkInk = scaled(ink, factor)
+    }
+    return [darkPaper, darkInk, spot]
+}
+
+// Same order as palettes, so a notebook keeps its motif and spot in both schemes.
+const darkPalettes = palettes.map(dimmed)
+
+// Qt::ColorScheme::Dark. The Qt.ColorScheme enum is not visible in a .pragma library script.
+const colorSchemeDark = 2
+
+// The KDE platform theme reports Dark for a dark colour scheme such as Breeze Dark.
+function darkScheme() {
+    return Qt.styleHints.colorScheme === colorSchemeDark
+}
+
+function forMotif(motif, dark = darkScheme()) {
+    const [paper, ink, spot] = (dark ? darkPalettes : palettes)[motif]
     return {motif, paper, ink, spot}
 }
 
-function forNotebookId(id) {
+function forNotebookId(id, dark = darkScheme()) {
     // FNV-1a over the identifier. Neither library metadata nor list order participates.
     let hash = 2166136261
     for (let i = 0; i < id.length; ++i)
         hash = Math.imul(hash ^ id.charCodeAt(i), 16777619)
-    return forMotif((hash >>> 0) % palettes.length)
+    return forMotif((hash >>> 0) % palettes.length, dark)
 }
 
 // Only the built-in sample notebooks carry a cover. Connected notebooks keep the ID-based allocator.
-function forNotebook(book) {
+function forNotebook(book, dark = darkScheme()) {
     return Number.isInteger(book.cover) && book.cover >= 0 && book.cover < palettes.length
-        ? forMotif(book.cover) : forNotebookId(book.id)
+        ? forMotif(book.cover, dark) : forNotebookId(book.id, dark)
 }

@@ -64,7 +64,7 @@ TestCase {
         const keys = palettes.map(paletteKey)
         compare(new Set(keys).size, keys.length, "The catalog repeats a palette")
         for (let motif = 0; motif < palettes.length; ++motif) {
-            const artwork = NotebookArtwork.forMotif(motif)
+            const artwork = NotebookArtwork.forMotif(motif, false)
             compare(artwork.motif, motif)
             compare([artwork.paper, artwork.ink, artwork.spot], palettes[motif])
         }
@@ -109,5 +109,47 @@ TestCase {
         const id = "22222222222222222222222222222222"
         const cover = (NotebookArtwork.forNotebookId(id).motif + 1) % NotebookArtwork.palettes.length
         compare(NotebookArtwork.forNotebook({id: id, cover: cover}), NotebookArtwork.forMotif(cover))
+    }
+
+    function brightness(hex) {
+        const color = Qt.color(hex)
+        return 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+    }
+
+    function test_darkSchemeKeepsIdentity() {
+        const books = [{id: "22222222222222222222222222222222"}, {id: "work"}]
+        for (let cover = 0; cover < NotebookArtwork.palettes.length; ++cover)
+            books.push({id: "22222222222222222222222222222222", cover: cover})
+        for (const book of books) {
+            const light = NotebookArtwork.forNotebook(book, false)
+            const dark = NotebookArtwork.forNotebook(book, true)
+            const name = JSON.stringify(book)
+            compare(dark.motif, light.motif, "Motif changed in the dark scheme for " + name)
+            compare(dark.spot, light.spot, "Spot changed in the dark scheme for " + name)
+            verify(brightness(dark.paper) < brightness(light.paper),
+                   "Dark paper " + dark.paper + " is not dimmer than " + light.paper + " for " + name)
+            verify(brightness(dark.ink) <= brightness(light.ink),
+                   "Dark ink " + dark.ink + " is lighter than " + light.ink + " for " + name)
+        }
+    }
+
+    function test_darkPapersFollowDesign() {
+        // Covers 0 to 5 are the sample shelf. Their dark papers come from docs/design/Library dark.png.
+        const designPapers = ["#b67d6e", "#8ea0bc", "#a9a2b8", "#8ba291", "#b99d69", "#8ea5a3"]
+        for (let motif = 0; motif < designPapers.length; ++motif) {
+            const paper = Qt.color(NotebookArtwork.forMotif(motif, true).paper)
+            const design = Qt.color(designPapers[motif])
+            const drift = Math.max(Math.abs(paper.r - design.r), Math.abs(paper.g - design.g),
+                                   Math.abs(paper.b - design.b)) * 255
+            verify(drift <= 6, "Dark paper " + paper + " drifts " + drift.toFixed(1)
+                   + " levels from the design " + designPapers[motif] + " for motif " + motif)
+        }
+    }
+
+    function test_defaultFollowsColorScheme() {
+        const dark = Application.styleHints.colorScheme === Qt.ColorScheme.Dark
+        const book = {id: "22222222222222222222222222222222", cover: 4}
+        compare(NotebookArtwork.forNotebook(book), NotebookArtwork.forNotebook(book, dark))
+        compare(NotebookArtwork.forMotif(4), NotebookArtwork.forMotif(4, dark))
     }
 }

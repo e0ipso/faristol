@@ -67,7 +67,17 @@ Cancel in all four settings.
 
 Receptes kept its chevron motif, number 8, and paper, ink and spot colors.
 The shelf cover, sidebar jacket and preview swatch each kept the same
-artwork pixel hash across the four settings.
+artwork pixel hash across the four settings. That run predates JOPL-0125.
+
+Since JOPL-0125, a dark color scheme selects a dimmed variant of each cover
+palette. Folio reads the scheme from Qt's color scheme style hint, which the
+KDE platform theme reports as dark for Breeze Dark and Folio High Contrast,
+so the purple accent setting is dark too. The dark paper is each light paper
+channel scaled to 75.5%, which matches `docs/design/Library dark.png`. The
+ink darkens only as far as 4.5:1 contrast on that paper needs. The motif,
+number and spot color stay the same, so a notebook keeps one identity. Only
+Breeze Light shows the light paper and ink. The shelf cover, sidebar jacket
+and preview swatch use the same variant in each setting.
 
 ## 3. Fonts, icons and keyboard at 720 px
 
