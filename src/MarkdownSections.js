@@ -260,6 +260,10 @@ function escapeMarkdown(text) {
     return String(text).replace(/[\\`*_{}\[\]()<>#+!|~&-]/g, "\\$&")
 }
 
+function escapeHtml(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+}
+
 // The Joplin resource IDs of the images that resolveResourceImages() would replace, in order.
 function resourceImageIds(text, kind) {
     const ids = []
@@ -272,10 +276,24 @@ function resourceImageIds(text, kind) {
 }
 
 // Gives the text importer a source for each resource image that a prose section draws inline
-// (JOPL-0160). The importer would read :/<id> as a qrc path. `kind` is "markdown"; `resource` maps an ID to its
+// (JOPL-0160) and for each <img src=":/id"> of an HTML note (JOPL-0161). The importer would read
+// :/<id> as a qrc path. `kind` is "markdown" or "html"; `resource` maps an ID to its
 // Library.resource() entry. A ready image gets the entry's data URL; any other shows its name in
 // italics. Code spans, indented code and HTML lines in Markdown stay as they are.
 function resolveResourceImages(text, kind, resource) {
+    if (kind === "html") {
+        return String(text).replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, tag => {
+            const match = /\ssrc\s*=\s*(["']?):[/]([0-9a-fA-F]{32})\1(?=[\s/>])/i.exec(tag)
+            if (!match)
+                return tag
+            const id = match[2].toLowerCase()
+            const entry = resource(id)
+            if (entry?.state === "ready")
+                return tag.replace(match[0], " src=\"" + entry.source + "\"")
+            const alt = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag)
+            return "<em>" + escapeHtml(resourceImageLabel(entry, alt ? alt[1] ?? alt[2] ?? alt[3] : "", id)) + "</em>"
+        })
+    }
     if (kind !== "markdown")
         return text
     return tagLines(String(text)).map(entry => !entry.prose ? entry.line : entry.line.split(/(`+[^`]*?`+)/).map((part, index) => {

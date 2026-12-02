@@ -25,7 +25,8 @@ public:
     // application palette, so call it again after the palette changes.
     Q_INVOKABLE void load(const QString &markdown);
     // Scales each image in the document down to at most `maxWidth`, keeping its aspect ratio, and
-    // gives an image that was scaled down earlier its own size again when it fits (JOPL-0160).
+    // gives an image that was scaled down earlier its own size again when it fits. Works for any
+    // content of the document, Markdown or HTML (JOPL-0160, JOPL-0161).
     Q_INVOKABLE void fitImages(qreal maxWidth);
 
 Q_SIGNALS:

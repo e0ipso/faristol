@@ -237,6 +237,44 @@ TestCase {
         verify(body.positionToRectangle(text().indexOf("\ufffc")).height >= 64)
     }
 
+    // JOPL-0161: an HTML note draws its resource images in the preview and the reader. An image is
+    // never wider than the text, and a missing one shows its name.
+    function test_htmlNoteShowsResourceImages() {
+        const image = Sample.attachments.image
+        const note = sampleNote("html-images", "Clipped whiteboard", "<p>Clip <img src=\":/" + image + "\" width=\"4000\"> " +
+                                "and <img alt=\"Gone clip\" src=':/ffffffffffffffffffffffffffffffff'></p>")
+        note.markup_language = 2
+        openWindow({fixtureBooks: Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}]),
+                    fixtureNotes: Sample.notes().concat([note])})
+        startSearch()
+        enterQuery("clipped whiteboard")
+        tryVerify(() => win.searchHits.some(hit => hit.id === "html-images"))
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "html-images"))
+        tryVerify(() => win.searchPreviewNote?.id === "html-images")
+        checkHtmlImages(control("searchPreviewBody"), "Preview")
+
+        win.openSearchResult(win.selectedSearchResult)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === "html-images")
+        checkHtmlImages(visibleItems(control("readerScroll"), item => item.objectName === "noteBody")[0], "Reader")
+    }
+
+    function checkHtmlImages(body, description) {
+        const text = () => body.getText(0, body.length)
+        tryVerify(() => text().includes("Image not available: Gone clip"), 5000, description + ": " + text())
+        const position = text().indexOf("\ufffc")
+        verify(position >= 0, description + ": the image is in the text")
+        compare(text().split("\ufffc").length, 2, description + ": one image")
+        // The 4000 px wide image is scaled down to the text width, keeping its 3:2 shape.
+        const imageWidth = () => {
+            const box = body.positionToRectangle(position), next = body.positionToRectangle(position + 1)
+            return next.y === box.y ? next.x - box.x : body.width - box.x
+        }
+        tryVerify(() => body.width > 0 && imageWidth() <= body.width + 1 && imageWidth() > body.width / 2, 5000,
+                  description + ": image width " + imageWidth() + " in " + body.width)
+        verify(body.positionToRectangle(position).height > 64, description + ": the image keeps its shape")
+    }
+
     function test_previewKeyboardScroll() {
         const paragraphs = Array.from({length: 80}, (_, index) => "Paragraph " + index + " of a long preview.")
         openWindow({fixtureBooks: Sample.books, fixtureNotes: [

@@ -134,7 +134,7 @@ TestCase {
         compare(MarkdownSections.resourceLinks(body), [a, b.toLowerCase()])
         compare(MarkdownSections.resourceLinks("No links"), [])
     }
-    // JOPL-0160: inline resource images get the library's source or show their name.
+    // JOPL-0160, JOPL-0161: inline resource images get the library's source or show their name.
     function test_resolveResourceImages() {
         const a = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", b = "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2"
         const entries = {}
@@ -150,6 +150,12 @@ TestCase {
                 "Code `![c](:/" + a + ")`\n\n    ![indented](:/" + a + ")\n<div>![html](:/" + a + ")</div>")
         compare(MarkdownSections.resourceImageIds(markdown, "markdown"), [a, b.toLowerCase(), "cccccccccccccccccccccccccccccccc"])
 
+        const html = "<p><img alt=\"Desk\" src=\":/" + a + "\" width=\"40\"> <IMG SRC=':/" + b + "'> " +
+            "<img src=\"https://example.com/a.png\"> <img src=\":/cccccccccccccccccccccccccccccccc\" alt='A <b>'></p>"
+        compare(MarkdownSections.resolveResourceImages(html, "html", lookup),
+                "<p><img alt=\"Desk\" src=\"data:image/png;base64,AAAA\" width=\"40\"> <em>Image not available: " + b.toLowerCase() + "</em> " +
+                "<img src=\"https://example.com/a.png\"> <em>Loading image “A &lt;b&gt;”…</em></p>")
+        compare(MarkdownSections.resourceImageIds(html, "html"), [a, b.toLowerCase(), "cccccccccccccccccccccccccccccccc"])
         compare(MarkdownSections.resourceImageIds("No images", "markdown"), [])
     }
 }

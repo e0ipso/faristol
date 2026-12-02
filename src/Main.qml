@@ -1483,9 +1483,9 @@ C.ApplicationWindow {
             textDocument:noteText.textDocument
         }
 
-        // Resource images inside prose load through the library's session cache, like NoteImage
-        // (JOPL-0160). The text draws again when one of them settles.
-        readonly property string imageKind:textFormat === TextEdit.MarkdownText ? "markdown" : ""
+        // Resource images inside prose and in HTML notes load through the library's session cache,
+        // like NoteImage (JOPL-0160, JOPL-0161). The text draws again when one of them settles.
+        readonly property string imageKind:textFormat === TextEdit.RichText ? "html" : textFormat === TextEdit.MarkdownText ? "markdown" : ""
         readonly property var imageIds:imageKind ? MarkdownSections.resourceImageIds(sourceText, imageKind) : []
         Connections {
             target:noteText.imageIds.length ? library : null
