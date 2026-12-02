@@ -26,6 +26,7 @@ class ConnectedFixture : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(int port READ port CONSTANT)
+    Q_PROPERTY(int closedPort MEMBER closedPort CONSTANT)
     Q_PROPERTY(QString handoff MEMBER handoff)
     Q_PROPERTY(QVariantMap lastWrite READ lastWrite)
     Q_PROPERTY(QVariantList requests MEMBER requests)
@@ -39,6 +40,12 @@ public:
     {
         if (!server.listen(QHostAddress::LocalHost) || !unexpectedServer.listen(QHostAddress::LocalHost))
             qFatal("Could not listen on loopback");
+        // Reserve a loopback port, then release it so nothing answers there.
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHost))
+            qFatal("Could not reserve a closed loopback port");
+        closedPort = probe.serverPort();
+        probe.close();
         connect(&unexpectedServer, &QTcpServer::newConnection, this, [this] {
             while (auto socket = unexpectedServer.nextPendingConnection()) {
                 ++unexpectedConnections;
@@ -367,6 +374,7 @@ private:
 
     QTcpServer server;
     QTcpServer unexpectedServer;
+    int closedPort = 0;
     QJsonObject stored;
     QJsonObject secondNote;
     QJsonObject unlistedNotebook;

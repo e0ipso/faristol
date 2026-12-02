@@ -341,6 +341,98 @@ TestCase {
         tryCompare(win, "searchState", "complete")
     }
 
+    readonly property string unavailableProblem: "Joplin’s Web Clipper service did not answer on this port."
+    readonly property string rejectedProblem: "Joplin rejected the request. Check the authorization token and try again."
+
+    function connectionPopup() {
+        for (let i = 0; i < win.contentData.length; ++i) {
+            const child = win.contentData[i]
+            if (child instanceof Controls.Dialog && child.title === "Connect to local Joplin")
+                return child
+        }
+        return null
+    }
+
+    function openConnectionDialog() {
+        clickVisibleText(win.online ? "Joplin connection" : "Connect Joplin")
+        const popup = connectionPopup()
+        verify(popup)
+        tryCompare(popup, "opened", true)
+        const overlay = dialogOverlay(win.contentItem)
+        const tokenField = findVisibleItem(overlay, item => item.placeholderText === "Authorization token")
+        verify(tokenField)
+        const port = findVisibleItem(overlay, item => item instanceof Controls.SpinBox)
+        verify(port)
+        return {popup: popup, overlay: overlay, tokenField: tokenField, port: port}
+    }
+
+    function submitConnection(dialog, token, port) {
+        dialog.port.value = port
+        dialog.tokenField.text = token
+        clickVisibleText("Connect", "text", dialog.overlay)
+    }
+
+    function waitForDialogProblem(dialog, problem) {
+        tryVerify(() => !win.pending && !!findVisibleText(dialog.overlay, problem), 10000, problem)
+        verify(dialog.popup.opened)
+        verify(!win.online)
+        compare(win.problem, "")
+    }
+
+    function test_connectDialogFailureAndRetry_data() {
+        return [
+            {tag: "unavailable service", token: "fixture", closedPort: true, problem: unavailableProblem},
+            {tag: "rejected token", token: "rejected", closedPort: false, problem: rejectedProblem}
+        ]
+    }
+
+    function test_connectDialogFailureAndRetry(data) {
+        resetFixture("Original Markdown")
+        win = folio.createObject(test)
+        verify(win)
+        const dialog = openConnectionDialog()
+        submitConnection(dialog, data.token, data.closedPort ? fixture.closedPort : fixture.port)
+        waitForDialogProblem(dialog, data.problem)
+        verify(dialog.tokenField.visible)
+        compare(dialog.tokenField.text, data.token)
+
+        submitConnection(dialog, "fixture", fixture.port)
+        tryCompare(dialog.popup, "visible", false)
+        verify(win.online)
+        compare(win.connectedPort, fixture.port)
+        compare(win.problem, "")
+        tryCompare(win, "searchState", "complete")
+        verify(!!win.books.find(book => book.id === folderId))
+    }
+
+    function test_closingConnectDialogClearsTokenAndProblem_data() {
+        return [{tag: "cancel", escape: false}, {tag: "escape", escape: true}]
+    }
+
+    function test_closingConnectDialogClearsTokenAndProblem(data) {
+        resetFixture("Original Markdown")
+        win = folio.createObject(test)
+        verify(win)
+        let dialog = openConnectionDialog()
+        submitConnection(dialog, "rejected", fixture.port)
+        waitForDialogProblem(dialog, rejectedProblem)
+        compare(dialog.tokenField.text, "rejected")
+
+        if (data.escape) {
+            dialog.tokenField.forceActiveFocus()
+            keyClick(Qt.Key_Escape)
+        } else {
+            clickVisibleText("Cancel", "text", dialog.overlay)
+        }
+        tryCompare(dialog.popup, "visible", false)
+        compare(dialog.tokenField.text, "")
+
+        dialog = openConnectionDialog()
+        compare(dialog.tokenField.text, "")
+        verify(!findVisibleText(dialog.overlay, rejectedProblem))
+        verify(!win.online)
+    }
+
     function test_recoverDraftAfterRejectedSave() {
         resetFixture("Original Markdown")
         win = folio.createObject(test)
