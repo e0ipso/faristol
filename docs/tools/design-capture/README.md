@@ -37,7 +37,12 @@ The first five captures use Folio's built-in sample library. The search
 captures use [the fixture](fixture.py), which serves the search mockup's
 notebook tree and four notes from a random loopback port. Its `gate` query
 matches **Gate a video**, **Gate a release**, **Publishing checklist** and
-**Release gates**. The fixture uses the same Procedures ID and note body as
+**Release gates**. The fixture also has three Work notes with attachments,
+as the sample library does: **Whiteboard photo** embeds an image, **Desktop
+tour recording** links a video, and **Warranty papers** attaches a PDF and an
+OpenDocument text. It serves their metadata at `/resources/<id>` and their
+bytes at `/resources/<id>/file` from
+[tests/data/attachments](../../../tests/data/attachments/README.md). The fixture uses the same Procedures ID and note body as
 the sample. The app connects with a disposable token after the script
 confirms the fixture port in the dialog.
 

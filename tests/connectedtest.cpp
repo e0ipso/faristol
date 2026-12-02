@@ -7,6 +7,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -22,6 +23,7 @@
 #include <QUrlQuery>
 #include <QtQuickTest/quicktest.h>
 #include <memory>
+#include <optional>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -46,6 +48,7 @@ public:
     {
         if (!server.listen(QHostAddress::LocalHost) || !unexpectedServer.listen(QHostAddress::LocalHost) || !foreignServer.listen(QHostAddress::LocalHost))
             qFatal("Could not listen on loopback");
+        loadAttachments();
         // Reserve a loopback port, then release it so nothing answers there.
         QTcpServer probe;
         if (!probe.listen(QHostAddress::LocalHost))
@@ -96,6 +99,10 @@ public:
                         {u"page"_s, query.queryItemValue(u"page"_s)},
                         {u"body"_s, QJsonDocument::fromJson(body).object().toVariantMap()},
                     });
+                    if (const auto attachment = respondAttachment(method, url)) {
+                        sendResponse(socket, attachment->status, attachment->body, attachment->contentType);
+                        return;
+                    }
                     const auto [status, response] = respond(method, url, body);
                     if (method == "GET" && url.path() == heldDetailPath) {
                         heldDetails.append({socket, status, response});
@@ -340,6 +347,15 @@ public:
         return children;
     }
 
+    // The resource metadata from tests/data/attachments/attachments.json, with each file's size.
+    Q_INVOKABLE QVariantList attachmentResources() const
+    {
+        QVariantList resources;
+        for (const auto &resource : attachments)
+            resources.append(resource.toVariantMap());
+        return resources;
+    }
+
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
     {
         unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};
@@ -357,13 +373,19 @@ private:
         QByteArray body;
     };
 
-    void sendResponse(QTcpSocket *socket, int status, const QByteArray &response)
+    struct AttachmentReply {
+        int status;
+        QByteArray body;
+        QByteArray contentType;
+    };
+
+    void sendResponse(QTcpSocket *socket, int status, const QByteArray &response, const QByteArray &contentType = "application/json")
     {
         // Status zero simulates a connection that closes before sending the advertised body.
         const auto length = status == 0 ? 1 : response.size();
         const auto redirect = status == 302 ? "\r\nLocation: http://127.0.0.1:" + QByteArray::number(unexpectedPort()) + "/redirected" : QByteArray();
         socket->write("HTTP/1.1 " + QByteArray::number(status == 0 ? 200 : status) + (status == 200 || status == 0 ? " OK" : " Fixture") + redirect
-                      + "\r\nContent-Type: application/json\r\nContent-Length: " + QByteArray::number(length) + "\r\nConnection: close\r\n\r\n" + response);
+                      + "\r\nContent-Type: " + contentType + "\r\nContent-Length: " + QByteArray::number(length) + "\r\nConnection: close\r\n\r\n" + response);
         socket->disconnectFromHost();
     }
 
@@ -470,6 +492,55 @@ private:
         return {200, QJsonDocument(response).toJson(QJsonDocument::Compact)};
     }
 
+    // Reads the attachment metadata once. Sizes come from the files, so regenerating one keeps them true.
+    void loadAttachments()
+    {
+        QFile manifest(attachmentDir.filePath(u"attachments.json"_s));
+        if (!manifest.open(QIODevice::ReadOnly))
+            qFatal("Could not read the fixture attachment manifest");
+        const auto entries = QJsonDocument::fromJson(manifest.readAll()).array();
+        for (const auto &entry : entries) {
+            auto resource = entry.toObject();
+            const QFileInfo file(attachmentDir.filePath(resource.value(u"filename"_s).toString()));
+            if (!file.isFile())
+                qFatal("A fixture attachment file is missing");
+            resource.insert(u"size"_s, file.size());
+            resource.insert(u"created_time"_s, 1716897780000LL);
+            resource.insert(u"updated_time"_s, 1716897780000LL);
+            resource.insert(u"encryption_applied"_s, 0);
+            resource.insert(u"encryption_blob_encrypted"_s, 0);
+            attachments.insert(resource.value(u"id"_s).toString(), resource);
+        }
+        if (attachments.isEmpty())
+            qFatal("The fixture attachment manifest lists no resources");
+    }
+
+    // Serves GET /resources/:id (metadata) and GET /resources/:id/file (bytes) like the Joplin Data API.
+    // Without a fields parameter the metadata reply has every field. Other requests return nothing.
+    std::optional<AttachmentReply> respondAttachment(const QByteArray &method, const QUrl &url) const
+    {
+        const auto parts = url.path().split(u'/', Qt::SkipEmptyParts);
+        if (method != "GET" || parts.value(0) != u"resources" || parts.size() < 2 || parts.size() > 3 || (parts.size() == 3 && parts.at(2) != u"file"))
+            return std::nullopt;
+        const QUrlQuery query(url);
+        if (query.queryItemValue(u"token"_s) != token)
+            return AttachmentReply{403, R"({"error":"Invalid token"})", "application/json"};
+        const auto resource = attachments.value(parts.at(1));
+        if (resource.isEmpty())
+            return AttachmentReply{404, R"({"error":"Resource not found"})", "application/json"};
+        if (parts.size() == 2) {
+            const auto fields = query.queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
+            QJsonObject response;
+            for (const auto &field : fields.isEmpty() ? resource.keys() : fields)
+                response.insert(field, resource.value(field));
+            return AttachmentReply{200, QJsonDocument(response).toJson(QJsonDocument::Compact), "application/json"};
+        }
+        QFile file(attachmentDir.filePath(resource.value(u"filename"_s).toString()));
+        if (!file.open(QIODevice::ReadOnly))
+            return AttachmentReply{500, R"({"error":"Could not read the fixture attachment"})", "application/json"};
+        return AttachmentReply{200, file.readAll(), resource.value(u"mime"_s).toString().toLatin1()};
+    }
+
     std::pair<int, QByteArray> writeReply(QJsonObject note) const
     {
         if (replyMode == u"interrupted")
@@ -522,6 +593,8 @@ private:
     QString handoff;
     QTemporaryDir syncFolders;
     int syncFolderCount = 0;
+    QDir attachmentDir{QStringLiteral(FOLIO_ATTACHMENTS_DIR)};
+    QMap<QString, QJsonObject> attachments;
 };
 
 class ConnectedSetup : public QObject

@@ -1,0 +1,6 @@
+[
+    {"id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "title": "whiteboard.png", "mime": "image/png", "filename": "whiteboard.png", "file_extension": "png"},
+    {"id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "title": "desktop-tour.webm", "mime": "video/webm", "filename": "desktop-tour.webm", "file_extension": "webm"},
+    {"id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", "title": "warranty.pdf", "mime": "application/pdf", "filename": "warranty.pdf", "file_extension": "pdf"},
+    {"id": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "title": "inventory.odt", "mime": "application/vnd.oasis.opendocument.text", "filename": "inventory.odt", "file_extension": "odt"}
+]

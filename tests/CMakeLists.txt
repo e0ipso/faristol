@@ -12,6 +12,7 @@ qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/
     ../src/Library.cpp ../src/Library.h ../src/LibrarySource.cpp ../src/LibrarySource.h
     ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
+target_compile_definitions(folio-connected-tests PRIVATE FOLIO_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments")
 target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Network Qt6::Widgets)
 add_test(NAME folio.connected-reader COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connected.qml")
 add_test(NAME folio.loopback-api COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_loopback_api.qml")
@@ -21,7 +22,8 @@ add_test(NAME folio.connection-actions COMMAND folio-connected-tests -input "${C
 add_test(NAME folio.connection-preferences COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connection_preferences.qml")
 add_test(NAME folio.window-state COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_window_state.qml")
 add_test(NAME folio.sync-target COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_sync_target.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target PROPERTIES
+add_test(NAME folio.fixture-attachments COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_fixture_attachments.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 find_program(APPSTREAMCLI appstreamcli)
