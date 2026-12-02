@@ -27,6 +27,11 @@ TestCase {
     Component { id: folio; Folio.Main {} }
     SignalSpy { id: previewReady; target: test.service; signalName: "notePreviewReady" }
 
+    // Each window starts from the default size: a size stored by an earlier test would change the layout.
+    function init() {
+        fixture.clearSettings()
+    }
+
     function cleanup() {
         if (win) {
             win.destroy()

@@ -10,6 +10,11 @@ TestCase {
     name: "NotebookNavigation"
     when: windowShown
 
+    // connectedtest.cpp exposes the harness objects as context properties.
+    // qmllint disable unqualified
+    readonly property var fixture: harnessFixture
+    // qmllint enable unqualified
+
     property var win
     Component { id: folio; Folio.Main {} }
 
@@ -18,6 +23,11 @@ TestCase {
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
+    }
+
+    // Each window starts from the default size: a size stored by an earlier test would change the layout.
+    function init() {
+        fixture.clearSettings()
     }
 
     function cleanup() {

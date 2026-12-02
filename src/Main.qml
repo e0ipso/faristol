@@ -12,7 +12,7 @@ import "Sample.js" as Sample
 C.ApplicationWindow {
     id: win
     visible: true
-    width: 1240; height: 812
+    width: defaultWidth; height: defaultHeight
     minimumWidth: 720; minimumHeight: 510
     title: (current?.title ?? book?.title ?? qsTr("Notebooks")) + " — Joplin Folio"
     K.Theme.colorSet: K.Theme.Window
@@ -94,7 +94,53 @@ C.ApplicationWindow {
     // always the loopback address. Keys are read and written explicitly: declared Settings properties
     // would write every default back whenever one key is missing, which erases stored values.
     Settings { id: connectionPrefs; category: "Connection" }
+    // The window's size and maximized state, read and written explicitly like connectionPrefs.
+    // The size is the windowed size, so a maximized window keeps the size it restores to.
+    Settings { id: windowPrefs; category: "Window" }
+    readonly property int defaultWidth: 1240
+    readonly property int defaultHeight: 812
+    property bool windowStateRestored: false
+    // Resize and state changes arrive in either order, so the state is stored once they settle.
+    Timer { id: windowStateTimer; interval: 250; onTriggered: win.storeWindowState() }
+    onWidthChanged: if (windowStateRestored) windowStateTimer.restart()
+    onHeightChanged: if (windowStateRestored) windowStateTimer.restart()
+    onVisibilityChanged: if (windowStateRestored) windowStateTimer.restart()
+    Component.onDestruction: if (windowStateTimer.running) storeWindowState()
+    // A stored length as a whole number of pixels, or NaN when it is missing or invalid.
+    function storedLength(value) {
+        const length = typeof value === "string" && value.trim() ? Number(value) : value
+        return typeof length === "number" && Number.isFinite(length) && length > 0 ? Math.round(length) : NaN
+    }
+    function clampedLength(length, minimum, available) {
+        return Math.max(minimum, available > 0 ? Math.min(length, available) : length)
+    }
+    function restoreWindowState() {
+        const storedWidth = storedLength(windowPrefs.value("width"))
+        const storedHeight = storedLength(windowPrefs.value("height"))
+        if (Number.isNaN(storedWidth) || Number.isNaN(storedHeight)) {
+            width = defaultWidth
+            height = defaultHeight
+        } else {
+            width = clampedLength(storedWidth, minimumWidth, Screen.desktopAvailableWidth)
+            height = clampedLength(storedHeight, minimumHeight, Screen.desktopAvailableHeight)
+        }
+        const maximized = windowPrefs.value("maximized", false)
+        if (maximized === true || maximized === "true")
+            visibility = Window.Maximized
+        windowStateRestored = true
+    }
+    // Minimized, full-screen and hidden windows keep the stored state.
+    function storeWindowState() {
+        if (visibility === Window.Maximized) {
+            windowPrefs.setValue("maximized", true)
+        } else if (visibility === Window.Windowed) {
+            windowPrefs.setValue("maximized", false)
+            windowPrefs.setValue("width", width)
+            windowPrefs.setValue("height", height)
+        }
+    }
     Component.onCompleted: {
+        restoreWindowState()
         library.openFixture(fixtureBooks, fixtureNotes)
         const port = connectionPrefs.value("port")
         connectedPort = validPort(port) ? Number(port) : 41184
