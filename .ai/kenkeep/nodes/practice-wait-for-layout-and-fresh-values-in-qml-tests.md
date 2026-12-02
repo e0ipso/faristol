@@ -1,0 +1,28 @@
+---
+type: practice
+title: Wait for layout and read fresh values in QML tests
+description: >-
+  Call waitForPolish(win) before clicking a control, and use tryVerify with a
+  fresh read when the property is reassigned.
+tags:
+  - testing
+  - qml
+  - qttest
+  - flaky-tests
+kk_schema_version: 3
+kk_id: practice-wait-for-layout-and-fresh-values-in-qml-tests
+kk_derived_from: []
+kk_relates_to:
+  - practice-seed-window-size-in-settings-before-opening-main
+kk_depends_on: []
+kk_confidence: high
+---
+A control can be visible before the layouts give it its final position. A `mouseClick` at that point can miss it. Before a test clicks a control in the window, it calls `verify(waitForPolish(win))`. See the Copy code test in `tests/tst_connected.qml` and the helpers in `tests/tst_search.qml`.
+
+`tryCompare(obj, "prop", value)` holds the object that it got at the start. When code assigns a new array or object to a property, for example `reader.links` after `findLinks()`, `tryCompare(reader.links, "length", 3)` keeps polling the old empty array and times out. Use `tryVerify(() => reader.links.length === 3, timeout, message)`, which reads the property again on each try.
+
+<!-- kk:related:start -->
+# Related
+
+- Related: [practice-seed-window-size-in-settings-before-opening-main](practice-seed-window-size-in-settings-before-opening-main.md)
+<!-- kk:related:end -->
