@@ -6,9 +6,12 @@ capture_session() {
     app_pid='' fixture_pid=''
     kwin_x11 --no-kactivities > "$capture_dir/kwin.log" 2>&1 &
     wm_pid=$!
+    # The script finds the Connect Joplin action by its accessible name, not by its position.
+    /usr/libexec/at-spi-bus-launcher --launch-immediately > "$capture_dir/at-spi.log" 2>&1 &
+    bus_pid=$!
     cleanup_session() {
         local pid
-        for pid in "${app_pid:-}" "${fixture_pid:-}" "$wm_pid"; do
+        for pid in "${app_pid:-}" "${fixture_pid:-}" "$wm_pid" "$bus_pid"; do
             if [[ -n "$pid" ]]; then
                 kill "$pid" 2>/dev/null || true
                 wait "$pid" 2>/dev/null || true
@@ -92,6 +95,8 @@ capture_session() {
         printf '%s %s %s\n' "$label" "$size" "$state"
     }
 
+    atspi() { python3 "$tools_path/../orca-check/atspi.py" "$@"; }
+
     click_client() {
         local x y
         read -r x y < <(xwininfo -id "$window" | awk '/Absolute upper-left X:/{x=$NF} /Absolute upper-left Y:/{print x, $NF}')
@@ -99,17 +104,24 @@ capture_session() {
     }
 
     connect_fixture() {
-        # Connect Joplin sits left of Configure Folio in the 1240 px header.
-        click_client 1013 27
+        local shown_port
+        # Press the action through AT-SPI, so a new toolbar action cannot move the target.
+        if ! atspi wait-app 30 || ! atspi press 'Connect Joplin' \
+            || ! atspi wait-name 'Connect to local Joplin' 10 > /dev/null; then
+            printf 'The connection dialog did not open from the Connect Joplin action.\n' >&2
+            import -window "$window" "$capture_dir/connection-diagnostic.png"
+            return 1
+        fi
+        # The dialog moves focus to the token field when it has opened.
+        sleep 0.5
         type_keys 'str folio-capture' 'key Tab' 'keydown Control_L' 'key a' 'keyup Control_L' "str $port"
         type_keys 'key Tab' 'key Tab'
         # Confirm the typed port before submitting so a failed replay cannot use
         # the dialog's default Joplin port.
-        local dialog_text
-        dialog_text=$(import -window "$window" -crop 500x400+370+205 -resize 300% png:- \
-            | tesseract stdin stdout --psm 11 2>/dev/null)
-        if [[ ! "$dialog_text" =~ (^|[^0-9])"$port"([^0-9]|$) ]]; then
-            printf 'Could not confirm fixture port in the connection dialog.\n%s\n' "$dialog_text" >&2
+        shown_port=$(atspi value 'Local port') || shown_port=''
+        if [[ "$shown_port" != "$port" ]]; then
+            printf 'Could not confirm fixture port %s in the connection dialog; it shows %s.\n' \
+                "$port" "${shown_port:-no port}" >&2
             import -window "$window" "$capture_dir/connection-diagnostic.png"
             return 1
         fi
@@ -215,13 +227,14 @@ BUS
 
 {
     git -C "$root" rev-parse HEAD
-    sha256sum "$app" "$tools"/{capture.sh,fixture.py,font-weight.qml,gate-a-video.md,resize.py}
+    sha256sum "$app" "$tools"/{capture.sh,fixture.py,font-weight.qml,gate-a-video.md,resize.py} "$tools/../orca-check/atspi.py"
     printf 'Platform: XCB · style: Breeze · icons: breeze · display scale: 1 · timezone: UTC\n'
     env -i PATH="$PATH" HOME="$profile" XDG_CONFIG_HOME="$profile/config" \
         XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" XDG_RUNTIME_DIR="$profile/run" \
         XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 LANG=C.UTF-8 TZ=UTC \
         QT_QPA_PLATFORM=xcb QT_QPA_PLATFORMTHEME=kde QT_QUICK_CONTROLS_STYLE=org.kde.desktop \
         QT_SCALE_FACTOR=1 QT_QUICK_BACKEND=software QT_STYLE_OVERRIDE=Breeze \
+        QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 \
         xvfb-run -a -s '-screen 0 1600x1000x24 -dpi 96 -nolisten tcp' \
         dbus-run-session --config-file="$profile/bus.conf" -- bash -c "$(declare -f capture_session)"$'\n''set -euo pipefail
             capture_session "$@"' -- "$output" "$app" "$tools"

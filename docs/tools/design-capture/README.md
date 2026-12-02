@@ -5,8 +5,9 @@ commands from the repository root on Linux with Qt's KDE platform plugin,
 Breeze, KWin X11, DejaVu Sans and DejaVu Sans Mono. The capture uses Bash,
 Python 3.9+, Xvfb with `xvfb-run` and `xauth`, `dbus-run-session`,
 `kwriteconfig6`, `qtpaths6`, Qt's `qmltestrunner` with Kirigami, Fontconfig,
-`xdpyinfo`, `xprop`, `xwininfo`, `xte` from xautomation, ImageMagick, and
-Tesseract with English data. Firefox renders the local HTML references.
+`xdpyinfo`, `xprop`, `xwininfo`, `xte` from xautomation, ImageMagick,
+`at-spi-bus-launcher` from at-spi2-core, and PyGObject with the Atspi 2.0
+typelib. Firefox renders the local HTML references.
 
 ```sh
 cmake --preset dev
@@ -44,8 +45,13 @@ tour recording** links a video, and **Warranty papers** attaches a PDF and an
 OpenDocument text. It serves their metadata at `/resources/<id>` and their
 bytes at `/resources/<id>/file` from
 [tests/data/attachments](../../../tests/data/attachments/README.md). The fixture uses the same Procedures ID and note body as
-the sample. The app connects with a disposable token after the script
-confirms the fixture port in the dialog.
+the sample. The script opens the connection dialog by pressing **Connect
+Joplin** through the accessibility tree, with
+[the Orca check's AT-SPI helper](../orca-check/atspi.py), so new toolbar
+actions do not change its target. It stops with
+`connection-diagnostic.png` if the dialog does not open. The app connects
+with a disposable token after the script reads the fixture port back from
+the dialog's **Local port** field.
 
 ## Review a capture
 
