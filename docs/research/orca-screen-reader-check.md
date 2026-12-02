@@ -1,0 +1,58 @@
+# Orca screen-reader check
+
+On 2 December 2026, Orca spoke the selected search result correctly. It did
+not speak the progress, loading or error text, and it had no heading
+navigation in Folio. Two of the three JOPL-0121 criteria failed. The run used
+Folio built from `302cb5bb8f00c58cc621e9bd85591cec54e59cf8` with Orca 46.1,
+Qt 6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2 and KWin 6.6.4 (X11).
+
+## Method
+
+The check is automated and repeatable. Run it as
+[the Orca check](../tools/orca-check/README.md) describes. It runs Orca with
+debug logging in a private Xvfb, D-Bus and KWin session, drives Folio with
+XTest key presses against a loopback fixture, and reads Orca's speech from the
+`SPEECH OUTPUT` lines of its debug log. Orca writes such a line for each
+string that it sends to speech-dispatcher. Speech-dispatcher sends its audio
+to a null output, so nobody listened to the audio. The log holds the text
+that Orca sent to the synthesizer, not the synthesizer's audio.
+
+Three consecutive runs gave the same verdicts.
+
+## Results
+
+| Criterion | Result | Evidence |
+| --- | --- | --- |
+| Loading, progress and error text changes are spoken once each. | Fail | Orca spoke **Working…**, **Loading note contents…** and **Some note contents could not be loaded.** zero times. Orca received AT-SPI events for all three objects, with the role status bar. |
+| Moving the search selection speaks title, path and "N of M". | Pass | Down, Down and Up spoke **Gate a release, FOSS Dev › Procedures, 2 of 3**, then **Release gates, FOSS Dev, 3 of 3**, then **Gate a release, FOSS Dev › Procedures, 2 of 3**. Typing the query spoke **Gate a video, Work › Bravo › Procedures, 1 of 3**. |
+| Heading navigation reaches the page and section titles. | Fail | AT-SPI showed the headings **Notebooks** and **2 notebooks**. H, H and Shift+H spoke only the key names, so Orca passed the keys to Folio. |
+| The result and method are recorded in docs/research. | Pass | This report. |
+
+## Causes
+
+Status and error text. Orca 46's default script speaks an object that
+becomes visible only when its role is notification or tool tip
+(`onShowingChanged` in `orca/scripts/default.py`). Folio shows status text as
+a status bar, and the search load message changes its role from status bar
+to alert when the load fails. AT-SPI reported the error as an alert, but
+Orca's events for it still named a status bar. Orca speaks an
+`object:announcement` event as a message (`onAnnouncement` in the same
+file). Qt Quick 6.8 and later sends that event from
+`Accessible.announce(message)`, which the installed Qt 6.10.2 provides.
+
+Heading navigation. In Orca 46, structural navigation, which includes the
+H and Shift+H heading keys, works only in scripts that enable it: the web,
+WebKitGTK and Evince scripts. The Qt toolkit script enables no structural
+navigation types, so Orca has no heading navigation in any Qt
+application. Folio cannot change this. Newer Orca versions were not tested.
+
+Flat review read visible lines such as **Notebook path** and **Folio
+notebook library Search Joplin connection**. It does not identify headings,
+so it does not replace heading navigation.
+
+## Follow-up
+
+- Announce Folio's progress, loading and error text with
+  `Accessible.announce`, then run the check again.
+- Decide whether the PRD's Orca row can require heading navigation while
+  Orca's Qt support has none.

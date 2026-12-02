@@ -1,0 +1,108 @@
+"""Check the speech in an Orca debug log against Folio's screen-reader criteria.
+
+Reads the orca-debug.log, phases.tsv and headings.tsv files that check.sh writes, writes speech.tsv and results.tsv, and exits 1 when a
+criterion fails.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+SPEECH = re.compile(r"^(\d\d:\d\d:\d\d\.\d{6}) - SPEECH OUTPUT: '(.*)'(?: \{.*)?$")
+
+# Each fixture string the user must hear once while it is shown.
+STATUS_TEXT = [
+    ("progress", "progress", "Working…"),
+    ("loading", "loading", "Loading note contents…"),
+    ("error", "loading", "Some note contents could not be loaded."),
+]
+
+# Down, Down, Up from the first of the three "gate" results.
+SELECTION = [
+    ("Gate a release", "FOSS Dev › Procedures", "2 of 3"),
+    ("Release gates", "FOSS Dev", "3 of 3"),
+    ("Gate a release", "FOSS Dev › Procedures", "2 of 3"),
+]
+
+
+def normalize(text):
+    return " ".join(text.split())
+
+
+def read_speech(log_text):
+    speech = []
+    for line in log_text.splitlines():
+        match = SPEECH.match(line)
+        if match:
+            speech.append((match[1], normalize(match[2])))
+    return speech
+
+
+def read_phases(path):
+    rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return {name: (start, rows[i + 1][0] if i + 1 < len(rows) else "99") for i, (start, name) in enumerate(rows)}
+
+
+def spoken(speech, phases, phase):
+    start, end = phases[phase]
+    return [text for time, text in speech if start <= time < end]
+
+
+def received(log_text, text):
+    """Return the roles Orca reported for objects called text, in order of first report."""
+    roles = re.findall(r"\[([a-z ]+): '" + re.escape(text) + r"'\]", log_text)
+    return list(dict.fromkeys(roles))
+
+
+def check_status(log_text, speech, phases):
+    results = []
+    for name, phase, text in STATUS_TEXT:
+        heard = [line for line in spoken(speech, phases, phase) if text in line]
+        verdict = "pass" if len(heard) == 1 else "fail"
+        roles = received(log_text, text)
+        seen = f"Orca received events for it as: {', '.join(roles)}" if roles else "Orca received no event for it"
+        results.append((f"status-{name}", verdict, f"{text} spoken {len(heard)} times; {seen}"))
+    return results
+
+
+def check_selection(speech, phases):
+    heard = [line for line in spoken(speech, phases, "selection") if re.search(r", \d+ of \d+$", line)]
+    expected = [", ".join(parts) for parts in SELECTION]
+    verdict = "pass" if heard == expected else "fail"
+    return [("search-selection", verdict, " | ".join(heard) or "nothing spoken")]
+
+
+def check_headings(output, speech, phases):
+    headings = {row.split("\t")[2] for row in (output / "headings.tsv").read_text(encoding="utf-8").splitlines() if row}
+    heard = spoken(speech, phases, "headings")
+    reached = sorted({line for line in heard if line in headings or line.removesuffix(" heading") in headings})
+    verdict = "pass" if len(reached) >= 2 else "fail"
+    detail = f"headings on screen: {', '.join(sorted(headings))}; H and Shift+H spoke: {' | '.join(heard) or 'nothing'}"
+    flat = spoken(speech, phases, "flat-review")
+    return [
+        ("heading-navigation", verdict, detail),
+        ("flat-review", "info", " | ".join(flat) or "nothing spoken"),
+    ]
+
+
+def main(argv):
+    if len(argv) != 2:
+        sys.exit(f"Usage: {argv[0]} OUTPUT_DIRECTORY")
+    output = Path(argv[1])
+    log_text = (output / "orca-debug.log").read_text(encoding="utf-8", errors="replace")
+    speech = read_speech(log_text)
+    phases = read_phases(output / "phases.tsv")
+    with open(output / "speech.tsv", "w", encoding="utf-8") as file:
+        for time, text in speech:
+            file.write(f"{time}\t{text}\n")
+    results = check_status(log_text, speech, phases) + check_selection(speech, phases) + check_headings(output, speech, phases)
+    with open(output / "results.tsv", "w", encoding="utf-8") as file:
+        file.write("check\tverdict\tevidence\n")
+        for row in results:
+            file.write("\t".join(row) + "\n")
+            print("\t".join(row))
+    return 1 if any(verdict == "fail" for _, verdict, _ in results) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
