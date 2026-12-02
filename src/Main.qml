@@ -103,6 +103,26 @@ C.ApplicationWindow {
     // The window's size and maximized state, read and written explicitly like connectionPrefs.
     // The size is the windowed size, so a maximized window keeps the size it restores to.
     Settings { id: windowPrefs; category: "Window" }
+    // App-wide preferences that Restore defaults on the Configure Folio page resets (JOPL-0065).
+    // Each entry names its Settings object, key and default, and applies the default to the window.
+    // Notebook card size (JOPL-0134) and sort order (JOPL-0135) add their entries here. Restore
+    // defaults leaves the open sync folder, the window state, the sample library and per-notebook
+    // covers alone, and never touches notes.
+    readonly property var appPreferences: [
+        {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value}
+    ]
+    function restoreDefaultPreferences() {
+        for (const preference of appPreferences) {
+            preference.settings.setValue(preference.key, preference.defaultValue)
+            preference.apply(preference.defaultValue)
+        }
+    }
+    function setPortPreference(port) {
+        if (!validPort(port))
+            return
+        connectionPrefs.setValue("port", port)
+        connectedPort = port
+    }
     readonly property int defaultWidth: 1240
     readonly property int defaultHeight: 812
     property bool windowStateRestored: false
@@ -1080,6 +1100,8 @@ C.ApplicationWindow {
     Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.up()}
     Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
     Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive;onActivated:win.edit(true)}
+    // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
+    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible;onActivated:configure.open()}
     Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
     Shortcut {
         sequence:"Escape"
@@ -1515,6 +1537,15 @@ C.ApplicationWindow {
                     text:qsTr("Disconnect")
                     icon.name:win.themedIcon("network-disconnect")
                     onClicked:win.disconnectLibrary()
+                }
+                Action {
+                    objectName:"configureAction"
+                    shortcut:configureShortcut
+                    visible:!win.editing
+                    enabled:!win.pending
+                    text:qsTr("Configure Folio…")
+                    icon.name:win.themedIcon("configure")
+                    onClicked:configure.open()
                 }
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
@@ -2386,6 +2417,26 @@ C.ApplicationWindow {
         onAboutToShow:portBox.value=win.connectedPort
         onOpened:token.forceActiveFocus()
         onClosed:{token.clear();connection.problem=""}
+    }
+    C.Dialog {
+        id:configure;objectName:"configureDialog"
+        modal:true;anchors.centerIn:parent
+        width:Math.min(30*win.u,win.width-2*K.Units.largeSpacing)
+        title:qsTr("Configure Folio")
+        standardButtons:C.Dialog.RestoreDefaults|C.Dialog.Close
+        property string syncFolder: ""
+        contentItem:ConfigurePage {
+            id:configurePage
+            implicitHeight:12*win.u
+            port:win.connectedPort
+            syncFolder:configure.syncFolder
+            portEditable:!win.editing&&!win.pending
+            onPortEdited: port => win.setPortPreference(port)
+        }
+        onReset:win.restoreDefaultPreferences()
+        onAboutToShow:syncFolder=win.librarySource === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
+        onOpened:configurePage.focusFirstField()
+        onClosed:win.restoreFocus("view")
     }
     C.Dialog {
         id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")
