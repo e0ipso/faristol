@@ -199,6 +199,35 @@ TestCase {
     }
 
     // Users open the note in the reader to follow its links.
+    function test_selectionIsDescribedOnTheField() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        openWindow({fixtureBooks: books, fixtureNotes: [
+            sampleNote("long-one", "Lengthy notes one", "One."),
+            sampleNote("long-two", "Lengthy notes two", "Two.")
+        ]})
+        startSearch()
+        enterQuery("lengthy")
+        const field = control("searchField")
+        compare(win.selectedSearchResult.id, "long-one")
+        const path = win.selectedSearchResult.path
+        verify(!!path, "The sample results have a path")
+        compare(field.Accessible.description, "Lengthy notes one, " + path + ", 1 of 2")
+
+        keyClick(Qt.Key_Down)
+        compare(win.selectedSearchResult.id, "long-two")
+        verify(field.activeFocus, "Focus stays in the search field")
+        const selected = resultRows().find(row => row.highlighted)
+        compare(field.Accessible.description, selected.text + ", " + selected.modelData.path + ", 2 of 2")
+        for (const row of resultRows())
+            compare(row.focusPolicy, Qt.NoFocus)
+
+        keyClick(Qt.Key_Up)
+        compare(field.Accessible.description, "Lengthy notes one, " + path + ", 1 of 2")
+        keyClick(Qt.Key_Escape)
+        tryCompare(win, "searchActive", false)
+        compare(field.Accessible.description, "")
+    }
+
     function test_previewLinksStayInert() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: [
             sampleNote("linked", "Linked reference", "See [the guide](https://example.test/guide) and [gate](:/gate).")

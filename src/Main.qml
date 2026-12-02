@@ -179,6 +179,15 @@ C.ApplicationWindow {
             return byId.get(searchPreviewNote.parent_id)
         return byId.get(result?.notebookId)
     }
+    // Focus stays in the search field while Up and Down move the selection,
+    // so the field describes the selected result to assistive technology.
+    readonly property string searchSelectionText: {
+        const result = selectedSearchResult
+        if (!result)
+            return ""
+        const position = qsTr("%1 of %2").arg(searchHits.indexOf(result) + 1).arg(searchCount)
+        return [searchResultTitle(result), result.path, position].filter(part => !!part).join(", ")
+    }
 
     onSearchHitsChanged: {
         if (searchActive)
@@ -339,6 +348,10 @@ C.ApplicationWindow {
         ++searchLoadGeneration
         searchState = "loading"
         library.retrySearchLoad()
+    }
+
+    function searchResultTitle(result) {
+        return (result.emoji ? result.emoji + " " : "") + result.title
     }
 
     function resultCountText(count, complete) {
@@ -1084,6 +1097,7 @@ C.ApplicationWindow {
                     }
                     Keys.onUpPressed:win.moveSearchSelection(-1)
                     Keys.onDownPressed:win.moveSearchSelection(1)
+                    Accessible.description:win.searchActive ? win.searchSelectionText : ""
                 }
                 Item {visible:win.searchActive;Layout.fillWidth:true}
                 Action {
@@ -1693,7 +1707,7 @@ C.ApplicationWindow {
                                         readonly property bool selectedColors: highlighted || down
                                         readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
                                         readonly property color matchColor: selectedColors ? foreground : K.Theme.activeTextColor
-                                        text:titlePrefix + modelData.title
+                                        text:win.searchResultTitle(modelData)
                                         Accessible.description:modelData.path
                                         C.ToolTip.visible:hovered && resultPath.truncated
                                         C.ToolTip.text:modelData.path
