@@ -743,6 +743,30 @@ TestCase {
         compare(win.current.id, "guide")
     }
 
+    // JOPL-0175: a search finds and shows the characters that character references stand for.
+    function test_characterReferencesInExcerpts() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const menu = sampleNote("menu", "Summer menu",
+            "Fish &amp; rice for the &eacute;t&eacute; menu, tagged &lt;b&gt;bold&lt;/b&gt;, at 5&#x25; off. Keep \\&amp; literal.")
+        openWindow({fixtureBooks: books, fixtureNotes: [menu].concat(Sample.notes())})
+        startSearch()
+
+        enterQuery("été")
+        compare(win.searchResults.notes.map(result => result.id), ["menu"])
+        const rows = resultRows()
+        compare(rows.length, 1)
+        const plain = rows[0].modelData.excerpt
+        compare(plain, "Fish & rice for the été menu, tagged <b>bold</b>, at 5% off. Keep &amp; literal.")
+        // The decoded <b> shows as text, not as bold markup, beside the highlighted match.
+        const shown = excerptItem(rows[0]).text
+        verify(shown.includes("Fish &amp; rice") && shown.includes("&lt;b&gt;bold&lt;/b&gt;"), shown)
+        verify(/<b><u><font color='#[0-9a-f]+'>été<\/font><\/u><\/b>/i.test(shown), shown)
+
+        // The reference spelling itself is no longer searchable text.
+        enterQuery("eacute")
+        compare(win.searchResults.notes.length, 0)
+    }
+
     function test_accentInsensitiveMatch() {
         const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
         const paella = sampleNote("paella", "Sopar de diumenge", "Cal posar el pebrot vermell i l'**arròs** a la paella.")
