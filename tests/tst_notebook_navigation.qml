@@ -58,7 +58,7 @@ TestCase {
             body: "Additional procedure.", markup_language: 1
         }))
         notes.splice(1, 0, ...extra)
-        openWindow({height: 510, books: Sample.books, notes: notes})
+        openWindow({height: 510, fixtureBooks: Sample.books, fixtureNotes: notes})
 
         mouseClick(visibleItem(item => item.modelData?.id === "work" && item.artwork,
                                "Work notebook cover"))
@@ -191,7 +191,7 @@ TestCase {
         fixture.reset(matchingNote, {}, [], false)
         fixture.setSecondNote(deepestNote)
         fixture.setNotebookList(notebooks)
-        openWindow({width: 1240, books: Sample.books, notes: Sample.notes()})
+        openWindow({width: 1240, fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
         tryCompare(win, "searchState", "complete")
@@ -344,7 +344,7 @@ TestCase {
     function test_sidebarHierarchy() {
         // The narrow review width with a larger desktop font.
         openWindow({width: 720, height: 600, font: Qt.font({pointSize: 16}),
-                    books: Sample.books, notes: Sample.notes()})
+                    fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win.font.pointSize >= 16)
         win.openBook(win.byId.get("bravo"))
         tryVerify(() => win.book?.id === "bravo")

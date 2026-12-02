@@ -44,7 +44,7 @@ TestCase {
         const extraNotes = [sampleNote("publishing", "Publishing checklist", publishingBody)]
         for (let index = 0; index < titleMatchCount; ++index)
             extraNotes.push(sampleNote("run-sheet-" + index, "Premiere run sheet " + (index + 1), "Check the run sheet."))
-        openWindow({books: books, notes: extraNotes.concat(Sample.notes())})
+        openWindow({fixtureBooks: books, fixtureNotes: extraNotes.concat(Sample.notes())})
     }
 
     function openWindow(properties) {

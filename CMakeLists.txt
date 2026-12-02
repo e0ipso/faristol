@@ -7,7 +7,7 @@ include(KDEInstallDirs6)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 include(CTest)
 include(KDEClangFormat)
-kde_clang_format(src/Api.h src/Api.cpp src/main.cpp tests/quicktest.cpp)
+kde_clang_format(src/Api.h src/Api.cpp src/FixtureSource.h src/FixtureSource.cpp src/Library.h src/Library.cpp src/LibrarySource.h src/LibrarySource.cpp src/main.cpp tests/quicktest.cpp)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

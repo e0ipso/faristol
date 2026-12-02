@@ -1,4 +1,5 @@
 #include "Api.h"
+#include "Library.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -476,6 +477,7 @@ public:
     {
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, u"127.0.0.1"_s, fixture.unexpectedPort()));
         service = std::make_unique<Api>();
+        library = std::make_unique<Library>(service.get());
     }
 
     ~ConnectedSetup() override
@@ -490,8 +492,10 @@ public Q_SLOTS:
             qFatal("Could not create disposable Folio settings");
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
         QDesktopServices::setUrlHandler(u"joplin"_s, this, "openNote");
-        // Product QML reads `service`. Test files bind `harnessService` and
+        // Product QML reads `library`. Test files bind `harnessService` and
         // `harnessFixture` to TestCase properties so qmllint can resolve them.
+        // `service` is the REST source that `library` routes to once it connects.
+        engine->rootContext()->setContextProperty(u"library"_s, library.get());
         engine->rootContext()->setContextProperty(u"service"_s, service.get());
         engine->rootContext()->setContextProperty(u"fixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
@@ -514,6 +518,7 @@ private:
     ConnectedFixture fixture;
     QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
     std::unique_ptr<Api> service;
+    std::unique_ptr<Library> library;
 };
 
 int main(int argc, char **argv)

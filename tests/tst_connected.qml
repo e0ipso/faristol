@@ -231,12 +231,15 @@ TestCase {
             connectFixture()
             openFixtureNotebook()
         } else {
-            win = folio.createObject(test)
+            win = folio.createObject(test, {
+                fixtureBooks: [{id: folderId, parent_id: "", title: "Fixture notebook"}],
+                fixtureNotes: [{id: noteId, parent_id: folderId, title: "Known title", body: body,
+                                updated_time: detailTime, markup_language: 1}]
+            })
             verify(win)
+            // The sample source serves the rows for both cases until the folder source reads
+            // notes (JOPL-0101). Only the source label decides whether the handoff shows.
             win.librarySource = data.source
-            win.books = [{id: folderId, parent_id: "", title: "Fixture notebook"}]
-            win.notes = [{id: noteId, parent_id: folderId, title: "Known title", body: body,
-                          updated_time: detailTime, markup_language: 1}]
             win.openBook(win.books[0])
             compare(win.current?.id, noteId)
         }

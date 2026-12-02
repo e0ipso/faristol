@@ -1,12 +1,11 @@
 #pragma once
+#include "LibrarySource.h"
 #include <QJsonObject>
 #include <QNetworkAccessManager>
-#include <QObject>
-#include <QVariantList>
-#include <functional>
 #include <memory>
 
-class Api : public QObject
+// The library source for Joplin's Web Clipper service on the loopback address.
+class Api : public LibrarySource
 {
     Q_OBJECT
 public:
@@ -14,27 +13,20 @@ public:
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     // Forgets the token and the connected library; replies to earlier requests are ignored.
     Q_INVOKABLE void disconnectLibrary();
-    Q_INVOKABLE void retrySearchLoad();
-    Q_INVOKABLE void loadNote(QString id, int requestId);
-    Q_INVOKABLE void previewNote(QString id, int requestId);
-    Q_INVOKABLE void loadNotebook(QString id, int requestId);
-    Q_INVOKABLE void saveNote(QString folder, QVariantMap original, QVariantMap edits);
-    Q_INVOKABLE void discardCreateDraft();
-    // Returns why Folio cannot open this sync folder, or an empty string. JOPL-0100 adds format checks.
-    Q_INVOKABLE QString syncFolderProblem(const QString &path) const;
-Q_SIGNALS:
-    void libraryReady(QVariantList folders, QVariantList notes);
-    void searchBodiesReady(QVariantMap bodies);
-    // Notes whose details no longer match the library list: moved or renamed rows, and IDs Joplin no longer has.
-    void searchNotesReconciled(QVariantList updated, QStringList removed);
-    void searchLoadFinished(bool complete);
-    void noteReady(int requestId, QVariantMap note);
-    void noteOpenFailed(int requestId, QString reason);
-    void notePreviewReady(int requestId, QVariantMap note);
-    void notePreviewFailed(int requestId, QString reason);
-    void notebookResolved(int requestId, QVariantMap notebook, QString reason);
-    void saved(QVariantMap note);
-    void failed(QString reason);
+    void loadNote(QString id, int requestId) override;
+    void previewNote(QString id, int requestId) override;
+    void loadNotebook(QString id, int requestId) override;
+    void retrySearchLoad() override;
+    void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
+    void discardCreateDraft() override;
+    // Joplin's REST rows carry the `editable` flag that noteForReader sets.
+    bool editable(const QVariantMap &note) const override;
+
+protected:
+    void listFolders(RowsReady ready, Failure failure) override;
+    void listNotes(RowsReady ready, Failure failure) override;
+    void searchBodies(QVariantList notes) override;
+    void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed) override;
 
 private:
     struct Credentials {
@@ -45,8 +37,6 @@ private:
         Credentials credentials;
         QString draftFolder;
         QString draftNote;
-        QVariantList folders;
-        QVariantList notes;
     };
     struct SearchLoad {
         QVariantList notes;
@@ -67,8 +57,10 @@ private:
     std::shared_ptr<SearchLoad> searchLoad;
     QJsonObject submittedCreate;
     void createNote(const QString &folder, QJsonObject draft);
-    void pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page);
-    void activateLibrary(const LibraryLoad &library);
+    void
+    pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page, std::shared_ptr<QVariantList> rows, RowsReady ready, Failure failure);
+    void preflight(const Credentials &connection, const QString &folder, const QString &id, qint64 version, std::function<void()> proceed);
+    void activateLibrary(const LibraryLoad &library, const QVariantList &folders, const QVariantList &notes);
     void loadSearchBodies(const std::shared_ptr<SearchLoad> &load);
     void flushSearchChanges(SearchLoad &load, bool finished);
     static bool indexSearchDetails(SearchLoad &load, const QVariantMap &row, const QJsonObject &note);

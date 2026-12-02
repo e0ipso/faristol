@@ -1,0 +1,64 @@
+#pragma once
+#include <QObject>
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
+#include <functional>
+
+// One source of notebooks and notes: the Web Clipper service, the in-memory sample library or,
+// later, a sync folder. Every operation answers through the signals below.
+class LibrarySource : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    // Load note: emits noteReady or noteOpenFailed with the same request ID.
+    // A note without a readable body has no `body` key.
+    Q_INVOKABLE virtual void loadNote(QString id, int requestId) = 0;
+    // Like loadNote for the search preview, which also hides the body of a trashed note.
+    Q_INVOKABLE virtual void previewNote(QString id, int requestId) = 0;
+    Q_INVOKABLE virtual void loadNotebook(QString id, int requestId) = 0;
+    // Search bodies again for the notes whose bodies could not be read.
+    Q_INVOKABLE virtual void retrySearchLoad() = 0;
+    // Save: updates the note `original` with `edits`, or creates a note in `folder` when `original`
+    // is empty. Runs the save preflight first. Emits saved or failed.
+    Q_INVOKABLE virtual void saveNote(QString folder, QVariantMap original, QVariantMap edits) = 0;
+    // Forgets a new note whose save was not confirmed, so the next save creates a new one.
+    Q_INVOKABLE virtual void discardCreateDraft() = 0;
+    // Whether Folio may edit this note, as loaded by loadNote or returned by saved.
+    Q_INVOKABLE virtual bool editable(const QVariantMap &note) const = 0;
+
+Q_SIGNALS:
+    void libraryReady(QVariantList folders, QVariantList notes);
+    void searchBodiesReady(QVariantMap bodies);
+    // Notes whose details no longer match the library list: moved or renamed rows, and IDs the source no longer has.
+    void searchNotesReconciled(QVariantList updated, QStringList removed);
+    void searchLoadFinished(bool complete);
+    void noteReady(int requestId, QVariantMap note);
+    void noteOpenFailed(int requestId, QString reason);
+    void notePreviewReady(int requestId, QVariantMap note);
+    void notePreviewFailed(int requestId, QString reason);
+    void notebookResolved(int requestId, QVariantMap notebook, QString reason);
+    void saved(QVariantMap note);
+    void failed(QString reason);
+
+protected:
+    using RowsReady = std::function<void(QVariantList)>;
+    using Failure = std::function<void(QString)>;
+    using LibraryListed = std::function<void(QVariantList, QVariantList)>;
+
+    // List folders and list notes. Each calls `ready` once with every row that is not in the
+    // trash, or `failure` once. A note row has no body.
+    virtual void listFolders(RowsReady ready, Failure failure) = 0;
+    virtual void listNotes(RowsReady ready, Failure failure) = 0;
+    // Search bodies: reads the bodies of these note rows and emits searchBodiesReady,
+    // searchNotesReconciled and, last, searchLoadFinished.
+    virtual void searchBodies(QVariantList notes) = 0;
+    // Save preflight: checks that the note `id` is still in `folder` at `version`, or, when `id`
+    // is empty, that `folder` still exists. Calls `proceed` or emits failed.
+    virtual void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed) = 0;
+
+    // Lists the folders, then the notes, and gives both lists to `listed`.
+    void listLibrary(LibraryListed listed, Failure failure);
+};

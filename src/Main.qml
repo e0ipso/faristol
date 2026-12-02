@@ -32,8 +32,11 @@ C.ApplicationWindow {
         refreshingIcons = false
     }
 
-    property var books: Sample.books
-    property var notes: Sample.notes()
+    property var books: []
+    property var notes: []
+    // The rows the sample library opens with. Edits to them stay in memory.
+    property var fixtureBooks: Sample.books
+    property var fixtureNotes: Sample.notes()
     property var book: null
     property var current: null
     property var openingNote: null
@@ -43,10 +46,10 @@ C.ApplicationWindow {
     property string connectedLastReadId: ""
     // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
     // service), or "fixture" (the bundled sample data, which JOPL-0105 limits to tests).
-    property string librarySource: "fixture"
-    // The service loads note details and search bodies on request, and Joplin decides what is editable.
+    // `library` routes loading, search indexing and saving to the active source.
+    property string librarySource: "none"
     readonly property bool serviceLibrary: librarySource === "service"
-    // Sources that provide note bodies to search: inline fixture bodies or the service's search index.
+    // Sources whose search index provides note bodies.
     readonly property bool canSearchBodies: librarySource === "fixture" || serviceLibrary
     // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
     readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
@@ -80,14 +83,15 @@ C.ApplicationWindow {
     readonly property string sourceName: ({
         folder: qsTr("Sync folder"), service: qsTr("Local Joplin"), fixture: qsTr("Sample library")
     })[librarySource] ?? ""
-    Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
+    // Only the last-read sample note is stored. Sample edits stay in memory.
+    Settings { id: prefs; category: "SampleLibrary"; property string last: "" }
     // Connection preferences, kept apart from the sample data: the sync folder path and the port of
     // the last successful connection. Tokens and other credentials are never stored, and the host is
     // always the loopback address. Keys are read and written explicitly: declared Settings properties
     // would write every default back whenever one key is missing, which erases stored values.
     Settings { id: connectionPrefs; category: "Connection" }
     Component.onCompleted: {
-        loadStoredSampleNotes()
+        library.openFixture(fixtureBooks, fixtureNotes)
         const port = connectionPrefs.value("port")
         connectedPort = validPort(port) ? Number(port) : 41184
         const folder = connectionPrefs.value("syncFolder", "")
@@ -101,9 +105,10 @@ C.ApplicationWindow {
     // Opens the sync folder if it passes validation and remembers it. A folder that fails
     // leaves an empty library with the reason. JOPL-0101 loads the folder's notebooks and notes.
     function openSyncFolder(folder) {
-        const reason = service.syncFolderProblem(folder)
+        const reason = library.syncFolderProblem(folder)
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
+        library.closeLibrary()
         librarySource = reason ? "none" : "folder"
         books = []
         notes = []
@@ -111,9 +116,6 @@ C.ApplicationWindow {
         current = null
         problem = reason
         return !reason
-    }
-    function loadStoredSampleNotes() {
-        if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
     }
     function emoji(b) {
         if (!b) return ""
@@ -204,9 +206,7 @@ C.ApplicationWindow {
             noteCounts.set(notebookId, (noteCounts.get(notebookId) || 0) + 1)
             const title = note.title || ""
             const titleRanges = matchRanges(title, matcher)
-            const body = !canSearchBodies ? undefined
-                : serviceLibrary ? searchBodies.get(note.id)?.body
-                : (!note.is_locked && !note.encryption_applied ? note.body : undefined)
+            const body = canSearchBodies ? searchBodies.get(note.id)?.body : undefined
             const passage = typeof body === "string" ? body.replace(/\s+/gu, " ").trim() : ""
             matcher.lastIndex = 0
             const firstHit = matcher.exec(passage)
@@ -275,7 +275,7 @@ C.ApplicationWindow {
             return
         const requestId = -(++searchNotebookRequestId)
         searchNotebookRequests = new Map(searchNotebookRequests).set(requestId, id)
-        service.loadNotebook(id, requestId)
+        library.loadNotebook(id, requestId)
     }
 
     function addNotebook(notebook) {
@@ -286,7 +286,7 @@ C.ApplicationWindow {
     function retrySearch() {
         ++searchLoadGeneration
         searchState = "loading"
-        service.retrySearchLoad()
+        library.retrySearchLoad()
     }
 
     function resultCountText(count, complete) {
@@ -378,16 +378,8 @@ C.ApplicationWindow {
         previewScroll.contentItem.contentY = 0
         if (result?.kind !== "note")
             return
-        if (serviceLibrary) {
-            searchPreviewLoading = true
-            service.previewNote(result.id, searchPreviewRequest)
-        } else {
-            const note = notes.find(n => n.id === result.id)
-            if (note?.is_locked || note?.encryption_applied || note?.deleted_time)
-                searchPreviewNote = {id: note.id, parent_id: note.parent_id}
-            else
-                searchPreviewNote = note
-        }
+        searchPreviewLoading = true
+        library.previewNote(result.id, searchPreviewRequest)
     }
 
     function openSearchResult(result) {
@@ -473,19 +465,16 @@ C.ApplicationWindow {
     function openNote(n){
         if(editing||pending||!n)return
         problem=""
-        if(serviceLibrary){
-            openingNote = {
-                requestId: ++noteOpenRequestId,
-                notebookId: book?.id,
-                summary: {id:n.id,parent_id:n.parent_id,title:n.title,updated_time:n.updated_time},
-                failed: false
-            }
-            current=null
-            readerScroll.contentItem.contentY=0
-            pending=true
-            service.loadNote(n.id, openingNote.requestId)
+        openingNote = {
+            requestId: ++noteOpenRequestId,
+            notebookId: book?.id,
+            summary: {id:n.id,parent_id:n.parent_id,title:n.title,updated_time:n.updated_time},
+            failed: false
         }
-        else readNote(n)
+        current=null
+        readerScroll.contentItem.contentY=0
+        pending=true
+        library.loadNote(n.id, openingNote.requestId)
     }
     function isOpeningNote(requestId) {
         return !!openingNote && !noteOpenFailed && openingNote.requestId === requestId
@@ -544,14 +533,14 @@ C.ApplicationWindow {
         problem=""
         shelfScroll.contentItem.contentY=0
     }
-    readonly property bool canEdit: !!current && canSaveNotes && (serviceLibrary
-        ? current.editable === true && current.parent_id === book?.id
-        : current.markup_language!==2 && !current.encryption_applied && !current.is_locked)
+    // The active source decides which notes Folio may edit.
+    readonly property bool canEdit: !!current && canSaveNotes && current.parent_id === book?.id
+        && library.editable(current)
     readonly property bool titleChanged: titleInput.text !== draftTitleBaseline
     readonly property bool bodyChanged: bodyInput.text !== draftBodyBaseline
     readonly property bool draftChanged: titleChanged || bodyChanged
     readonly property bool canSave: editing && !pending && (creating || draftChanged)
-        && canSaveNotes && (creating || !serviceLibrary || canEdit)
+        && canSaveNotes && (creating || canEdit)
         && ((!creating && !titleChanged) || !!titleInput.text.trim())
     function edit(isNew){
         if(pending||!book||!canSaveNotes||(!isNew&&!canEdit))return
@@ -567,22 +556,15 @@ C.ApplicationWindow {
         if(creating||titleChanged)changes.title=titleInput.text.trim()
         if(creating||bodyChanged)changes.body=bodyInput.text
         const original=creating?{}:current
-        if(serviceLibrary){
-            pending=true
-            service.saveNote(book.id,original,changes)
-        }else{
-            const timestamp=Date.now()
-            const saved=Object.assign({},original,changes,{updated_time:timestamp})
-            if(creating)Object.assign(saved,{id:"local-"+timestamp,parent_id:book.id,markup_language:1})
-            applySave(saved)
-        }
+        pending=true
+        library.saveNote(book.id,original,changes)
     }
     function applySave(n){
         const rows=notes.slice(), i=rows.findIndex(r=>r.id===n.id)
         if(i<0)rows.unshift(n);else rows[i]=n
-        notes=rows; if(!serviceLibrary)prefs.stored=JSON.stringify(notes)
-        if(serviceLibrary)recordSearchBody(n)
-        if(serviceLibrary && creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
+        notes=rows
+        recordSearchBody(n)
+        if(creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
             current=n;creating=false
             draftTitleBaseline=n.title
             draftBodyBaseline=n.body
@@ -592,7 +574,7 @@ C.ApplicationWindow {
         editing=false;creating=false;problem="";readNote(n)
     }
     function discardDraft(){
-        if(serviceLibrary&&creating)service.discardCreateDraft()
+        if(creating)library.discardCreateDraft()
         editing=false;creating=false
     }
     function cancelEdit(){
@@ -612,18 +594,15 @@ C.ApplicationWindow {
         }
         if (editing)
             discardDraft()
-        service.disconnectLibrary()
+        library.disconnectService()
         closeSearch()
         searchBodies = new Map()
         searchNotebookRequests = new Map()
         searchState = "complete"
         openingNote = null
         connectedLastReadId = ""
-        librarySource = "fixture"
         problem = ""
-        books = Sample.books
-        notes = Sample.notes()
-        loadStoredSampleNotes()
+        library.openFixture(fixtureBooks, fixtureNotes)
         home()
     }
     onClosing: event=>{
@@ -631,25 +610,30 @@ C.ApplicationWindow {
         if(editing&&draftChanged){event.accepted=false;quitting=true;discard.open()}
     }
     Connections {
-        target: service
+        target: library
         function onLibraryReady(f,n){
+            const connected = library.source === "service"
             win.closeSearch()
             win.searchBodies=new Map()
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
             win.connectedLastReadId=""
-            win.librarySource="service";win.connectedPort=portBox.value;win.problem=""
-            if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
-            win.books=f.slice().sort((a,b)=>a.title.localeCompare(b.title))
-            win.notes=n.slice().sort((a,b)=>b.updated_time-a.updated_time)
+            win.librarySource=library.source;win.problem=""
+            if(connected){
+                win.connectedPort=portBox.value
+                if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
+            }
+            // The sample library keeps the order of its rows.
+            win.books=connected?f.slice().sort((a,b)=>a.title.localeCompare(b.title)):f
+            win.notes=connected?n.slice().sort((a,b)=>b.updated_time-a.updated_time):n
             if(win.editing) {
                 win.book=win.byId.get(win.book.id)
             } else {
                 win.book=null;win.current=null
             }
             win.pending=false
-            connection.close()
+            if(connected)connection.close()
         }
         function onSearchBodiesReady(batch){
             const bodies = new Map(win.searchBodies)
@@ -682,7 +666,7 @@ C.ApplicationWindow {
                 win.finishNoteOpen(note, "")
             } else {
                 win.openingNote = Object.assign({}, win.openingNote, {details: note})
-                service.loadNotebook(note.parent_id, requestId)
+                library.loadNotebook(note.parent_id, requestId)
             }
         }
         function onNotebookResolved(requestId, notebook, reason) {
@@ -1543,7 +1527,7 @@ C.ApplicationWindow {
             if(!canConnect)return
             problem=""
             win.pending=true
-            service.connectLibrary(token.text, portBox.value, win.editing ? win.book.id : "",
+            library.connectService(token.text, portBox.value, win.editing ? win.book.id : "",
                                    win.editing && !win.creating ? win.current.id : "")
         }
         closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape

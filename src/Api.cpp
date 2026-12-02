@@ -1,6 +1,4 @@
 #include "Api.h"
-#include <QDir>
-#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
@@ -92,7 +90,15 @@ void Api::connectLibrary(QString secret, int selectedPort, QString draftFolder, 
             Q_EMIT failed(tr("Joplin’s Web Clipper service did not answer on this port."));
             return;
         }
-        pages(library, true, 1);
+        listLibrary(
+            [this, library](QVariantList folders, QVariantList notes) {
+                connectingLibrary.reset();
+                activateLibrary(*library, folders, notes);
+            },
+            [this, library](QString reason) {
+                connectingLibrary.reset();
+                Q_EMIT failed(reason);
+            });
     });
 }
 void Api::request(const Credentials &connection,
@@ -137,21 +143,6 @@ void Api::request(const Credentials &connection,
         done(doc.object());
     });
 }
-QString Api::syncFolderProblem(const QString &path) const
-{
-    const QFileInfo folder(path);
-    const auto shown = QDir::toNativeSeparators(path);
-    if (path.isEmpty() || folder.isRelative())
-        return tr("The stored sync folder is not a full path. Choose the Joplin sync folder again.");
-    if (!folder.exists())
-        return tr("Folio cannot find the sync folder %1. Connect its drive or choose the folder again.").arg(shown);
-    if (!folder.isDir())
-        return tr("%1 is not a folder. Choose the Joplin sync folder again.").arg(shown);
-    if (!folder.isReadable() || !folder.isExecutable())
-        return tr("Folio cannot read the sync folder %1. Check its permissions.").arg(shown);
-    return {};
-}
-
 QString Api::requestFailureMessage(int status)
 {
     if (status == 401 || status == 403)
@@ -166,8 +157,23 @@ void Api::requestFailed(int status)
 {
     Q_EMIT failed(requestFailureMessage(status));
 }
-void Api::pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page)
+void Api::listFolders(RowsReady ready, Failure failure)
 {
+    pages(connectingLibrary, true, 1, std::make_shared<QVariantList>(), std::move(ready), std::move(failure));
+}
+void Api::listNotes(RowsReady ready, Failure failure)
+{
+    pages(connectingLibrary, false, 1, std::make_shared<QVariantList>(), std::move(ready), std::move(failure));
+}
+void Api::pages(const std::shared_ptr<LibraryLoad> &library,
+                bool fetchingFolders,
+                int page,
+                std::shared_ptr<QVariantList> rows,
+                RowsReady ready,
+                Failure failure)
+{
+    if (!library)
+        return;
     const QString fields = fetchingFolders ? notebookFields : noteListFields.join(u',');
     request(
         library->credentials,
@@ -176,45 +182,38 @@ void Api::pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolder
         page,
         "GET",
         {},
-        [this, library, fetchingFolders, page](QJsonObject obj) {
+        [this, library, fetchingFolders, page, rows, ready, failure](QJsonObject obj) {
             if (connectingLibrary != library)
                 return;
             if (!obj[u"items"_s].isArray() || !obj[u"has_more"_s].isBool()) {
-                connectingLibrary.reset();
-                Q_EMIT failed(tr("Unexpected response from the Joplin service."));
+                failure(tr("Unexpected response from the Joplin service."));
                 return;
             }
-            auto &rows = fetchingFolders ? library->folders : library->notes;
             for (const auto &value : obj[u"items"_s].toArray()) {
                 auto row = value.toObject();
                 if (row[u"deleted_time"_s].toInteger())
                     continue;
                 row.remove(u"body"_s);
-                rows.append(row.toVariantMap());
+                rows->append(row.toVariantMap());
             }
             if (obj[u"has_more"_s].toBool())
-                pages(library, fetchingFolders, page + 1);
-            else if (fetchingFolders)
-                pages(library, false, 1);
-            else {
-                connectingLibrary.reset();
-                activateLibrary(*library);
-            }
+                pages(library, fetchingFolders, page + 1, rows, ready, failure);
+            else
+                ready(*rows);
         },
-        [this, library](int status) {
+        [this, library, failure](int status) {
             if (connectingLibrary != library)
                 return;
-            connectingLibrary.reset();
-            requestFailed(status);
+            failure(requestFailureMessage(status));
         });
 }
-void Api::activateLibrary(const LibraryLoad &library)
+void Api::activateLibrary(const LibraryLoad &library, const QVariantList &folders, const QVariantList &notes)
 {
     if (!library.draftFolder.isEmpty()) {
-        const bool hasFolder = std::any_of(library.folders.cbegin(), library.folders.cend(), [&library](const QVariant &row) {
+        const bool hasFolder = std::any_of(folders.cbegin(), folders.cend(), [&library](const QVariant &row) {
             return row.toMap().value(u"id"_s).toString() == library.draftFolder;
         });
-        const bool hasNote = library.draftNote.isEmpty() || std::any_of(library.notes.cbegin(), library.notes.cend(), [&library](const QVariant &row) {
+        const bool hasNote = library.draftNote.isEmpty() || std::any_of(notes.cbegin(), notes.cend(), [&library](const QVariant &row) {
                                  const auto note = row.toMap();
                                  return note.value(u"id"_s).toString() == library.draftNote && note.value(u"parent_id"_s).toString() == library.draftFolder;
                              });
@@ -225,10 +224,16 @@ void Api::activateLibrary(const LibraryLoad &library)
     }
     credentials = library.credentials;
     ++libraryRevision;
+    // Replies for the previous library's search index are ignored from here on.
+    searchLoad.reset();
+    Q_EMIT libraryReady(folders, notes);
+    searchBodies(notes);
+}
+void Api::searchBodies(QVariantList notes)
+{
     auto load = std::make_shared<SearchLoad>();
-    load->notes = library.notes;
+    load->notes = std::move(notes);
     searchLoad = load;
-    Q_EMIT libraryReady(library.folders, library.notes);
     loadSearchBodies(load);
 }
 void Api::retrySearchLoad()
@@ -470,7 +475,25 @@ void Api::saveNote(QString folder, QVariantMap original, QVariantMap edits)
                     confirmByReading();
             });
     };
-    request(connection, u"notes/"_s + id, u"id,parent_id,updated_time,deleted_time"_s, 0, "GET", {}, [=, this](QJsonObject head) {
+    preflight(connection, folder, id, version, write);
+}
+void Api::savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed)
+{
+    preflight(credentials, folder, id, version, std::move(proceed));
+}
+void Api::preflight(const Credentials &connection, const QString &folder, const QString &id, qint64 version, std::function<void()> proceed)
+{
+    if (id.isEmpty()) {
+        request(connection, u"folders/"_s + folder, u"id,deleted_time"_s, 0, "GET", {}, [this, folder, proceed](QJsonObject head) {
+            if (folder.isEmpty() || head[u"id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0) {
+                Q_EMIT failed(tr("The draft’s original notebook could not be verified in Joplin."));
+                return;
+            }
+            proceed();
+        });
+        return;
+    }
+    request(connection, u"notes/"_s + id, u"id,parent_id,updated_time,deleted_time"_s, 0, "GET", {}, [this, folder, id, version, proceed](QJsonObject head) {
         if (folder.isEmpty() || head[u"id"_s].toString() != id || head[u"parent_id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0) {
             Q_EMIT failed(tr("The draft’s original note could not be verified in its notebook."));
             return;
@@ -479,8 +502,12 @@ void Api::saveNote(QString folder, QVariantMap original, QVariantMap edits)
             Q_EMIT failed(tr("This note changed in Joplin. Copy your draft before reopening the note."));
             return;
         }
-        write();
+        proceed();
     });
+}
+bool Api::editable(const QVariantMap &note) const
+{
+    return note.value(u"editable"_s).toBool();
 }
 
 void Api::discardCreateDraft()
@@ -533,11 +560,7 @@ void Api::createNote(const QString &folder, QJsonObject draft)
             onFailure);
     };
     auto write = [=, this]() {
-        request(connection, u"folders/"_s + folder, u"id,deleted_time"_s, 0, "GET", {}, [=, this](QJsonObject head) {
-            if (folder.isEmpty() || head[u"id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0) {
-                Q_EMIT failed(tr("The draft’s original notebook could not be verified in Joplin."));
-                return;
-            }
+        preflight(connection, folder, {}, 0, [=, this]() {
             submittedCreate = draft;
             request(
                 connection,

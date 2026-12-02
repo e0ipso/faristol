@@ -1,4 +1,5 @@
 #include "Api.h"
+#include "Library.h"
 #include <QApplication>
 #include <QDBusConnection>
 #include <QIcon>
@@ -47,9 +48,10 @@ int main(int argc, char **argv)
     app.setWindowIcon(QIcon::fromTheme(u"com.canpicasoft.joplin-folio"_s, QIcon::fromTheme(u"accessories-text-editor"_s)));
     if (QQuickStyle::name().isEmpty())
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
-    Api api;
+    Api service;
+    Library library(&service);
     QQmlApplicationEngine engine;
-    engine.rootContext()->setContextProperty(u"service"_s, &api);
+    engine.rootContext()->setContextProperty(u"library"_s, &library);
     engine.loadFromModule("com.canpicasoft.folio", "Main");
     if (engine.rootObjects().isEmpty())
         return 1;

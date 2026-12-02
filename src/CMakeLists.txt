@@ -1,4 +1,4 @@
-qt_add_executable(joplin-folio main.cpp Api.cpp Api.h)
+qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibrarySource.cpp LibrarySource.h)
 target_link_libraries(joplin-folio PRIVATE
     Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus KF6::Kirigami
 )
