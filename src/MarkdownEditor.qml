@@ -6,9 +6,10 @@ import org.kde.kirigami as K
 import com.canpicasoft.folio.markdown
 
 // Edits a Markdown note body as formatted text: headings, emphasis, lists, links, code and tables
-// show as the reader shows them. Images, video and HTML show as their source (JOPL-0132), except an
-// image dropped in this session, which shows as the image (JOPL-0133). Source blocks the writer does
-// not change save byte for byte, so an untouched note keeps its body.
+// show as the reader shows them. Video and HTML show as their source (JOPL-0132). An image dropped
+// in this session shows as the image (JOPL-0133), as does a resource image of the body once it loads
+// from `resources` (JOPL-0185); other images show as their source. Source blocks the writer does not
+// change save byte for byte, so an untouched note keeps its body.
 FocusScope {
     id: editor
     // The note body as Markdown. Setting it loads the editor; editing updates it.
@@ -123,6 +124,35 @@ FocusScope {
             return false
         area.cursorPosition = done.start
         return true
+    }
+    // Shows the body's images of Joplin resources as images (JOPL-0185): an object with
+    // resource(id), which returns a Library.resource() entry, and a resourceChanged(id) signal, such
+    // as the library. Each image shows its source until its resource loads. A video, and an image
+    // that cannot load, keep showing their source.
+    property var resources: null
+    function showResourceImages() {
+        // An image fits the text column, so it waits until the editor has a width.
+        const maxWidth = area.width - area.leftPadding - area.rightPadding
+        if (!editor.resources || maxWidth <= 0)
+            return
+        for (const id of markdownDocument.resourceImageIds) {
+            const entry = editor.resources.resource(id)
+            if (entry?.state === "ready" && (entry.kind ?? "image") === "image")
+                markdownDocument.showResourceImage(id, entry.source, maxWidth)
+        }
+    }
+    onResourcesChanged: Qt.callLater(editor.showResourceImages)
+    onWidthChanged: {
+        if (markdownDocument.resourceImageIds.length)
+            Qt.callLater(editor.showResourceImages)
+    }
+    Connections {
+        target: markdownDocument.resourceImageIds.length ? editor.resources : null
+        ignoreUnknownSignals: true
+        function onResourceChanged(id) {
+            if (markdownDocument.resourceImageIds.includes(id))
+                Qt.callLater(editor.showResourceImages)
+        }
     }
     function showResult(selection: var) {
         if (selection.start !== undefined)
@@ -273,5 +303,6 @@ FocusScope {
         textDocument: area.textDocument
         style: noteStyle
         onMarkdownChanged: editor.text = markdownDocument.markdown
+        onResourceImageIdsChanged: Qt.callLater(editor.showResourceImages)
     }
 }

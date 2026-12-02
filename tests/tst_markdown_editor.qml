@@ -30,8 +30,28 @@ TestCase {
     readonly property url whiteboard: Qt.resolvedUrl("data/attachments/whiteboard.png")
     readonly property string imageId: "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
 
+    // A stand-in for the library's resource API (JOPL-0185): entries by resource ID.
+    QtObject {
+        id: resources
+        property var entries: ({})
+        signal resourceChanged(string id)
+        function resource(id) {
+            return entries[id] ?? {state: "loading"}
+        }
+        function settle(id, entry) {
+            entries[id] = entry
+            resourceChanged(id)
+        }
+    }
+    // A 48 x 32 px PNG.
+    readonly property string pictureUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAAMUlEQVR42u3OQQ0AAAgEoItiNKMZ1RbOBxsBSPW8EiEhISEhISEhISEhISEhISGhSwuntMBbop7arwAAAABJRU5ErkJggg=="
+
     function init() {
         editor.closeFind()
+        // The text area loads an image that its document lacks and warns (JOPL-0185).
+        failOnWarning(/Cannot read resource|Cannot open/)
+        editor.resources = null
+        resources.entries = {}
         editor.text = ""
         editor.forceActiveFocus()
         editor.textArea.deselect()
@@ -563,6 +583,79 @@ TestCase {
         editor.text = "Other note"
         verify(!editor.insertResource(stale, {id: "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", title: "x", mime: "text/plain"}, ""))
         compare(editor.text, "Other note")
+    }
+
+    function imageCount() {
+        return shown().split("\ufffc").length - 1
+    }
+
+    // JOPL-0185: an opened note's resource images show as images once they load, and the body
+    // still saves byte for byte. A video and an image that cannot load stay as source.
+    function test_resourceImagesShowAsImages() {
+        const desk = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        const late = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+        const lost = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0"
+        // __bold__ and the * bullet are spellings the writer changes, next to an image.
+        const body = "Sketch ![desk](:/" + desk + ") and __bold__ text.\n\n![Desk layout](:/" + desk + ")\n\n" +
+            "* ![Later](:/" + late + ")\n\n![tour.webm](" + video + ")\n\n![Lost photo](:/" + lost + ")\n\nEnd"
+        resources.entries = {
+            [desk]: {state: "ready", kind: "image", title: "desk.png", mime: "image/png", source: pictureUrl},
+            "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2": {state: "ready", kind: "video", title: "tour.webm", mime: "video/webm",
+                                                  source: "file:///nonexistent/tour.webm"}
+        }
+        editor.resources = resources
+        editor.text = body
+        tryVerify(() => imageCount() === 2, 5000, shown())
+        compare(editor.text, body)
+        verify(!editor.textArea.canUndo, "Showing the images is part of loading the note")
+        const imageAt = positionOf("\ufffc")
+        tryVerify(() => editor.textArea.positionToRectangle(imageAt + 1).x - editor.textArea.positionToRectangle(imageAt).x >= 44)
+        verify(shown().includes("![Later](:/" + late + ")"))
+        verify(shown().includes("![tour.webm](" + video + ")"))
+        verify(editor.formatAt(positionOf("![tour")).source)
+
+        // A resource that loads later shows then; one that fails stays as its source.
+        resources.settle(late, {state: "ready", kind: "image", title: "later.png", mime: "image/png", source: pictureUrl})
+        resources.settle(lost, {state: "failed", title: "", reason: "Not found"})
+        tryVerify(() => imageCount() === 3, 5000, shown())
+        verify(shown().includes("![Lost photo](:/" + lost + ")"))
+        compare(editor.text, body)
+
+        // An edit elsewhere keeps the segments with images byte for byte.
+        editor.textArea.insert(editor.textArea.length, "ing")
+        compare(editor.text, body + "ing")
+        // An edited segment saves the image as resource image syntax.
+        editor.textArea.insert(positionOf(" text.") + 5, " more")
+        compare(editor.text, body.replace("Sketch ![desk](:/" + desk + ") and __bold__ text.",
+                                          "Sketch ![desk](:/" + desk + ") and **bold** text more.") + "ing")
+    }
+
+    // JOPL-0185: a resource image is at most as wide as the text column.
+    function test_resourceImageFitsTheColumn() {
+        const desk = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        editor.anchors.rightMargin = test.width - 40
+        resources.entries = {[desk]: {state: "ready", kind: "image", title: "desk.png", mime: "image/png", source: pictureUrl}}
+        editor.resources = resources
+        editor.text = "![Desk layout](:/" + desk + ")"
+        tryVerify(() => imageCount() === 1, 5000, shown())
+        const width = editor.textArea.positionToRectangle(1).x - editor.textArea.positionToRectangle(0).x
+        verify(width <= 40 - editor.textArea.leftPadding - editor.textArea.rightPadding + 1, width)
+        compare(editor.text, "![Desk layout](:/" + desk + ")")
+        editor.anchors.rightMargin = 0
+    }
+
+    // JOPL-0185: without a resource API, or for a picture that cannot be read, images stay source.
+    function test_resourceImagesNeedAPicture() {
+        const desk = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        const body = "![Desk layout](:/" + desk + ")"
+        editor.text = body
+        wait(0)
+        compare(shown(), body)
+        resources.entries = {[desk]: {state: "ready", kind: "image", title: "desk.png", mime: "image/png", source: "data:image/png;base64,AAAA"}}
+        editor.resources = resources
+        wait(0)
+        compare(shown(), body)
+        compare(editor.text, body)
     }
 
     // A drop inside code or source goes after it, so the code stays as written.

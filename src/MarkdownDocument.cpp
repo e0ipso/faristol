@@ -22,6 +22,42 @@ using MarkdownSource::Split;
 
 namespace
 {
+// The source of a loaded image that links a Joplin resource, on the text that shows that source,
+// so the image can show once the resource loads (JOPL-0185) (QString).
+constexpr int ResourceImageProperty = QTextFormat::UserProperty + 0x180;
+
+// Image syntax that links a Joplin resource, ![alt](:/id): the alt text and the resource ID.
+const QRegularExpression &resourceImagePattern()
+{
+    static const QRegularExpression pattern(u"^!\\[([^\\]\\r\\n]*)\\]\\(:/([0-9a-f]{32})\\)$"_s);
+    return pattern;
+}
+
+// The picture at a data: URL or in a local file, or a null image.
+QImage pictureAt(const QUrl &source)
+{
+    if (source.isLocalFile())
+        return QImage(source.toLocalFile());
+    if (source.scheme() != u"data"_s)
+        return {};
+    const QByteArray encoded = source.toEncoded();
+    const qsizetype comma = encoded.indexOf(',');
+    if (comma < 0)
+        return {};
+    const QByteArray header = encoded.sliced(5, comma - 5);
+    const QByteArray payload = QByteArray::fromPercentEncoding(encoded.sliced(comma + 1));
+    return QImage::fromData(header.endsWith(";base64") ? QByteArray::fromBase64(payload) : payload);
+}
+
+// Adds the picture of the images named `href`, such as ":/id", to the document's resources. Qt
+// Quick sizes an image by its name resolved against the base URL, which a TextEdit sets, but
+// QTextImageHandler paints it by the name with ":/" read as "qrc:/".
+void addPicture(QTextDocument *document, const QString &href, const QImage &picture)
+{
+    document->addResource(QTextDocument::ImageResource, document->baseUrl().resolved(QUrl(href)), picture);
+    document->addResource(QTextDocument::ImageResource, QUrl(u"qrc"_s + href), picture);
+}
+
 // Source text shows in the system's fixed-width font, as the reader shows code.
 QTextCharFormat rawFormat(QTextCharFormat format)
 {
@@ -63,8 +99,11 @@ void restoreSpans(QTextDocument *document, QTextBlock block, const QStringList &
         QTextCursor cursor(document);
         cursor.setPosition(it->first);
         cursor.setPosition(it->first + 1, QTextCursor::KeepAnchor);
-        const QTextCharFormat format = rawFormat(cursor.charFormat());
-        cursor.insertText(QString(spans[it->second]).replace(lineBreak, QString(QChar::LineSeparator)), format);
+        QTextCharFormat format = rawFormat(cursor.charFormat());
+        const QString text = QString(spans[it->second]).replace(lineBreak, QString(QChar::LineSeparator));
+        if (resourceImagePattern().match(text).hasMatch())
+            format.setProperty(ResourceImageProperty, text);
+        cursor.insertText(text, format);
     }
 }
 
@@ -347,6 +386,11 @@ void MarkdownDocument::setStyle(MarkdownStyle *style)
     }
     restyle(true);
     Q_EMIT styleChanged();
+}
+
+QStringList MarkdownDocument::resourceImageIds() const
+{
+    return m_resourceImageIds;
 }
 
 QVariantList MarkdownDocument::codeBlocks() const
@@ -811,8 +855,7 @@ QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap 
     }
     if (!picture.isNull()) {
         // The document draws the image from its resources, under the link's name.
-        // QTextDocument::resource() resolves the name against the base URL, which a TextEdit sets.
-        target->addResource(QTextDocument::ImageResource, target->baseUrl().resolved(QUrl(href)), picture);
+        addPicture(target, href, picture);
         QTextImageFormat format;
         format.setName(href);
         format.setProperty(QTextFormat::ImageAltText, label);
@@ -844,6 +887,87 @@ QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap 
     return selection(cursor.position(), cursor.position());
 }
 
+bool MarkdownDocument::showResourceImage(const QString &id, const QUrl &source, qreal maxWidth)
+{
+    QTextDocument *target = document();
+    if (!target || !m_resourceImageIds.contains(id))
+        return false;
+    // Each image of the resource that still shows its loaded source. Equal images side by side
+    // share one fragment. Text typed into the source keeps the property but no longer matches.
+    struct Found {
+        int position;
+        int length;
+        QString alt;
+        QTextCharFormat format;
+    };
+    QList<Found> found;
+    for (QTextBlock block = target->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            const QTextCharFormat format = fragment.charFormat();
+            const QString syntax = format.stringProperty(ResourceImageProperty);
+            const auto match = resourceImagePattern().match(syntax);
+            const QString text = fragment.text();
+            if (!match.hasMatch() || match.captured(2) != id || text.size() % syntax.size() != 0 || text != syntax.repeated(text.size() / syntax.size()))
+                continue;
+            for (qsizetype offset = 0; offset < text.size(); offset += syntax.size())
+                found.append({fragment.position() + int(offset), int(syntax.size()), match.captured(1), format});
+        }
+    }
+    const QImage picture = found.isEmpty() ? QImage() : pictureAt(source);
+    if (picture.isNull()) {
+        updateResourceImageIds();
+        return false;
+    }
+
+    const QString href = u":/"_s + id;
+    addPicture(target, href, picture);
+    QTextImageFormat image;
+    image.setName(href);
+    if (maxWidth > 0 && picture.width() > maxWidth) {
+        image.setWidth(maxWidth);
+        image.setHeight(picture.height() * maxWidth / picture.width());
+    }
+    // A segment that saves unchanged keeps saving its source: the image writes the same syntax,
+    // but the writer may spell the segment around it differently.
+    const QStringList before = writeSegments();
+    const bool undo = target->isUndoAvailable();
+    const bool modified = target->isModified();
+    {
+        const QScopedValueRollback loading(m_loading, true);
+        // With no edits to undo, showing the image is part of loading the body.
+        if (!undo)
+            target->setUndoRedoEnabled(false);
+        QTextCursor cursor(target);
+        cursor.beginEditBlock();
+        for (auto it = found.crbegin(); it != found.crend(); ++it) {
+            QTextImageFormat format = image;
+            format.setProperty(QTextFormat::ImageAltText, it->alt);
+            if (it->format.isAnchor()) {
+                format.setAnchor(true);
+                format.setAnchorHref(it->format.anchorHref());
+            }
+            cursor.setPosition(it->position);
+            cursor.setPosition(it->position + it->length, QTextCursor::KeepAnchor);
+            cursor.insertImage(format);
+        }
+        cursor.endEditBlock();
+        const QStringList after = writeSegments();
+        for (qsizetype segment = 0; segment < m_written.size() && segment < before.size(); ++segment) {
+            if (!before[segment].isEmpty() && before[segment] == m_written[segment])
+                m_written[segment] = after[segment];
+        }
+        restyle(undo);
+        if (!undo)
+            target->setUndoRedoEnabled(true);
+        target->setModified(modified);
+    }
+    // An edited segment writes the image as the same syntax, but keep the Markdown in step.
+    update();
+    updateResourceImageIds();
+    return true;
+}
+
 QTextDocument *MarkdownDocument::document() const
 {
     return m_textDocument ? m_textDocument->textDocument() : nullptr;
@@ -872,6 +996,25 @@ void MarkdownDocument::load()
     restyle(false);
     target->setUndoRedoEnabled(true);
     target->setModified(false);
+    updateResourceImageIds();
+}
+
+void MarkdownDocument::updateResourceImageIds()
+{
+    QStringList found;
+    QTextDocument *target = document();
+    for (QTextBlock block = target ? target->begin() : QTextBlock(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QString syntax = it.fragment().charFormat().stringProperty(ResourceImageProperty);
+            const QString id = resourceImagePattern().match(syntax).captured(2);
+            if (!id.isEmpty() && !found.contains(id))
+                found.append(id);
+        }
+    }
+    if (found == m_resourceImageIds)
+        return;
+    m_resourceImageIds = found;
+    Q_EMIT resourceImageIdsChanged();
 }
 
 // Loads the segments into the document. Returns whether the document writes the body unchanged.
@@ -904,23 +1047,30 @@ bool MarkdownDocument::build(const Split &split)
         }
     }
 
-    const QList<MarkdownWriter::Item> items = MarkdownWriter::items(*target);
-    m_written = QStringList(m_split.segments.size());
-    for (qsizetype start = 0; start < items.size();) {
-        const int segment = MarkdownWriter::segment(items[start]);
-        qsizetype end = start;
-        while (end < items.size() && MarkdownWriter::segment(items[end]) == segment)
-            ++end;
-        if (segment >= 0 && segment < m_written.size() && m_written[segment].isEmpty())
-            m_written[segment] = MarkdownWriter::write(items.mid(start, end - start));
-        start = end;
-    }
+    m_written = writeSegments();
     return std::none_of(m_written.cbegin(),
                         m_written.cend(),
                         [](const QString &written) {
                             return written.isEmpty();
                         })
         && serialize() == m_markdown;
+}
+
+// The writer's Markdown for the first run of each segment in the document.
+QStringList MarkdownDocument::writeSegments() const
+{
+    QStringList written(m_split.segments.size());
+    const QList<MarkdownWriter::Item> items = MarkdownWriter::items(*document());
+    for (qsizetype start = 0; start < items.size();) {
+        const int segment = MarkdownWriter::segment(items[start]);
+        qsizetype end = start;
+        while (end < items.size() && MarkdownWriter::segment(items[end]) == segment)
+            ++end;
+        if (segment >= 0 && segment < written.size() && written[segment].isEmpty())
+            written[segment] = MarkdownWriter::write(items.mid(start, end - start));
+        start = end;
+    }
+    return written;
 }
 
 void MarkdownDocument::insertRaw(QTextCursor &cursor, const QString &text, int segment)

@@ -2552,6 +2552,8 @@ C.ApplicationWindow {
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         // Drag a file into the editor to attach it (JOPL-0133).
                         onFilesDropped:(urls, position)=>win.attachFiles(urls, position)
+                        // Resource images show as images (JOPL-0185).
+                        resources:library
                     }
                     // Shows that dropped files are being stored, until each link is in the note.
                     RowLayout {

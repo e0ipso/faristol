@@ -30,6 +30,9 @@ class MarkdownDocument : public QObject
     // The code blocks, in order, for the decorations drawn behind them: {start, end, language,
     // quoteLevel}, where start and end are the first and the last position of the code.
     Q_PROPERTY(QVariantList codeBlocks READ codeBlocks NOTIFY codeBlocksChanged)
+    // The Joplin resources that images of the loaded body link, ![alt](:/id), while those images
+    // still show as their source (JOPL-0185). See showResourceImage().
+    Q_PROPERTY(QStringList resourceImageIds READ resourceImageIds NOTIFY resourceImageIdsChanged)
 
 public:
     explicit MarkdownDocument(QObject *parent = nullptr);
@@ -41,6 +44,7 @@ public:
     MarkdownStyle *style() const;
     void setStyle(MarkdownStyle *style);
     QVariantList codeBlocks() const;
+    QStringList resourceImageIds() const;
 
     // The formatting of the character at a text position, as the editor shows it: bold, italic,
     // strikethrough, underline, code and source (bool), link (the target or ""), heading and quote (levels),
@@ -84,12 +88,18 @@ public:
     // Returns the caret position after the insertion, {start, end}, or an empty map when the
     // reservation has ended.
     Q_INVOKABLE QVariantMap insertResource(int reservation, const QVariantMap &resource, const QUrl &image, qreal maxWidth);
+    // Shows the loaded images of the resource `id` that still show as source as the picture at
+    // `source`, a data: URL or a local file URL, as wide as it is but at most maxWidth (JOPL-0185).
+    // The Markdown does not change: a segment that was unchanged still saves byte for byte. Returns
+    // false, and changes nothing, when no such image is loaded or the picture cannot be read.
+    Q_INVOKABLE bool showResourceImage(const QString &id, const QUrl &source, qreal maxWidth);
 
 Q_SIGNALS:
     void textDocumentChanged();
     void markdownChanged();
     void styleChanged();
     void codeBlocksChanged();
+    void resourceImageIdsChanged();
 
 private:
     QTextDocument *document() const;
@@ -98,6 +108,8 @@ private:
     void insertRaw(QTextCursor &cursor, const QString &text, int segment);
     bool insertRich(QTextCursor &cursor, const MarkdownSource::Segment &segment, const QString &definitions);
     QString serialize() const;
+    QStringList writeSegments() const;
+    void updateResourceImageIds();
     void update();
     void endBlockFormatAfterBreak(int position, int added);
     void restyle(bool joinPrevious);
@@ -115,6 +127,7 @@ private:
     QPointer<QQuickTextDocument> m_textDocument;
     QPointer<MarkdownStyle> m_style;
     QVariantList m_codeBlocks;
+    QStringList m_resourceImageIds;
     bool m_restylePending = false;
     bool m_styling = false;
     QString m_markdown;

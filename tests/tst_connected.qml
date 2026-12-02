@@ -197,9 +197,15 @@ TestCase {
 
     // JOPL-0128: resource images load through GET /resources/:id and /resources/:id/file, stay
     // cached for the session, and a missing resource shows a placeholder with its name.
+    // JOPL-0185: the editor then shows the image as the image and the missing one as its source,
+    // and keeps the body byte for byte. The library caches the image for every test, so the
+    // editor checks are here, after the first fetch.
     function test_readerResourceImages() {
+        failOnWarning(/Cannot read resource|Cannot open/)
         const image = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-        resetFixture("Sketch:\n\n![Desk layout sketch](:/" + image + ")\n\n![Lost photo](:/ffffffffffffffffffffffffffffffff)")
+        const lost = "![Lost photo](:/ffffffffffffffffffffffffffffffff)"
+        const original = "Sketch with __emphasis__:\r\n\r\n![Desk layout sketch](:/" + image + ")\r\n\r\n" + lost + "\r\n"
+        resetFixture(original)
         connectFixture()
         openFixtureNotebook()
 
@@ -225,6 +231,25 @@ TestCase {
         openFixtureNotebook()
         tryVerify(() => !!findVisibleItem(reader, item => item.objectName === "noteImagePicture" && item.status === Image.Ready))
         compare(files(), 1, "The image bytes are fetched once per session")
+
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        const area = findChild(body, "markdownEditorArea")
+        tryVerify(() => area.text.split("\ufffc").length === 2, 5000, "The editor shows the image: " + area.text)
+        verify(body.formatAt(area.text.indexOf(lost)).source, "the missing image shows as source")
+        compare(body.text, original)
+        verify(!win.draftChanged)
+        compare(findChild(win.contentItem, "draftState").text, "No changes to save")
+        // An edit in the first block saves that block again and the image blocks as they were.
+        area.cursorPosition = area.text.indexOf("Sketch") + 6
+        keyClick(Qt.Key_Exclam)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        const saved = original.replace("Sketch with __emphasis__", "Sketch! with **emphasis**")
+        compare(fixture.storedNote().body, saved)
+        compare(win.current.body, saved)
+        compare(files(), 1)
     }
 
     // JOPL-0160: resource images inside a paragraph line and a list item render in the prose text.
