@@ -64,7 +64,6 @@ C.ApplicationWindow {
     property var searchBodies: new Map()
     property int searchLoadGeneration: 0
     property string sourceName: online ? qsTr("Local Joplin") : qsTr("Sample library")
-    property int cols: width > 1040 ? 3 : 2
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
     Component.onCompleted: {
         if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
@@ -876,16 +875,22 @@ C.ApplicationWindow {
                         Grid {
                             id:coverGrid
                             Layout.fillWidth:true;Layout.preferredWidth:1
-                            columns:win.cols;rowSpacing:K.Units.largeSpacing;columnSpacing:K.Units.largeSpacing
+                            // Fit as many readable cards as the content width allows, up to the design's three.
+                            // The desktop font can grow without the grid unit, so the card's minimum follows both.
+                            readonly property real minimumCardWidth:Math.max(15*win.u,17*win.textHeight)
+                            readonly property int cols:Math.max(1,Math.min(3,Math.floor((width+columnSpacing)/(minimumCardWidth+columnSpacing))))
+                            readonly property real cardHeight:Math.min(13*win.u,win.height*.279)
+                            columns:cols
+                            rowSpacing:K.Units.gridUnit+K.Units.smallSpacing;columnSpacing:rowSpacing
                             Repeater {
                                 model:win.subbooks(win.book)
                                 C.AbstractButton {
                                     id:cover
                                     required property var modelData
                                     readonly property var artwork:NotebookArtwork.forNotebookId(modelData.id)
-                                    width:(coverGrid.width-(win.cols-1)*coverGrid.columnSpacing)/win.cols
-                                    height:Math.max(Math.min(13*win.u,win.height*.279),
-                                                    coverArt.height+coverDetails.implicitHeight+3*K.Units.largeSpacing)
+                                    width:(coverGrid.width-(coverGrid.cols-1)*coverGrid.columnSpacing)/coverGrid.cols
+                                    height:Math.max(coverGrid.cardHeight,
+                                                    coverArt.height+coverDetails.implicitHeight+2*padding+3*K.Units.largeSpacing)
                                     padding:K.Units.smallSpacing
                                     focusPolicy:Qt.StrongFocus
                                     hoverEnabled:true;Accessible.name:win.label(modelData)
@@ -900,7 +905,7 @@ C.ApplicationWindow {
                                             id:coverArt
                                             x:K.Units.mediumSpacing
                                             width:parent.width-x
-                                            height:5*win.u
+                                            height:Math.round(coverGrid.cardHeight*.52)
                                             paper:cover.artwork.paper
                                             ink:cover.artwork.ink
                                             spot:cover.artwork.spot
@@ -909,8 +914,10 @@ C.ApplicationWindow {
                                         Rectangle {x:K.Units.smallSpacing;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24}
                                         ColumnLayout {
                                             id:coverDetails
-                                            x:K.Units.largeSpacing;y:coverArt.height+K.Units.mediumSpacing
-                                            width:parent.width-2*x;spacing:K.Units.smallSpacing
+                                            // Keep the caption at the foot of the card, below the artwork.
+                                            x:coverArt.x+2*K.Units.largeSpacing
+                                            y:parent.height-implicitHeight-K.Units.largeSpacing
+                                            width:parent.width-x-2*K.Units.largeSpacing;spacing:K.Units.smallSpacing
                                             Txt {text:win.label(cover.modelData);color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true
@@ -922,7 +929,7 @@ C.ApplicationWindow {
                                 }
                             }
                         }
-                        RowLayout {visible:win.contents.length>0;Layout.fillWidth:true
+                        RowLayout {visible:win.contents.length>0;Layout.fillWidth:true;Layout.topMargin:2*K.Units.largeSpacing
                             Txt {text:qsTr("Notes")+" · "+win.contents.length;font.bold:true}
                             Rule {}
                         }
