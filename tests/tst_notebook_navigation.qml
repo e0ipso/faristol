@@ -370,7 +370,7 @@ TestCase {
     }
 
     function test_focusAfterNavigation(data) {
-        openWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
 
         activateByTab(cover("work"), "Work cover")
         tryVerify(() => win.book?.id === "work")
@@ -419,7 +419,7 @@ TestCase {
     }
 
     function test_sidebarListFocus(data) {
-        openWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
         win.openBook(win.byId.get("proc"))
         tryVerify(() => win.current?.id === "gate")
         const list = visibleItem(item => item instanceof ListView, "Notebook sidebar")
@@ -482,7 +482,7 @@ TestCase {
         const notes = Array.from({length: 30}, (_, index) => ({
             id: "note-" + index, parent_id: "root", title: "Note " + index, body: "Body", updated_time: 1, markup_language: 1
         }))
-        openWindow(Object.assign({fixtureBooks: books, fixtureNotes: notes}, data.properties))
+        openSizedWindow(Object.assign({fixtureBooks: books, fixtureNotes: notes}, data.properties))
         win.openBook(win.byId.get("root"))
         tryVerify(() => win.book?.id === "root")
         const shelf = visibleItem(item => item.objectName === "shelf", "Shelf").contentItem
@@ -518,7 +518,7 @@ TestCase {
     }
 
     function test_coverFocusRing(data) {
-        openWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
         const work = cover("work")
         const border = work.background.border
         compare(border.width, 0, "An unfocused cover has no ring")
