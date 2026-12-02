@@ -1,5 +1,34 @@
 # Orca screen-reader check
 
+## Heading navigation is not required
+
+On 2 December 2026 the project owner decided to remove heading navigation
+from the PRD's Orca acceptance row (JOPL-0143). Orca 46 enables no
+structural navigation in Qt applications, so Folio cannot meet that
+criterion by changing its own code. Folio keeps the heading role on its page
+and section titles (JOPL-0093). The check still presses H, H and Shift+H and
+records what Orca speaks, but `heading-navigation` now has the verdict
+`not-required` and does not fail the run.
+
+After the change, a run on `c61b93e1dcf6810e0a31b449ecf31ad110ece93e` with
+Orca 46.1, Qt 6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2 and KWin
+6.6.4 (X11) exited 0. Every status check and `search-selection` passed, and
+`heading-navigation` reported `not-required`: AT-SPI showed the headings
+**Notebooks** and **2 notebooks**, and H, H and Shift+H spoke only the key
+names. Three earlier runs on the same commit each failed one status check
+while the machine had a load average above 20. In two of them Orca spoke
+**Working…** 0.1 and 2.1 seconds after the next phase started. In the other
+Orca did not speak the note-open error at all. Each of those checks passed in
+the other runs.
+
+Newer Orca releases change this. The Orca 49.beta release notes say that
+structural navigation is now available in all applications, toggled with
+Orca+Z. The current Orca source (`52.alpha`, after the 51.2 release of 21
+November 2026) has a GUI mode in `structural_navigator.py` that searches the
+active window when the focus is not in a document. So an upstream proposal
+for heading navigation in Qt is not necessary. Folio was not tested with Orca
+49 or later; this machine has Orca 46.1.
+
 ## Connection, preview and note-open errors
 
 On 2 December 2026 the check was extended to the connection error, the search
@@ -94,5 +123,5 @@ so it does not replace heading navigation.
 
 - Done in JOPL-0142: announce Folio's progress, loading and error text with
   `Accessible.announce`, then run the check again.
-- Decide whether the PRD's Orca row can require heading navigation while
-  Orca's Qt support has none.
+- Done in JOPL-0143: the owner removed heading navigation from the PRD's
+  Orca row. See the first section.

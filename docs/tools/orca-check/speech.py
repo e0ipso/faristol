@@ -80,14 +80,17 @@ def check_selection(speech, phases):
 
 
 def check_headings(output, speech, phases):
+    """Record what H and Shift+H reach. The PRD does not require heading navigation, so it never fails."""
     headings = {row.split("\t")[2] for row in (output / "headings.tsv").read_text(encoding="utf-8").splitlines() if row}
     heard = spoken(speech, phases, "headings")
     reached = sorted({line for line in heard if line in headings or line.removesuffix(" heading") in headings})
-    verdict = "pass" if len(reached) >= 2 else "fail"
-    detail = f"headings on screen: {', '.join(sorted(headings))}; H and Shift+H spoke: {' | '.join(heard) or 'nothing'}"
+    detail = (
+        f"not required by the PRD; reached {len(reached)} headings; "
+        f"headings on screen: {', '.join(sorted(headings))}; H and Shift+H spoke: {' | '.join(heard) or 'nothing'}"
+    )
     flat = spoken(speech, phases, "flat-review")
     return [
-        ("heading-navigation", verdict, detail),
+        ("heading-navigation", "not-required", detail),
         ("flat-review", "info", " | ".join(flat) or "nothing spoken"),
     ]
 

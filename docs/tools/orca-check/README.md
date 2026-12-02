@@ -17,7 +17,9 @@ bash docs/tools/orca-check/check.sh "$(mktemp -d)/orca"
 ```
 
 The command exits 0 when all criteria pass, 1 when a criterion fails and 2
-when the session cannot run. It prints one result row for each check.
+when the session cannot run. It prints one result row for each check. A
+check with the verdict `info` or `not-required` records evidence and never
+fails the run.
 
 ## Session
 
@@ -53,7 +55,7 @@ screen. Key presses go through XTest, so Orca receives them as a user's keys.
 | `progress` | Select the wrong token, type the token and press Return | `status-progress`: Orca speaks **Working…** once. |
 | `loading` | Ctrl+K, type `gate`, wait for the load error | `status-loading` and `status-error`: Orca speaks **Loading note contents…** once and **Some note contents could not be loaded.** once. |
 | `selection` | Down, Down, Up | `search-selection`: Orca speaks title, path and position for each move: **Gate a release, FOSS Dev › Procedures, 2 of 3**, then **Release gates, FOSS Dev, 3 of 3**, then the first again. |
-| `headings` | Escape twice, then H, H, Shift+H | `heading-navigation`: Orca speaks at least two headings that AT-SPI shows on screen. |
+| `headings` | Escape twice, then H, H, Shift+H | `heading-navigation`: not required. It records the headings that AT-SPI shows on screen and what H and Shift+H speak. Orca 46 has no heading navigation in Qt applications, so the PRD does not require it. |
 | `flat-review` | Keypad 8, then keypad 7 three times | `flat-review`: information only. It records the lines that Orca's flat review reads. |
 | `preview-error` | Ctrl+K, select the query, type `checklist`, wait for the preview error | `status-preview-error`: Orca speaks **Joplin returned HTTP 500. Check Joplin and try again.** once. |
 | `note-open-error` | Return to open **Publishing checklist**, wait for the note error | `status-note-open-error`: Orca speaks the same HTTP 500 message once, from the reader's alert. |
