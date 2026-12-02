@@ -1420,8 +1420,17 @@ TestCase {
         compare(fixture.storedNote().body, "Original Markdown")
     }
 
+    // The control that opens the service dialog: the first-run action when no library is open
+    // (JOPL-0104), otherwise the toolbar action, which reads "Joplin connection" while connected.
+    function connectionOpenerText() {
+        if (win.firstRun)
+            return "Connect to Joplin service"
+        return win.serviceLibrary ? "Joplin connection" : "Connect Joplin"
+    }
+
     function connectThroughDialog(token, initial) {
-        clickVisibleText(initial ? "Connect Joplin" : "Joplin connection")
+        compare(win.firstRun, initial, "Only the first connection starts from the first-run state")
+        clickVisibleText(connectionOpenerText())
         const overlay = dialogOverlay(win.contentItem)
         const tokenField = () => findVisibleItem(overlay, item => item.placeholderText === "Authorization token")
         tryVerify(() => !!tokenField())
@@ -1452,7 +1461,7 @@ TestCase {
     }
 
     function openConnectionDialog() {
-        clickVisibleText(win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
+        clickVisibleText(connectionOpenerText())
         const popup = connectionPopup()
         verify(popup)
         tryCompare(popup, "opened", true)
@@ -1470,11 +1479,72 @@ TestCase {
         clickVisibleText("Connect", "text", dialog.overlay)
     }
 
-    function waitForDialogProblem(dialog, problem) {
+    // A sync folder with one notebook and one note, written as Joplin's File system sync target does.
+    readonly property string folderBook: "f123456789abcdef0123456789abcdef"
+    readonly property string folderNote: "e123456789abcdef0123456789abcdef"
+
+    function syncItem(title, body, props) {
+        const lines = [title, ""]
+        if (body)
+            lines.push(body, "")
+        for (const key of Object.keys(props))
+            lines.push(key + ": " + props[key])
+        return lines.join("\n")
+    }
+
+    // Opens a window on a configured sync folder, as Folio does at start.
+    function openFolderWindow() {
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, folderBook + ".md", syncItem("Field notes", "", {
+            id: folderBook, parent_id: "", created_time: "2026-11-01T09:00:00.000Z",
+            updated_time: "2026-11-01T09:00:00.000Z", deleted_time: 0, encryption_applied: 0, type_: 2
+        }))
+        fixture.writeSyncFile(path, folderNote + ".md", syncItem("Trail log", "Folder body", {
+            id: folderNote, parent_id: folderBook, created_time: "2026-11-01T09:00:00.000Z",
+            updated_time: "2026-11-02T09:00:00.000Z", is_conflict: 0, is_todo: 0, markup_language: 1,
+            encryption_applied: 0, deleted_time: 0, type_: 1
+        }))
+        fixture.setSetting("Connection/syncFolder", path)
+        win = folio.createObject(test)
+        verify(win)
+        tryVerify(() => win.librarySource === "folder" && win.notes.length === 1, 5000, "The sync folder library loads")
+        return path
+    }
+
+    // The library source that was open before the connection attempt is still the one shown.
+    // "none" is the first-run state (JOPL-0104); "folder" is the sync folder library (JOPL-0098).
+    function verifyLibrarySource(source) {
+        verify(!win.serviceLibrary)
+        compare(win.librarySource, source)
+        compare(win.firstRun, source === "none")
+        compare(findChild(win.contentItem, "firstRun").visible, source === "none", "First-run state visibility")
+        verify(!findVisibleText(win.contentItem, "Sample library"), "No sample library")
+        if (source === "none") {
+            compare(win.books.length, 0)
+            compare(win.notes.length, 0)
+        } else {
+            compare(win.sourceName, "Sync folder")
+            compare(win.books.map(row => row.id), [folderBook])
+            compare(win.notes.map(row => row.id), [folderNote])
+            verify(!win.books.some(row => row.id === folderId), "No service notebook")
+        }
+    }
+
+    function waitForDialogProblem(dialog, problem, source = "none") {
         tryVerify(() => !win.pending && !!findVisibleText(dialog.overlay, problem), 10000, problem)
         verify(dialog.popup.opened)
-        verify(!win.serviceLibrary)
+        verifyLibrarySource(source)
         compare(win.problem, "")
+    }
+
+    function closeConnectionDialog(dialog, escape) {
+        if (escape) {
+            dialog.tokenField.forceActiveFocus()
+            keyClick(Qt.Key_Escape)
+        } else {
+            clickVisibleText("Cancel", "text", dialog.overlay)
+        }
+        tryCompare(dialog.popup, "visible", false)
     }
 
     function test_connectDialogFailureAndRetry_data() {
@@ -1516,19 +1586,36 @@ TestCase {
         waitForDialogProblem(dialog, rejectedProblem)
         compare(dialog.tokenField.text, "rejected")
 
-        if (data.escape) {
-            dialog.tokenField.forceActiveFocus()
-            keyClick(Qt.Key_Escape)
-        } else {
-            clickVisibleText("Cancel", "text", dialog.overlay)
-        }
-        tryCompare(dialog.popup, "visible", false)
+        closeConnectionDialog(dialog, data.escape)
         compare(dialog.tokenField.text, "")
+        verifyLibrarySource("none")
 
         dialog = openConnectionDialog()
         compare(dialog.tokenField.text, "")
         verify(!findVisibleText(dialog.overlay, rejectedProblem))
-        verify(!win.serviceLibrary)
+        verifyLibrarySource("none")
+    }
+
+    function test_failedConnectionKeepsTheSyncFolder_data() {
+        return [
+            {tag: "unavailable service, cancel", token: "fixture", closedPort: true, problem: unavailableProblem, escape: false},
+            {tag: "rejected token, escape", token: "rejected", closedPort: false, problem: rejectedProblem, escape: true}
+        ]
+    }
+
+    // A failed or cancelled connection leaves the sync folder library open (JOPL-0098).
+    function test_failedConnectionKeepsTheSyncFolder(data) {
+        resetFixture("Original Markdown")
+        const path = openFolderWindow()
+        verifyLibrarySource("folder")
+        const dialog = openConnectionDialog()
+        submitConnection(dialog, data.token, data.closedPort ? fixture.closedPort : fixture.port)
+        waitForDialogProblem(dialog, data.problem, "folder")
+
+        closeConnectionDialog(dialog, data.escape)
+        verifyLibrarySource("folder")
+        compare(win.problem, "")
+        compare(fixture.settingsValues()["Connection/syncFolder"], path)
     }
 
     function test_recoverDraftAfterRejectedSave() {
