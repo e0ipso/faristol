@@ -110,7 +110,7 @@ TestCase {
             body: "Additional procedure.", markup_language: 1
         }))
         notes.splice(1, 0, ...extra)
-        openWindow({height: 510, fixtureBooks: Sample.books, fixtureNotes: notes})
+        openSizedWindow({height: 510, fixtureBooks: Sample.books, fixtureNotes: notes})
 
         mouseClick(visibleItem(item => item.modelData?.id === "work" && item.artwork,
                                "Work notebook cover"))
@@ -689,19 +689,23 @@ TestCase {
 
     // Main restores the stored or default window size on start and replaces a width or height
     // given at creation, so the size goes into the disposable settings before the window opens.
+    // Main clamps a stored size to the screen, which can be narrower than the default width, so
+    // a height given without a width is set on the open window and the default width stays.
     function openSizedWindow(properties) {
         const rest = Object.assign({}, properties)
+        delete rest.width
+        delete rest.height
         if (properties.width !== undefined) {
             fixture.setSetting("Window/width", properties.width)
             fixture.setSetting("Window/height", properties.height)
-            delete rest.width
-            delete rest.height
         }
         openWindow(rest)
-        if (properties.width !== undefined) {
+        if (properties.width === undefined && properties.height !== undefined)
+            win.height = properties.height
+        if (properties.width !== undefined)
             compare(win.width, properties.width)
+        if (properties.height !== undefined)
             compare(win.height, properties.height)
-        }
         verify(waitForPolish(win))
     }
 
