@@ -387,6 +387,51 @@ TestCase {
         checkKeyboardScroll(scroll, data.tag)
     }
 
+    // The window's own Shortcut objects, which findChild does not reach.
+    function shortcutNamed(name) {
+        for (let i = 0; i < win.contentData.length; ++i) {
+            if (win.contentData[i].objectName === name)
+                return win.contentData[i]
+        }
+        return null
+    }
+
+    function checkShortcutTooltip(name, shortcutName) {
+        const control = findChild(win.contentItem, name)
+        verify(control?.visible, name)
+        const shortcut = shortcutNamed(shortcutName)
+        verify(shortcut, shortcutName)
+        verify(shortcut.nativeText.length > 0, shortcutName)
+        verify(control.Controls.ToolTip.text.includes(shortcut.nativeText),
+               name + " tooltip \"" + control.Controls.ToolTip.text + "\" names " + shortcut.nativeText)
+        return control
+    }
+
+    function test_shortcutTooltips() {
+        resetFixture("Original Markdown")
+        connectFixture()
+        openFixtureNotebook()
+        const search = checkShortcutTooltip("searchAction", "searchShortcut")
+        checkShortcutTooltip("newNoteAction", "newShortcut")
+        checkShortcutTooltip("editNoteAction", "editShortcut")
+        const parent = checkShortcutTooltip("sidebarParent", "parentShortcut")
+        verify(parent.Controls.ToolTip.text.includes("Library"), "The parent tooltip keeps the full label")
+
+        // Keyboard focus shows the tooltip, as hovering does.
+        for (let step = 0; step < 40 && !search.activeFocus; ++step)
+            keyClick(Qt.Key_Tab)
+        verify(search.visualFocus)
+        tryVerify(() => search.Controls.ToolTip.visible)
+
+        // The tooltip follows the shortcut's sequence.
+        shortcutNamed("searchShortcut").sequence = "Ctrl+J"
+        verify(search.Controls.ToolTip.text.includes("Ctrl+J"), search.Controls.ToolTip.text)
+
+        keyClick(Qt.Key_F2)
+        tryCompare(win, "editing", true)
+        checkShortcutTooltip("saveDraft", "saveShortcut")
+    }
+
     function test_editorShortcuts() {
         resetFixture("Original Markdown")
         connectFixture()

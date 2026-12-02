@@ -839,11 +839,11 @@ C.ApplicationWindow {
             else win.problem=reason
         }
     }
-    Shortcut {sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible;onActivated:win.startSearch()}
-    Shortcut {sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.up()}
-    Shortcut {sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
-    Shortcut {sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive;onActivated:win.edit(true)}
-    Shortcut {sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
+    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible;onActivated:win.startSearch()}
+    Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.up()}
+    Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
+    Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive;onActivated:win.edit(true)}
+    Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
     Shortcut {
         sequence:"Escape"
         enabled:!discard.visible&&!connection.visible&&!win.pending
@@ -1010,15 +1010,26 @@ C.ApplicationWindow {
             event.accepted = true
         }
     }
+    // The label with the shortcut's native text, so a changed sequence changes the tooltip.
+    function withShortcut(label: string, shortcut: Shortcut): string {
+        return shortcut?.nativeText ? qsTr("%1 (%2)").arg(label).arg(shortcut.nativeText) : label
+    }
     component Action: C.ToolButton {
+        // The shortcut that triggers this action, shown in its tooltip.
+        property Shortcut shortcut:null
         display:C.AbstractButton.TextBesideIcon
         focusPolicy:Qt.StrongFocus
         icon.width:K.Units.iconSizes.sizeForLabels
         icon.height:K.Units.iconSizes.sizeForLabels
+        C.ToolTip.text:win.withShortcut(text, shortcut)
+        C.ToolTip.visible:!!shortcut && (hovered || visualFocus)
     }
     component Button: C.Button {
+        property Shortcut shortcut:null
         icon.width:K.Units.iconSizes.sizeForLabels
         icon.height:K.Units.iconSizes.sizeForLabels
+        C.ToolTip.text:win.withShortcut(text, shortcut)
+        C.ToolTip.visible:!!shortcut && (hovered || visualFocus)
     }
     component BigTitle: Txt {font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal}
     ColumnLayout {
@@ -1102,6 +1113,7 @@ C.ApplicationWindow {
                 Action {
                     id:searchAction
                     objectName:"searchAction"
+                    shortcut:searchShortcut
                     visible:!win.searchOpened && !win.editing && (!!win.book || !!win.readerNote)
                     enabled:!win.pending
                     text:qsTr("Search")
@@ -1118,8 +1130,8 @@ C.ApplicationWindow {
                     onClicked:win.disconnectLibrary()
                 }
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
-                Action {visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
-                Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
+                Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
+                Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
                 Caption {
                     objectName:"draftState"
                     visible:win.editing
@@ -1128,7 +1140,7 @@ C.ApplicationWindow {
                     text:win.draftState
                 }
                 Action {objectName:"cancelDraft";visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");icon.name:win.themedIcon("dialog-cancel");onClicked:win.cancelEdit()}
-                Button {id:saveAction;objectName:"saveDraft";visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
+                Button {id:saveAction;objectName:"saveDraft";shortcut:saveShortcut;visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
             }
         }
         Rule {}
@@ -1163,8 +1175,9 @@ C.ApplicationWindow {
                         text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
                                                       Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
                         Accessible.name:parentLabel
-                        C.ToolTip.text:parentLabel
-                        C.ToolTip.visible:hovered && text!==parentLabel
+                        // The full label for elided text, with the shortcut.
+                        shortcut:parentShortcut
+                        C.ToolTip.text:win.withShortcut(parentLabel, parentShortcut)
                         FontMetrics {id:parentMetrics;font:parentAction.font}
                         icon.name:win.themedIcon("go-up");enabled:!win.editing&&!win.pending
                         onClicked:win.up()
