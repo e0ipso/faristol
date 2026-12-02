@@ -547,15 +547,16 @@ C.ApplicationWindow {
     function sidebarIndex(id) {
         return id ? sidebarRows.findIndex(r => (r.note ?? r.folder)?.id === id) : -1
     }
-    function focusSidebarRow(index) {
+    function focusSidebarRow(index, reason = Qt.TabFocusReason) {
         if (index < 0 || !shown(toc))
             return false
-        toc.currentIndex = index
         toc.positionViewAtIndex(index, ListView.Contain)
-        const row = toc.currentItem?.item
+        const row = toc.itemAtIndex(index)?.item
         if (!row?.enabled)
             return false
-        row.forceActiveFocus(Qt.TabFocusReason)
+        // Focus the row before it becomes current, so it keeps this focus reason.
+        row.forceActiveFocus(reason)
+        toc.currentIndex = index
         return true
     }
     function openBook(b,n){
@@ -1238,10 +1239,24 @@ C.ApplicationWindow {
                                             win.openNote(row.note)
                                     }
                                     onClicked:activate()
-                                    // The focused row is the list's current row.
-                                    onActiveFocusChanged:if (activeFocus) toc.currentIndex = sidebarRow.index
+                                    // The focused row is the list's current row, scrolled fully into view.
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus)
+                                            return
+                                        toc.currentIndex = sidebarRow.index
+                                        toc.positionViewAtIndex(sidebarRow.index, ListView.Contain)
+                                    }
                                     Keys.onUpPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1))
                                     Keys.onDownPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
+                                    // The list creates only the rows near its view, so Tab and Shift+Tab
+                                    // step through rows here and leave the list after the first or last row.
+                                    Keys.onTabPressed: event => {
+                                        event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
+                                    }
+                                    Keys.onBacktabPressed: event => {
+                                        event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1),
+                                                                             Qt.BacktabFocusReason)
+                                    }
                                     Keys.onReturnPressed:activate()
                                     Keys.onEnterPressed:activate()
                                     // The style draws a selected row in the highlight color, which hides its
@@ -1274,7 +1289,7 @@ C.ApplicationWindow {
             }
             K.Separator {visible:sidebar.visible;Layout.fillHeight:true}
             C.ScrollView {
-                id:shelfScroll;visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
+                id:shelfScroll;objectName:"shelf";visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
                 K.Theme.colorSet:K.Theme.Window
                 K.Theme.inherit:false
                 background:Rectangle {color:K.Theme.backgroundColor}
@@ -1331,6 +1346,7 @@ C.ApplicationWindow {
                                     focusPolicy:Qt.StrongFocus
                                     hoverEnabled:true;Accessible.name:win.label(modelData)
                                     onClicked:win.openBook(modelData)
+                                    onActiveFocusChanged:if (activeFocus) win.reveal(shelfScroll.contentItem, cover)
                                     background: Rectangle {
                                         color:cover.artwork.paper
                                         border.width:cover.visualFocus||cover.hovered ? K.Units.smallSpacing/2 : 0

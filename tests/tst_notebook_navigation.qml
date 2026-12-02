@@ -396,6 +396,51 @@ TestCase {
         tryVerify(() => win.book?.id === "tickets")
     }
 
+    function fullyInside(item, view) {
+        const top = item.mapToItem(view, 0, 0).y
+        return top >= -1 && top + item.height <= view.height + 1
+    }
+
+    function test_tabScrollsIntoView_data() {
+        return [
+            {tag: "default width", properties: {height: 510}},
+            {tag: "720 px with a 16 pt font", properties: {width: 720, height: 510, font: Qt.font({pointSize: 16})}}
+        ]
+    }
+
+    function test_tabScrollsIntoView(data) {
+        const books = [{id: "root", title: "Root"}].concat(Array.from({length: 12}, (_, index) => ({
+            id: "child-" + index, parent_id: "root", title: "Child " + index
+        })))
+        const notes = Array.from({length: 30}, (_, index) => ({
+            id: "note-" + index, parent_id: "root", title: "Note " + index, body: "Body", updated_time: 1, markup_language: 1
+        }))
+        openWindow(Object.assign({fixtureBooks: books, fixtureNotes: notes}, data.properties))
+        win.openBook(win.byId.get("root"))
+        tryVerify(() => win.book?.id === "root")
+        const shelf = visibleItem(item => item.objectName === "shelf", "Shelf").contentItem
+        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        const covers = new Set()
+        // Opening the notebook focused its first row.
+        tryVerify(() => win.activeFocusItem?.row?.folder?.id === "child-0")
+        const rows = new Set(["child-0"])
+        for (let step = 0; step < 120 && (covers.size < 12 || rows.size < 42); ++step) {
+            keyClick(Qt.Key_Tab)
+            const item = win.activeFocusItem
+            if (item?.artwork && item.modelData) {
+                covers.add(item.modelData.id)
+                tryVerify(() => fullyInside(item, shelf), 1000, "Cover " + item.modelData.id + " is fully visible")
+            } else if (item?.row) {
+                rows.add((item.row.note ?? item.row.folder).id)
+                tryVerify(() => fullyInside(item, list), 1000, "Row " + item.text + " is fully visible")
+            }
+        }
+        compare(covers.size, 12, "Tab reached every cover")
+        compare(rows.size, 42, "Tab reached every sidebar row")
+        verify(shelf.contentY > shelf.originY, "The shelf scrolled")
+        verify(list.contentY > list.originY, "The sidebar scrolled")
+    }
+
     function test_focusAfterAncestorMenu() {
         const books = Array.from({length: 40}, (_, index) => ({
             id: "nested-" + index, parent_id: index ? "nested-" + (index - 1) : "",
