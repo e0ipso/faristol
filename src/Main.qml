@@ -1483,13 +1483,33 @@ C.ApplicationWindow {
             textDocument:noteText.textDocument
         }
 
+        // Resource images inside prose load through the library's session cache, like NoteImage
+        // (JOPL-0160). The text draws again when one of them settles.
+        readonly property string imageKind:textFormat === TextEdit.MarkdownText ? "markdown" : ""
+        readonly property var imageIds:imageKind ? MarkdownSections.resourceImageIds(sourceText, imageKind) : []
+        Connections {
+            target:noteText.imageIds.length ? library : null
+            function onResourceChanged(id) {
+                if (noteText.imageIds.includes(id))
+                    Qt.callLater(noteText.updateLinkColors)
+            }
+        }
+
         function render() {
+            const source = imageIds.length ? MarkdownSections.resolveResourceImages(sourceText, imageKind, id => library.resource(id)) : sourceText
             if (textFormat === TextEdit.RichText)
-                text = "<style>a:link { color: " + linkColor + "; }</style>" + sourceText
+                text = "<style>a:link { color: " + linkColor + "; }</style>" + source
             else if (textFormat === TextEdit.MarkdownText)
-                markdownText.load(sourceText)
+                markdownText.load(source)
             else
-                text = sourceText
+                text = source
+            if (imageIds.length)
+                fitImages()
+        }
+
+        // Images are never wider than the text.
+        function fitImages() {
+            markdownText.fitImages(width)
         }
 
         function updateLinkColors() {
@@ -1506,6 +1526,7 @@ C.ApplicationWindow {
         onSourceTextChanged: render()
         onTextChanged: Qt.callLater(findLinks)
         onLinkColorChanged: Qt.callLater(updateLinkColors)
+        onWidthChanged: if (imageIds.length) Qt.callLater(fitImages)
     }
     // The sections of a note body, drawn and spaced the same way in the reader and the search preview.
     component NoteSections: ColumnLayout {

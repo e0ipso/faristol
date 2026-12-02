@@ -218,6 +218,25 @@ TestCase {
         compare(visibleItems(preview, item => item.objectName === "noteImagePicture").length, 0)
     }
 
+    // JOPL-0160: the preview draws resource images inside text and list items, like the reader.
+    function test_previewShowsInlineResourceImages() {
+        const image = Sample.attachments.image
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes().concat([
+            sampleNote("inline-images", "Inline sketches", "Sketch ![Desk](:/" + image + ") inline\n\n" +
+                       "- Item ![Desk again](:/" + image + ")\n- Gone ![Old sketch](:/ffffffffffffffffffffffffffffffff)")
+        ])})
+        startSearch()
+        enterQuery("inline sketches")
+        tryVerify(() => win.searchHits.some(hit => hit.id === "inline-images"))
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "inline-images"))
+        tryVerify(() => win.searchPreviewNote?.id === "inline-images")
+        const body = control("searchPreviewBody")
+        const text = () => body.getText(0, body.length)
+        tryVerify(() => text().split("\ufffc").length === 3, 5000, "Two inline images: " + text())
+        verify(text().includes("Image not available: Old sketch"), text())
+        verify(body.positionToRectangle(text().indexOf("\ufffc")).height >= 64)
+    }
+
     function test_previewKeyboardScroll() {
         const paragraphs = Array.from({length: 80}, (_, index) => "Paragraph " + index + " of a long preview.")
         openWindow({fixtureBooks: Sample.books, fixtureNotes: [

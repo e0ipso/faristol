@@ -225,6 +225,23 @@ TestCase {
         compare(files(), 1, "The image bytes are fetched once per session")
     }
 
+    // JOPL-0160: resource images inside a paragraph line and a list item render in the prose text.
+    // The search tests cover a missing inline image with the sample library.
+    function test_readerResourceImagesInline() {
+        const image = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        resetFixture("Sketch ![Desk](:/" + image + ") inline\n\n- Item ![Desk again](:/" + image + ")\n" +
+                     "- Plain item\n\nCode `![kept](:/" + image + ")`")
+        connectFixture()
+        openFixtureNotebook()
+        const reader = findChild(win.contentItem, "noteBody")
+        const text = () => reader.getText(0, reader.length)
+        tryVerify(() => text().split("\ufffc").length === 3, 5000, "Two inline images: " + text())
+        verify(text().includes("![kept](:/" + image + ")"), "Code spans keep their source")
+        // Each image is drawn at its own height: the fixture image is 64 px tall.
+        for (let position = text().indexOf("\ufffc"); position >= 0; position = text().indexOf("\ufffc", position + 1))
+            verify(reader.positionToRectangle(position).height >= 64, "Image line height at " + position)
+    }
+
     function test_copyCodeBlocks() {
         resetFixture("```js\n  closed  \n\tline two\n```\n\n" +
                      "  ~~~py\n    indented  \n  \tline two\n  ~~~\n\n" +

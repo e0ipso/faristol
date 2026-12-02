@@ -248,3 +248,45 @@ function resourceLinks(body) {
     }
     return found
 }
+
+// The text that stands in for a resource image that is not ready: a resource entry from
+// Library.resource(), the image's alt text and its ID. NoteImage shows the same words.
+function resourceImageLabel(resource, alt, id) {
+    const name = resource?.title || alt || id
+    return resource?.state === "failed" ? qsTr("Image not available: %1").arg(name) : qsTr("Loading image “%1”…").arg(name)
+}
+
+function escapeMarkdown(text) {
+    return String(text).replace(/[\\`*_{}\[\]()<>#+!|~&-]/g, "\\$&")
+}
+
+// The Joplin resource IDs of the images that resolveResourceImages() would replace, in order.
+function resourceImageIds(text, kind) {
+    const ids = []
+    resolveResourceImages(text, kind, id => {
+        if (!ids.includes(id))
+            ids.push(id)
+        return {state: "loading"}
+    })
+    return ids
+}
+
+// Gives the text importer a source for each resource image that a prose section draws inline
+// (JOPL-0160). The importer would read :/<id> as a qrc path. `kind` is "markdown"; `resource` maps an ID to its
+// Library.resource() entry. A ready image gets the entry's data URL; any other shows its name in
+// italics. Code spans, indented code and HTML lines in Markdown stay as they are.
+function resolveResourceImages(text, kind, resource) {
+    if (kind !== "markdown")
+        return text
+    return tagLines(String(text)).map(entry => !entry.prose ? entry.line : entry.line.split(/(`+[^`]*?`+)/).map((part, index) => {
+        if (index % 2)
+            return part
+        return part.replace(resourceImage, (image, alt, hex) => {
+            const id = hex.toLowerCase()
+            const found = resource(id)
+            if (found?.state === "ready")
+                return "![" + alt + "](" + found.source + ")"
+            return "*" + escapeMarkdown(resourceImageLabel(found, alt, id)) + "*"
+        })
+    }).join("")).join("\n")
+}

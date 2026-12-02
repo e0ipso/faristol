@@ -1,6 +1,31 @@
 #include "MarkdownText.h"
 #include "MarkdownImport.h"
+#include <QImage>
+#include <QPixmap>
+#include <QTextBlock>
+#include <QTextCursor>
 #include <QTextDocument>
+#include <QTextImageFormat>
+
+namespace
+{
+// The size an image format had before fitImages() changed it: its own width and height, or 0 for
+// the image's natural size.
+constexpr int OriginalWidthProperty = QTextFormat::UserProperty + 0x160;
+constexpr int OriginalHeightProperty = QTextFormat::UserProperty + 0x161;
+
+QSizeF naturalSize(QTextDocument *document, const QString &name)
+{
+    const QVariant resource = document->resource(QTextDocument::ImageResource, QUrl(name));
+    if (resource.typeId() == QMetaType::QImage)
+        return resource.value<QImage>().size();
+    if (resource.typeId() == QMetaType::QPixmap)
+        return resource.value<QPixmap>().size();
+    if (resource.typeId() == QMetaType::QByteArray)
+        return QImage::fromData(resource.toByteArray()).size();
+    return {};
+}
+}
 
 QQuickTextDocument *MarkdownText::textDocument() const
 {
@@ -19,4 +44,51 @@ void MarkdownText::load(const QString &markdown)
 {
     if (QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr)
         document->setMarkdown(markdown, MarkdownImport::features);
+}
+
+void MarkdownText::fitImages(qreal maxWidth)
+{
+    QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr;
+    if (!document || maxWidth <= 0)
+        return;
+    // Collect the changes first: a new format can merge or split the fragments being read.
+    QList<std::pair<QTextFragment, QTextImageFormat>> changes;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (fragment.isValid() && fragment.charFormat().isImageFormat())
+                changes.append({fragment, fragment.charFormat().toImageFormat()});
+        }
+    }
+    for (auto &[fragment, format] : changes) {
+        if (!format.hasProperty(OriginalWidthProperty)) {
+            format.setProperty(OriginalWidthProperty, format.width());
+            format.setProperty(OriginalHeightProperty, format.height());
+        }
+        const qreal ownWidth = format.doubleProperty(OriginalWidthProperty);
+        const qreal ownHeight = format.doubleProperty(OriginalHeightProperty);
+        const QSizeF natural = naturalSize(document, format.name());
+        const qreal width = ownWidth > 0 ? ownWidth : natural.width();
+        if (width <= 0)
+            continue;
+        const qreal height = ownHeight > 0 ? ownHeight : natural.width() > 0 ? width * natural.height() / natural.width() : 0;
+        // A fitted image gets an explicit size; one that fits keeps the size its source gave it.
+        const bool scaled = width > maxWidth;
+        const qreal fittedWidth = scaled ? maxWidth : ownWidth;
+        const qreal fittedHeight = scaled ? height * maxWidth / width : ownHeight;
+        if (fittedWidth > 0)
+            format.setWidth(fittedWidth);
+        else
+            format.clearProperty(QTextFormat::ImageWidth);
+        if (fittedHeight > 0)
+            format.setHeight(fittedHeight);
+        else
+            format.clearProperty(QTextFormat::ImageHeight);
+        if (format == fragment.charFormat())
+            continue;
+        QTextCursor cursor(document);
+        cursor.setPosition(fragment.position());
+        cursor.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+        cursor.setCharFormat(format);
+    }
 }

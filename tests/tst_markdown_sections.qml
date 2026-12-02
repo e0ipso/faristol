@@ -134,4 +134,22 @@ TestCase {
         compare(MarkdownSections.resourceLinks(body), [a, b.toLowerCase()])
         compare(MarkdownSections.resourceLinks("No links"), [])
     }
+    // JOPL-0160: inline resource images get the library's source or show their name.
+    function test_resolveResourceImages() {
+        const a = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", b = "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2"
+        const entries = {}
+        entries[a] = {state: "ready", title: "desk.png", source: "data:image/png;base64,AAAA"}
+        entries[b.toLowerCase()] = {state: "failed", title: "", reason: "gone"}
+        const lookup = id => entries[id] ?? {state: "loading"}
+        const markdown = "Sketch ![Desk](:/" + a + ") and ![Lost_one](:/" + b + " \"t\")\n" +
+            "- item ![x](:/cccccccccccccccccccccccccccccccc)\n> quote ![q](:/" + a + ")\n" +
+            "Code `![c](:/" + a + ")`\n\n    ![indented](:/" + a + ")\n<div>![html](:/" + a + ")</div>"
+        compare(MarkdownSections.resolveResourceImages(markdown, "markdown", lookup),
+                "Sketch ![Desk](data:image/png;base64,AAAA) and *Image not available: Lost\\_one*\n" +
+                "- item *Loading image “x”…*\n> quote ![q](data:image/png;base64,AAAA)\n" +
+                "Code `![c](:/" + a + ")`\n\n    ![indented](:/" + a + ")\n<div>![html](:/" + a + ")</div>")
+        compare(MarkdownSections.resourceImageIds(markdown, "markdown"), [a, b.toLowerCase(), "cccccccccccccccccccccccccccccccc"])
+
+        compare(MarkdownSections.resourceImageIds("No images", "markdown"), [])
+    }
 }
