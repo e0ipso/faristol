@@ -49,10 +49,14 @@ const tagFree = /(`+)[^`]*?\1|!?\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?|<[^>\s]*>|(?
 // Split one prose line into plain pieces and tags, in order: {text} or {text, tag}.
 function tagPieces(line) {
     const pieces = []
-    function addPlain(text) {
+    // A slice can start after a code span or a link, so its ^ is a tag boundary only at the line start or after whitespace or (.
+    function addPlain(text, offset) {
+        const boundary = offset === 0 || /[\s(]/.test(line[offset - 1])
         let cursor = 0, match
         tagToken.lastIndex = 0
         while ((match = tagToken.exec(text)) !== null) {
+            if (match.index === 0 && !match[1] && !boundary)
+                continue
             const start = match.index + match[1].length
             pieces.push({text: text.slice(cursor, start)}, {text: "#" + match[2], tag: match[2]})
             cursor = tagToken.lastIndex
@@ -62,11 +66,11 @@ function tagPieces(line) {
     let cursor = 0, match
     tagFree.lastIndex = 0
     while ((match = tagFree.exec(line)) !== null) {
-        addPlain(line.slice(cursor, match.index))
+        addPlain(line.slice(cursor, match.index), cursor)
         pieces.push({text: match[0]})
         cursor = tagFree.lastIndex
     }
-    addPlain(line.slice(cursor))
+    addPlain(line.slice(cursor), cursor)
     return pieces.filter(piece => piece.text)
 }
 

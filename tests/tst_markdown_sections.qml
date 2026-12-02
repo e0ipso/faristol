@@ -58,6 +58,8 @@ TestCase {
             {tag: "indented code", body: "Intro\n\n    #define X\n\nOutro", expected: []},
             {tag: "url fragment", body: "See https://example.com/page#part and [x](https://e.test/#frag) and <https://e.test/#a>", expected: []},
             {tag: "link text", body: "[#linked](https://example.com) stays a link", expected: []},
+            {tag: "glued to code span", body: "`x`#tag and `y`(#ok", expected: ["ok"]},
+            {tag: "glued to link", body: "[a](b)#tag, [c](d) #ok and <https://e.test>#no", expected: ["ok"]},
             {tag: "glued and numbers", body: "issue#12, #12 and C# and \\#escaped", expected: []},
             {tag: "html note", body: "<p>#html</p>", markup: 2, expected: []}
         ]
