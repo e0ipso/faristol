@@ -263,6 +263,50 @@ TestCase {
         verify(item.visualFocus, description + " shows keyboard focus")
     }
 
+    Component {
+        id: breadcrumbWindow
+        Window {
+            property alias bar: crumbs
+            width: 800
+            height: 60
+            visible: true
+            Folio.Breadcrumbs {
+                id: crumbs
+                width: parent.width
+                trail: [{id: "alpha", label: "Alpha"}, {id: "bravo", label: "Bravo"},
+                        {id: "charlie", label: "Charlie"}]
+            }
+        }
+    }
+
+    function openBreadcrumbs() {
+        const window = createTemporaryObject(breadcrumbWindow, test)
+        verify(window)
+        verify(waitForPolish(window))
+        return window.bar
+    }
+
+    function crumbButton(bar, label) {
+        let crumb
+        tryVerify(() => !!(crumb = findVisibleItem(bar, item => item.clicked !== undefined
+                                                   && item.label === label)), 5000, "Crumb " + label)
+        return crumb
+    }
+
+    function test_currentCrumbIsExposed() {
+        const bar = openBreadcrumbs()
+        const current = crumbButton(bar, "Charlie")
+        verify(current.font.bold)
+        compare(current.Accessible.name, "Charlie")
+        compare(current.Accessible.description, qsTr("Current location"))
+        for (const label of ["Alpha", "Bravo"]) {
+            const crumb = crumbButton(bar, label)
+            verify(!crumb.font.bold)
+            compare(crumb.Accessible.name, label)
+            compare(crumb.Accessible.description, "", label + " is not the current location")
+        }
+    }
+
     function test_sidebarHierarchy() {
         // The narrow review width with a larger desktop font.
         openWindow({width: 720, height: 600, font: Qt.font({pointSize: 16}),

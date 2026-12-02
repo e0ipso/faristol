@@ -69,14 +69,16 @@ Item {
                 C.ToolButton {
                     id: crumb
                     readonly property string label: segment.modelData.label
+                    readonly property bool current: segment.modelData.id === bar.trail[bar.trail.length-1]?.id
                     width: segment.labelSpace
                     anchors.verticalCenter: parent.verticalCenter
                     focusPolicy: Qt.StrongFocus
-                    font.bold: segment.modelData.id === bar.trail[bar.trail.length-1]?.id
+                    font.bold: current
                     text: crumbMetrics.elidedText(label, Text.ElideRight,
                                                  Math.max(0, segment.labelSpace - bar.labelPadding))
                     FontMetrics {id: crumbMetrics; font: crumb.font}
                     Accessible.name: label
+                    Accessible.description: current ? qsTr("Current location") : ""
                     C.ToolTip.text: label
                     C.ToolTip.visible: hovered && text !== label
                     onClicked: bar.navigate(segment.modelData)
