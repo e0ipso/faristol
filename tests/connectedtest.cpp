@@ -27,6 +27,8 @@ class ConnectedFixture : public QObject
     Q_OBJECT
     Q_PROPERTY(int port READ port CONSTANT)
     Q_PROPERTY(int closedPort MEMBER closedPort CONSTANT)
+    Q_PROPERTY(int foreignPort READ foreignPort CONSTANT)
+    Q_PROPERTY(int foreignConnections MEMBER foreignConnections)
     Q_PROPERTY(QString handoff MEMBER handoff)
     Q_PROPERTY(QVariantMap lastWrite READ lastWrite)
     Q_PROPERTY(QVariantList requests MEMBER requests)
@@ -38,7 +40,7 @@ class ConnectedFixture : public QObject
 public:
     ConnectedFixture()
     {
-        if (!server.listen(QHostAddress::LocalHost) || !unexpectedServer.listen(QHostAddress::LocalHost))
+        if (!server.listen(QHostAddress::LocalHost) || !unexpectedServer.listen(QHostAddress::LocalHost) || !foreignServer.listen(QHostAddress::LocalHost))
             qFatal("Could not listen on loopback");
         // Reserve a loopback port, then release it so nothing answers there.
         QTcpServer probe;
@@ -51,6 +53,18 @@ public:
                 ++unexpectedConnections;
                 socket->abort();
                 socket->deleteLater();
+            }
+        });
+        // A web server that is not Joplin answers every request with the same page.
+        connect(&foreignServer, &QTcpServer::newConnection, this, [this] {
+            while (auto socket = foreignServer.nextPendingConnection()) {
+                ++foreignConnections;
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+                    socket->readAll();
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nNot Joplin");
+                    socket->disconnectFromHost();
+                });
             }
         });
         connect(&server, &QTcpServer::newConnection, this, [this] {
@@ -97,6 +111,11 @@ public:
     int unexpectedPort() const
     {
         return unexpectedServer.serverPort();
+    }
+
+    int foreignPort() const
+    {
+        return foreignServer.serverPort();
     }
 
     int createdNoteCount() const
@@ -166,6 +185,7 @@ public:
         createdNotes.clear();
         requests.clear();
         unexpectedConnections = 0;
+        foreignConnections = 0;
         token = u"fixture"_s;
         redirectPath.clear();
         paginated = false;
@@ -374,7 +394,9 @@ private:
 
     QTcpServer server;
     QTcpServer unexpectedServer;
+    QTcpServer foreignServer;
     int closedPort = 0;
+    int foreignConnections = 0;
     QJsonObject stored;
     QJsonObject secondNote;
     QJsonObject unlistedNotebook;

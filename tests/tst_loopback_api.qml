@@ -160,6 +160,24 @@ TestCase {
         compare(requests("GET", "/notes").length, 0)
     }
 
+    function test_serviceUnavailable_data() {
+        return [{tag: "closed port", foreign: false}, {tag: "not Joplin", foreign: true}]
+    }
+
+    function test_serviceUnavailable(data) {
+        service.connectLibrary("fixture", data.foreign ? fixture.foreignPort : fixture.closedPort)
+        compare(waitForSignal(failed)[0], "Joplin’s Web Clipper service did not answer on this port.")
+        compare(library.count, 0)
+        compare(fixture.foreignConnections, data.foreign ? 1 : 0)
+        compare(fixture.requests.length, 0)
+
+        failed.clear()
+        const [folders, notes] = connectFixture()
+        compare(folders[0].id, folderId)
+        compare(notes.map(note => note.id), [noteId])
+        compare(fixture.foreignConnections, data.foreign ? 1 : 0)
+    }
+
     function test_redirect_data() {
         return [{tag: "ping", path: "/ping"}, {tag: "library", path: "/folders"}]
     }
