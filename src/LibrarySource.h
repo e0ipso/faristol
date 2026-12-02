@@ -31,6 +31,10 @@ public:
     // Load resource: reads the metadata and bytes of the resource `id`, a 32-digit hex ID, and
     // emits resourceLoaded (see resourceEntry) or resourceFailed with the same ID.
     virtual void loadResource(QString id) = 0;
+    // Create resource: stores `data` as a new Joplin resource. `file` names the file for Joplin:
+    // {title, mime, extension}. Emits resourceCreated or resourceCreateFailed with the same request
+    // ID, never before control returns to the event loop.
+    virtual void createResource(QByteArray data, QVariantMap file, int requestId) = 0;
 
     // Why Folio cannot edit a note, or an empty string when it can. Reader rows carry it as
     // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that
@@ -61,6 +65,9 @@ Q_SIGNALS:
     void resourceLoaded(QString id, QVariantMap resource);
     // `title` is the resource's title or file name, or empty when the source does not know it.
     void resourceFailed(QString id, QString title, QString reason);
+    // A resource that createResource stored: {id, title, mime}.
+    void resourceCreated(int requestId, QVariantMap resource);
+    void resourceCreateFailed(int requestId, QString reason);
 
 public:
     // Folio does not read a larger resource file into memory.

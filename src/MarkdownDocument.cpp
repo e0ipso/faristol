@@ -4,6 +4,7 @@
 #include "MarkdownWriter.h"
 #include <QFont>
 #include <QFontDatabase>
+#include <QImage>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QSet>
@@ -257,6 +258,30 @@ void setPlainChars(QTextCursor &cursor, const QTextBlock &block)
     cursor.setCharFormat(QTextCharFormat());
     cursor.setPosition(block.position());
     cursor.setBlockCharFormat(QTextCharFormat());
+}
+
+// The name of a dropped file as image alt text or link text that the reader matches: no brackets,
+// backslashes or line breaks.
+QString attachmentLabel(QString title)
+{
+    title.replace(u'[', u'(').replace(u']', u')').remove(u'\\');
+    title.replace(u'\r', u' ').replace(u'\n', u' ');
+    return title.trimmed();
+}
+
+// Whether the block holds only images. The reader shows such a line as images, so text stays out.
+bool holdsOnlyImages(const QTextBlock &block)
+{
+    const QString text = block.text();
+    return !text.isEmpty() && std::all_of(text.cbegin(), text.cend(), [](QChar character) {
+        return character == QChar::ObjectReplacementCharacter;
+    });
+}
+
+// Whether the block is part of a run that only shows source or code, where an attachment cannot go.
+bool keepsSource(const QTextBlock &block)
+{
+    return isRawBlock(block) || isCodeBlock(block);
 }
 }
 
@@ -715,6 +740,110 @@ QVariantMap MarkdownDocument::toggleCodeBlock(int start, int end)
     });
 }
 
+int MarkdownDocument::reserveInsertion(int position)
+{
+    QTextDocument *target = document();
+    if (!target)
+        return 0;
+    QTextCursor cursor(target);
+    cursor.setPosition(std::clamp(position, 0, target->characterCount() - 1));
+    m_insertions.insert(++m_lastInsertion, cursor);
+    return m_lastInsertion;
+}
+
+void MarkdownDocument::releaseInsertion(int reservation)
+{
+    m_insertions.remove(reservation);
+}
+
+// Where an attachment in a paragraph of its own goes: at the position, or after the code block,
+// source lines or table that hold the position.
+QTextCursor MarkdownDocument::blockInsertionPoint(QTextCursor cursor) const
+{
+    if (const QTextTable *table = cursor.currentTable()) {
+        cursor.setPosition(table->lastPosition() + 1);
+        return cursor;
+    }
+    QTextBlock block = cursor.block();
+    if (!keepsSource(block))
+        return cursor;
+    const auto segment = block.blockFormat().property(MarkdownWriter::SegmentProperty);
+    for (QTextBlock next = block.next(); next.isValid() && isRawBlock(next) == isRawBlock(block) && isCodeBlock(next) == isCodeBlock(block)
+         && next.blockFormat().property(MarkdownWriter::SegmentProperty) == segment;
+         next = next.next())
+        block = next;
+    cursor.setPosition(block.position() + block.length() - 1);
+    return cursor;
+}
+
+QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap &resource, const QUrl &image, qreal maxWidth)
+{
+    QTextDocument *target = document();
+    if (!target || !m_insertions.contains(reservation))
+        return {};
+    QTextCursor cursor = m_insertions.take(reservation);
+    const auto id = resource.value(u"id"_s).toString();
+    const auto mime = resource.value(u"mime"_s).toString();
+    const auto href = u":/"_s + id;
+    const auto label = attachmentLabel(resource.value(u"title"_s).toString());
+    QImage picture;
+    if (mime.startsWith(u"image/"_s) && image.isLocalFile())
+        picture = QImage(image.toLocalFile());
+    const bool media = !picture.isNull() || mime.startsWith(u"video/"_s);
+    const auto syntax = u"!["_s + label + u"]("_s + href + u')';
+
+    const QScopedValueRollback commanding(m_commanding, true);
+    cursor.beginEditBlock();
+    if (media || !takesInlineFormat(cursor.block()) || cursor.currentTable() || holdsOnlyImages(cursor.block())) {
+        // An empty paragraph of its own at the position, without the format of the text around it.
+        cursor = blockInsertionPoint(cursor);
+        if (!cursor.atBlockStart() || !cursor.block().text().isEmpty()) {
+            if (!cursor.atBlockStart())
+                cursor.insertBlock();
+            if (!cursor.block().text().isEmpty()) {
+                cursor.insertBlock();
+                cursor.movePosition(QTextCursor::PreviousBlock);
+            }
+        }
+        if (QTextList *list = cursor.block().textList())
+            list->remove(cursor.block());
+        makeParagraph(cursor);
+    }
+    if (!picture.isNull()) {
+        // The document draws the image from its resources, under the link's name.
+        // QTextDocument::resource() resolves the name against the base URL, which a TextEdit sets.
+        target->addResource(QTextDocument::ImageResource, target->baseUrl().resolved(QUrl(href)), picture);
+        QTextImageFormat format;
+        format.setName(href);
+        format.setProperty(QTextFormat::ImageAltText, label);
+        if (maxWidth > 0 && picture.width() > maxWidth) {
+            format.setWidth(maxWidth);
+            format.setHeight(picture.height() * maxWidth / picture.width());
+        }
+        cursor.insertImage(format);
+    } else if (media) {
+        cursor.insertText(syntax, rawFormat({}));
+    } else {
+        // A link in running text keeps a space from the words around it.
+        QTextCharFormat format = cursor.charFormat();
+        if (format.isImageFormat())
+            format = QTextCharFormat();
+        format.clearProperty(MarkdownWriter::RawTextProperty);
+        setInline(format, u"link"_s, false);
+        QTextCharFormat plain = format;
+        setInline(format, u"link"_s, true, href);
+        const QString text = cursor.block().text();
+        const int offset = cursor.position() - cursor.block().position();
+        if (offset > 0 && !text.at(offset - 1).isSpace())
+            cursor.insertText(u" "_s, plain);
+        cursor.insertText(label.isEmpty() ? href : label, format);
+        if (offset < text.size() && !text.at(offset).isSpace())
+            cursor.insertText(u" "_s, plain);
+    }
+    cursor.endEditBlock();
+    return selection(cursor.position(), cursor.position());
+}
+
 QTextDocument *MarkdownDocument::document() const
 {
     return m_textDocument ? m_textDocument->textDocument() : nullptr;
@@ -726,6 +855,8 @@ void MarkdownDocument::load()
     if (!target)
         return;
     const QScopedValueRollback loading(m_loading, true);
+    // A new body has no place for the attachments that a drop on the previous one reserved.
+    m_insertions.clear();
     target->setUndoRedoEnabled(false);
     Split split = MarkdownSource::split(m_markdown);
     if (!build(split)) {

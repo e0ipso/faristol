@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QSet>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <memory>
 
 class Api;
@@ -67,6 +68,11 @@ public:
     // application. Returns false, and opens nothing, while that resource is not loaded or when
     // it is an image.
     Q_INVOKABLE bool openResource(const QString &id);
+    // Attach file: stores the local file `file`, a dropped file:// URL, as a new resource of the
+    // open library. Emits resourceCreated(requestId, {id, title, mime}) or resourceCreateFailed
+    // with the same request ID, never before control returns to the event loop. A library that
+    // Folio does not write to, a folder, and a file larger than maxResourceSize are refused.
+    Q_INVOKABLE void attachFile(const QUrl &file, int requestId);
 
 Q_SIGNALS:
     void sourceChanged();
@@ -85,6 +91,8 @@ Q_SIGNALS:
     void saveConflict(QString reason);
     void failed(QString reason);
     void resourceChanged(QString id);
+    void resourceCreated(int requestId, QVariantMap resource);
+    void resourceCreateFailed(int requestId, QString reason);
 
 private:
     Api *service;
@@ -105,6 +113,8 @@ private:
     // The session copies of loaded videos and files, one numbered folder each. Removed on exit.
     std::unique_ptr<QTemporaryDir> attachmentDir;
     int attachmentCount = 0;
+    // Attach requests that the active source has not answered, by request ID.
+    QHash<int, LibrarySource *> attaching;
 
     void attach(LibrarySource *source);
     void activate(LibrarySource *source);
@@ -112,6 +122,7 @@ private:
     // Names the resource `id` of `source` with the library it belongs to, so two libraries that
     // use the same ID never share an entry.
     QString resourceKey(const LibrarySource *source, const QString &id) const;
+    void refuseAttach(int requestId, const QString &reason);
     void settleResource(LibrarySource *source, const QString &id, const QVariantMap &entry);
     // The resourceChanged entry for a loaded resource.
     QVariantMap readyResource(const QString &id, const QVariantMap &resource);

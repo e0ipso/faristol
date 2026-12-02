@@ -1,8 +1,10 @@
 #include "Api.h"
+#include <QHttpMultiPart>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QUrlQuery>
 #include <QUuid>
 #include <algorithm>
@@ -204,6 +206,50 @@ void Api::loadResource(QString id)
         [fail](int status) {
             fail({}, status);
         });
+}
+void Api::createResource(QByteArray data, QVariantMap file, int requestId)
+{
+    const auto revision = libraryRevision;
+    const auto title = file.value(u"title"_s).toString();
+    const auto mime = file.value(u"mime"_s).toString();
+    auto *form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+    QHttpPart props;
+    props.setHeader(QNetworkRequest::ContentDispositionHeader, u"form-data; name=\"props\""_s);
+    props.setBody(QJsonDocument(QJsonObject{{u"title"_s, title}}).toJson(QJsonDocument::Compact));
+    form->append(props);
+    QHttpPart content;
+    // The Data API takes the file extension from this name and the title from the props. The
+    // name is plain ASCII, so header encoding never changes it.
+    static const QRegularExpression asciiExtension(u"^[A-Za-z0-9]{1,16}$"_s);
+    const auto extension = file.value(u"extension"_s).toString();
+    const auto name = asciiExtension.match(extension).hasMatch() ? u"attachment."_s + extension : u"attachment"_s;
+    content.setHeader(QNetworkRequest::ContentDispositionHeader, QString(u"form-data; name=\"data\"; filename=\""_s + name + u'"'));
+    content.setHeader(QNetworkRequest::ContentTypeHeader, mime.isEmpty() ? u"application/octet-stream"_s : mime);
+    content.setBody(data);
+    form->append(content);
+    auto *reply = network.post(serviceRequest(credentials, u"resources"_s, {}, 0), form);
+    form->setParent(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, requestId, revision]() {
+        reply->deleteLater();
+        if (libraryRevision != revision) {
+            Q_EMIT resourceCreateFailed(requestId, tr("The library closed before Joplin stored the file."));
+            return;
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto doc = QJsonDocument::fromJson(reply->readAll());
+        if (reply->error() || status / 100 != 2) {
+            Q_EMIT resourceCreateFailed(requestId, requestFailureMessage(status));
+            return;
+        }
+        const auto resource = doc.object();
+        const auto id = resource[u"id"_s].toString();
+        if (!doc.isObject() || !validResourceId(id)) {
+            Q_EMIT resourceCreateFailed(requestId, tr("Joplin did not confirm the new attachment. Check the note’s attachments in Joplin."));
+            return;
+        }
+        Q_EMIT resourceCreated(requestId,
+                               {{u"id"_s, id.toLower()}, {u"title"_s, resource[u"title"_s].toString()}, {u"mime"_s, resource[u"mime"_s].toString()}});
+    });
 }
 QString Api::requestFailureMessage(int status)
 {

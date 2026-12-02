@@ -1,5 +1,6 @@
 #pragma once
 #include "LibrarySource.h"
+#include <QHash>
 
 // The sample library. It keeps notebooks, notes and edits in memory only and answers at once.
 class FixtureSource : public LibrarySource
@@ -23,6 +24,8 @@ public:
     bool editable(const QVariantMap &note) const override;
     // Reads the sample attachments compiled in under :/folio/attachments.
     void loadResource(QString id) override;
+    // Keeps the resource in memory, with the edits, until the program ends.
+    void createResource(QByteArray data, QVariantMap file, int requestId) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;
@@ -33,6 +36,8 @@ protected:
 private:
     QVariantList folders;
     QVariantList notes;
+    // Resources that createResource made: metadata {id, title, mime, file_extension} and bytes.
+    QHash<QString, std::pair<QVariantMap, QByteArray>> createdResources;
 
     qsizetype noteIndex(const QString &id) const;
     bool hasFolder(const QString &id) const;

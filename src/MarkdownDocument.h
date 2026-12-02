@@ -1,14 +1,16 @@
 #pragma once
 #include "MarkdownSource.h"
 #include "MarkdownStyle.h"
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QQuickTextDocument>
 #include <QTextBlock>
+#include <QTextCursor>
+#include <QUrl>
 #include <QtQml/qqmlregistration.h>
 #include <functional>
 
-class QTextCursor;
 class QTextDocument;
 
 // Shows a Markdown note body as formatted text in an editor's document and writes the edited
@@ -68,6 +70,21 @@ public:
     // Makes the blocks one fenced code block, or paragraphs when all of them already are code.
     Q_INVOKABLE QVariantMap toggleCodeBlock(int start, int end);
 
+    // Attachments dropped on the editor (JOPL-0133). A drop reserves its text position before the
+    // library stores the file; the position follows later edits until the reservation ends.
+    // Returns the reservation, which is 0 without a document.
+    Q_INVOKABLE int reserveInsertion(int position);
+    // Ends a reservation without inserting anything.
+    Q_INVOKABLE void releaseInsertion(int reservation);
+    // Inserts a link to the stored resource {id, title, mime} at the reserved position, as one
+    // undo step, and ends the reservation. An image shows as an image, as wide as it is but at most
+    // maxWidth, and saves as ![title](:/id); `image` is the dropped file, read for the picture
+    // only. A video shows and saves as that image syntax, written as source. Any other file is a
+    // link, [title](:/id). An image or a video is a paragraph of its own, so the reader shows it.
+    // Returns the caret position after the insertion, {start, end}, or an empty map when the
+    // reservation has ended.
+    Q_INVOKABLE QVariantMap insertResource(int reservation, const QVariantMap &resource, const QUrl &image, qreal maxWidth);
+
 Q_SIGNALS:
     void textDocumentChanged();
     void markdownChanged();
@@ -92,6 +109,7 @@ private:
     std::pair<int, int> linkAt(int position) const;
     QVariantMap formatInline(const QString &name, bool on, int from, int to, const QString &href);
     QVariantMap insertFormatted(int position, const QString &text, const QString &name, const QString &href);
+    QTextCursor blockInsertionPoint(QTextCursor cursor) const;
     QVariantMap applyBlocks(int start, int end, const std::function<void(QTextCursor &, const QList<QTextBlock> &)> &change);
 
     QPointer<QQuickTextDocument> m_textDocument;
@@ -106,4 +124,7 @@ private:
     bool m_loading = false;
     // A formatting command is changing the document, so the rules for new empty blocks do not apply.
     bool m_commanding = false;
+    // Reserved insertion positions by reservation; a cursor moves with the edits around it.
+    QHash<int, QTextCursor> m_insertions;
+    int m_lastInsertion = 0;
 };

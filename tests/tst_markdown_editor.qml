@@ -3,7 +3,8 @@ import QtTest
 import "../src" as Folio
 
 // The WYSIWYG Markdown editor (JOPL-0132): formatted display, byte-for-byte saves of untouched
-// text, the Markdown it writes for edited text, and video shown as its source.
+// text, the Markdown it writes for edited text, and video shown as its source. Dropped attachments
+// (JOPL-0133) are inserted here; tst_sync_folder.qml and tst_connected.qml drop real files.
 TestCase {
     id: test
     name: "MarkdownEditor"
@@ -24,6 +25,9 @@ TestCase {
         anchors.topMargin: bar.height
         focus: true
     }
+
+    readonly property url whiteboard: Qt.resolvedUrl("data/attachments/whiteboard.png")
+    readonly property string imageId: "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
 
     function init() {
         editor.text = ""
@@ -479,5 +483,69 @@ TestCase {
         compare(editor.text, "Say *hello*")
         tryVerify(() => editor.textArea.activeFocus)
         compare(editor.textArea.selectedText, "hello")
+    }
+
+    // A dropped image shows as an image, at most as wide as the text, and saves as resource image
+    // syntax in a paragraph of its own; the text around the drop stays as it was.
+    function test_insertedImageShowsAsImage() {
+        editor.text = "Before after"
+        const reservation = editor.reserveInsertion(positionOf(" after"))
+        verify(reservation > 0)
+        verify(editor.insertResource(reservation, {id: imageId, title: "white[board].png", mime: "image/png"}, whiteboard))
+        compare(JSON.stringify(editor.text), JSON.stringify("Before\n\n![white(board).png](:/" + imageId + ")\n\nafter"))
+        const imageAt = positionOf("￼")
+        const shown = editor.textArea.positionToRectangle(imageAt)
+        // The 96 x 64 picture is taller than a line of text.
+        tryVerify(() => editor.textArea.positionToRectangle(imageAt + 1).x - editor.textArea.positionToRectangle(imageAt).x >= 90)
+        verify(editor.textArea.positionToRectangle(imageAt + 1).height >= 60 || shown.height >= 60)
+        compare(editor.textArea.cursorPosition, imageAt + 1)
+        // A link dropped next to the image goes in a paragraph of its own.
+        verify(editor.insertResource(editor.reserveInsertion(imageAt + 1), {id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", title: "warranty.pdf", mime: "application/pdf"}, ""))
+        compare(JSON.stringify(editor.text), JSON.stringify("Before\n\n![white(board).png](:/" + imageId + ")\n\n[warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)\n\nafter"))
+        // A reservation inserts once.
+        verify(!editor.insertResource(reservation, {id: imageId, title: "again", mime: "image/png"}, whiteboard))
+    }
+
+    function test_insertedImageFitsTheColumn() {
+        editor.anchors.rightMargin = test.width - 80
+        editor.text = ""
+        verify(editor.insertResource(editor.reserveInsertion(0), {id: imageId, title: "wide.png", mime: "image/png"}, whiteboard))
+        const imageAt = positionOf("￼")
+        const width = editor.textArea.positionToRectangle(imageAt + 1).x - editor.textArea.positionToRectangle(imageAt).x
+        verify(width <= 80 - editor.textArea.leftPadding - editor.textArea.rightPadding + 1, width)
+        compare(editor.text, "![wide.png](:/" + imageId + ")")
+        editor.anchors.rightMargin = 0
+    }
+
+    // A video shows and saves as its Markdown image syntax, as source; other files are links.
+    function test_insertedVideoAndFile() {
+        editor.text = "Notes here"
+        const video = editor.reserveInsertion(editor.textArea.length)
+        const file = editor.reserveInsertion(positionOf("here"))
+        verify(editor.insertResource(video, {id: "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", title: "tour.webm", mime: "video/webm"}, ""))
+        verify(editor.insertResource(file, {id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", title: "warranty.pdf", mime: "application/pdf"}, ""))
+        compare(editor.text, "Notes [warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3) here\n\n![tour.webm](:/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2)")
+        verify(editor.formatAt(positionOf("![tour")).source)
+        compare(editor.formatAt(positionOf("warranty")).link, ":/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3")
+    }
+
+    // The position follows text typed while the file is stored, and a new body ends the reservation.
+    function test_reservationFollowsEdits() {
+        editor.text = "Alpha beta"
+        const reservation = editor.reserveInsertion(positionOf("beta"))
+        editor.textArea.insert(0, "New ")
+        verify(editor.insertResource(reservation, {id: "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", title: "inventory.odt", mime: "application/vnd.oasis.opendocument.text"}, ""))
+        compare(editor.text, "New Alpha [inventory.odt](:/d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4) beta")
+        const stale = editor.reserveInsertion(0)
+        editor.text = "Other note"
+        verify(!editor.insertResource(stale, {id: "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", title: "x", mime: "text/plain"}, ""))
+        compare(editor.text, "Other note")
+    }
+
+    // A drop inside code or source goes after it, so the code stays as written.
+    function test_insertedAfterCode() {
+        editor.text = "```\ncode line\n```"
+        verify(editor.insertResource(editor.reserveInsertion(2), {id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", title: "warranty.pdf", mime: "application/pdf"}, ""))
+        compare(editor.text, "```\ncode line\n```\n\n[warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)")
     }
 }

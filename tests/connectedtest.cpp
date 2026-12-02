@@ -17,10 +17,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QMimeData>
 #include <QNetworkProxy>
 #include <QPointer>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -28,6 +31,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QUrlQuery>
+#include <QUuid>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuickTest/quicktest.h>
 #include <memory>
@@ -131,6 +135,10 @@ public:
                         {u"page"_s, query.queryItemValue(u"page"_s)},
                         {u"body"_s, QJsonDocument::fromJson(body).object().toVariantMap()},
                     });
+                    if (const auto created = respondResourceCreate(method, url, headers, body)) {
+                        sendResponse(socket, created->status, created->body, created->contentType);
+                        return;
+                    }
                     if (const auto attachment = respondAttachment(method, url)) {
                         sendResponse(socket, attachment->status, attachment->body, attachment->contentType);
                         return;
@@ -235,6 +243,75 @@ public:
         storedListed = true;
         setWriteReply({}, true);
         handoff.clear();
+        resourceReply = 200;
+        for (const auto &id : createdResourceData.keys())
+            attachments.remove(id);
+        createdResourceData.clear();
+    }
+
+    // The status that POST /resources answers with; 200 stores the file.
+    Q_INVOKABLE void setResourceReply(int status)
+    {
+        resourceReply = status;
+    }
+
+    // A resource that POST /resources stored: its metadata with the size and the SHA-256 of its
+    // bytes, or an empty map.
+    Q_INVOKABLE QVariantMap createdResource(const QString &id) const
+    {
+        if (!createdResourceData.contains(id))
+            return {};
+        auto resource = attachments.value(id).toVariantMap();
+        resource.insert(u"sha256"_s, QString::fromLatin1(QCryptographicHash::hash(createdResourceData.value(id), QCryptographicHash::Sha256).toHex()));
+        return resource;
+    }
+
+    // A file:// URL of a file in tests/data/attachments, as the file manager drags it.
+    Q_INVOKABLE QUrl attachmentFileUrl(const QString &name) const
+    {
+        return QUrl::fromLocalFile(attachmentDir.filePath(name));
+    }
+
+    // The SHA-256 of a file in tests/data/attachments.
+    Q_INVOKABLE QString attachmentHash(const QString &name) const
+    {
+        QFile file(attachmentDir.filePath(name));
+        if (!file.open(QIODevice::ReadOnly))
+            qFatal("Could not read a fixture attachment");
+        return QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
+    }
+
+    // Drags `urls` from another program, such as the file manager, to the point (x, y) of `item`:
+    // the window gets the drag enter and move events and, when `release` is true, the drop. A drag
+    // that is not released stays over the item until leaveDrag. Returns whether the item takes the
+    // drag, or after a release, the drop.
+    Q_INVOKABLE bool dragFiles(QQuickItem *item, qreal x, qreal y, const QStringList &urls, bool release)
+    {
+        if (!item || !item->window())
+            qFatal("dragFiles needs an item in a window");
+        QList<QUrl> files;
+        for (const auto &url : urls)
+            files.append(QUrl(url));
+        dragData = std::make_unique<QMimeData>();
+        dragData->setUrls(files);
+        const auto point = item->mapToScene({x, y});
+        const auto actions = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+        QDragEnterEvent enter(point.toPoint(), actions, dragData.get(), Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(item->window(), &enter);
+        QDragMoveEvent move(point.toPoint(), actions, dragData.get(), Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(item->window(), &move);
+        if (!release)
+            return move.isAccepted();
+        QDropEvent drop(point, actions, dragData.get(), Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(item->window(), &drop);
+        return drop.isAccepted() && drop.dropAction() == Qt::CopyAction;
+    }
+
+    // Ends a drag that dragFiles left over a window, as when the pointer leaves it.
+    Q_INVOKABLE void leaveDrag(QQuickItem *item)
+    {
+        QDragLeaveEvent leave;
+        QCoreApplication::sendEvent(item->window(), &leave);
     }
 
     Q_INVOKABLE void setToken(const QString &value)
@@ -688,6 +765,88 @@ private:
             qFatal("The fixture attachment manifest lists no resources");
     }
 
+    // Serves POST /resources like the Joplin Data API: multipart form data with the file as `data`
+    // and the JSON properties as `props`. The reply is the new resource. A stored resource is then
+    // served like the fixture attachments.
+    std::optional<AttachmentReply> respondResourceCreate(const QByteArray &method, const QUrl &url, const QList<QByteArray> &headers, const QByteArray &body)
+    {
+        if (method != "POST" || url.path() != u"/resources")
+            return std::nullopt;
+        if (QUrlQuery(url).queryItemValue(u"token"_s) != token)
+            return AttachmentReply{403, R"({"error":"Invalid token"})", "application/json"};
+        if (resourceReply != 200)
+            return AttachmentReply{resourceReply, R"({"error":"Fixture failure"})", "application/json"};
+        QByteArray boundary;
+        for (const auto &header : headers) {
+            const auto line = header.trimmed();
+            if (line.toLower().startsWith("content-type:") && line.contains("boundary="))
+                boundary = line.mid(line.indexOf("boundary=") + 9).replace("\"", "");
+        }
+        if (boundary.isEmpty())
+            return AttachmentReply{400, R"({"error":"Expected multipart form data"})", "application/json"};
+        QJsonObject props;
+        QByteArray data;
+        QByteArray dataHeaders;
+        bool hasData = false;
+        for (const auto &part : splitParts(body, "--" + boundary)) {
+            const auto headerEnd = part.indexOf("\r\n\r\n");
+            if (headerEnd < 0)
+                continue;
+            const auto partHeaders = part.left(headerEnd);
+            auto content = part.mid(headerEnd + 4);
+            if (content.endsWith("\r\n"))
+                content.chop(2);
+            if (partHeaders.contains("name=\"props\""))
+                props = QJsonDocument::fromJson(content).object();
+            else if (partHeaders.contains("name=\"data\"")) {
+                data = content;
+                dataHeaders = partHeaders;
+                hasData = true;
+            }
+        }
+        if (!hasData)
+            return AttachmentReply{400, R"({"error":"No file"})", "application/json"};
+        QByteArray mime = "application/octet-stream";
+        for (const auto &line : dataHeaders.split('\n')) {
+            if (line.trimmed().toLower().startsWith("content-type:"))
+                mime = line.trimmed().mid(13).trimmed();
+        }
+        const auto fileName = QString::fromLatin1(dataHeaders.mid(dataHeaders.indexOf("filename=\"") + 10).split('"').value(0));
+        const auto id = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+        const QJsonObject resource{
+            {u"id"_s, id},
+            {u"title"_s, props.value(u"title"_s).toString(fileName)},
+            {u"mime"_s, QString::fromLatin1(mime)},
+            {u"filename"_s, fileName},
+            {u"file_extension"_s, QFileInfo(fileName).suffix()},
+            {u"size"_s, data.size()},
+            {u"created_time"_s, 1716897780000LL},
+            {u"updated_time"_s, 1716897780000LL},
+            {u"encryption_applied"_s, 0},
+            {u"encryption_blob_encrypted"_s, 0},
+        };
+        attachments.insert(id, resource);
+        createdResourceData.insert(id, data);
+        return AttachmentReply{200, QJsonDocument(resource).toJson(QJsonDocument::Compact), "application/json"};
+    }
+
+    static QList<QByteArray> splitParts(const QByteArray &body, const QByteArray &delimiter)
+    {
+        QList<QByteArray> parts;
+        qsizetype from = body.indexOf(delimiter);
+        while (from >= 0) {
+            from += delimiter.size();
+            if (body.mid(from, 2) == "--")
+                break;
+            if (body.mid(from, 2) == "\r\n")
+                from += 2;
+            const auto next = body.indexOf(delimiter, from);
+            parts.append(body.mid(from, next < 0 ? -1 : next - from));
+            from = next;
+        }
+        return parts;
+    }
+
     // Serves GET /resources/:id (metadata) and GET /resources/:id/file (bytes) like the Joplin Data API.
     // Without a fields parameter the metadata reply has every field. Other requests return nothing.
     std::optional<AttachmentReply> respondAttachment(const QByteArray &method, const QUrl &url) const
@@ -708,6 +867,8 @@ private:
                 response.insert(field, resource.value(field));
             return AttachmentReply{200, QJsonDocument(response).toJson(QJsonDocument::Compact), "application/json"};
         }
+        if (createdResourceData.contains(parts.at(1)))
+            return AttachmentReply{200, createdResourceData.value(parts.at(1)), resource.value(u"mime"_s).toString().toLatin1()};
         QFile file(attachmentDir.filePath(resource.value(u"filename"_s).toString()));
         if (!file.open(QIODevice::ReadOnly))
             return AttachmentReply{500, R"({"error":"Could not read the fixture attachment"})", "application/json"};
@@ -781,6 +942,10 @@ private:
     int syncFolderCount = 0;
     QDir attachmentDir{QStringLiteral(FOLIO_ATTACHMENTS_DIR)};
     QMap<QString, QJsonObject> attachments;
+    // The bytes of the resources that POST /resources stored, by ID.
+    QMap<QString, QByteArray> createdResourceData;
+    int resourceReply = 200;
+    std::unique_ptr<QMimeData> dragData;
 };
 
 class ConnectedSetup : public QObject

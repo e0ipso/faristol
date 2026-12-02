@@ -16,7 +16,7 @@ target_include_directories(folio-connected-tests PRIVATE ../src)
 folio_add_sample_attachments(folio-connected-tests)
 target_compile_definitions(folio-connected-tests PRIVATE FOLIO_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments"
     FOLIO_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word")
-target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Network Qt6::Widgets Qt6::DBus folio-markdownplugin)
+target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Network Qt6::Widgets Qt6::DBus folio-markdownplugin)
 # The runners link the Markdown editor's static QML module. Distribution Qt builds find their
 # shared QML plugins at run time, as the app does.
 get_target_property(qt_library_type Qt6::Core TYPE)

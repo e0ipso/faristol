@@ -1806,4 +1806,101 @@ TestCase {
         verify(!win.editing)
         checkHandoff()
     }
+
+    // JOPL-0133: drops a file from the file manager at the end of the editor text.
+    function dropAtEnd(file) {
+        // The drop point comes from the editor's layout.
+        verify(waitForPolish(win))
+        const area = findChild(win.contentItem, "markdownEditorArea")
+        const end = area.positionToRectangle(area.length)
+        return fixture.dragFiles(area, end.x + 1, end.y + end.height / 2, [String(fixture.attachmentFileUrl(file))], true)
+    }
+
+    function linkedResource(text, file) {
+        const match = new RegExp("\\[" + file.replace(".", "\\.") + "\\]\\(:/([0-9a-f]{32})\\)").exec(text)
+        verify(match, file + " is linked in " + JSON.stringify(text))
+        return match[1]
+    }
+
+    // The dropped 96 x 64 image shows in the reader.
+    function verifyReaderImage() {
+        let picture
+        tryVerify(() => !!(picture = findVisibleItems(win.contentItem, child => child.objectName === "noteImagePicture")
+                           .find(child => child.status === Image.Ready && child.sourceSize.width === 96)), 5000,
+                  "The dropped image renders in the reader")
+    }
+
+    // JOPL-0133: a file dropped on the editor of a service note is sent as POST /resources and
+    // linked where it was dropped. After the save, the reader loads the image from Joplin.
+    function test_dropAttachesThroughTheService() {
+        open("Service draft")
+        win.edit(false)
+        const body = findChild(win.contentItem, "draftBody")
+        verify(dropAtEnd("whiteboard.png"))
+        verify(win.attaching)
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        compare(win.problem, "")
+        const image = linkedResource(body.text, "whiteboard.png")
+        compare(body.text, "Service draft\n\n![whiteboard.png](:/" + image + ")")
+        const stored = fixture.createdResource(image)
+        compare(stored.title, "whiteboard.png")
+        compare(stored.mime, "image/png")
+        compare(stored.file_extension, "png")
+        compare(stored.sha256, fixture.attachmentHash("whiteboard.png"))
+        compare(fixture.requests.filter(request => request.method === "POST" && request.path === "/resources").length, 1)
+
+        verify(dropAtEnd("warranty.pdf"))
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        const pdf = linkedResource(body.text, "warranty.pdf")
+        compare(fixture.createdResource(pdf).sha256, fixture.attachmentHash("warranty.pdf"))
+        compare(fixture.createdResource(pdf).mime, "application/pdf")
+
+        const saved = body.text
+        win.save()
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite.body, saved)
+        verifyReaderImage()
+    }
+
+    // JOPL-0133: when Joplin refuses the file, the draft stays as it was and the error shows.
+    function test_failedServiceDropKeepsTheDraft() {
+        open("Service draft")
+        win.edit(false)
+        const body = findChild(win.contentItem, "draftBody")
+        body.text = "Unsaved words"
+        fixture.setResourceReply(500)
+        verify(dropAtEnd("inventory.odt"))
+        tryVerify(() => !win.attaching, 5000)
+        compare(win.problem, "Joplin returned HTTP 500. Check Joplin and try again.")
+        verify(findVisibleItem(win.contentItem, item => item.objectName === "problemBanner"), "The error banner shows")
+        verify(win.editing)
+        compare(body.text, "Unsaved words")
+        verify(win.canSave, "The draft can still be saved")
+        fixture.setResourceReply(200)
+    }
+
+    // JOPL-0133: the in-memory fixture library keeps a dropped file for the session, so the
+    // reader shows it after the save.
+    function test_dropAttachesToTheFixtureLibrary() {
+        win = folio.createObject(test, {
+            fixtureBooks: [{id: folderId, parent_id: "", title: "Fixture notebook"}],
+            fixtureNotes: [{id: noteId, parent_id: folderId, title: "Sample", body: "Sample draft", updated_time: detailTime,
+                            markup_language: 1, is_todo: 0}]
+        })
+        verify(win)
+        tryCompare(win, "librarySource", "fixture")
+        openFixtureNotebook()
+        win.edit(false)
+        verify(win.editing)
+        const body = findChild(win.contentItem, "draftBody")
+        verify(dropAtEnd("whiteboard.png"))
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        compare(win.problem, "")
+        const image = linkedResource(body.text, "whiteboard.png")
+        compare(body.text, "Sample draft\n\n![whiteboard.png](:/" + image + ")")
+        win.save()
+        tryCompare(win, "editing", false)
+        compare(win.current.body, "Sample draft\n\n![whiteboard.png](:/" + image + ")")
+        verifyReaderImage()
+    }
 }

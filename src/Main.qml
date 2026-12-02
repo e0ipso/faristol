@@ -80,6 +80,11 @@ C.ApplicationWindow {
     property int reloadRequestId: 0
     // The draft as it was before a reload replaced the editor text, as {title, body}, or null.
     property var reloadedDraft: null
+    // Files dropped on the editor that the library is storing (JOPL-0133), in drop order:
+    // {requestId, reservation, file, name}.
+    property var attachments: []
+    property int attachRequestId: 0
+    readonly property bool attaching: attachments.length > 0
     property string problem: ""
     // A brief confirmation, such as "Saved", that hides itself and never takes focus.
     property string confirmation: ""
@@ -1036,12 +1041,13 @@ C.ApplicationWindow {
     readonly property bool titleChanged: titleInput.text !== draftTitleBaseline
     readonly property bool bodyChanged: bodyInput.text !== draftBodyBaseline
     readonly property bool draftChanged: titleChanged || bodyChanged
-    readonly property bool canSave: editing && !pending && (creating || draftChanged)
+    readonly property bool canSave: editing && !pending && !attaching && (creating || draftChanged)
         && canSaveNotes && (creating || canEdit)
         && ((!creating && !titleChanged) || !!titleInput.text.trim())
     // Tells the writer why Save is or is not available.
     readonly property string draftState: !editing ? ""
         : pending ? qsTr("Saving…")
+        : attaching ? qsTr("Attaching files…")
         : !canSaveNotes || (!creating && !canEdit) ? (!creating && readOnlyText) || qsTr("Saving is unavailable")
         : (creating || titleChanged) && !titleInput.text.trim() ? qsTr("Add a title to save")
         : creating ? qsTr("Not saved yet")
@@ -1050,7 +1056,7 @@ C.ApplicationWindow {
     function edit(isNew){
         if(pending||!book||!canSaveNotes||(!isNew&&!canEdit))return
         openingNote=null
-        creating=isNew; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
+        creating=isNew; attachments=[]; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
         draftTitleBaseline=titleInput.text
         draftBodyBaseline=bodyInput.text
         editing=true;problem="";clearReload(); if(isNew)titleInput.forceActiveFocus();else bodyInput.forceActiveFocus()
@@ -1093,6 +1099,36 @@ C.ApplicationWindow {
         bodyInput.text = reloadedDraft.body
         reloadedDraft = null
         bodyInput.forceActiveFocus()
+    }
+    // Stores each file dropped on the editor as a resource of the open library. Its link goes in at
+    // the drop position when the library confirms it; a failure keeps the draft and shows why.
+    function attachFiles(urls, position) {
+        if (!editing || pending)
+            return
+        const added = urls.map(file => ({
+            requestId: ++attachRequestId,
+            reservation: bodyInput.reserveInsertion(position),
+            file: file,
+            name: decodeURIComponent(String(file).replace(/[/]+$/, "").split("/").pop())
+        }))
+        problem = ""
+        attachments = attachments.concat(added)
+        for (const entry of added)
+            library.attachFile(entry.file, entry.requestId)
+    }
+    function finishAttach(requestId, resource, reason) {
+        const entry = attachments.find(item => item.requestId === requestId)
+        if (!entry)
+            return
+        attachments = attachments.filter(item => item !== entry)
+        if (!resource) {
+            bodyInput.releaseInsertion(entry.reservation)
+            problem = reason
+            return
+        }
+        const stored = Object.assign({}, resource, {title: resource.title || entry.name})
+        if (bodyInput.insertResource(entry.reservation, stored, entry.file))
+            confirm(qsTr("Attached “%1”").arg(stored.title))
     }
     function save(){
         if(!canSave)return
@@ -1325,6 +1361,12 @@ C.ApplicationWindow {
             win.pending=false
             win.saveConflicted=win.editing&&!win.creating
             win.problem=reason
+        }
+        function onResourceCreated(requestId, resource) {
+            win.finishAttach(requestId, resource, "")
+        }
+        function onResourceCreateFailed(requestId, reason) {
+            win.finishAttach(requestId, null, reason)
         }
         function onFailed(reason){
             if(win.importing){win.failImport(reason);return}
@@ -2385,6 +2427,7 @@ C.ApplicationWindow {
                     // pixel size tall, plus the field's padding.
                     readonly property real chromeHeight:draftContext.implicitHeight+draftTools.implicitHeight+4*spacing+1
                         +(reloadedDraftNotice.visible ? reloadedDraftNotice.implicitHeight+spacing : 0)
+                        +(attachStatus.visible ? attachStatus.implicitHeight+spacing : 0)
                     readonly property int titlePixelSize:Math.round(Math.min(win.textHeight*3.4,
                         Math.max(win.textHeight,((height-chromeHeight)/2-titleInput.topPadding-titleInput.bottomPadding)/1.6)))
                     Txt {
@@ -2469,6 +2512,25 @@ C.ApplicationWindow {
                         placeholderText:qsTr("Write your note…")
                         Accessible.name:bodyCaption.text
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
+                        // Drag a file into the editor to attach it (JOPL-0133).
+                        onFilesDropped:(urls, position)=>win.attachFiles(urls, position)
+                    }
+                    // Shows that dropped files are being stored, until each link is in the note.
+                    RowLayout {
+                        id:attachStatus
+                        objectName:"attachStatus"
+                        Layout.fillWidth:true;spacing:K.Units.smallSpacing
+                        visible:win.attaching
+                        C.BusyIndicator {running:attachStatus.visible;Layout.preferredWidth:K.Units.iconSizes.smallMedium;Layout.preferredHeight:Layout.preferredWidth;Accessible.ignored:true}
+                        Txt {
+                            id:attachStatusText
+                            objectName:"attachStatusText"
+                            Layout.fillWidth:true;elide:Text.ElideMiddle
+                            text:win.attachments.length === 1 ? qsTr("Attaching “%1”…").arg(win.attachments[0].name)
+                                : qsTr("Attaching %n files…", "", win.attachments.length)
+                            Accessible.role:Accessible.StatusBar;Accessible.name:text
+                        }
+                        Announcer {target:attachStatusText}
                     }
                 }
             }

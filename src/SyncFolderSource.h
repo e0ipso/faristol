@@ -41,6 +41,9 @@ public:
     bool editable(const QVariantMap &note) const override;
     // Reads the resource item <id>.md and its file .resource/<id>.
     void loadResource(QString id) override;
+    // Writes the blob .resource/<id>, then the resource item <id>.md, each atomically through
+    // temp/, and reads both back. A folder that is not writable refuses.
+    void createResource(QByteArray data, QVariantMap file, int requestId) override;
 
     // Parses one item file. Returns nothing when the content is not a valid Joplin item or its
     // ID differs from `id`, the ID in the file name.
@@ -51,6 +54,9 @@ public:
     // The item file content after an edit: `content` with a new title and body, and
     // `updated_time` and `user_updated_time` set to `time`. Every other byte of the property
     // block stays the same. Returns nothing when `content` is not a note item file.
+    // The item file content of a new resource, as Joplin writes one: the title line, then every
+    // property a Joplin resource has, in Joplin's order, and no final newline.
+    static QByteArray newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time);
     static std::optional<QByteArray> editedNoteContent(const QByteArray &content, const QString &title, const QString &body, qint64 time);
 
 protected:
@@ -104,4 +110,10 @@ private:
     // Writes `content` as the item file `id` through temp/, then reads it back. Emits saved and
     // returns true only when the file holds exactly `content`; otherwise emits failed.
     bool writeNote(const QString &id, const QByteArray &content, const QFileInfo &previous);
+    // Writes `content` as the file `name`, a path in the folder, through temp/ in one rename. When
+    // the file exists, `previous` describes it: the new file keeps its permissions and gets a later
+    // mtime. Returns false, and removes the temporary file, when a step fails.
+    bool replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous) const;
+    // Stores a new resource and returns {id, title, mime}, or {reason} when it fails.
+    QVariantMap writeResource(const QByteArray &data, const QVariantMap &file) const;
 };

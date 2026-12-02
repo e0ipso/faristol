@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTimer>
 #include <QUuid>
 #include <algorithm>
 
@@ -176,6 +177,10 @@ void FixtureSource::discardCreateDraft()
 
 void FixtureSource::loadResource(QString id)
 {
+    if (const auto created = createdResources.constFind(id.toLower()); created != createdResources.cend()) {
+        Q_EMIT resourceLoaded(id, resourceEntry(id, created->first, created->second));
+        return;
+    }
     // The sample attachments from tests/data/attachments, compiled into the program (JOPL-0126).
     const auto directory = u":/folio/attachments/"_s;
     QFile manifest(directory + u"attachments.json"_s);
@@ -194,6 +199,22 @@ void FixtureSource::loadResource(QString id)
         return;
     }
     Q_EMIT resourceLoaded(id, resourceEntry(id, metadata, file.readAll()));
+}
+
+void FixtureSource::createResource(QByteArray data, QVariantMap file, int requestId)
+{
+    const auto id = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+    const QVariantMap metadata{
+        {u"id"_s, id},
+        {u"title"_s, file.value(u"title"_s)},
+        {u"mime"_s, file.value(u"mime"_s)},
+        {u"file_extension"_s, file.value(u"extension"_s)},
+    };
+    createdResources.insert(id, {metadata, data});
+    // The other sources answer after the event loop runs, so the fixture does too.
+    QTimer::singleShot(0, this, [this, requestId, metadata]() {
+        Q_EMIT resourceCreated(requestId, metadata);
+    });
 }
 
 bool FixtureSource::editable(const QVariantMap &note) const

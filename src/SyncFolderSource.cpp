@@ -35,6 +35,8 @@ constexpr qint64 mtimeStep = 1000;
 // Folio's temporary files. Joplin reads only root files named <id>.md as items.
 const auto tempDirName = u"temp"_s;
 const auto tempSuffix = u".folio-tmp-"_s;
+// The folder of resource blobs: .resource/<id>, without an extension.
+const auto resourceDirName = u".resource"_s;
 
 // Joplin writes these properties as `YYYY-MM-DDTHH:mm:ss.SSSZ`, and 0 as an empty value.
 const QStringList timeFields{u"created_time"_s, u"updated_time"_s, u"sync_time"_s, u"user_created_time"_s, u"user_updated_time"_s};
@@ -569,16 +571,13 @@ void SyncFolderSource::createNote(const QString &folder, const QString &title, c
         unconfirmedCreate.clear();
 }
 
-bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, const QFileInfo &previous)
+bool SyncFolderSource::replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous) const
 {
-    const auto unsaved = tr("Folio could not save the note to the sync folder. Check the folder’s permissions and free space. Your draft stays available.");
     const QDir root(path);
     const QFileInfo tempDir(root.filePath(tempDirName));
     // The rename must stay on the target's file system, so temp/ must be a real folder in it.
-    if (tempDir.isSymLink() || (tempDir.exists() && !tempDir.isDir()) || (!tempDir.exists() && !root.mkdir(tempDirName))) {
-        Q_EMIT failed(unsaved);
+    if (tempDir.isSymLink() || (tempDir.exists() && !tempDir.isDir()) || (!tempDir.exists() && !root.mkdir(tempDirName)))
         return false;
-    }
     const bool replacing = previous.exists();
     const auto previousTime = replacing ? previous.lastModified().toMSecsSinceEpoch() : 0;
     const auto time = std::max(QDateTime::currentMSecsSinceEpoch(), previousTime + mtimeStep);
@@ -587,14 +586,13 @@ bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, c
     QFile temp;
     bool opened = false;
     for (int attempt = 0; attempt < 8 && !opened; ++attempt) {
-        temp.setFileName(QDir(tempDir.filePath()).filePath(id + u".md"_s + tempSuffix + QString::number(QRandomGenerator::global()->generate(), 16)));
+        temp.setFileName(
+            QDir(tempDir.filePath()).filePath(QFileInfo(name).fileName() + tempSuffix + QString::number(QRandomGenerator::global()->generate(), 16)));
         opened = temp.open(QIODevice::WriteOnly | QIODevice::NewOnly);
     }
-    if (!opened) {
-        Q_EMIT failed(unsaved);
+    if (!opened)
         return false;
-    }
-    // Joplin may read the item at any time, so the item file is replaced in one rename.
+    // Joplin may read the file at any time, so the file is replaced in one rename.
     bool written = temp.write(content) == content.size() && temp.flush();
 #ifdef Q_OS_UNIX
     written = written && ::fsync(temp.handle()) == 0;
@@ -605,16 +603,25 @@ bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, c
     temp.close();
     std::error_code error;
     if (written)
-        std::filesystem::rename(QFileInfo(temp.fileName()).filesystemFilePath(), QFileInfo(root.filePath(id + u".md"_s)).filesystemFilePath(), error);
+        std::filesystem::rename(QFileInfo(temp.fileName()).filesystemFilePath(), QFileInfo(root.filePath(name)).filesystemFilePath(), error);
     if (!written || error) {
         // Joplin never clears temp/, so Folio removes its own temporary file.
         temp.remove();
-        Q_EMIT failed(unsaved);
+        return false;
+    }
+    return true;
+}
+
+bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, const QFileInfo &previous)
+{
+    const auto previousTime = previous.exists() ? previous.lastModified().toMSecsSinceEpoch() : 0;
+    if (!replaceFile(id + u".md"_s, content, previous)) {
+        Q_EMIT failed(tr("Folio could not save the note to the sync folder. Check the folder’s permissions and free space. Your draft stays available."));
         return false;
     }
 
     // Success means the item file holds exactly what Folio wrote, as Joplin will read it.
-    const QFileInfo result(root.filePath(id + u".md"_s));
+    const QFileInfo result(QDir(path).filePath(id + u".md"_s));
     const auto readBack = readItemFile(result);
     const auto item = readBack && *readBack == content ? parseItem(*readBack, id) : std::nullopt;
     if (!item || item->type != noteType || result.lastModified().toMSecsSinceEpoch() <= previousTime) {
@@ -625,6 +632,60 @@ bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, c
     notes.insert(id, item->fields);
     Q_EMIT saved(forReader(item->fields));
     return true;
+}
+
+void SyncFolderSource::createResource(QByteArray data, QVariantMap file, int requestId)
+{
+    // The answer waits for the event loop, as from the other sources.
+    QTimer::singleShot(0, this, [this, data, file, requestId, expected = generation]() {
+        const auto resource =
+            expected == generation ? writeResource(data, file) : QVariantMap{{u"reason"_s, tr("The sync folder closed before Folio stored the file.")}};
+        if (resource.contains(u"reason"_s))
+            Q_EMIT resourceCreateFailed(requestId, resource.value(u"reason"_s).toString());
+        else
+            Q_EMIT resourceCreated(requestId, resource);
+    });
+}
+
+QVariantMap SyncFolderSource::writeResource(const QByteArray &data, const QVariantMap &file) const
+{
+    auto failure = [](const QString &reason) {
+        return QVariantMap{{u"reason"_s, reason}};
+    };
+    if (!writable || path.isEmpty())
+        return failure(tr("Folio cannot add attachments to this sync folder."));
+    const auto unsaved = tr("Folio could not store the file in the sync folder. Check the folder’s permissions and free space. Your draft stays available.");
+    const QDir root(path);
+    const QFileInfo blobDir(root.filePath(resourceDirName));
+    // The blob is renamed from temp/, so .resource/ must be a real folder in the target too.
+    if (blobDir.isSymLink() || (blobDir.exists() && !blobDir.isDir()) || (!blobDir.exists() && !root.mkdir(resourceDirName)))
+        return failure(unsaved);
+    const auto id = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+    const auto blobName = resourceDirName + u'/' + id;
+    const QFileInfo blob(root.filePath(blobName));
+    const QFileInfo item(root.filePath(id + u".md"_s));
+    if (blob.exists() || blob.isSymLink() || item.exists() || item.isSymLink())
+        return failure(unsaved);
+    // Joplin uploads the blob before the item, so it never reads an item whose file is missing.
+    const auto title = file.value(u"title"_s).toString();
+    const auto mime = file.value(u"mime"_s).toString();
+    const auto content = newResourceContent(id, title, mime, file.value(u"extension"_s).toString(), data.size(), QDateTime::currentMSecsSinceEpoch());
+    if (!replaceFile(blobName, data, {}))
+        return failure(unsaved);
+    if (!replaceFile(id + u".md"_s, content, {})) {
+        QFile::remove(blob.filePath());
+        return failure(unsaved);
+    }
+    // Success means both files hold exactly what Folio wrote.
+    const auto storedBlob = readItemFile(QFileInfo(blob.filePath()));
+    const auto storedItem = readItemFile(QFileInfo(item.filePath()));
+    const auto parsed = storedItem && *storedItem == content ? parseItem(*storedItem, id) : std::nullopt;
+    if (!storedBlob || *storedBlob != data || !parsed || parsed->type != resourceType) {
+        QFile::remove(item.filePath());
+        QFile::remove(blob.filePath());
+        return failure(unsaved);
+    }
+    return {{u"id"_s, id}, {u"title"_s, parsed->fields.value(u"title"_s)}, {u"mime"_s, mime}};
 }
 
 void SyncFolderSource::discardCreateDraft()
@@ -720,6 +781,47 @@ QByteArray SyncFolderSource::newNoteContent(const QString &id, const QString &fo
         {u"type_"_s, QString::number(noteType)},
     };
     ItemText item{title, body, {}};
+    for (const auto &[key, value] : values)
+        item.properties.append(key + u": "_s + value);
+    return serializeItem(item);
+}
+
+QByteArray
+SyncFolderSource::newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time)
+{
+    // The properties of a resource that Joplin Desktop 3.7.24 wrote, in its order
+    // (docs/research/joplin-filesystem-sync.md). Values are those of a new resource.
+    const auto stamp = joplinTime(time);
+    const QList<std::pair<QString, QString>> values{
+        {u"id"_s, id},
+        {u"mime"_s, mime},
+        {u"filename"_s, {}},
+        {u"created_time"_s, stamp},
+        {u"updated_time"_s, stamp},
+        {u"user_created_time"_s, stamp},
+        {u"user_updated_time"_s, stamp},
+        {u"file_extension"_s, extension},
+        {u"encryption_cipher_text"_s, {}},
+        {u"encryption_applied"_s, u"0"_s},
+        {u"encryption_blob_encrypted"_s, u"0"_s},
+        {u"size"_s, QString::number(size)},
+        {u"is_shared"_s, u"0"_s},
+        {u"share_id"_s, {}},
+        {u"master_key_id"_s, {}},
+        {u"user_data"_s, {}},
+        {u"blob_updated_time"_s, QString::number(time)},
+        {u"ocr_text"_s, {}},
+        {u"ocr_details"_s, {}},
+        {u"ocr_status"_s, u"0"_s},
+        {u"ocr_error"_s, {}},
+        {u"ocr_driver_id"_s, u"1"_s},
+        {u"is_locked"_s, u"0"_s},
+        {u"type_"_s, QString::number(resourceType)},
+    };
+    // The title is one line of the file.
+    auto line = title;
+    line.replace(u'\r', u' ').replace(u'\n', u' ');
+    ItemText item{line, {}, {}};
     for (const auto &[key, value] : values)
         item.properties.append(key + u": "_s + value);
     return serializeItem(item);

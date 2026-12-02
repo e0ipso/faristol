@@ -8,6 +8,7 @@
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QRegularExpression>
+#include <QTimer>
 #include <QUrl>
 
 using namespace Qt::StringLiterals;
@@ -64,6 +65,19 @@ void Library::attach(LibrarySource *source)
         // A load for a library that has closed since then writes no copy.
         if (loadingResources.contains(resourceKey(source, id)))
             settleResource(source, id, readyResource(id, resource));
+    });
+    // An answer reaches QML only from the source that took the request, while it is still active.
+    connect(source, &LibrarySource::resourceCreated, this, [this, source](int requestId, QVariantMap resource) {
+        if (attaching.value(requestId) != source)
+            return;
+        attaching.remove(requestId);
+        Q_EMIT resourceCreated(requestId, resource);
+    });
+    connect(source, &LibrarySource::resourceCreateFailed, this, [this, source](int requestId, const QString &reason) {
+        if (attaching.value(requestId) != source)
+            return;
+        attaching.remove(requestId);
+        Q_EMIT resourceCreateFailed(requestId, reason);
     });
     connect(source, &LibrarySource::resourceFailed, this, [this, source](const QString &id, const QString &title, const QString &reason) {
         settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, reason}});
@@ -189,7 +203,57 @@ void Library::activate(LibrarySource *source)
     if (active == source)
         return;
     active = source;
+    // A file stored in the previous library has no place in a note of this one.
+    const auto unanswered = attaching.keys();
+    attaching.clear();
+    for (const int requestId : unanswered)
+        refuseAttach(requestId, tr("The library changed before the file was attached."));
     Q_EMIT sourceChanged();
+}
+
+void Library::refuseAttach(int requestId, const QString &reason)
+{
+    QTimer::singleShot(0, this, [this, requestId, reason]() {
+        Q_EMIT resourceCreateFailed(requestId, reason);
+    });
+}
+
+void Library::attachFile(const QUrl &file, int requestId)
+{
+    if (!active) {
+        refuseAttach(requestId, tr("No library is open, so Folio cannot attach this file."));
+        return;
+    }
+    if (syncFolderReadOnly()) {
+        refuseAttach(requestId, tr("This sync folder uses end-to-end encryption, so Folio cannot add attachments to it. Attach the file in Joplin Desktop."));
+        return;
+    }
+    // The folder may have changed since it was opened, for example after a Joplin sync.
+    if (!syncFolder.isEmpty()) {
+        if (const auto problem = SyncTarget::writeProblem(syncFolder); !problem.isEmpty()) {
+            refuseAttach(requestId, problem);
+            return;
+        }
+    }
+    const QFileInfo info(file.isLocalFile() ? file.toLocalFile() : QString());
+    const auto name = info.fileName();
+    if (!file.isLocalFile() || !info.isFile()) {
+        refuseAttach(requestId, tr("Folio can attach only files from this computer, not folders or web links."));
+        return;
+    }
+    if (info.size() > LibrarySource::maxResourceSize) {
+        refuseAttach(requestId, tr("“%1” is larger than 32 MB, so Folio cannot attach it. Attach it in Joplin Desktop.").arg(name));
+        return;
+    }
+    QFile input(info.absoluteFilePath());
+    const auto data = input.open(QIODevice::ReadOnly) ? input.read(LibrarySource::maxResourceSize + 1) : QByteArray();
+    if (input.error() != QFileDevice::NoError || data.size() != info.size()) {
+        refuseAttach(requestId, tr("Folio could not read “%1”.").arg(name));
+        return;
+    }
+    const auto mime = QMimeDatabase().mimeTypeForFileNameAndData(name, data);
+    attaching.insert(requestId, active);
+    active->createResource(data, {{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}}, requestId);
 }
 
 void Library::setSyncFolder(const QString &path, bool encrypted)

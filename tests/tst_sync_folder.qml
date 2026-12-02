@@ -43,6 +43,7 @@ TestCase {
     SignalSpy { id: notebooks; target: test.lib; signalName: "notebookResolved" }
     SignalSpy { id: saves; target: test.lib; signalName: "saved" }
     SignalSpy { id: conflicts; target: test.lib; signalName: "saveConflict" }
+    SignalSpy { id: createFailures; target: test.lib; signalName: "resourceCreateFailed" }
 
     function init() {
         for (const spy of [ready, bodies, failures, opened, openFailures, previews, notebooks, saves, conflicts])
@@ -1046,5 +1047,157 @@ TestCase {
         for (const child of item.children)
             found.push(...findVisibleItems(child, matches))
         return found
+    }
+
+    // JOPL-0133: drops a file from the file manager at the end of the editor text.
+    function dropAtEnd(body, file) {
+        // The drop point comes from the editor's layout.
+        verify(waitForPolish(win))
+        const area = findChild(body, "markdownEditorArea")
+        const end = area.positionToRectangle(area.length)
+        return fixture.dragFiles(area, end.x + 1, end.y + end.height / 2, [String(fixture.attachmentFileUrl(file))], true)
+    }
+
+    function linkedResource(text, file) {
+        const match = new RegExp("\\[" + file.replace(".", "\\.") + "\\]\\(:/([0-9a-f]{32})\\)").exec(text)
+        verify(match, file + " is linked in " + JSON.stringify(text))
+        return match[1]
+    }
+
+    // JOPL-0133: files dropped on the editor become Joplin resources in the sync folder: the blob
+    // .resource/<id> holds the file's bytes and <id>.md is a resource item as Joplin writes it. An
+    // image shows in the editor and, after the save, in the reader; a document is a link.
+    function test_dropAttachesFilesToTheFolder() {
+        const path = richFolder()
+        openFolderWindow(path)
+        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        tryVerify(() => win.current?.id === packing && !win.pending)
+        mouseClick(visibleControl("editNoteAction"))
+        const body = control("draftBody")
+        tryCompare(body, "activeFocus", true)
+        const original = body.text
+
+        // A file dragged over the editor marks it, and leaving clears the mark.
+        const area = findChild(body, "markdownEditorArea")
+        verify(fixture.dragFiles(area, 20, 20, [String(fixture.attachmentFileUrl("whiteboard.png"))], false))
+        verify(body.dropActive)
+        fixture.leaveDrag(area)
+        verify(!body.dropActive)
+
+        verify(dropAtEnd(body, "whiteboard.png"))
+        // The file is stored after the drop returns: the window shows progress and holds Save.
+        verify(win.attaching)
+        verify(control("attachStatus").visible)
+        compare(control("attachStatusText").text, "Attaching “whiteboard.png”…")
+        verify(!control("saveDraft").enabled)
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        compare(win.problem, "")
+        verify(!control("attachStatus").visible)
+        const image = linkedResource(body.text, "whiteboard.png")
+        verify(body.text.startsWith(original), "The draft text stays")
+        verify(body.text.endsWith("\n\n![whiteboard.png](:/" + image + ")"), body.text)
+        // The editor draws the picture, not its source.
+        verify(findChild(body, "markdownEditorArea").text.indexOf("￼") >= 0)
+
+        verify(dropAtEnd(body, "inventory.odt"))
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        compare(win.problem, "")
+        const document = linkedResource(body.text, "inventory.odt")
+        // A link dropped after the image gets a paragraph of its own, so the image line stays an image.
+        verify(body.text.endsWith("![whiteboard.png](:/" + image + ")\n\n[inventory.odt](:/" + document + ")"), body.text)
+
+        // Each resource is a blob and an item file, written through temp/ and left in no temp file.
+        const snapshot = fixture.syncFolderSnapshot(path)
+        compare(snapshot[".resource/" + image].split(":")[2], fixture.attachmentHash("whiteboard.png"))
+        compare(snapshot[".resource/" + document].split(":")[2], fixture.attachmentHash("inventory.odt"))
+        compare(tempEntries(path), [])
+        const item = fixture.readSyncFile(path, image + ".md")
+        verify(item.startsWith("whiteboard.png\n\nid: " + image + "\nmime: image/png\n"), item)
+        verify(item.endsWith("type_: 4"), "No final newline")
+        compare(property(item, "file_extension"), "png")
+        compare(property(item, "size"), String(snapshot[".resource/" + image].split(":")[1]))
+        compare(property(item, "encryption_applied"), "0")
+        compare(properties(item).map(line => line.slice(0, line.indexOf(":"))),
+                ["id", "mime", "filename", "created_time", "updated_time", "user_created_time", "user_updated_time",
+                 "file_extension", "encryption_cipher_text", "encryption_applied", "encryption_blob_encrypted", "size",
+                 "is_shared", "share_id", "master_key_id", "user_data", "blob_updated_time", "ocr_text", "ocr_details",
+                 "ocr_status", "ocr_error", "ocr_driver_id", "is_locked", "type_"])
+        compare(property(fixture.readSyncFile(path, document + ".md"), "mime"), "application/vnd.oasis.opendocument.text")
+
+        // After the save, the note links both resources and the reader shows the image.
+        const saved = body.text
+        saveDraftWithShortcut()
+        tryVerify(() => !win.editing && !win.pending, 5000, win.problem)
+        compare(win.current.body, saved)
+        verify(fixture.readSyncFile(path, packing + ".md").startsWith("Packing list\n\n" + saved + "\n\nid: " + packing + "\n"))
+        const reader = control("readerScroll")
+        let picture
+        tryVerify(() => !!(picture = findVisibleItems(reader, child => child.objectName === "noteImagePicture")
+                           .find(child => child.status === Image.Ready && child.sourceSize.width === 96)), 5000,
+                  "The dropped image renders in the reader")
+        fixture.clearSettings()
+    }
+
+    // JOPL-0133: a file that cannot be stored keeps the draft as it was and shows why.
+    function test_failedDropKeepsTheDraft() {
+        const path = richFolder()
+        openFolderWindow(path)
+        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        tryVerify(() => win.current?.id === packing && !win.pending)
+        mouseClick(visibleControl("editNoteAction"))
+        const body = control("draftBody")
+        tryCompare(body, "activeFocus", true)
+        body.text = "My draft"
+        const before = fixture.syncFolderSnapshot(path)
+        fixture.setSyncFolderWritable(path, false)
+        try {
+            verify(dropAtEnd(body, "warranty.pdf"))
+            tryVerify(() => !win.attaching, 5000)
+        } finally {
+            fixture.setSyncFolderWritable(path, true)
+        }
+        verify(win.problem.length > 0, "The failure shows")
+        verify(findVisibleItem(win.contentItem, item => item.objectName === "problemBanner"), "The error banner shows")
+        verify(win.editing)
+        compare(body.text, "My draft")
+        compare(fixture.syncFolderSnapshot(path), before, "Nothing is left in the folder")
+
+        // A later drop works, and its link replaces nothing.
+        verify(dropAtEnd(body, "warranty.pdf"))
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        compare(win.problem, "")
+        verify(body.text.startsWith("My draft [warranty.pdf](:/"), body.text)
+        fixture.clearSettings()
+    }
+
+    // JOPL-0133: an end-to-end encrypted folder refuses attachments and writes nothing.
+    function test_encryptedFolderRefusesAttachments() {
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: true, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        for (const name of Object.keys(files))
+            fixture.writeSyncFile(path, name, files[name])
+        const before = fixture.syncFolderSnapshot(path)
+        load(path)
+        createFailures.clear()
+        lib.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 7)
+        compare(createFailures.count, 0, "The answer waits for the event loop")
+        tryCompare(createFailures, "count", 1)
+        compare(createFailures.signalArguments[0][0], 7)
+        verify(createFailures.signalArguments[0][1].indexOf("end-to-end encryption") >= 0, createFailures.signalArguments[0][1])
+        compare(fixture.syncFolderSnapshot(path), before)
+    }
+
+    // JOPL-0133: only regular local files are attached.
+    function test_attachRefusesFoldersAndWebLinks() {
+        const path = richFolder()
+        load(path)
+        const before = fixture.syncFolderSnapshot(path)
+        createFailures.clear()
+        lib.attachFile("https://example.com/whiteboard.png", 1)
+        lib.attachFile(Qt.resolvedUrl("data/attachments"), 2)
+        tryCompare(createFailures, "count", 2)
+        verify(createFailures.signalArguments.every(args => args[1].indexOf("only files from this computer") >= 0))
+        compare(fixture.syncFolderSnapshot(path), before)
     }
 }

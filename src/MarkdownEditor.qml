@@ -6,8 +6,9 @@ import org.kde.kirigami as K
 import com.canpicasoft.folio.markdown
 
 // Edits a Markdown note body as formatted text: headings, emphasis, lists, links, code and tables
-// show as the reader shows them. Images, video and HTML show as their source (JOPL-0132). Source
-// blocks the writer does not change save byte for byte, so an untouched note keeps its body.
+// show as the reader shows them. Images, video and HTML show as their source (JOPL-0132), except an
+// image dropped in this session, which shows as the image (JOPL-0133). Source blocks the writer does
+// not change save byte for byte, so an untouched note keeps its body.
 FocusScope {
     id: editor
     // The note body as Markdown. Setting it loads the editor; editing updates it.
@@ -56,6 +57,27 @@ FocusScope {
     // Makes the blocks a fenced code block, or paragraphs again.
     function toggleCodeBlock() {
         editor.showResult(markdownDocument.toggleCodeBlock(area.selectionStart, area.selectionEnd))
+    }
+    // Files dropped on the editor (JOPL-0133): the local file URLs and the text position under the
+    // drop. The receiver stores each file and inserts its link with insertResource().
+    signal filesDropped(var urls, int position)
+    // A file is being dragged over the editor.
+    readonly property bool dropActive: dropArea.containsDrag
+    // See MarkdownDocument.reserveInsertion(), releaseInsertion() and insertResource().
+    function reserveInsertion(position: int): int {
+        return markdownDocument.reserveInsertion(position)
+    }
+    function releaseInsertion(reservation: int) {
+        markdownDocument.releaseInsertion(reservation)
+    }
+    // Inserts the stored resource and puts the caret after it. `image` is the dropped file.
+    function insertResource(reservation: int, resource: var, image: url): bool {
+        const done = markdownDocument.insertResource(reservation, resource, image,
+                                                     area.width - area.leftPadding - area.rightPadding)
+        if (done.start === undefined)
+            return false
+        area.cursorPosition = done.start
+        return true
     }
     function showResult(selection: var) {
         if (selection.start !== undefined)
@@ -121,6 +143,38 @@ FocusScope {
                 }
             }
         }
+    }
+    // Takes files from the file manager. Text and other data keep the text area's own handling.
+    DropArea {
+        id: dropArea
+        objectName: "markdownEditorDrop"
+        anchors.fill: parent
+        enabled: editor.enabled
+        keys: ["text/uri-list"]
+        onEntered: drag => {
+            if (drag.hasUrls)
+                drag.accept(Qt.CopyAction)
+            else
+                drag.accepted = false
+        }
+        onDropped: drop => {
+            const files = drop.urls.filter(file => String(file).startsWith("file:"))
+            if (!files.length)
+                return
+            drop.accept(Qt.CopyAction)
+            const point = dropArea.mapToItem(area, drop.x, drop.y)
+            editor.filesDropped(files, area.positionAt(point.x, point.y))
+        }
+    }
+    // Marks the editor while a file is dragged over it.
+    Rectangle {
+        anchors.fill: parent
+        visible: dropArea.containsDrag
+        color: "transparent"
+        radius: K.Units.cornerRadius
+        border.width: 2
+        border.color: K.Theme.focusColor
+        Accessible.ignored: true
     }
     MarkdownDocument {
         id: markdownDocument

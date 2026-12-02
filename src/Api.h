@@ -25,6 +25,9 @@ public:
     bool editable(const QVariantMap &note) const override;
     // Reads GET /resources/:id for the title and MIME type, then GET /resources/:id/file.
     void loadResource(QString id) override;
+    // Sends POST /resources with the file and its title as multipart form data, as the Data API
+    // expects, and checks that the reply describes a new resource.
+    void createResource(QByteArray data, QVariantMap file, int requestId) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;
