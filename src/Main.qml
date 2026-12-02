@@ -1283,6 +1283,7 @@ C.ApplicationWindow {
                         font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         placeholderText:qsTr("Note title");enabled:!win.pending
+                        Accessible.name:placeholderText
                         KeyNavigation.tab:bodyInput
                         background:Rectangle {
                             objectName:"draftTitleFrame"
@@ -1307,6 +1308,7 @@ C.ApplicationWindow {
                             leftPadding:2*K.Units.largeSpacing;rightPadding:leftPadding
                             topPadding:K.Units.largeSpacing+K.Units.smallSpacing;bottomPadding:topPadding
                             placeholderText:qsTr("Write your note…")
+                            Accessible.name:bodyCaption.text
                             color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         }
                     }

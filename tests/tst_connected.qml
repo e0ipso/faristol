@@ -401,6 +401,21 @@ TestCase {
         compare(fixture.createdNoteCount, 0)
     }
 
+    function test_draftEditorNames() {
+        resetFixture("Original Markdown")
+        connectFixture()
+        openFixtureNotebook()
+        keyClick(Qt.Key_F2)
+        const title = findChild(win.contentItem, "draftTitle")
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        compare(title.Accessible.name, "Note title")
+        compare(title.Accessible.name, title.placeholderText)
+        compare(body.Accessible.name, "Markdown source")
+        verify(findVisibleText(win.contentItem, body.Accessible.name), "the body name matches its visible caption")
+        compare(body.placeholderText, "Write your note…")
+    }
+
     function openFidelityNote() {
         resetFixture(fidelityBody, {}, [], false, fidelityTitle)
         connectFixture()
