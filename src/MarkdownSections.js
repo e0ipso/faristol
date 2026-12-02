@@ -39,3 +39,52 @@ function sections(body,markup) {
     addText(lines.length)
     return out
 }
+
+// Remove inline Markdown syntax from text outside code spans. Keep link text and drop destinations.
+function plainInline(text) {
+    // Hold escaped punctuation in the Private Use Area so syntax rules skip it.
+    return text
+        .replace(/\\([!-\/:-@\[-`{-~])/g, (_, mark) => String.fromCharCode(0xE000 + mark.charCodeAt(0)))
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+        .replace(/<((?:https?|mailto):[^>\s]+)>/g, "$1")
+        .replace(/<\/?[A-Za-z][^>]*>/g, "")
+        .replace(/(\*\*|__|~~)(\S(?:.*?\S)?)\1/g, "$2")
+        .replace(/(^|[^\w*])\*(\S(?:.*?\S)?)\*(?![\w*])/g, "$1$2")
+        .replace(/(^|[^\w])_(\S(?:.*?\S)?)_(?!\w)/g, "$1$2")
+        .replace(/[\uE021-\uE07E]/g, mark => String.fromCharCode(mark.charCodeAt(0) - 0xE000))
+}
+
+function plainLine(line) {
+    if (/^ {0,3}([-*_])( *\1){2,} *$/.test(line) || /^ {0,3}\[[^\]]+\]: *\S/.test(line))
+        return ""
+    if (/^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/.test(line) && line.includes("-") && line.includes("|"))
+        return ""
+    line = line
+        .replace(/^ {0,3}#{1,6}(?:[ \t]+|$)/, "")
+        .replace(/[ \t]+#+[ \t]*$/, "")
+        .replace(/^ {0,3}(?:> ?)+/, "")
+        .replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, "")
+    // Read lines that start with a pipe as table rows and separate their cells.
+    if (/^ {0,3}\|/.test(line))
+        line = line.replace(/^ *\| */, "").replace(/ *\| *$/, "").replace(/ *\| */g, " · ")
+    // Inline code keeps its content but not its backticks.
+    return line.split(/(`+)([^`]*?)\1/).map((part, index) => {
+        if (index % 3 === 2)
+            return part
+        return index % 3 === 0 ? plainInline(part) : ""
+    }).join("")
+}
+
+// Readable note text for search excerpts. Fenced examples keep their code but not their fences.
+function readableText(body, markup) {
+    if (markup === 2) {
+        return (body || "").replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ")
+            .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+            .replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+            .replace(/\s+/gu, " ").trim()
+    }
+    return sections(body, markup).map(section => section.kind === "code" ? section.text
+        : section.text.split("\n").map(plainLine).join("\n"))
+        .join("\n").replace(/\s+/gu, " ").trim()
+}

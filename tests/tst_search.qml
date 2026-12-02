@@ -253,6 +253,54 @@ TestCase {
         compare(open.text, "Open note")
     }
 
+    function excerptItem(row) {
+        const texts = visibleItems(row.contentItem, item => typeof item.text === "string" && !!item.text)
+        verify(texts.length === 3, "Note rows show a title, a path and an excerpt")
+        return texts[2]
+    }
+
+    function test_readableExcerpts() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const guide = sampleNote("guide", "Terminal guide",
+            "## Setup\n\nRead the [console guide](https://example.com/console-guide \"Guide\") and **check** `PATH` first.\n\n"
+            + "~~~sh\nconsole --version\n~~~\n\n| Tool | Use |\n| --- | --- |\n| shell | scripts |")
+        const late = sampleNote("late", "Release notes",
+            "Words before the passage. ".repeat(40) + "Then open the [deploy console](https://example.com/deploy) to publish.")
+        openWindow({fixtureBooks: books, fixtureNotes: [guide, late].concat(Sample.notes())})
+        startSearch()
+        enterQuery("console")
+
+        const rows = resultRows()
+        compare(rows.map(row => row.modelData.id).sort(), ["gate", "guide", "late"])
+        for (const row of rows) {
+            const excerpt = excerptItem(row)
+            const plain = row.modelData.excerpt
+            for (const syntax of ["~~~", "```", "](", "https://", "**", "`", "##", "|"])
+                verify(!plain.includes(syntax), row.modelData.id + " excerpt shows Markdown syntax " + syntax + ": " + plain)
+            verify(excerpt.lineCount <= 2, row.modelData.id + " excerpt uses " + excerpt.lineCount + " lines")
+            const ranges = row.modelData.matchRanges.excerpt
+            verify(ranges.length > 0, row.modelData.id + " excerpt has no highlighted match")
+            for (const range of ranges)
+                compare(plain.substr(range.start, range.length).toLowerCase(), "console")
+            verify(/<b><u><font color='#[0-9a-f]+'>console<\/font><\/u><\/b>/i.test(excerpt.text),
+                   row.modelData.id + " excerpt has no visible highlight: " + excerpt.text)
+        }
+        const lateExcerpt = rows.find(row => row.modelData.id === "late").modelData.excerpt
+        verify(lateExcerpt.startsWith("…"))
+        verify(lateExcerpt.includes("Then open the deploy console to publish."), lateExcerpt)
+        compare(rows.find(row => row.modelData.id === "gate").modelData.excerpt.indexOf("Drop into a console:"), 0)
+
+        // Ranking and navigation still work from the readable excerpts.
+        const guideIndex = win.searchHits.findIndex(result => result.id === "guide")
+        while (win.selectedSearchResult.id !== "guide")
+            keyClick(Qt.Key_Down)
+        compare(win.searchHits.findIndex(result => result.id === "guide"), guideIndex)
+        tryCompare(control("searchPreviewTitle"), "text", "Terminal guide")
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        compare(win.current.id, "guide")
+    }
+
     function test_narrowPreviewAndFocus() {
         openSample()
         startSearch()

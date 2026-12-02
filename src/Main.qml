@@ -194,6 +194,14 @@ C.ApplicationWindow {
         return ranges
     }
 
+    // Start an excerpt at a word boundary shortly before the hit, so two lines show the passage.
+    function excerptStart(passage, hit) {
+        if (hit <= 40)
+            return 0
+        const space = passage.lastIndexOf(" ", hit - 30)
+        return space > hit - 50 ? space + 1 : hit - 30
+    }
+
     function buildSearchResults(term) {
         const results = {notes: [], notebooks: []}
         if (!term)
@@ -207,15 +215,15 @@ C.ApplicationWindow {
             noteCounts.set(notebookId, (noteCounts.get(notebookId) || 0) + 1)
             const title = note.title || ""
             const titleRanges = matchRanges(title, matcher)
-            const body = canSearchBodies ? searchBodies.get(note.id)?.body : undefined
-            const passage = typeof body === "string" ? body.replace(/\s+/gu, " ").trim() : ""
+            const text = canSearchBodies ? searchBodies.get(note.id)?.text : undefined
+            const passage = typeof text === "string" ? text : ""
             matcher.lastIndex = 0
             const firstHit = matcher.exec(passage)
             if (!titleRanges.length && !firstHit)
                 continue
 
-            const start = firstHit ? Math.max(0, firstHit.index - 60) : 0
-            const end = firstHit ? firstHit.index + firstHit[0].length + 60 : 150
+            const start = firstHit ? excerptStart(passage, firstHit.index) : 0
+            const end = Math.min(passage.length, start + 160)
             const excerptBody = passage.slice(start, end)
             const prefix = start ? "…" : ""
             const excerpt = prefix + excerptBody + (end < passage.length ? "…" : "")
@@ -247,9 +255,16 @@ C.ApplicationWindow {
         return results
     }
 
+    // Search matches and excerpts use the note's readable text, without Markdown syntax.
+    // Body batches have no markup language, so they are read as Markdown.
+    function searchBodyEntry(body, markup, generation) {
+        return {body: body, text: typeof body === "string" ? MarkdownSections.readableText(body, markup) : undefined,
+                generation: generation}
+    }
+
     function recordSearchBody(note) {
         const bodies = new Map(searchBodies)
-        bodies.set(note.id, {body: note.deleted_time ? undefined : note.body, generation: searchLoadGeneration})
+        bodies.set(note.id, searchBodyEntry(note.deleted_time ? undefined : note.body, note.markup_language, searchLoadGeneration))
         searchBodies = bodies
     }
 
@@ -640,7 +655,7 @@ C.ApplicationWindow {
             const bodies = new Map(win.searchBodies)
             for (const id of Object.keys(batch)) {
                 if (bodies.get(id)?.generation !== win.searchLoadGeneration)
-                    bodies.set(id, {body: batch[id]})
+                    bodies.set(id, win.searchBodyEntry(batch[id], 1))
             }
             win.searchBodies = bodies
         }
@@ -1361,6 +1376,9 @@ C.ApplicationWindow {
                                                 Layout.fillWidth:true
                                                 visible:!!text
                                                 wrapMode:Text.Wrap
+                                                // Excerpts show at most two lines.
+                                                maximumLineCount:2
+                                                elide:Text.ElideRight
                                                 color:result.foreground
                                                 textFormat:Text.StyledText
                                                 text:result.modelData.kind === "notebook"
