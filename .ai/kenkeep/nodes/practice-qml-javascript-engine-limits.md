@@ -24,6 +24,8 @@ The QML JavaScript engine (QV4) runs every `.js` file in `src` and the JavaScrip
 - `String.prototype.matchAll`. Loop on `RegExp.exec()` with a `g` regex, as `src/MarkdownSections.js` does.
 - Regex lookbehind (`(?<=...)`, `(?<!...)`) and Unicode property classes (`\p{L}`, even with the `u` flag). Both cause `SyntaxError: Invalid regular expression`. Write explicit character classes; see the tag pattern in `src/MarkdownSections.js`.
 
+QV4 writes an escaped slash `\/` in a regex literal as `\\/` in `RegExp.source`. Write a slash as the class `[/]`, as the resource patterns in `src/MarkdownSections.js` do, when code or a test reads or rebuilds a pattern from its source.
+
 A `.pragma library` script, for example `src/NotebookArtwork.js`, cannot see QML enums such as `Qt.ColorScheme`. Compare with the integer value (`Qt::ColorScheme::Dark` is 2) and write a comment with the enum name.
 
 <!-- kk:related:start -->

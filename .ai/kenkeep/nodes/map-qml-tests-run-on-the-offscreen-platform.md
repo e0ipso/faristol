@@ -23,6 +23,8 @@ kk_confidence: high
 - The screen is 800 x 800 px (`Screen.desktopAvailableWidth` and `desktopAvailableHeight` are 800). `restoreWindowState()` in `src/Main.qml` clamps a stored window size to the screen, so a test that stores a larger size gets 800 px.
 - `StandardKey.Preferences` gives the single Settings key, not KDE's Configure shortcut (Ctrl+Shift+,). This is why `configureShortcut` in `src/Main.qml` uses the literal sequence `"Ctrl+Shift+,"`. Do not use a `StandardKey` value when the shortcut must match KDE on every platform theme.
 
+To run one test file or function by hand, run `folio-qml-tests` or `folio-connected-tests` directly with `-input` and set the same `ENVIRONMENT` values that `tests/CMakeLists.txt` gives that test. Without `QT_QPA_PLATFORM=offscreen` the binary opens on the current graphical session, which has another screen size and theme, so results differ from ctest.
+
 <!-- kk:related:start -->
 # Related
 

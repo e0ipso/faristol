@@ -1,11 +1,35 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:0e99cefdbba75aab9a9656ab5ee6b94019114e2c7154fe1b0fabfbb0c35ca99d'
-node_count: 12
+nodes_hash: 'sha256:2d915be4b580842d7c681644092ffe2b255e78319a150e41a0f2d6ab970fe7af'
+node_count: 18
 ---
 # kenkeep Graph
 
-Total nodes: 12
+Total nodes: 18
+
+## map-announcer-speaks-status-text-that-stays-shown
+
+- **kind:** map
+- **title:** Announcer speaks status text that stays shown past one event-loop turn
+- **path:** map-announcer-speaks-status-text-that-stays-shown.md
+- **tags:** accessibility, orca, qml
+- **relates_to:** practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop
+
+## map-design-captures-press-controls-by-atspi-name
+
+- **kind:** map
+- **title:** Design captures press controls by AT-SPI accessible name
+- **path:** map-design-captures-press-controls-by-atspi-name.md
+- **tags:** design-capture, accessibility, atspi
+- **relates_to:** practice-design-captures-write-qt6-font-strings, practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop
+
+## map-markdownwriter-keeps-emphasis-flanking-with-character-references
+
+- **kind:** map
+- **title:** MarkdownWriter keeps emphasis valid with numeric character references
+- **path:** map-markdownwriter-keeps-emphasis-flanking-with-character-references.md
+- **tags:** markdown, editor, commonmark
+- **relates_to:** map-notesections-are-the-single-note-body-render-path
 
 ## map-notesections-are-the-single-note-body-render-path
 
@@ -30,6 +54,14 @@ Total nodes: 12
 - **path:** map-qml-tests-run-on-the-offscreen-platform.md
 - **tags:** testing, qml, offscreen, window, shortcuts
 - **relates_to:** practice-seed-window-size-in-settings-before-opening-main
+
+## practice-bind-combobox-currentindex-to-an-index-read-from-the-model
+
+- **kind:** practice
+- **title:** Bind ComboBox currentIndex to an index read from the model
+- **path:** practice-bind-combobox-currentindex-to-an-index-read-from-the-model.md
+- **tags:** qml, combobox, settings, bindings
+- **relates_to:** practice-read-and-write-folio-settings-explicitly
 
 ## practice-bind-harness-objects-to-testcase-properties
 
@@ -69,6 +101,14 @@ Total nodes: 12
 - **path:** practice-read-and-write-folio-settings-explicitly.md
 - **tags:** settings, qml, persistence
 
+## practice-replace-sync-files-atomically-with-std-filesystem-rename
+
+- **kind:** practice
+- **title:** Replace files atomically with std::filesystem::rename
+- **path:** practice-replace-sync-files-atomically-with-std-filesystem-rename.md
+- **tags:** cpp, qt6, filesystem, sync
+- **relates_to:** practice-joplin-file-sync-applies-only-newer-updated-time
+
 ## practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop
 
 - **kind:** practice
@@ -83,6 +123,14 @@ Total nodes: 12
 - **path:** practice-seed-window-size-in-settings-before-opening-main.md
 - **tags:** testing, qml, window, settings
 - **relates_to:** practice-read-and-write-folio-settings-explicitly, map-qml-tests-run-on-the-offscreen-platform
+
+## practice-show-help-text-in-a-focusable-label
+
+- **kind:** practice
+- **title:** Show help text in a focusable Label, not a TextEdit
+- **path:** practice-show-help-text-in-a-focusable-label.md
+- **tags:** qml, accessibility, fonts, kde
+- **relates_to:** map-announcer-speaks-status-text-that-stays-shown
 
 ## practice-wait-for-layout-and-fresh-values-in-qml-tests
 

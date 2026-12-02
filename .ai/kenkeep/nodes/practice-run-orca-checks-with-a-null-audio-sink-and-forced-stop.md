@@ -20,4 +20,5 @@ kk_confidence: medium
 
 - speech-dispatcher hangs when there is no audio sink. Use a private copy of `speechd.conf` with `AudioOutputMethod "libao"` and a `.libao` that has `default_driver=null`. This keeps the check silent and does not change the system's audio configuration.
 - Orca 46 can hang on SIGTERM while it removes its key grabs. Send SIGTERM, wait a short time, then send SIGKILL. Stop only the speech-dispatcher that uses the private runtime socket.
-- Orca does not write its debug log immediately. Do not read the log between phases to find what a phase spoke. Record the start time of each phase (`phases.tsv`) and assign each `SPEECH OUTPUT` line to a phase by its timestamp after the session ends, as `speech.py` does.
+- Orca's debug log is block-buffered. Do not read the log between phases to find what a phase spoke. Record the start time of each phase (`phases.tsv`) and assign each `SPEECH OUTPUT` line to a phase by its timestamp after the session ends, as `speech.py` does.
+- Orca can speak a status message after the next phase starts. `speech.py` counts status text up to `LATE_SPEECH_SECONDS` (5 s) after its phase ends, and `check.sh` holds the session that long after the `end` mark. Run the check on an idle machine: high system load can still push speech out of its phase window.
