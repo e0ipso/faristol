@@ -124,6 +124,8 @@ orca_session() {
     atspi wait-name "Joplin returned HTTP 500. Check Joplin and try again." 20
     sleep 2
     mark end
+    # speech.py counts a status message spoken up to this long after its phase ends.
+    sleep "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import speech; print(speech.LATE_SPEECH_SECONDS)' "$tools")"
     cleanup_session
     trap - EXIT
 }

@@ -21,6 +21,18 @@ when the session cannot run. It prints one result row for each check. A
 check with the verdict `info` or `not-required` records evidence and never
 fails the run.
 
+When the machine is busy, Orca can speak a status message after the script
+starts the next phase. A status check therefore also counts its text up to
+`LATE_SPEECH_SECONDS` (5 seconds, in [`speech.py`](speech.py)) after its
+phase ends. The text must still be spoken exactly once. A line in a later
+phase whose own check expects the same text, such as the HTTP 500 message of
+`note-open-error`, belongs to that later phase. After the script marks `end`,
+it keeps the session running for the same time, so a late note-open error is
+in the log.
+
+To test these rules without Orca, run
+`python3 -B -m unittest discover -s docs/tools/orca-check`.
+
 ## Session
 
 `check.sh` starts a private 1600 × 1000 Xvfb display, a private D-Bus session
@@ -66,7 +78,7 @@ screen. Key presses go through XTest, so Orca receives them as a user's keys.
 | --- | --- |
 | `results.tsv` | One row for each check, with its verdict and evidence. |
 | `speech.tsv` | Each `SPEECH OUTPUT` line from Orca's debug log, with its time. |
-| `phases.tsv` | The start time of each phase. A phase ends where the next one starts. |
+| `phases.tsv` | The start time of each phase. A phase ends where the next one starts. Status checks also count late speech, as given above. |
 | `headings.tsv` | The headings that AT-SPI shows before the heading phase. |
 | `orca-debug.log` | Orca's full debug log, with the AT-SPI events that Orca received. |
 | `versions.txt` | The commit, the Orca, Qt, speech-dispatcher, AT-SPI and KWin versions, and the SHA-256 of Folio and of each script. |

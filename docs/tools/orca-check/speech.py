@@ -14,6 +14,10 @@ SPEECH = re.compile(r"^(\d\d:\d\d:\d\d\.\d{6}) - SPEECH OUTPUT: '(.*)'(?: \{.*)?
 CONNECTION_ERROR = "Joplin rejected the request. Check the authorization token and try again."
 NOTE_ERROR = "Joplin returned HTTP 500. Check Joplin and try again."
 
+# Orca can speak a status message after the script starts the next phase when the machine is busy.
+# A status check also counts its text up to this many seconds after its phase ends (JOPL-0152).
+LATE_SPEECH_SECONDS = 5.0
+
 # Each fixture string the user must hear once while it is shown, as (check, phase, text).
 STATUS_TEXT = [
     ("connection-error", "connection-error", CONNECTION_ERROR),
@@ -50,9 +54,34 @@ def read_phases(path):
     return {name: (start, rows[i + 1][0] if i + 1 < len(rows) else "99") for i, (start, name) in enumerate(rows)}
 
 
+def seconds(time):
+    hours, minutes, rest = time.split(":")
+    return int(hours) * 3600 + int(minutes) * 60 + float(rest)
+
+
 def spoken(speech, phases, phase):
     start, end = phases[phase]
     return [text for time, text in speech if start <= time < end]
+
+
+def spoken_status(speech, phases, phase, text):
+    """Return the lines with text spoken in phase or up to LATE_SPEECH_SECONDS after it.
+
+    A line in a later phase whose own status check expects the same text belongs to that phase.
+    """
+    start, end = phases[phase]
+    # The last phase runs until the session stops, so it has no late speech.
+    late_end = None if end == "99" else seconds(end) + LATE_SPEECH_SECONDS
+    claimed = [phases[other] for _, other, other_text in STATUS_TEXT if other != phase and other_text == text and other in phases]
+    heard = []
+    for time, line in speech:
+        if text not in line or time < start:
+            continue
+        if time < end:
+            heard.append(line)
+        elif late_end is not None and seconds(time) < late_end and not any(s <= time < e for s, e in claimed):
+            heard.append(line)
+    return heard
 
 
 def received(log_text, text):
@@ -64,7 +93,7 @@ def received(log_text, text):
 def check_status(log_text, speech, phases):
     results = []
     for name, phase, text in STATUS_TEXT:
-        heard = [line for line in spoken(speech, phases, phase) if text in line]
+        heard = spoken_status(speech, phases, phase, text)
         verdict = "pass" if len(heard) == 1 else "fail"
         roles = received(log_text, text)
         seen = f"Orca received events for it as: {', '.join(roles)}" if roles else "Orca received no event for it"

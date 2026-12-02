@@ -1,5 +1,28 @@
 # Orca screen-reader check
 
+## Late speech under load
+
+On 2 December 2026 the status checks were changed to also count late speech
+(JOPL-0152). Before, a check counted only the speech between the start of
+its phase and the start of the next phase. When the machine was busy, Orca
+sometimes spoke a message just after the next phase started, so the check
+failed although Orca spoke the message once. Now a status check also counts
+its text up to 5 seconds after its phase ends. Two occurrences still fail.
+After `end`, the script keeps the session running for 5 more seconds, so a
+late note-open error is also in the log. The script does not read Orca's
+debug log during the session, because Orca writes that log with a buffer.
+
+Five consecutive runs on `445c8bf18b49b72f76b5fb59122c066335da11bb` with
+this change exited 0 and gave the same verdicts: every status check and
+`search-selection` passed, `heading-navigation` reported `not-required` and
+`flat-review` reported `info`. The one-minute load average was 4.3 to 7.4
+on 8 cores, from other projects on the machine. In the first run Orca spoke
+**Working…** 0.18 seconds after the `loading` phase started. The earlier
+`speech.py` reports `status-progress` as a fail for that run, and the new
+one reports a pass. These runs did not reach the load average above 20 of
+the JOPL-0143 failures. The runs used Orca 46.1, Qt 6.10.2, AT-SPI 2.52.0,
+speech-dispatcher 0.12.0-rc2 and KWin 6.6.4 (X11).
+
 ## Heading navigation is not required
 
 On 2 December 2026 the project owner decided to remove heading navigation
