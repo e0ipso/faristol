@@ -64,6 +64,8 @@ C.ApplicationWindow {
     property string draftTitleBaseline: ""
     property string draftBodyBaseline: ""
     property string problem: ""
+    // A brief confirmation, such as "Saved", that hides itself and never takes focus.
+    property string confirmation: ""
     readonly property string query: findBox.text.trim()
     property bool searchActive: false
     property bool searchOpened: false
@@ -720,6 +722,13 @@ C.ApplicationWindow {
             return
         }
         editing=false;creating=false;problem="";readNote(n)
+        confirm(qsTr("Saved"))
+    }
+    function confirm(text) {
+        // Clear first, so a repeated confirmation still changes the accessible name.
+        confirmation=""
+        confirmation=text
+        confirmationTimer.restart()
     }
     function discardDraft(){
         if(creating)library.discardCreateDraft()
@@ -1516,7 +1525,14 @@ C.ApplicationWindow {
                                             width:parent.width-x-K.Units.largeSpacing;spacing:K.Units.smallSpacing
                                             RowLayout {Layout.fillWidth:true
                                                 Txt {Layout.fillWidth:true;elide:Text.ElideRight;text:section.modelData.lang==="sh"?qsTr("Shell"):(section.modelData.lang||qsTr("Code")).toUpperCase();font.pointSize:K.Theme.smallFont.pointSize;font.bold:true;color:K.Theme.disabledTextColor}
-                                                Action {icon.name:win.themedIcon("edit-copy");display:C.AbstractButton.IconOnly;text:qsTr("Copy code");onClicked:codeText.copyAll();C.ToolTip.text:text;C.ToolTip.visible:hovered}
+                                                Action {
+                                                    icon.name:win.themedIcon("edit-copy");display:C.AbstractButton.IconOnly;text:qsTr("Copy code")
+                                                    C.ToolTip.text:text;C.ToolTip.visible:hovered
+                                                    onClicked: {
+                                                        codeText.copyAll()
+                                                        win.confirm(qsTr("Copied"))
+                                                    }
+                                                }
                                             }
                                             ReadOnlyText {
                                                 id:codeText;Layout.fillWidth:true
@@ -1941,6 +1957,17 @@ C.ApplicationWindow {
             Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
         }
     }
+    K.InlineMessage {
+        objectName:"confirmation"
+        visible:!!win.confirmation
+        type:K.MessageType.Positive
+        text:win.confirmation
+        Accessible.role:Accessible.StatusBar;Accessible.name:text
+        anchors.horizontalCenter:parent.horizontalCenter
+        anchors.bottom:parent.bottom;anchors.bottomMargin:2*K.Units.gridUnit
+        width:Math.min(implicitWidth,parent.width-2*K.Units.gridUnit)
+    }
+    Timer {id:confirmationTimer;interval:2*K.Units.humanMoment;onTriggered:win.confirmation=""}
     C.Dialog {
         id:connection;modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
         property string problem: ""

@@ -163,9 +163,29 @@ TestCase {
             tryVerify(() => !!(copy = findVisibleItem(win.contentItem, item =>
                 item.text === "Copy code" && !!findVisibleText(item.parent, block.label))), 5000, block.label)
             fixture.clipboard = "clipboard before " + block.label
+            win.confirmation = ""
             mouseClick(copy)
             tryCompare(fixture, "clipboard", block.code)
+            expectConfirmation("Copied")
         }
+        expectConfirmationHides()
+    }
+
+    // A confirmation is announced as a status, never takes focus and hides by itself.
+    function expectConfirmation(text) {
+        const message = findChild(win.contentItem, "confirmation")
+        tryCompare(message, "visible", true)
+        compare(message.text, text)
+        compare(message.Accessible.role, Accessible.StatusBar)
+        compare(message.Accessible.name, text)
+        verify(!message.activeFocus, "The confirmation takes no focus")
+        for (let node = win.activeFocusItem; node; node = node.parent)
+            verify(node !== message, "Focus is not inside the confirmation")
+    }
+
+    function expectConfirmationHides() {
+        tryCompare(findChild(win.contentItem, "confirmation"), "visible", false, 10000)
+        compare(win.confirmation, "")
     }
 
     function checkReaderLayout(description) {
@@ -837,6 +857,8 @@ TestCase {
         keyClick(Qt.Key_S, Qt.ControlModifier)
         tryVerify(() => !win.pending && /rejected.*token/i.test(win.problem))
         verify(win.editing)
+        verify(!findChild(win.contentItem, "confirmation").visible, "A failed save is not confirmed")
+        compare(win.confirmation, "")
         compare(body.text, "Recover this draft")
         compare(fixture.storedNote().body, "Original Markdown")
 
@@ -847,8 +869,10 @@ TestCase {
         compare(body.text, "Recover this draft")
         keyClick(Qt.Key_S, Qt.ControlModifier)
         tryCompare(win, "editing", false)
+        expectConfirmation("Saved")
         compare(win.current.id, noteId)
         compare(win.current.body, "Recover this draft")
+        expectConfirmationHides()
         const writes = fixture.requests.filter(request => request.method === "PUT")
         compare(writes.map(request => request.path), ["/notes/" + noteId])
     }
