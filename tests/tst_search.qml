@@ -8,6 +8,13 @@ TestCase {
     name: "Search"
     when: windowShown
 
+    // connectedtest.cpp exposes the harness objects as context properties.
+    // Holding them here lets the tests reach them through the TestCase.
+    // qmllint disable unqualified
+    readonly property var service: harnessService
+    readonly property var fixture: harnessFixture
+    // qmllint enable unqualified
+
     property var win
     readonly property string firstNoteId: "11111111111111111111111111111111"
     readonly property string secondNoteId: "44444444444444444444444444444444"
@@ -17,7 +24,7 @@ TestCase {
     readonly property int titleMatchCount: 20
 
     Component { id: folio; Folio.Main {} }
-    SignalSpy { id: previewReady; target: service; signalName: "notePreviewReady" }
+    SignalSpy { id: previewReady; target: test.service; signalName: "notePreviewReady" }
 
     function cleanup() {
         if (win) {

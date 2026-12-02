@@ -451,8 +451,12 @@ public Q_SLOTS:
             qFatal("Could not create disposable Folio settings");
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
         QDesktopServices::setUrlHandler(u"joplin"_s, this, "openNote");
+        // Product QML reads `service`. Test files bind `harnessService` and
+        // `harnessFixture` to TestCase properties so qmllint can resolve them.
         engine->rootContext()->setContextProperty(u"service"_s, service.get());
         engine->rootContext()->setContextProperty(u"fixture"_s, &fixture);
+        engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
+        engine->rootContext()->setContextProperty(u"harnessFixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"mono"_s, u"monospace"_s);
     }
 

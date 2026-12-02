@@ -1,7 +1,15 @@
 import QtTest
 
 TestCase {
+    id: test
     name: "LoopbackApi"
+
+    // connectedtest.cpp exposes the harness objects as context properties.
+    // Holding them here lets the tests reach them through the TestCase.
+    // qmllint disable unqualified
+    readonly property var service: harnessService
+    readonly property var fixture: harnessFixture
+    // qmllint enable unqualified
 
     readonly property string noteId: "11111111111111111111111111111111"
     readonly property string folderId: "22222222222222222222222222222222"
@@ -17,13 +25,13 @@ TestCase {
         source_url: "https://example.test/fixture", user_created_time: 1700000000000
     })
 
-    SignalSpy { id: library; target: service; signalName: "libraryReady" }
-    SignalSpy { id: search; target: service; signalName: "searchLoadFinished" }
-    SignalSpy { id: reconciled; target: service; signalName: "searchNotesReconciled" }
-    SignalSpy { id: bodies; target: service; signalName: "searchBodiesReady" }
-    SignalSpy { id: opened; target: service; signalName: "noteReady" }
-    SignalSpy { id: saved; target: service; signalName: "saved" }
-    SignalSpy { id: failed; target: service; signalName: "failed" }
+    SignalSpy { id: library; target: test.service; signalName: "libraryReady" }
+    SignalSpy { id: search; target: test.service; signalName: "searchLoadFinished" }
+    SignalSpy { id: reconciled; target: test.service; signalName: "searchNotesReconciled" }
+    SignalSpy { id: bodies; target: test.service; signalName: "searchBodiesReady" }
+    SignalSpy { id: opened; target: test.service; signalName: "noteReady" }
+    SignalSpy { id: saved; target: test.service; signalName: "saved" }
+    SignalSpy { id: failed; target: test.service; signalName: "failed" }
 
     function waitForSignal(spy) {
         tryCompare(spy, "count", 1)
