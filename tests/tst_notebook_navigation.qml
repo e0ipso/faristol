@@ -120,10 +120,12 @@ TestCase {
         tryVerify(() => win.current?.id === "handoff")
         compare(win.book.id, "bravo")
         verify(handoff.highlighted)
+        verify(handoff.Accessible.selected, "The open note's row is selected for assistive technology")
 
         mouseClick(sidebarEntry("proc", sidebar))
         tryVerify(() => win.book?.id === "proc" && win.current?.id === "gate")
         verify(sidebarEntry("gate", sidebar).highlighted)
+        verify(sidebarEntry("gate", sidebar).Accessible.selected)
         const scrollBar = sidebar.Controls.ScrollBar.vertical
         tryCompare(scrollBar, "visible", true)
         const trackHeight = scrollBar.height - scrollBar.topPadding - scrollBar.bottomPadding

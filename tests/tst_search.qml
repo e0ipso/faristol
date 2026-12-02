@@ -92,6 +92,28 @@ TestCase {
         verify(item.activeFocus, "Could not tab to " + item.objectName)
     }
 
+    // The visual highlight, Accessible.selected and the search field's description agree.
+    function expectSearchSelection(id) {
+        const rows = resultRows()
+        const selected = rows.filter(row => row.modelData.id === id)
+        compare(selected.length, 1, "One visible row is " + id)
+        verify(rows.length > 1, "An unselected row exists to compare")
+        for (const row of rows) {
+            const expected = row.modelData.id === id
+            compare(row.highlighted, expected, row.modelData.id + " highlight")
+            compare(row.Accessible.selected, expected, row.modelData.id + " Accessible.selected")
+        }
+        const position = (win.searchHits.findIndex(hit => hit.id === id) + 1) + " of " + win.searchCount
+        compare(control("searchField").Accessible.description,
+                [selected[0].text, selected[0].modelData.path, position].filter(part => !!part).join(", "))
+    }
+
+    function expectCountText(text) {
+        const count = control("searchResultCount")
+        tryCompare(count, "text", text)
+        compare(count.Accessible.name, text)
+    }
+
     function startSearch() {
         keyClick(Qt.Key_K, Qt.ControlModifier)
         tryCompare(control("searchField"), "activeFocus", true)
@@ -282,7 +304,7 @@ TestCase {
         startSearch()
         enterQuery("Procedures")
 
-        compare(control("searchResultCount").text, "3 results")
+        expectCountText("3 results")
         const rows = resultRows().filter(row => row.modelData.kind === "notebook")
         const expected = [
             {id: "proc", path: "🦐 Work  ›  Bravo"},
@@ -327,7 +349,7 @@ TestCase {
         openSample()
         startSearch()
         enterQuery("premiere")
-        tryCompare(control("searchResultCount"), "text", (titleMatchCount + 1) + " results")
+        expectCountText((titleMatchCount + 1) + " results")
         const rows = resultRows()
         compare(rows.length, titleMatchCount + 1)
         compare(rows.slice(0, titleMatchCount).map(row => row.modelData.id).sort(),
@@ -345,6 +367,7 @@ TestCase {
             keyClick(Qt.Key_Down)
         tryCompare(control("searchPreviewTitle"), "text", "Publishing checklist")
         verify(publishing.highlighted)
+        expectSearchSelection("publishing")
         compare(win.searchPreviewNote.id, "publishing")
         verify(previewText().includes(latePassage))
         compare(win.current, null)
@@ -364,6 +387,7 @@ TestCase {
         compare(win.selectedSearchResult.id, "publishing")
         compare(win.searchPreviewNote.id, "publishing")
         verify(resultRows().find(row => row.modelData.id === "publishing").highlighted)
+        expectSearchSelection("publishing")
         tryCompare(resultsView, "contentY", position)
     }
 
