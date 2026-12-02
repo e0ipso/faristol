@@ -2036,6 +2036,22 @@ TestCase {
                   "The dropped image renders in the reader")
     }
 
+    // The dropped document shows as an attachment card in the reader (JOPL-0133, JOPL-0191), and
+    // Open hands the file over.
+    function verifyReaderCard(file, mime) {
+        const reader = findChild(win.contentItem, "readerScroll")
+        let card
+        tryVerify(() => !!(card = findVisibleItems(reader, item => item.objectName === "noteAttachment")
+                           .find(item => item.name === file)), 5000, "The dropped " + file + " shows as a card")
+        tryVerify(() => card.resource?.mime === mime, 5000, "The card reads the resource: " + JSON.stringify(card.resource))
+        compare(card.Accessible.name, "Attachment " + file + ", " + card.details)
+        fixture.handoff = ""
+        verify(waitForPolish(win))
+        mouseClick(findChild(card, "noteAttachmentOpen"))
+        tryVerify(() => fixture.handoff.startsWith("file://") && fixture.handoff.endsWith("/" + file), 5000,
+                  "Open hands the dropped file over: " + fixture.handoff)
+    }
+
     // JOPL-0133: a file dropped on the editor of a service note is sent as POST /resources and
     // linked where it was dropped. After the save, the reader loads the image from Joplin.
     function test_dropAttachesThroughTheService() {
@@ -2066,6 +2082,7 @@ TestCase {
         tryCompare(win, "editing", false)
         compare(fixture.lastWrite.body, saved)
         verifyReaderImage()
+        verifyReaderCard("warranty.pdf", "application/pdf")
     }
 
     // JOPL-0133: when Joplin refuses the file, the draft stays as it was and the error shows.

@@ -1186,6 +1186,12 @@ TestCase {
         tryVerify(() => !!(picture = findVisibleItems(reader, child => child.objectName === "noteImagePicture")
                            .find(child => child.status === Image.Ready && child.sourceSize.width === 96)), 5000,
                   "The dropped image renders in the reader")
+        // The dropped document is a paragraph of its own, so the reader shows its card (JOPL-0191).
+        let card
+        tryVerify(() => !!(card = findVisibleItems(reader, item => item.objectName === "noteAttachment")
+                           .find(item => item.name === "inventory.odt")), 5000, "The dropped document shows as a card")
+        tryVerify(() => card.resource?.mime === "application/vnd.oasis.opendocument.text", 5000, JSON.stringify(card.resource))
+        compare(card.resource.size, Number(snapshot[".resource/" + document].split(":")[1]))
         fixture.clearSettings()
     }
 
