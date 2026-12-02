@@ -40,6 +40,8 @@ TestCase {
     function cleanup() {
         if (win)
             win.destroy()
+        // A failed test must not leave a sync folder configured for the next one.
+        fixture.clearSettings()
     }
 
     function findVisibleItem(item, matches) {
@@ -489,5 +491,153 @@ TestCase {
         wait(50)
         compare(win.librarySource, "none", "No fixture libraryReady arrives later")
         compare(win.books.length, 0)
+    }
+
+    // JOPL-0111: with a configured sync folder, Disconnect switches back to that folder's
+    // library. These helpers write a small folder the way Joplin's File system sync target does.
+    readonly property string folderBook: "f123456789abcdef0123456789abcdef"
+    readonly property string folderNote: "e123456789abcdef0123456789abcdef"
+    readonly property string laterNote: "d123456789abcdef0123456789abcdef"
+
+    function syncItem(title, body, props) {
+        const lines = [title, ""]
+        if (body)
+            lines.push(body, "")
+        for (const key of Object.keys(props))
+            lines.push(key + ": " + props[key])
+        return lines.join("\n")
+    }
+
+    function syncNotebook(id, title) {
+        return syncItem(title, "", {
+            id: id, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            user_created_time: "", user_updated_time: "", encryption_cipher_text: "", encryption_applied: 0,
+            parent_id: "", is_shared: 0, share_id: "", master_key_id: "", icon: "", deleted_time: 0, type_: 2
+        })
+    }
+
+    function syncNote(id, parent, title, body) {
+        return syncItem(title, body, {
+            id: id, parent_id: parent, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-02T09:00:00.000Z",
+            is_conflict: 0, latitude: "0.00000000", author: "", source_url: "", is_todo: 0, todo_due: 0,
+            todo_completed: 0, source: "joplin-desktop", markup_language: 1, encryption_cipher_text: "",
+            encryption_applied: 0, is_shared: 0, share_id: "", conflict_original_id: "", deleted_time: 0, type_: 1
+        })
+    }
+
+    // Opens a new window on a configured sync folder, as Folio does at start.
+    function openFolderWindow() {
+        win.destroy()
+        fixture.clearSettings()
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, folderBook + ".md", syncNotebook(folderBook, "Field notes"))
+        fixture.writeSyncFile(path, folderNote + ".md", syncNote(folderNote, folderBook, "Trail log", "Folder body"))
+        fixture.setSetting("Connection/syncFolder", path)
+        win = folio.createObject(test)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        tryVerify(() => win.books.length > 0)
+        compare(win.librarySource, "folder")
+        return path
+    }
+
+    function verifyFolderLibraryAfterDisconnect(noteIds) {
+        tryVerify(() => win.librarySource === "folder" && win.notes.length === noteIds.length, 5000,
+                  "The sync folder library loads again")
+        verify(!win.serviceLibrary)
+        verify(!win.firstRun)
+        compare(win.problem, "")
+        compare(win.books.map(row => row.id), [folderBook])
+        compare(win.notes.map(row => row.id).sort(), noteIds.slice().sort())
+        verify(!win.books.some(row => Sample.books.some(sample => sample.id === row.id)), "No sample notebook")
+        verify(!win.books.some(row => row.id === folderId), "No service notebook")
+        compare(win.sourceName, "Sync folder")
+        verify(findVisibleItem(win.contentItem, item => item.text === "Sync folder"), "The status bar names the folder")
+        verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
+        verify(!disconnectAction().visible)
+    }
+
+    function test_disconnectReopensTheSyncFolder() {
+        const path = openFolderWindow()
+        compare(win.sourceName, "Sync folder")
+        connectThroughDialog()
+        compare(win.sourceName, "Local Joplin")
+        win.openBook(win.books.find(book => book.id === folderId))
+        tryVerify(() => !win.pending && win.current?.id === noteId)
+
+        // A note Joplin synced into the folder while Folio showed the service.
+        fixture.writeSyncFile(path, laterNote + ".md", syncNote(laterNote, folderBook, "Later", "Synced later"))
+        mouseClick(disconnectAction())
+        verifyFolderLibraryAfterDisconnect([folderNote, laterNote])
+        verify(!win.book)
+        verify(!win.current)
+        compare(fixture.settingsValues()["Connection/syncFolder"], path)
+
+        // The token is gone, so the service refuses requests and Connect asks for it again.
+        service.loadNote(noteId, 9)
+        tryCompare(openFailed, "count", 1)
+        compare(openFailed.signalArguments[0][1], deniedProblem)
+        const popup = openConnectionDialog()
+        compare(tokenField().text, "")
+        popup.close()
+    }
+
+    function test_disconnectToTheSyncFolderWithKeyboard() {
+        openFolderWindow()
+        connectThroughDialog()
+        const action = disconnectAction()
+        verify(waitForPolish(win))
+        for (let step = 0; step < 30 && !action.activeFocus; ++step)
+            keyClick(Qt.Key_Tab)
+        verify(action.activeFocus, "Disconnect is in the tab order")
+        keyClick(Qt.Key_Space)
+        verifyFolderLibraryAfterDisconnect([folderNote])
+    }
+
+    function test_disconnectToTheSyncFolderWithDirtyDraft_data() {
+        return [{tag: "cancel", discard: false}, {tag: "discard", discard: true}]
+    }
+
+    function test_disconnectToTheSyncFolderWithDirtyDraft(data) {
+        openFolderWindow()
+        connectThroughDialog()
+        const draft = editFixtureNote("Unsaved edit")
+        mouseClick(disconnectAction())
+        const prompt = dialog("Discard this draft?")
+        tryCompare(prompt, "opened", true)
+        verify(win.serviceLibrary)
+
+        if (data.discard) {
+            clickVisibleText("Discard", overlay())
+            tryCompare(prompt, "visible", false)
+            verify(!win.editing)
+            verifyFolderLibraryAfterDisconnect([folderNote])
+            compare(fixture.storedNote().body, "Original Markdown")
+        } else {
+            clickVisibleText("Cancel", overlay())
+            tryCompare(prompt, "visible", false)
+            verify(win.serviceLibrary)
+            verify(win.editing)
+            compare(draft.text, "Unsaved edit")
+            compare(win.current.id, noteId)
+            compare(win.sourceName, "Local Joplin")
+            verify(!win.disconnecting)
+        }
+    }
+
+    // A configured folder that Folio can no longer open leaves the first-run state with the reason.
+    function test_disconnectToAnUnusableSyncFolderShowsFirstRun() {
+        const path = openFolderWindow()
+        connectThroughDialog()
+        fixture.writeSyncFile(path, "info.json", JSON.stringify({version: 99, e2ee: {value: false, updatedTime: 0}}))
+        mouseClick(disconnectAction())
+        tryCompare(win, "serviceLibrary", false)
+        compare(win.librarySource, "none")
+        verify(win.firstRun)
+        verify(win.problem !== "", "The first-run state gives the reason")
+        compare(win.books.length, 0)
+        compare(win.notes.length, 0)
+        verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
     }
 }

@@ -1194,8 +1194,15 @@ C.ApplicationWindow {
         openingNote = null
         lastReadId = ""
         problem = ""
-        // With no library open, the first-run state shows (JOPL-0104). JOPL-0111 reopens the
-        // configured sync folder here.
+        // Disconnect returns to the configured sync folder, read again from disk (JOPL-0111).
+        // With no folder, or one that no longer opens, the first-run state shows (JOPL-0104).
+        const folder = String(connectionPrefs.value("syncFolder", ""))
+        if (folder) {
+            // home() clears the problem, so it runs before a refused folder sets its reason.
+            home()
+            openSyncFolder(folder)
+            return
+        }
         librarySource = library.source
         books = []
         notes = []
