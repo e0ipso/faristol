@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtCore
 import org.kde.kirigami as K
 import "NotebookArtwork.js" as NotebookArtwork
+import "MarkdownSections.js" as MarkdownSections
 import "Sample.js" as Sample
 
 C.ApplicationWindow {
@@ -1137,7 +1138,7 @@ C.ApplicationWindow {
                                 text:qsTr("This note’s content is unavailable in Folio.")
                             }
                             Repeater {
-                                model:typeof win.current?.body === "string"?Sample.sections(win.current.body,win.current.markup_language):[]
+                                model:typeof win.current?.body === "string"?MarkdownSections.sections(win.current.body,win.current.markup_language):[]
                                 delegate:ColumnLayout {
                                     id:section
                                     required property var modelData
@@ -1460,7 +1461,7 @@ C.ApplicationWindow {
                             }
                             Repeater {
                                 model:typeof win.searchPreviewNote?.body === "string"
-                                      ? Sample.sections(win.searchPreviewNote.body, win.searchPreviewNote.markup_language) : []
+                                      ? MarkdownSections.sections(win.searchPreviewNote.body, win.searchPreviewNote.markup_language) : []
                                 NoteText {
                                     required property var modelData
                                     objectName:"searchPreviewBody"

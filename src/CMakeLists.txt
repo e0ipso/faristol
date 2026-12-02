@@ -18,6 +18,7 @@ qt_add_qml_module(joplin-folio
         Main.qml
         Breadcrumbs.qml
         Jacket.qml
+        MarkdownSections.js
         NotebookArtwork.js
         Sample.js
 )

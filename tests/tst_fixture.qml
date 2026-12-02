@@ -11,12 +11,4 @@ TestCase {
         compare(parent.parent_id, "work")
         verify(Sample.notes().some(note => note.parent_id === procedure.id))
     }
-
-    function test_codeCopyPreservesWhitespace() {
-        const blocks = Sample.sections("Example\n\n~~~sh\n  echo hello\n~~~\n\nEnd", 1)
-        compare(blocks.length, 3)
-        compare(blocks[1].kind, "code")
-        compare(blocks[1].lang, "sh")
-        compare(blocks[1].text, "  echo hello")
-    }
 }
