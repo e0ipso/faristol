@@ -149,6 +149,15 @@ FocusScope {
                 Qt.callLater(editor.showResourceImages)
         }
     }
+    // Link syntax typed in the text becomes a link when its closing parenthesis is typed (JOPL-0187).
+    // Pasted text keeps its characters.
+    function linkTypedSyntax() {
+        if (area.selectionStart !== area.selectionEnd)
+            return
+        const done = markdownDocument.linkTypedSyntax(area.cursorPosition)
+        if (done.start !== undefined)
+            area.cursorPosition = done.start
+    }
     function showResult(selection: var) {
         if (selection.start !== undefined)
             area.select(selection.start, selection.end)
@@ -194,6 +203,12 @@ FocusScope {
             // Formatting comes from the document; pasted text arrives as plain text.
             textFormat: TextEdit.PlainText
             Accessible.name: editor.Accessible.name
+            // The text area inserts the character after this handler, so the link waits for it.
+            Keys.onPressed: event => {
+                if (event.text === ")")
+                    Qt.callLater(editor.linkTypedSyntax)
+                event.accepted = false
+            }
             // No box: the text sits in the reader's column. A frame shows focus and hover only.
             background: Rectangle {
                 objectName: "markdownEditorFrame"

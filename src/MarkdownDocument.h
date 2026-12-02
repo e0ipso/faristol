@@ -66,6 +66,12 @@ public:
     // Links the text to href, or removes the link when href is empty. With no selection, a link at the
     // caret is changed as a whole, and where there is no word the link inserts its target as text.
     Q_INVOKABLE QVariantMap setLink(int start, int end, const QString &href);
+    // Turns Markdown link syntax typed in front of the position, [label](destination), into the label
+    // linked to the destination, as one undo step that one Undo reverses (JOPL-0187). The destination
+    // is a web URL or a Joplin internal link, :/<id>. Image syntax, code and source text stay as
+    // typed. Returns the caret position after the label, {start, end}, or an empty map when it
+    // changed nothing.
+    Q_INVOKABLE QVariantMap linkTypedSyntax(int position);
     // Makes the blocks headings of the level (1 to 6), or paragraphs for level 0. Headings that already
     // have the level become paragraphs.
     Q_INVOKABLE QVariantMap setHeading(int start, int end, int level);
@@ -114,6 +120,7 @@ private:
     void updateResourceImageIds();
     void update();
     void endBlockFormatAfterBreak(int position, int added);
+    void endTypedLink(int position, int removed, int added);
     void restyle(bool joinPrevious);
     void scheduleRestyle();
     void updateCodeBlocks();
@@ -141,5 +148,7 @@ private:
     bool m_commanding = false;
     // Reserved insertion positions by reservation; a cursor moves with the edits around it.
     QHash<int, QTextCursor> m_insertions;
+    // The end of a link that linkTypedSyntax() made, while typing continues there; null otherwise.
+    QTextCursor m_typedLinkEnd;
     int m_lastInsertion = 0;
 };

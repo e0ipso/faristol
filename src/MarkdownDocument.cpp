@@ -70,6 +70,14 @@ QTextImageFormat columnImage(const QString &href, const QString &alt)
     return format;
 }
 
+// An inline link typed at the end of the text, [label](destination), where the destination is a web
+// URL or a Joplin internal link. The label has no brackets and the syntax is not image syntax.
+const QRegularExpression &typedLinkPattern()
+{
+    static const QRegularExpression pattern(u"(?<!!)\\[([^\\[\\]\\x{2028}]+)\\]\\((https?://[^\\s()<>\\x{2028}]+|:/[0-9a-f]{32})\\)$"_s);
+    return pattern;
+}
+
 // Source text shows in the system's fixed-width font, as the reader shows code.
 QTextCharFormat rawFormat(QTextCharFormat format)
 {
@@ -346,8 +354,9 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument *textDocument)
     m_textDocument = textDocument;
     if (QTextDocument *current = document()) {
         connect(current, &QTextDocument::contentsChanged, this, &MarkdownDocument::update);
-        connect(current, &QTextDocument::contentsChange, this, [this](int position, int, int added) {
+        connect(current, &QTextDocument::contentsChange, this, [this](int position, int removed, int added) {
             endBlockFormatAfterBreak(position, added);
+            endTypedLink(position, removed, added);
             scheduleRestyle();
         });
     }
@@ -690,6 +699,47 @@ QVariantMap MarkdownDocument::setLink(int start, int end, const QString &href)
     return done.isEmpty() || !caret ? done : selection(start, start);
 }
 
+QVariantMap MarkdownDocument::linkTypedSyntax(int position)
+{
+    QTextDocument *target = document();
+    if (!target || position <= 0 || position >= target->characterCount())
+        return {};
+    const QTextBlock block = target->findBlock(position - 1);
+    if (!takesInlineFormat(block))
+        return {};
+    const auto match = typedLinkPattern().match(block.text().first(position - block.position()));
+    if (!match.hasMatch())
+        return {};
+    const int start = block.position() + int(match.capturedStart());
+    // Code and source show their text as written, and an image or a link is not typed text.
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const QTextFragment fragment = it.fragment();
+        if (!fragment.isValid() || fragment.position() + fragment.length() <= start || fragment.position() >= position)
+            continue;
+        const QTextCharFormat format = fragment.charFormat();
+        if (format.isImageFormat() || format.isAnchor() || format.fontFixedPitch() || format.boolProperty(MarkdownWriter::RawTextProperty))
+            return {};
+    }
+    const int labelEnd = start + 1 + int(match.capturedLength(1));
+    QTextCharFormat link;
+    setInline(link, u"link"_s, true, match.captured(2));
+    const QScopedValueRollback commanding(m_commanding, true);
+    QTextCursor cursor(target);
+    cursor.beginEditBlock();
+    cursor.setPosition(labelEnd);
+    cursor.setPosition(position, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    cursor.setPosition(start);
+    cursor.setPosition(start + 1, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    cursor.setPosition(labelEnd - 1, QTextCursor::KeepAnchor);
+    cursor.mergeCharFormat(link);
+    cursor.endEditBlock();
+    m_typedLinkEnd = QTextCursor(target);
+    m_typedLinkEnd.setPosition(labelEnd - 1);
+    return selection(labelEnd - 1, labelEnd - 1);
+}
+
 QVariantMap MarkdownDocument::setHeading(int start, int end, int level)
 {
     level = std::clamp(level, 0, 6);
@@ -958,6 +1008,7 @@ void MarkdownDocument::load()
     const QScopedValueRollback loading(m_loading, true);
     // A new body has no place for the attachments that a drop on the previous one reserved.
     m_insertions.clear();
+    m_typedLinkEnd = {};
     target->setUndoRedoEnabled(false);
     Split split = MarkdownSource::split(m_markdown);
     if (!build(split)) {
@@ -1183,6 +1234,41 @@ void MarkdownDocument::endBlockFormatAfterBreak(int position, int added)
             if (cursor.block().isValid() && cursor.block().text().isEmpty())
                 leaveBlockFormat(cursor);
         }
+    });
+}
+
+// Text typed right after a link that linkTypedSyntax() made takes the link's format, as text typed
+// after any character does. It is not part of the link, so the link goes from it, joined to the
+// typing's undo step. Any other edit ends this.
+void MarkdownDocument::endTypedLink(int position, int removed, int added)
+{
+    if (m_typedLinkEnd.isNull() || m_loading || m_commanding || m_styling)
+        return;
+    // The cursor moved past the typed text, so typing goes on where the text ends.
+    if (removed != 0 || added <= 0 || m_typedLinkEnd.position() != position + added) {
+        m_typedLinkEnd = {};
+        return;
+    }
+    // The typed text, as a selection that follows later edits until the document stops changing.
+    QTextCursor typed(document());
+    typed.setPosition(position);
+    typed.setPosition(position + added, QTextCursor::KeepAnchor);
+    QTimer::singleShot(0, this, [this, typed]() {
+        if (!document() || typed.document() != document() || !typed.hasSelection())
+            return;
+        const QScopedValueRollback commanding(m_commanding, true);
+        QTextCursor cursor(document());
+        cursor.joinPreviousEditBlock();
+        for (int at = typed.selectionStart(); at < typed.selectionEnd(); ++at) {
+            cursor.setPosition(at);
+            cursor.setPosition(at + 1, QTextCursor::KeepAnchor);
+            QTextCharFormat format = cursor.charFormat();
+            if (!format.isAnchor())
+                continue;
+            setInline(format, u"link"_s, false);
+            cursor.setCharFormat(format);
+        }
+        cursor.endEditBlock();
     });
 }
 

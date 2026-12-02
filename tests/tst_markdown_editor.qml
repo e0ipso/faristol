@@ -457,6 +457,94 @@ TestCase {
         compare(editor.text, data.body)
     }
 
+    // JOPL-0187: Markdown link syntax typed in the editor becomes a link on its closing parenthesis,
+    // and saves as the same link.
+    function test_typedLinks_data() {
+        return [
+            {tag: "web", body: "Visit", typed: " [Folio](https://example.org)", after: " today",
+             shown: "Visit Folio today", href: "https://example.org", written: "Visit [Folio](https://example.org) today"},
+            {tag: "internal", body: "", typed: "See [Other note](:/0123456789abcdef0123456789abcdef)", after: "",
+             shown: "See Other note", href: ":/0123456789abcdef0123456789abcdef",
+             written: "See [Other note](:/0123456789abcdef0123456789abcdef)"},
+            {tag: "bold label", body: "**Bold** end", caret: "Bold", typed: " [label](https://example.org)", after: "",
+             shown: "Bold label end", href: "https://example.org", written: "**Bold [label](https://example.org)** end"}
+        ]
+    }
+
+    function test_typedLinks(data) {
+        editor.text = data.body
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = data.caret ? positionOf(data.caret) + data.caret.length : editor.textArea.length
+        typeText(data.typed)
+        wait(0)
+        typeText(data.after)
+        compare(shown(), data.shown)
+        compare(editor.text, data.written)
+        if (data.href)
+            compare(editor.formatAt(positionOf(data.written.match(/\[([^\]]+)\]/)[1])).link, data.href)
+    }
+
+    // The link takes the label only: text typed after it is plain, and the reader shows the link in
+    // its paragraph, with the note style's link colour.
+    function test_typedLinkEndsAtTheLabel() {
+        editor.forceActiveFocus()
+        typeText("[Other note](:/0123456789abcdef0123456789abcdef)")
+        wait(0)
+        compare(editor.textArea.cursorPosition, "Other note".length)
+        typeText(" more")
+        compare(editor.text, "[Other note](:/0123456789abcdef0123456789abcdef) more")
+        compare(editor.formatAt(positionOf("more")).link, "")
+        compare(MarkdownSections.displaySections(editor.text, 1, () => false).map(section => section.kind), ["markdown"])
+        const style = editor.noteStyle
+        const colour = text => style.presentationOf(editor.textArea.textDocument, text).foreground
+        tryVerify(() => Qt.colorEqual(colour("Other"), style.linkColor), 1000, colour("Other"))
+        compare(colour("more"), "")
+        // The text after the link is one undo step with the typing.
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(editor.text, "[Other note](:/0123456789abcdef0123456789abcdef)")
+    }
+
+    // One Undo after the link returns the typed characters as plain text.
+    function test_typedLinkUndo() {
+        editor.text = "Start"
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = editor.textArea.length
+        typeText(" [Folio](https://example.org)")
+        wait(0)
+        compare(editor.text, "Start [Folio](https://example.org)")
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(shown(), "Start [Folio](https://example.org)")
+        compare(editor.formatAt(positionOf("Folio")).link, "")
+        compare(editor.text, "Start \\[Folio\\](https://example.org)")
+    }
+
+    // Link syntax stays literal in code, as image syntax, with a destination that is not a web URL
+    // or a note, and when it arrives as pasted text.
+    function test_typedLinkSyntaxStaysLiteral_data() {
+        return [
+            {tag: "inline code", body: "Run `cmd` now", caret: "cm", typed: "[a](https://example.org)",
+             written: "Run `cm[a](https://example.org)d` now"},
+            {tag: "code block", body: "```\ncode\n```", caret: "code", typed: "[a](https://example.org)",
+             written: "```\ncode[a](https://example.org)\n```"},
+            {tag: "image", body: "", typed: "![a](https://example.org/a.png)", written: "!\\[a\\](https://example.org/a.png)"},
+            {tag: "other scheme", body: "", typed: "[a](ftp://example.org)", written: "\\[a\\](ftp://example.org)"},
+            {tag: "pasted", body: "", pasted: "[a](https://example.org)", written: "\\[a\\](https://example.org)"}
+        ]
+    }
+
+    function test_typedLinkSyntaxStaysLiteral(data) {
+        editor.text = data.body
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = data.caret ? positionOf(data.caret) + data.caret.length : editor.textArea.length
+        if (data.pasted)
+            editor.textArea.insert(editor.textArea.cursorPosition, data.pasted)
+        else
+            typeText(data.typed)
+        wait(0)
+        compare(editor.text, data.written)
+        verify(!editor.formatAt(editor.textArea.length - 2).link)
+    }
+
     // The buttons show the formatting of the selection or of the text at the caret.
     function test_buttonsShowTheSelectionFormat() {
         editor.text = "Some **bold *both*** text\n\n- [ ] task\n\n## Head\n\n```\ncode\n```"
