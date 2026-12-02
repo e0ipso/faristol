@@ -1057,19 +1057,25 @@ TestCase {
         compare(visibleArtwork(label), artwork)
     }
 
-    // The service library follows the stored sort orders (JOPL-0135). The service lists no
-    // notebook times and no note creation time, so those orders fall back to the title.
+    // The service library follows the stored sort orders (JOPL-0135) with the notebook and note
+    // times the service lists (JOPL-0156). Each time order differs from the title order.
     function test_serviceLibraryFollowsTheSortOrder() {
         const archiveId = "33333333333333333333333333333333"
         const newerId = "44444444444444444444444444444444"
-        resetFixture("Older body")
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "Known title", body: "Older body",
+            created_time: detailTime - 1000, updated_time: detailTime, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
         fixture.setNotebookList([
-            {id: folderId, title: "Fixture notebook", parent_id: "", icon: "", deleted_time: 0},
-            {id: archiveId, title: "Archive", parent_id: "", icon: "", deleted_time: 0}
+            {id: folderId, title: "Fixture notebook", parent_id: "", icon: "", deleted_time: 0,
+             created_time: detailTime - 3000, updated_time: detailTime - 1000},
+            {id: archiveId, title: "Archive", parent_id: "", icon: "", deleted_time: 0,
+             created_time: detailTime - 2000, updated_time: detailTime - 2000}
         ])
         fixture.setSecondNote({
             id: newerId, parent_id: folderId, title: "Aardvark notes", body: "Newer body",
-            updated_time: detailTime + 1, markup_language: 1, encryption_applied: 0,
+            created_time: detailTime - 2000, updated_time: detailTime + 1, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         })
         fixture.setSetting("Shelf/notebookOrder", "title-desc")
@@ -1079,12 +1085,26 @@ TestCase {
         compare(win.subbooks(null).map(book => book.id), [folderId, archiveId])
         const notebook = win.byId.get(folderId)
         compare(win.children(notebook).map(note => note.id), [noteId, newerId])
+        win.setSortPreference("noteOrder", "updated-desc")
+        compare(win.children(notebook).map(note => note.id), [newerId, noteId])
+        win.setSortPreference("noteOrder", "title-desc")
+        compare(win.children(notebook).map(note => note.id), [noteId, newerId])
         win.setSortPreference("noteOrder", "title-asc")
         compare(win.children(notebook).map(note => note.id), [newerId, noteId])
         win.setSortPreference("noteOrder", "created-desc")
-        compare(win.children(notebook).map(note => note.id), [newerId, noteId], "No creation time: by title")
+        compare(win.children(notebook).map(note => note.id), [noteId, newerId], "Note creation time")
+        win.setSortPreference("noteOrder", "created-asc")
+        compare(win.children(notebook).map(note => note.id), [newerId, noteId], "Note creation time")
+        win.setSortPreference("notebookOrder", "title-asc")
+        compare(win.subbooks(null).map(book => book.id), [archiveId, folderId])
         win.setSortPreference("notebookOrder", "updated-desc")
-        compare(win.subbooks(null).map(book => book.id), [archiveId, folderId], "No notebook times: by title")
+        compare(win.subbooks(null).map(book => book.id), [folderId, archiveId], "Notebook update time")
+        win.setSortPreference("notebookOrder", "updated-asc")
+        compare(win.subbooks(null).map(book => book.id), [archiveId, folderId], "Notebook update time")
+        win.setSortPreference("notebookOrder", "created-asc")
+        compare(win.subbooks(null).map(book => book.id), [folderId, archiveId], "Notebook creation time")
+        win.setSortPreference("notebookOrder", "created-desc")
+        compare(win.subbooks(null).map(book => book.id), [archiveId, folderId], "Notebook creation time")
     }
 
     function test_resumeUsesLastReadNote() {

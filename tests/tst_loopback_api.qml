@@ -90,6 +90,11 @@ TestCase {
         compare(notes[1].body, undefined)
         for (const path of ["/folders", "/notes"])
             compare(requests("GET", path).map(request => request.page), ["1", "2"])
+        // The sort orders need the times of every listed notebook and note (JOPL-0156).
+        for (const request of requests("GET", "/folders"))
+            verify(["created_time", "updated_time"].every(field => request.fields.split(",").includes(field)), request.fields)
+        for (const request of requests("GET", "/notes"))
+            verify(["created_time", "updated_time"].every(field => request.fields.split(",").includes(field)), request.fields)
 
         const detail = loadDetail(otherNoteId)
         compare(detail.id, otherNoteId)

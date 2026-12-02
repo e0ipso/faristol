@@ -12,9 +12,10 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-const auto noteFields = u"id,parent_id,title,body,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time,share_id"_s;
-const auto notebookFields = u"id,parent_id,title,icon"_s;
-const QStringList noteListFields{u"id"_s, u"parent_id"_s, u"title"_s, u"updated_time"_s, u"is_todo"_s, u"deleted_time"_s};
+const auto noteFields = u"id,parent_id,title,body,created_time,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time,share_id"_s;
+// The notebook and note sort orders need the times of every listed notebook and note (JOPL-0156).
+const auto notebookFields = u"id,parent_id,title,icon,created_time,updated_time"_s;
+const QStringList noteListFields{u"id"_s, u"parent_id"_s, u"title"_s, u"created_time"_s, u"updated_time"_s, u"is_todo"_s, u"deleted_time"_s};
 
 bool validFlag(QJsonValue value)
 {
@@ -309,8 +310,11 @@ bool Api::indexSearchDetails(SearchLoad &load, const QVariantMap &row, const QJs
     // The note moved or was renamed after the library list was read; the details are the current state.
     if (note[u"parent_id"_s].toString() != row.value(u"parent_id"_s).toString() || note[u"title"_s].toString() != row.value(u"title"_s).toString()) {
         QVariantMap current;
-        for (const auto &field : noteListFields)
-            current.insert(field, note[field].toVariant());
+        for (const auto &field : noteListFields) {
+            // A missing field keeps the listed value instead of replacing it with null.
+            if (note.contains(field))
+                current.insert(field, note[field].toVariant());
+        }
         load.updated.append(current);
     }
     if (!note[u"deleted_time"_s].toInteger()) {

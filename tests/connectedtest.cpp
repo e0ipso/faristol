@@ -552,7 +552,7 @@ private:
             const qsizetype start = page > 1 ? (page - 1) * pageSize : 0;
             QJsonArray folders;
             for (qsizetype i = start; i < start + pageSize && i < notebookList.size(); ++i)
-                folders.append(notebookList.at(i));
+                folders.append(listedFields(notebookList.at(i).toObject(), fields));
             response = {{u"items"_s, folders}, {u"has_more"_s, start + pageSize < notebookList.size()}};
         } else if (path == u"/folders") {
             QJsonArray folders;
@@ -692,6 +692,17 @@ private:
         if (replyMode == u"summary")
             note = selectedFields(note, {});
         return {200, QJsonDocument(note).toJson(QJsonDocument::Compact)};
+    }
+
+    // Like selectedFields, but leaves out the requested fields the stored notebook does not have.
+    static QJsonObject listedFields(const QJsonObject &notebook, const QStringList &requested)
+    {
+        auto result = selectedFields(notebook, requested);
+        for (const auto &field : result.keys()) {
+            if (!notebook.contains(field))
+                result.remove(field);
+        }
+        return result;
     }
 
     static QJsonObject selectedFields(const QJsonObject &note, const QStringList &requested)
