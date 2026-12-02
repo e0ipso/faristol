@@ -58,9 +58,10 @@ C.ApplicationWindow {
     readonly property bool canSearchBodies: librarySource === "fixture" || librarySource === "folder" || serviceLibrary
     // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
     readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
-    // Sources that accept edits and new notes. The folder source gains this with JOPL-0102,
-    // except while library.syncFolderReadOnly reports end-to-end encryption.
+    // Sources that accept edits and new notes. A sync folder saves notes (JOPL-0102, JOPL-0154)
+    // unless library.syncFolderReadOnly reports end-to-end encryption.
     readonly property bool canSaveNotes: librarySource === "fixture" || serviceLibrary
+        || (librarySource === "folder" && !library.syncFolderReadOnly)
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false

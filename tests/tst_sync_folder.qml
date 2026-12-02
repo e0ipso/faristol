@@ -707,9 +707,9 @@ TestCase {
     }
 
     // Cross-ticket flow: a sync folder library (JOPL-0101) opens a note in the reader with the
-    // read-only notice and the Joplin handoff (JOPL-0137), and its #tag link searches the folder
-    // note bodies (JOPL-0127, JOPL-0140).
-    function test_folderNoteReadOnlyAndTagSearch() {
+    // Joplin handoff and saving (JOPL-0154), and its #tag link searches the folder note bodies
+    // (JOPL-0127, JOPL-0140).
+    function test_folderNoteEditableAndTagSearch() {
         const tagged = "a123456789abcdef0123456789abcdef"
         const pouch = "b123456789abcdef0123456789abcdef"
         const gearbox = "c123456789abcdef0123456789abcdef"
@@ -726,23 +726,16 @@ TestCase {
 
         win.openNoteInNotebook(win.notes.find(row => row.id === tagged))
         tryVerify(() => win.current?.id === tagged && !win.pending)
-        // The folder source can save this note (JOPL-0102), but Main.qml does not offer saving in
-        // a sync folder yet, so the window keeps the library notice.
         compare(win.current.read_only_reason, "")
-        verify(!win.canEdit)
-        const text = "Folio does not edit notes in this library."
-        compare(win.readOnlyText, text)
-        const notice = control("readOnlyNotice")
-        verify(notice.visible)
-        compare(notice.text, text)
-        const handoff = notice.actions[0]
-        compare(handoff.text, "Open in Joplin")
+        verify(win.canSaveNotes)
+        verify(win.canEdit)
+        compare(win.readOnlyText, "")
+        verify(!findVisibleItem(win.contentItem, item => item.objectName === "readOnlyNotice"), "No read-only notice")
+        verify(control("editNoteAction").enabled)
+        const handoff = control("noteHandoff")
         verify(handoff.visible, "A folder note offers the Joplin handoff")
-        handoff.trigger()
+        handoff.click()
         compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + tagged)
-        const edit = control("editNoteAction")
-        verify(!edit.enabled)
-        compare(edit.Accessible.description, text)
 
         let reader
         tryVerify(() => !!(reader = findVisibleItem(control("readerScroll"), item => item.objectName === "noteBody")
@@ -758,6 +751,124 @@ TestCase {
         tryCompare(win.searchResults.notes, "length", 2)
         compare(win.searchResults.notes.map(result => result.id).sort(), [tagged, pouch])
         compare(win.searchResults.notebooks.length, 0, "A tag search lists no notebooks")
+        fixture.clearSettings()
+    }
+
+    function visibleControl(name) {
+        let item
+        tryVerify(() => !!(item = findVisibleItem(win.contentItem, child => child.objectName === name)), 5000, name)
+        verify(waitForPolish(win), name)
+        return item
+    }
+
+    function saveDraftWithShortcut() {
+        verify(control("saveDraft").enabled, win.draftState)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+    }
+
+    // JOPL-0154: a writable sync folder library edits a note, creates one and offers Reload on a
+    // conflict, all through the window. Each save is read back from the item file on disk.
+    function test_folderEditCreateAndConflictThroughTheWindow() {
+        const path = richFolder()
+        const name = packing + ".md"
+        openFolderWindow(path)
+        verify(win.canSaveNotes)
+        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        tryVerify(() => win.current?.id === packing && !win.pending)
+        verify(win.canEdit)
+
+        // Edit and save.
+        mouseClick(visibleControl("editNoteAction"))
+        const body = control("draftBody")
+        tryCompare(body, "activeFocus", true)
+        const edited = win.current.body + "\n\nEdited in Folio."
+        body.text = edited
+        saveDraftWithShortcut()
+        tryVerify(() => !win.editing && !win.pending, 5000, win.problem)
+        compare(win.problem, "")
+        compare(win.current.body, edited)
+        verify(fixture.readSyncFile(path, name).startsWith("Packing list\n\n" + edited + "\n\nid: " + packing + "\n"))
+        compare(tempEntries(path), [])
+
+        // Create a note with New note.
+        mouseClick(visibleControl("newNoteAction"))
+        const title = control("draftTitle")
+        tryCompare(title, "activeFocus", true)
+        title.text = "Ferry times"
+        body.text = "Morning boat at 09:15."
+        saveDraftWithShortcut()
+        tryVerify(() => !win.editing && !win.pending, 5000, win.problem)
+        compare(win.problem, "")
+        const created = win.current
+        verify(/^[0-9a-f]{32}$/.test(created.id), created.id)
+        compare(created.parent_id, travel)
+        const createdText = fixture.readSyncFile(path, created.id + ".md")
+        verify(createdText.startsWith("Ferry times\n\nMorning boat at 09:15.\n\nid: " + created.id + "\n"), createdText)
+        compare(property(createdText, "parent_id"), travel)
+        verify(win.notes.some(row => row.id === created.id))
+
+        // Another writer changes the note while Folio edits it: Reload shows the current version.
+        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        tryVerify(() => win.current?.id === packing && !win.pending)
+        mouseClick(visibleControl("editNoteAction"))
+        tryCompare(body, "activeFocus", true)
+        body.text = "My draft"
+        const outside = fixture.readSyncFile(path, name)
+            .replace("Edited in Folio.", "Changed by Joplin.")
+            .replace(/^updated_time: .*$/m, "updated_time: 2030-01-01T00:00:00.000Z")
+        fixture.writeSyncFile(path, name, outside)
+        const before = fixture.syncFolderSnapshot(path)
+        saveDraftWithShortcut()
+        tryVerify(() => !win.pending && win.saveConflicted, 5000, win.problem)
+        verify(/changed in the sync folder.*Reload/i.test(win.problem), win.problem)
+        verify(win.editing)
+        compare(body.text, "My draft")
+        compare(fixture.syncFolderSnapshot(path), before, "A conflict writes nothing")
+        const reload = findVisibleItem(win.contentItem, item => item.objectName === "problemBanner").actions[0]
+        compare(reload.text, "Reload")
+        verify(reload.visible && reload.enabled)
+        reload.trigger()
+        tryVerify(() => !win.pending && body.text.indexOf("Changed by Joplin.") >= 0, 5000, body.text)
+        compare(win.problem, "")
+        compare(win.current.updated_time, Date.parse("2030-01-01T00:00:00.000Z"))
+        verify(control("reloadedDraftNotice").visible)
+
+        // The reloaded version saves.
+        body.text = body.text + "\n\nAfter reload."
+        saveDraftWithShortcut()
+        tryVerify(() => !win.editing && !win.pending, 5000, win.problem)
+        compare(win.problem, "")
+        verify(fixture.readSyncFile(path, name).indexOf("Changed by Joplin.\n\nAfter reload.") >= 0)
+        verify(Date.parse(property(fixture.readSyncFile(path, name), "updated_time")) > Date.parse("2030-01-01T00:00:00.000Z"))
+        fixture.clearSettings()
+    }
+
+    // JOPL-0154: an end-to-end encrypted sync folder stays read-only and says why.
+    function test_encryptedFolderStaysReadOnlyInTheWindow() {
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[packing + ".md"] = note(packing, travel, "Packing list", "Body", "2026-11-03T10:00:00.000Z", {})
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: true, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        for (const file of Object.keys(files))
+            fixture.writeSyncFile(path, file, files[file])
+        const before = fixture.syncFolderSnapshot(path)
+        openFolderWindow(path)
+        verify(lib.syncFolderReadOnly)
+        verify(!win.canSaveNotes)
+        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        tryVerify(() => win.current?.id === packing && !win.pending)
+        verify(!win.canEdit)
+        const text = "Folio does not edit notes in this library."
+        compare(win.readOnlyText, text)
+        const notice = visibleControl("readOnlyNotice")
+        compare(notice.text, text)
+        verify(!control("editNoteAction").enabled)
+        compare(control("editNoteAction").Accessible.description, text)
+        verify(!control("newNoteAction").visible)
+        win.edit(false)
+        win.edit(true)
+        verify(!win.editing)
+        compare(fixture.syncFolderSnapshot(path), before)
         fixture.clearSettings()
     }
 
