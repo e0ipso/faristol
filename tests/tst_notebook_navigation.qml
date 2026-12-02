@@ -51,6 +51,27 @@ TestCase {
         return visibleItem(item => item.row?.folder?.id === id || item.row?.note?.id === id, id, view)
     }
 
+    function plural(count, singular, several) {
+        return count + " " + (count === 1 ? singular : several)
+    }
+
+    function test_coverCountsAreAccessible() {
+        const notes = Sample.notes()
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: notes})
+        const noteCount = id => notes.filter(note => note.parent_id === id).length
+        const workNotes = plural(noteCount("work"), "note", "notes")
+        const digitalNotes = plural(noteCount("digital"), "note", "notes")
+        const covers = [
+            {id: "work", parts: ["1 notebook", workNotes]},
+            {id: "digital", parts: [digitalNotes]}
+        ]
+        for (const expected of covers) {
+            const cover = visibleItem(item => item.modelData?.id === expected.id && item.artwork, expected.id + " cover")
+            compare(cover.Accessible.description, expected.parts.join(", "), expected.id + " accessible counts")
+            compare(findChild(cover, "coverCounts").text, expected.parts.join("   ·   "), expected.id + " visible counts")
+        }
+    }
+
     function test_mixedBravo() {
         const notes = Sample.notes()
         // Keep the sample notes and give the Procedures sidebar enough rows to scroll.

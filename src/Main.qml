@@ -352,6 +352,13 @@ C.ApplicationWindow {
         library.retrySearchLoad()
     }
 
+    // A cover's child notebook and note counts, shared by its caption and its accessible text.
+    function bookCounts(book) {
+        const nested = subbooks(book).length, count = children(book).length
+        const notes = count + (count === 1 ? qsTr(" note") : qsTr(" notes"))
+        return nested ? [nested + (nested === 1 ? qsTr(" notebook") : qsTr(" notebooks")), notes] : [notes]
+    }
+
     function searchResultTitle(result) {
         return (result.emoji ? result.emoji + " " : "") + result.title
     }
@@ -1386,6 +1393,7 @@ C.ApplicationWindow {
                                     padding:K.Units.smallSpacing
                                     focusPolicy:Qt.StrongFocus
                                     hoverEnabled:true;Accessible.name:win.label(modelData)
+                                    Accessible.description:win.bookCounts(modelData).join(", ")
                                     onClicked:win.openBook(modelData)
                                     // Return and Enter open a cover, as Space does and as on sidebar rows.
                                     Keys.onReturnPressed:win.openBook(modelData)
@@ -1417,7 +1425,7 @@ C.ApplicationWindow {
                                             Txt {text:win.label(cover.modelData);color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true
-                                                Txt {readonly property int count:win.children(cover.modelData).length;readonly property int nested:win.subbooks(cover.modelData).length;text:(nested?nested+(nested===1?qsTr(" notebook"):qsTr(" notebooks"))+"   ·   ":"")+count+(count===1?qsTr(" note"):qsTr(" notes"));color:cover.artwork.ink;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                                Txt {objectName:"coverCounts";text:win.bookCounts(cover.modelData).join("   ·   ");color:cover.artwork.ink;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                                 K.Icon {source:win.themedIcon("go-next");color:cover.artwork.ink;isMask:true;Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
                                             }
                                         }
