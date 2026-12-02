@@ -304,6 +304,60 @@ TestCase {
         verify(!body.activeFocusOnTab)
     }
 
+    // The code block treatment and the gaps between sections, as the reader or the preview draws them.
+    function sectionStyle(root) {
+        verify(waitForPolish(win))
+        const blocks = visibleItems(root, item => item.objectName === "codeBlock")
+        compare(blocks.length, 1, "One code block")
+        const block = blocks[0]
+        const accent = visibleItems(block, item => item.objectName === "codeAccent")[0]
+        verify(accent, "The code block has an accent bar")
+        const label = visibleItems(block, item => item.text === "PY")[0]
+        verify(label, "The code block shows its language")
+        const code = visibleItems(block, item => item.text === "print(\"ready\")")[0]
+        verify(code, "The code block shows its code")
+        verify(!Qt.colorEqual(block.color, "transparent"), "The code block has its own fill")
+        const sections = visibleItems(root, item => item.objectName === "noteSection")
+        compare(sections.length, 3, "Prose, code and prose sections")
+        const gaps = []
+        for (let index = 1; index < sections.length; ++index) {
+            const previous = sections[index - 1]
+            gaps.push(sections[index].mapToItem(root, 0, 0).y - previous.mapToItem(root, 0, previous.height).y)
+        }
+        return {
+            gaps: gaps,
+            fill: block.color.toString(),
+            accentWidth: accent.width,
+            accentHeight: accent.height === block.height,
+            accentColor: accent.color.toString(),
+            labelX: label.mapToItem(block, 0, 0).x,
+            codeX: code.mapToItem(block, 0, 0).x,
+            codeY: code.mapToItem(block, 0, 0).y - label.mapToItem(block, 0, label.height).y,
+            codeFont: code.font.family
+        }
+    }
+
+    function test_previewMatchesReaderSections() {
+        openWindow({fixtureBooks: Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}]), fixtureNotes: [
+            sampleNote("fenced", "Fenced sample", "Opening prose.\n\n```py\nprint(\"ready\")\n```\n\nClosing prose.")
+        ].concat(Sample.notes())})
+        startSearch()
+        enterQuery("fenced sample")
+        tryVerify(() => win.searchPreviewNote?.id === "fenced")
+        const preview = sectionStyle(control("searchPreviewScroll"))
+        verify(preview.codeX >= preview.accentWidth + K.Units.largeSpacing, "The preview code is inset")
+        verify(!visibleItems(control("searchPreviewScroll"), item => item.text === "Copy code").length,
+               "The preview has no Copy action")
+
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === "fenced")
+        const reader = sectionStyle(control("readerScroll"))
+        verify(visibleItems(control("readerScroll"), item => item.text === "Copy code").length === 1,
+               "The reader keeps its Copy action")
+        compare(JSON.stringify(preview), JSON.stringify(reader), "The preview draws sections as the reader does")
+    }
+
     function test_ambiguousNotebookPaths() {
         openSample()
         startSearch()
