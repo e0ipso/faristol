@@ -398,7 +398,9 @@ TestCase {
         expectWidth(data.width, data.tag)
         const reader = readerText()
         verify(reader)
-        tryCompare(reader.links, "length", 3)
+        // findLinks() assigns a new array after layout, so read reader.links on each try.
+        // tryCompare(reader.links, ...) would keep polling the empty array it started with (JOPL-0148).
+        tryVerify(() => reader.links.length === 3, 5000, data.tag + ": the reader finds its links")
         compare(reader.links.map(range => reader.getText(range.start, range.end)),
                 ["Referenced note", "Project page", "Missing note"])
 
