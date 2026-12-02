@@ -111,6 +111,25 @@ TestCase {
         compare(win.importWizard.step, 2)
     }
 
+    // The close (X) button that the KDE desktop style adds to the wizard's title bar.
+    function headerCloseButton() {
+        const find = item => {
+            if (!item)
+                return null
+            if (item.icon && String(item.icon.name).startsWith("window-close"))
+                return item
+            for (let i = 0; i < item.children.length; ++i) {
+                const found = find(item.children[i])
+                if (found)
+                    return found
+            }
+            return null
+        }
+        const button = find(win.importWizard.header)
+        verify(button, "The wizard's title bar has a close button")
+        return button
+    }
+
     // Chooses a Word document and waits until the conversion ends.
     function convertWord(url) {
         win.importWizard.chooseFile(url)
@@ -341,6 +360,44 @@ TestCase {
         compare(win.current.title, "Trip plan")
         compare(win.current.body, body)
         compare(win.current.parent_id, serviceFolder)
+    }
+
+    // JOPL-0167: the title bar's close button calls reject(), which ignores closePolicy. While the
+    // save is pending it must not close the wizard; after the save it closes the wizard again.
+    function test_titleBarCloseWaitsForTheSave() {
+        fixture.reset({
+            id: serviceNote, parent_id: serviceFolder, title: "Known title", body: "Existing",
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        win = folio.createObject(test)
+        verify(win)
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "serviceLibrary", true)
+        openWizardWithKeyboard()
+        reviewImport(importFile("Pending.md", body), serviceFolder)
+        const close = headerCloseButton()
+        win.importWizard.next()
+        // The service answers through the event loop, so the save is still pending here.
+        verify(win.importing, "The save is pending")
+        verify(win.importWizard.busy)
+        close.clicked()
+        verify(win.importWizard.visible, "The close button does not close the wizard during the save")
+        verify(win.importWizard.opened)
+
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(win, "pending", false)
+        compare(fixture.createdNoteCount, 1)
+        compare(win.current.title, "Trip plan", "The import completes normally")
+        compare(win.confirmation, "Imported “Trip plan”")
+
+        openWizardWithKeyboard()
+        verify(!win.importWizard.busy)
+        const again = headerCloseButton()
+        verify(waitForPolish(win))
+        mouseClick(again)
+        tryCompare(win.importWizard, "visible", false)
+        compare(fixture.createdNoteCount, 1, "Closing the wizard creates nothing")
     }
 
     function itemFile(title, props) {

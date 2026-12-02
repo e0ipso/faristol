@@ -90,6 +90,13 @@ C.Dialog {
         importRequested(notebookId, chosenTitle, file.text)
     }
 
+    // The desktop style's title-bar close button calls reject(), which ignores closePolicy. Like
+    // Escape and Cancel, it does nothing while the window saves the note (JOPL-0167).
+    function reject() {
+        if (!busy)
+            done(C.Dialog.Rejected)
+    }
+
     function back() {
         if (!busy && step > 0)
             --step
