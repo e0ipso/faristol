@@ -1078,6 +1078,86 @@ TestCase {
         compare(fixture.storedNote().body, "Plain **words** here\n\n- Second line")
     }
 
+    // JOPL-0048: Ctrl+F finds text typed since the last save. Escape closes find without leaving the
+    // draft, and every find control is reachable by keyboard at the narrow, larger-font width.
+    function test_findInDraft_data() {
+        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720}]
+    }
+
+    function test_findInDraft(data) {
+        resetFixture("Saved words here\n\nSecond line")
+        connectAtWidth(data.width)
+        openFixtureNotebook()
+        expectWidth(data.width, data.tag)
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        const area = findChild(body, "markdownEditorArea")
+        area.cursorPosition = area.length
+        for (const character of " unsaved term")
+            keyClick(character)
+        const draft = "Saved words here\n\nSecond line unsaved term"
+        compare(body.text, draft)
+
+        // From the title too, Ctrl+F opens find for the note text.
+        findChild(win.contentItem, "draftTitle").forceActiveFocus()
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        const bar = findChild(body, "markdownFindBar")
+        verify(bar.opened, data.tag)
+        tryCompare(bar.field, "activeFocus", true)
+        for (const character of "TERM")
+            keyClick(character)
+        compare(bar.matches.length, 1)
+        compare(area.selectedText, "term")
+        compare(findChild(bar, "findStatus").text, "1 of 1")
+        verify(waitForPolish(win))
+        const mark = findVisibleItem(area, item => item.objectName === "findMatch")
+        verify(mark && mark.width > 0, data.tag + ": the match is marked")
+
+        // Every control is in the window and in the tab order, after the field's Clear search button.
+        const names = ["findPrevious", "findNext", "findCase", "findClose"]
+        for (const name of names) {
+            const control = findChild(bar, name)
+            for (let step = 0; step < 3 && !control.activeFocus; ++step)
+                keyClick(Qt.Key_Tab)
+            verify(control.activeFocus, data.tag + ": Tab reaches " + name)
+            const right = control.mapToItem(win.contentItem, control.width, control.height)
+            verify(control.visible && control.width > 0 && right.x <= win.width && right.y <= win.height,
+                   data.tag + ": " + name + " shows in the window")
+        }
+        keyClick(Qt.Key_Space)
+        verify(!bar.opened, data.tag + ": Close find")
+        tryCompare(area, "activeFocus", true)
+        verify(win.editing)
+
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        tryCompare(bar.field, "activeFocus", true)
+        compare(bar.field.text, "term", "the selected match is the term")
+        bar.field.selectAll()
+        for (const character of "absent")
+            keyClick(character)
+        compare(findChild(bar, "findStatus").text, "No matches")
+        keyClick(Qt.Key_Escape)
+        verify(!bar.opened)
+        tryCompare(area, "activeFocus", true)
+        verify(win.editing, data.tag + ": Escape closed only find")
+        compare(body.text, draft)
+
+        // With the focus in the note text, Escape closes find before it cancels the draft.
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        verify(bar.opened)
+        area.forceActiveFocus()
+        keyClick(Qt.Key_Escape)
+        verify(!bar.opened)
+        verify(win.editing)
+        verify(area.canUndo, "find keeps the undo history")
+        compare(body.text, draft)
+
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.storedNote().body, draft)
+    }
+
     function test_draftEditorNames() {
         resetFixture("Original Markdown")
         connectFixture()

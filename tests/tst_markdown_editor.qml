@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import org.kde.kirigami as Kirigami
 import "../src" as Folio
 
 // The WYSIWYG Markdown editor (JOPL-0132): formatted display, byte-for-byte saves of untouched
@@ -30,6 +31,7 @@ TestCase {
     readonly property string imageId: "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
 
     function init() {
+        editor.closeFind()
         editor.text = ""
         editor.forceActiveFocus()
         editor.textArea.deselect()
@@ -592,5 +594,139 @@ TestCase {
         tryVerify(() => flickable.contentY > 0, 1000, "the view follows the caret to the end")
 
         compare(editor.text, body + "!")
+    }
+
+    // JOPL-0048: Ctrl+F finds text typed since the last save without changing the draft or its undo
+    // history. Enter, Shift+Enter, F3 and Shift+F3 move between the matches.
+    function findMarks() {
+        const marks = []
+        for (const child of editor.textArea.children) {
+            if (child.objectName === "findMatch" && child.current)
+                marks.push(child)
+        }
+        return marks
+    }
+
+    function test_findInDraft() {
+        const body = "Alpha beta\n\nGamma alpha"
+        editor.text = body
+        editor.textArea.cursorPosition = editor.textArea.length
+        typeText(" and ALPHA")
+        const draft = editor.text
+        compare(draft, body + " and ALPHA")
+        verify(editor.textArea.canUndo)
+        const bar = editor.findBar
+        verify(!bar.opened)
+
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        verify(bar.opened)
+        tryCompare(bar.field, "activeFocus", true)
+        typeText("alpha")
+        compare(bar.matches.length, 3)
+        // The search starts at the caret, which is after the last match, so it wraps to the first.
+        compare(bar.current, 0)
+        compare(editor.textArea.selectedText, "Alpha")
+        compare(findChild(bar, "findStatus").text, "1 of 3")
+        verify(waitForPolish(editor.textArea))
+        compare(findMarks().length, 3)
+        const mark = findMarks().find(item => item.modelData.start === positionOf("ALPHA"))
+        const rect = editor.textArea.positionToRectangle(positionOf("ALPHA"))
+        compare(mark.x, rect.x)
+        compare(mark.y, rect.y)
+        verify(mark.width > 0)
+
+        keyClick(Qt.Key_Return)
+        compare(editor.textArea.selectedText, "alpha")
+        compare(editor.textArea.selectionStart, positionOf("alpha"))
+        keyClick(Qt.Key_F3)
+        compare(editor.textArea.selectedText, "ALPHA")
+        keyClick(Qt.Key_Return)
+        compare(bar.current, 0, "next wraps to the first match")
+        keyClick(Qt.Key_Return, Qt.ShiftModifier)
+        compare(editor.textArea.selectedText, "ALPHA", "previous wraps to the last match")
+        keyClick(Qt.Key_F3, Qt.ShiftModifier)
+        compare(editor.textArea.selectedText, "alpha")
+        verify(bar.field.activeFocus, "moving keeps the focus in the field")
+
+        findChild(bar, "findCase").click()
+        verify(bar.caseSensitive)
+        compare(bar.matches.length, 1)
+        compare(editor.textArea.selectedText, "alpha")
+        compare(findChild(bar, "findStatus").text, "1 of 1")
+        findChild(bar, "findCase").click()
+        compare(bar.matches.length, 3)
+
+        // An edit while the bar is open finds the term in the new text.
+        editor.textArea.insert(0, "alpha ")
+        compare(bar.matches.length, 4)
+        editor.textArea.remove(0, 6)
+        compare(bar.matches.length, 3)
+        compare(editor.text, draft)
+        // Without a selected match, the status counts the matches.
+        editor.textArea.cursorPosition = 0
+        editor.textArea.insert(editor.textArea.length, "!")
+        compare(bar.current, -1)
+        compare(findChild(bar, "findStatus").text, "3 matches")
+        editor.textArea.remove(editor.textArea.length - 1, editor.textArea.length)
+        compare(editor.text, draft)
+
+        bar.field.forceActiveFocus()
+        keyClick(Qt.Key_Escape)
+        verify(!bar.opened)
+        tryCompare(editor.textArea, "activeFocus", true)
+        compare(findMarks().length, 0)
+
+        compare(editor.text, draft, "find leaves the draft as it was")
+        verify(editor.textArea.canUndo)
+        for (let step = 0; step < 50 && editor.textArea.canUndo; ++step)
+            editor.textArea.undo()
+        compare(shown(), "Alpha beta\nGamma alpha", "undo still removes the typed text")
+    }
+
+    function test_findReportsNoMatches() {
+        editor.text = "Some words"
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        const bar = editor.findBar
+        typeText("missing")
+        compare(bar.matches.length, 0)
+        compare(bar.current, -1)
+        const status = findChild(bar, "findStatus")
+        verify(status.text)
+        compare(status.text, "No matches")
+        compare(status.color, Kirigami.Theme.negativeTextColor)
+        verify(!findChild(bar, "findNext").enabled)
+        verify(!findChild(bar, "findPrevious").enabled)
+        compare(editor.textArea.selectedText, "")
+        // F3 with no match changes nothing.
+        keyClick(Qt.Key_F3)
+        compare(editor.text, "Some words")
+        findChild(bar, "findClose").click()
+        verify(!bar.opened)
+        tryCompare(editor.textArea, "activeFocus", true)
+    }
+
+    // A selection on one line becomes the term, and a match far down the note scrolls into view.
+    function test_findRevealsTheMatch() {
+        let body = "First paragraph"
+        for (let line = 1; line <= 60; ++line)
+            body += "\n\nLine " + line
+        editor.text = body + "\n\nThe needle"
+        verify(waitForPolish(editor.textArea))
+        const flickable = editor.textArea.parent.parent as Flickable
+        verify(flickable)
+        compare(flickable.contentY, 0)
+        editor.textArea.select(0, 5)
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        compare(editor.findBar.field.text, "First")
+        editor.findBar.field.selectAll()
+        typeText("needle")
+        compare(editor.textArea.selectedText, "needle")
+        const rect = editor.textArea.positionToRectangle(positionOf("needle"))
+        verify(flickable.contentY > 0)
+        verify(rect.y >= flickable.contentY && rect.y + rect.height <= flickable.contentY + flickable.height,
+               "the match shows in the editor")
+        // The bar takes room below the text instead of covering it.
+        const barTop = editor.findBar.mapToItem(editor, 0, 0).y
+        verify(flickable.mapToItem(editor, 0, flickable.height).y <= barTop)
     }
 }

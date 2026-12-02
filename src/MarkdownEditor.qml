@@ -19,11 +19,14 @@ FocusScope {
         if (markdownDocument.markdown === text)
             return
         markdownDocument.markdown = text
+        findBar.close()
         editor.showStart()
     }
     onVisibleChanged: {
         if (visible)
             editor.showStart()
+        else
+            findBar.close()
     }
     function showStart() {
         area.cursorPosition = 0
@@ -42,6 +45,31 @@ FocusScope {
     readonly property alias textArea: area
     // The note style that the reader also uses (JOPL-0165).
     readonly property alias noteStyle: noteStyle
+    // Find in the draft (JOPL-0048). Ctrl+F opens the bar; Escape closes it.
+    readonly property alias findBar: findBar
+    readonly property bool findOpen: findBar.opened
+    // Main clears icon names for a moment to reload them after a theme change.
+    property alias hideIcons: findBar.hideIcons
+    function openFind() {
+        findBar.open()
+    }
+    function closeFind() {
+        findBar.close()
+    }
+    // Scrolls the editor so the text from start to end shows.
+    function reveal(start: int, end: int) {
+        const flickable = scroll.contentItem as Flickable
+        if (!flickable)
+            return
+        const first = area.positionToRectangle(start)
+        const last = area.positionToRectangle(end)
+        const top = first.y - area.topPadding
+        const bottom = last.y + last.height + area.bottomPadding
+        if (top < flickable.contentY)
+            flickable.contentY = Math.max(0, top)
+        else if (bottom > flickable.contentY + flickable.height)
+            flickable.contentY = Math.min(bottom - flickable.height, Math.max(0, flickable.contentHeight - flickable.height))
+    }
 
     // The formatting at a text position; see MarkdownDocument.formatAt().
     function formatAt(position: int): var {
@@ -104,19 +132,31 @@ FocusScope {
 
     // The text area carries the name for assistive technology.
     Accessible.ignored: true
-    // The scroll view is not a focus scope, so focus goes to the text area explicitly.
+    // The scroll view is not a focus scope, so focus goes to the text area explicitly, unless it goes
+    // to the find bar.
     onActiveFocusChanged: {
-        if (activeFocus)
+        if (activeFocus && !findBar.within(editor.Window.activeFocusItem))
             area.forceActiveFocus()
     }
 
     NoteStyle {
         id: noteStyle
     }
+    Shortcut {
+        objectName: "findShortcut"
+        sequences: [StandardKey.Find]
+        // While the editor or its find bar has the focus. Main opens the bar from the rest of the draft.
+        enabled: editor.enabled && editor.activeFocus
+        onActivated: findBar.open()
+    }
 
     C.ScrollView {
         id: scroll
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: findBar.opened ? findBar.top : parent.bottom
+        anchors.bottomMargin: findBar.opened ? K.Units.smallSpacing : 0
         C.TextArea {
             id: area
             objectName: "markdownEditorArea"
@@ -160,7 +200,41 @@ FocusScope {
                     Accessible.ignored: true
                 }
             }
+            // The find matches, in the theme's selection color, behind the text. The current match
+            // is the selection. A match that wraps is marked on its first line.
+            Repeater {
+                model: findBar.matches
+                Rectangle {
+                    id: matchMark
+                    objectName: "findMatch"
+                    required property var modelData
+                    readonly property bool current: area.contentHeight + area.contentWidth >= 0 && matchMark.modelData.end <= area.length
+                    readonly property rect first: matchMark.current ? area.positionToRectangle(matchMark.modelData.start) : Qt.rect(0, 0, 0, 0)
+                    readonly property rect last: matchMark.current ? area.positionToRectangle(matchMark.modelData.end) : Qt.rect(0, 0, 0, 0)
+                    visible: matchMark.current
+                    z: -0.25
+                    x: matchMark.first.x
+                    y: matchMark.first.y
+                    width: (matchMark.last.y === matchMark.first.y ? matchMark.last.x : area.width - area.rightPadding) - matchMark.first.x
+                    height: matchMark.first.height
+                    radius: K.Units.cornerRadius / 2
+                    color: Qt.rgba(K.Theme.highlightColor.r, K.Theme.highlightColor.g, K.Theme.highlightColor.b, 0.35)
+                    Accessible.ignored: true
+                }
+            }
         }
+    }
+    MarkdownFindBar {
+        id: findBar
+        objectName: "markdownFindBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: area.leftPadding - K.Units.smallSpacing
+        anchors.rightMargin: area.rightPadding - K.Units.smallSpacing
+        area: area
+        enabled: editor.enabled
+        onReveal: (start, end) => editor.reveal(start, end)
     }
     // Takes files from the file manager. Text and other data keep the text area's own handling.
     DropArea {

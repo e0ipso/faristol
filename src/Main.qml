@@ -1409,11 +1409,15 @@ C.ApplicationWindow {
     Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible;onActivated:configure.open()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
+    // Ctrl+F finds in the note text from anywhere in the draft; the editor handles it while it has the focus (JOPL-0048).
+    Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
     Shortcut {
         sequence:"Escape"
         enabled:!discard.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
         onActivated: {
-            if (win.editing)
+            if (win.editing && bodyInput.findOpen)
+                bodyInput.closeFind()
+            else if (win.editing)
                 win.cancelEdit()
             else if (win.searchActive)
                 win.closeSearch()
@@ -2528,7 +2532,7 @@ C.ApplicationWindow {
                     }
                     // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).
                     MarkdownEditor {
-                        id:bodyInput;objectName:"draftBody";enabled:!win.pending
+                        id:bodyInput;objectName:"draftBody";enabled:!win.pending;hideIcons:win.refreshingIcons
                         Layout.fillWidth:true;Layout.fillHeight:true
                         font:win.font
                         // Align the text with the column, as in the reader; the padding holds the focus frame.
