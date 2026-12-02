@@ -19,6 +19,8 @@ TestCase {
 
     SignalSpy { id: library; target: service; signalName: "libraryReady" }
     SignalSpy { id: search; target: service; signalName: "searchLoadFinished" }
+    SignalSpy { id: reconciled; target: service; signalName: "searchNotesReconciled" }
+    SignalSpy { id: bodies; target: service; signalName: "searchBodiesReady" }
     SignalSpy { id: opened; target: service; signalName: "noteReady" }
     SignalSpy { id: saved; target: service; signalName: "saved" }
     SignalSpy { id: failed; target: service; signalName: "failed" }
@@ -35,7 +37,7 @@ TestCase {
             is_locked: 0, deleted_time: 0, share_id: ""
         }, metadata), {}, [], false)
         service.discardCreateDraft()
-        for (const spy of [library, search, opened, saved, failed])
+        for (const spy of [library, search, reconciled, bodies, opened, saved, failed])
             spy.clear()
     }
 
@@ -88,6 +90,66 @@ TestCase {
         const detailRequests = requests("GET", "/notes/" + otherNoteId)
         verify(detailRequests[detailRequests.length - 1].fields.split(",").includes("body"))
         compare(fixture.unexpectedConnections, 0)
+    }
+
+    function searchedBodies() {
+        return Object.assign({}, ...bodies.signalArguments.map(args => args[0]))
+    }
+
+    function test_searchReconcilesMovedNote() {
+        fixture.reset(fixture.storedNote(), {parent_id: otherFolderId, title: "Renamed"}, [], false)
+        const [, notes] = connectFixture()
+        compare(notes[0].parent_id, folderId)
+        compare(search.signalArguments[0][0], true)
+        compare(reconciled.count, 1)
+        const [updated, removed] = reconciled.signalArguments[0]
+        compare(removed, [])
+        compare(updated.length, 1)
+        compare(updated[0].id, noteId)
+        compare(updated[0].parent_id, otherFolderId)
+        compare(updated[0].title, "Renamed")
+        compare(updated[0].updated_time, detailTime)
+        compare(updated[0].body, undefined)
+        compare(searchedBodies()[noteId], originalBody)
+    }
+
+    function test_searchDropsDeletedNote() {
+        fixture.setSecondNote(Object.assign(fixture.storedNote(), {id: otherNoteId, title: "Deleted later"}))
+        fixture.setDetailReply(otherNoteId, 404, '{"error":"Note not found"}')
+        const [, notes] = connectFixture()
+        compare(notes.map(note => note.id), [noteId, otherNoteId])
+        compare(search.signalArguments[0][0], true)
+        compare(reconciled.count, 1)
+        compare(reconciled.signalArguments[0][0], [])
+        compare(reconciled.signalArguments[0][1], [otherNoteId])
+        compare(Object.keys(searchedBodies()), [noteId])
+    }
+
+    function test_searchRetriesFailedDetail_data() {
+        return [
+            {tag: "transient", status: 503, body: '{"error":"Temporary fixture failure"}'},
+            {tag: "malformed", status: 200, body: "{"}
+        ]
+    }
+
+    function test_searchRetriesFailedDetail(data) {
+        fixture.setDetailReply(noteId, data.status, data.body)
+        connectFixture()
+        compare(search.signalArguments[0][0], false)
+        compare(reconciled.count, 0)
+        compare(bodies.count, 0)
+
+        search.clear()
+        service.retrySearchLoad()
+        compare(waitForSignal(search)[0], false)
+        compare(reconciled.count, 0)
+
+        fixture.clearDetailReplies()
+        search.clear()
+        service.retrySearchLoad()
+        compare(waitForSignal(search)[0], true)
+        compare(reconciled.count, 0)
+        compare(searchedBodies()[noteId], originalBody)
     }
 
     function test_rejectedToken() {

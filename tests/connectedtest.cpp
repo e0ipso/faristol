@@ -132,9 +132,21 @@ public:
         }
     }
 
+    // Answers every detail read of the note with this status and raw body until the next reset.
+    Q_INVOKABLE void setDetailReply(const QString &noteId, int status, const QString &body)
+    {
+        detailReplies.insert(u"/notes/"_s + noteId, {status, body.toUtf8()});
+    }
+
+    Q_INVOKABLE void clearDetailReplies()
+    {
+        detailReplies.clear();
+    }
+
     Q_INVOKABLE void reset(QVariantMap note, QVariantMap overrides, QStringList omitted, bool forbidden)
     {
         releaseNoteDetails(false);
+        detailReplies.clear();
         stored = QJsonObject::fromVariantMap(note);
         secondNote = {};
         unlistedNotebook = {};
@@ -237,6 +249,8 @@ private:
         const QUrlQuery query(url);
         if (query.queryItemValue(u"token"_s) != token)
             return {403, R"({"error":"Invalid token"})"};
+        if (method == "GET" && detailReplies.contains(path))
+            return detailReplies.value(path);
         const auto fields = query.queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
         const auto page = query.queryItemValue(u"page"_s).toInt();
         const bool more = paginated && page == 1;
@@ -363,6 +377,7 @@ private:
     QJsonObject written;
     QString heldDetailPath;
     QList<DetailReply> heldDetails;
+    QMap<QString, std::pair<int, QByteArray>> detailReplies;
     QMap<QString, QJsonObject> createdNotes;
     QVariantList requests;
     int unexpectedConnections = 0;

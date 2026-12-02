@@ -63,6 +63,10 @@ C.ApplicationWindow {
     property string searchState: "complete"
     property var searchBodies: new Map()
     property int searchLoadGeneration: 0
+    // Notebook lookups for search rows that moved into a notebook missing from the library list.
+    // Their request IDs are negative so they never match a note-open request.
+    property var searchNotebookRequests: new Map()
+    property int searchNotebookRequestId: 0
     property string sourceName: online ? qsTr("Local Joplin") : qsTr("Sample library")
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
     Component.onCompleted: {
@@ -202,6 +206,37 @@ C.ApplicationWindow {
         const bodies = new Map(searchBodies)
         bodies.set(note.id, {body: note.deleted_time ? undefined : note.body, generation: searchLoadGeneration})
         searchBodies = bodies
+    }
+
+    function reconcileSearchNotes(updated, removed) {
+        const gone = new Set(removed)
+        const current = new Map(updated.map(row => [row.id, row]))
+        notes = notes.filter(note => !gone.has(note.id)).map(note => {
+            const row = current.get(note.id)
+            // A note open may already have recorded a newer version of the same note.
+            return row && row.updated_time >= note.updated_time ? Object.assign({}, note, row) : note
+        })
+        if (gone.size) {
+            const bodies = new Map(searchBodies)
+            for (const id of gone)
+                bodies.delete(id)
+            searchBodies = bodies
+        }
+        for (const row of updated)
+            resolveSearchNotebook(row.parent_id)
+    }
+
+    function resolveSearchNotebook(id) {
+        if (!id || byId.has(id) || Array.from(searchNotebookRequests.values()).includes(id))
+            return
+        const requestId = -(++searchNotebookRequestId)
+        searchNotebookRequests = new Map(searchNotebookRequests).set(requestId, id)
+        service.loadNotebook(id, requestId)
+    }
+
+    function addNotebook(notebook) {
+        if (!byId.has(notebook.id))
+            books = books.concat([notebook]).sort((a, b) => a.title.localeCompare(b.title))
     }
 
     function retrySearch() {
@@ -531,6 +566,7 @@ C.ApplicationWindow {
         function onLibraryReady(f,n){
             win.closeSearch()
             win.searchBodies=new Map()
+            win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
             win.connectedLastReadId=""
@@ -552,6 +588,9 @@ C.ApplicationWindow {
                     bodies.set(id, {body: batch[id]})
             }
             win.searchBodies = bodies
+        }
+        function onSearchNotesReconciled(updated, removed) {
+            win.reconcileSearchNotes(updated, removed)
         }
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
         function onNotePreviewReady(requestId, note) {
@@ -577,10 +616,19 @@ C.ApplicationWindow {
             }
         }
         function onNotebookResolved(requestId, notebook, reason) {
+            if (win.searchNotebookRequests.has(requestId)) {
+                const requests = new Map(win.searchNotebookRequests)
+                requests.delete(requestId)
+                win.searchNotebookRequests = requests
+                // An unresolved notebook leaves the row in place; opening the note looks it up again.
+                if (!reason)
+                    win.addNotebook(notebook)
+                return
+            }
             if (!win.isOpeningNote(requestId))
                 return
             if (!reason)
-                win.books = win.books.concat([notebook]).sort((a, b) => a.title.localeCompare(b.title))
+                win.addNotebook(notebook)
             win.finishNoteOpen(win.openingNote.details, reason)
         }
         function onNoteOpenFailed(requestId, reason) {

@@ -21,6 +21,8 @@ public:
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
     void searchBodiesReady(QVariantMap bodies);
+    // Notes whose details no longer match the library list: moved or renamed rows, and IDs Joplin no longer has.
+    void searchNotesReconciled(QVariantList updated, QStringList removed);
     void searchLoadFinished(bool complete);
     void noteReady(int requestId, QVariantMap note);
     void noteOpenFailed(int requestId, QString reason);
@@ -46,6 +48,8 @@ private:
         QVariantList notes;
         QVariantList failed;
         QVariantMap bodies;
+        QVariantList updated;
+        QStringList removed;
         qsizetype next = 0;
         int inFlight = 0;
     };
@@ -62,6 +66,8 @@ private:
     void pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page);
     void activateLibrary(const LibraryLoad &library);
     void loadSearchBodies(const std::shared_ptr<SearchLoad> &load);
+    void flushSearchChanges(SearchLoad &load, bool finished);
+    static bool indexSearchDetails(SearchLoad &load, const QVariantMap &row, const QJsonObject &note);
     void fetchNote(QString id, std::function<void(QVariantMap)> loaded, std::function<void(QString)> failed);
     void request(const Credentials &connection,
                  QString path,

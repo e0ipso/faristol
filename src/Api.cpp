@@ -14,6 +14,7 @@ namespace
 {
 const auto noteFields = u"id,parent_id,title,body,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time,share_id"_s;
 const auto notebookFields = u"id,parent_id,title,icon"_s;
+const QStringList noteListFields{u"id"_s, u"parent_id"_s, u"title"_s, u"updated_time"_s, u"is_todo"_s, u"deleted_time"_s};
 
 bool validFlag(QJsonValue value)
 {
@@ -140,7 +141,7 @@ void Api::requestFailed(int status)
 }
 void Api::pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page)
 {
-    const QString fields = fetchingFolders ? notebookFields : u"id,parent_id,title,updated_time,is_todo,deleted_time"_s;
+    const QString fields = fetchingFolders ? notebookFields : noteListFields.join(u',');
     request(
         library->credentials,
         fetchingFolders ? u"folders"_s : u"notes"_s,
@@ -219,10 +220,8 @@ void Api::loadSearchBodies(const std::shared_ptr<SearchLoad> &load)
 
     // Leave room for interactive reads and writes on the same connection.
     constexpr int parallelRequests = 4;
-    constexpr int batchSize = 16;
     const bool finished = !load->inFlight && load->next == load->notes.size();
-    if (!load->bodies.isEmpty() && (finished || load->bodies.size() >= batchSize))
-        Q_EMIT searchBodiesReady(std::exchange(load->bodies, {}));
+    flushSearchChanges(*load, finished);
     if (finished) {
         load->notes.clear();
         load->next = 0;
@@ -249,25 +248,53 @@ void Api::loadSearchBodies(const std::shared_ptr<SearchLoad> &load)
             0,
             "GET",
             {},
-            [this, load, row, id, finish](QJsonObject note) {
+            [this, load, row, finish](QJsonObject note) {
                 if (searchLoad != load)
                     return;
-                if (id.isEmpty() || note[u"id"_s] != QJsonValue(id) || note[u"parent_id"_s].toString() != row.value(u"parent_id"_s).toString()
-                    || !validNoteDetails(note) || note[u"updated_time"_s].toInteger() < row.value(u"updated_time"_s).toLongLong()) {
-                    finish(true);
-                    return;
-                }
-                if (!note[u"deleted_time"_s].toInteger()) {
-                    const auto readable = noteForReader(note);
-                    if (readable.contains(u"body"_s))
-                        load->bodies.insert(id, readable.value(u"body"_s));
-                }
-                finish(false);
+                finish(!indexSearchDetails(*load, row, note));
             },
-            [finish](int) {
-                finish(true);
+            [this, load, id, finish](int status) {
+                if (searchLoad != load)
+                    return;
+                // Joplin answers 404 once a note is permanently deleted, so retrying cannot recover it.
+                const bool deleted = status == 404 && !id.isEmpty();
+                if (deleted)
+                    load->removed.append(id);
+                finish(!deleted);
             });
     }
+}
+bool Api::indexSearchDetails(SearchLoad &load, const QVariantMap &row, const QJsonObject &note)
+{
+    const auto id = row.value(u"id"_s).toString();
+    if (id.isEmpty() || note[u"id"_s] != QJsonValue(id) || !validNoteDetails(note)
+        || note[u"updated_time"_s].toInteger() < row.value(u"updated_time"_s).toLongLong())
+        return false;
+    // The note moved or was renamed after the library list was read; the details are the current state.
+    if (note[u"parent_id"_s].toString() != row.value(u"parent_id"_s).toString() || note[u"title"_s].toString() != row.value(u"title"_s).toString()) {
+        QVariantMap current;
+        for (const auto &field : noteListFields)
+            current.insert(field, note[field].toVariant());
+        load.updated.append(current);
+    }
+    if (!note[u"deleted_time"_s].toInteger()) {
+        const auto readable = noteForReader(note);
+        if (readable.contains(u"body"_s))
+            load.bodies.insert(id, readable.value(u"body"_s));
+    }
+    return true;
+}
+void Api::flushSearchChanges(SearchLoad &load, bool finished)
+{
+    constexpr qsizetype batchSize = 16;
+    const auto pending = load.bodies.size() + load.updated.size() + load.removed.size();
+    if (!pending || (!finished && pending < batchSize))
+        return;
+    // Rows first, so the bodies that follow belong to notes with their current notebook.
+    if (!load.updated.isEmpty() || !load.removed.isEmpty())
+        Q_EMIT searchNotesReconciled(std::exchange(load.updated, {}), std::exchange(load.removed, {}));
+    if (!load.bodies.isEmpty())
+        Q_EMIT searchBodiesReady(std::exchange(load.bodies, {}));
 }
 void Api::loadNote(QString id, int requestId)
 {
