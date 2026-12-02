@@ -246,6 +246,22 @@ TestCase {
         compare(note.Accessible.description, "Note")
     }
 
+    function test_searchHeadings() {
+        openSample()
+        startSearch()
+        enterQuery("Procedures")
+        const groups = visibleItems(control("searchResultsScroll"), item => item.objectName === "searchGroupHeading")
+        compare(groups.map(item => item.text), ["Notes", "Notebooks"])
+        for (const group of groups) {
+            compare(group.Accessible.role, Accessible.Heading)
+            compare(group.Accessible.name, group.text)
+        }
+        const title = control("searchPreviewTitle")
+        tryVerify(() => title.visible && title.text.length > 0)
+        compare(title.Accessible.role, Accessible.Heading)
+        compare(title.Accessible.name, title.text)
+    }
+
     function test_previewLinksStayInert() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: [
             sampleNote("linked", "Linked reference", "See [the guide](https://example.test/guide) and [gate](:/gate).")

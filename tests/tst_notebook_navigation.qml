@@ -72,6 +72,25 @@ TestCase {
         }
     }
 
+    function expectHeading(item, text) {
+        compare(item.text, text)
+        compare(item.Accessible.role, Accessible.Heading, text + " is a heading")
+        compare(item.Accessible.name, text)
+    }
+
+    function test_titlesAreHeadings() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        expectHeading(visibleItem(item => item.objectName === "shelfTitle", "Shelf title"), "Notebooks")
+        const notebooks = Sample.books.filter(book => !book.parent_id).length
+        expectHeading(visibleItem(item => item.objectName === "notebooksHeading", "Notebooks label"),
+                      notebooks + " notebooks")
+        win.openBook(win.byId.get("bravo"))
+        tryVerify(() => win.book?.id === "bravo")
+        const sidebarHeading = visibleItem(item => item.objectName === "sidebarHeading", "Sidebar group heading")
+        expectHeading(sidebarHeading, sidebarHeading.text)
+        verify(sidebarHeading.text.length > 0)
+    }
+
     function test_mixedBravo() {
         const notes = Sample.notes()
         // Keep the sample notes and give the Procedures sidebar enough rows to scroll.

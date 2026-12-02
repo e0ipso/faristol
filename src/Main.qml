@@ -1063,7 +1063,9 @@ C.ApplicationWindow {
     // Assistive technology hears a status or alert when its text changes, without a focus move.
     component StatusText: Txt {Accessible.role:Accessible.StatusBar;Accessible.name:text}
     component Alert: K.InlineMessage {type:K.MessageType.Error;Accessible.role:Accessible.AlertMessage;Accessible.name:text}
-    component BigTitle: Txt {font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal}
+    // Page titles and section labels, reachable with screen-reader heading navigation.
+    component Heading: Txt {Accessible.role:Accessible.Heading;Accessible.name:text}
+    component BigTitle: Heading {font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal}
     ColumnLayout {
         anchors.fill:parent;spacing:0
         GridLayout {
@@ -1251,7 +1253,7 @@ C.ApplicationWindow {
                                 id:sidebarHeading
                                 RowLayout {
                                     spacing:K.Units.largeSpacing
-                                    Txt {
+                                    Heading {
                                         objectName:"sidebarHeading"
                                         Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
                                         Layout.bottomMargin:K.Units.smallSpacing
@@ -1350,7 +1352,7 @@ C.ApplicationWindow {
                         Layout.fillWidth:true;Layout.margins:Math.min(shelfScroll.availableWidth*.12,3*win.u);spacing:K.Units.largeSpacing
                         RowLayout {
                             Layout.fillWidth:true;spacing:K.Units.largeSpacing
-                            BigTitle {Layout.fillWidth:true;elide:Text.ElideRight;text:win.book?win.label(win.book):qsTr("Notebooks")}
+                            BigTitle {objectName:"shelfTitle";Layout.fillWidth:true;elide:Text.ElideRight;text:win.book?win.label(win.book):qsTr("Notebooks")}
                             Button {
                                 id:resumeAction
                                 visible:!win.book&&!!win.resumeNote
@@ -1369,7 +1371,7 @@ C.ApplicationWindow {
                         }
                         RowLayout {
                             Layout.fillWidth:true
-                            Txt {text:win.subbooks(win.book).length+" "+(win.subbooks(win.book).length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
+                            Heading {objectName:"notebooksHeading";text:win.subbooks(win.book).length+" "+(win.subbooks(win.book).length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
                             Rule {Layout.leftMargin:K.Units.smallSpacing}
                         }
                         Grid {
@@ -1436,7 +1438,7 @@ C.ApplicationWindow {
                             }
                         }
                         RowLayout {visible:win.contents.length>0;Layout.fillWidth:true;Layout.topMargin:2*K.Units.largeSpacing
-                            Txt {text:qsTr("Notes")+" · "+win.contents.length;font.bold:true}
+                            Heading {objectName:"notesHeading";text:qsTr("Notes")+" · "+win.contents.length;font.bold:true}
                             Rule {}
                         }
                         Repeater {model:win.contents
@@ -1716,7 +1718,7 @@ C.ApplicationWindow {
                                 visible:modelData.results.length>0
                                 RowLayout {
                                     Layout.fillWidth:true
-                                    Txt {text:group.modelData.title;font.bold:true}
+                                    Heading {objectName:"searchGroupHeading";text:group.modelData.title;font.bold:true}
                                     Rule {}
                                 }
                                 Repeater {
