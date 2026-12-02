@@ -1183,6 +1183,35 @@ TestCase {
         compare(fixture.storedNote().body, fidelityBody)
     }
 
+    // F2 opens a note taller than the editor at its first block, with the caret at the start, also
+    // when the same note opens again after the caret went to its end (JOPL-0181).
+    function test_editorOpensAtTheTop() {
+        let longBody = "First paragraph"
+        for (let line = 1; line <= 60; ++line)
+            longBody += "\n\nLine " + line
+        resetFixture(longBody)
+        connectFixture()
+        openFixtureNotebook()
+        const body = findChild(win.contentItem, "draftBody")
+        const area = body.textArea
+        const flickable = area.parent.parent as Flickable
+        verify(flickable)
+        for (const round of ["first", "again"]) {
+            keyClick(Qt.Key_F2)
+            tryCompare(body, "activeFocus", true)
+            verify(waitForPolish(win))
+            verify(flickable.contentHeight > flickable.height, "the note is taller than the editor")
+            compare(area.cursorPosition, 0, round)
+            compare(flickable.contentY, 0, round)
+            verify(!area.canUndo, round)
+            area.cursorPosition = area.length
+            tryVerify(() => flickable.contentY > 0, 1000, "the view follows the caret to the end")
+            clickVisibleText("Cancel")
+            tryCompare(win, "editing", false)
+        }
+        compare(fixture.lastWrite, {})
+    }
+
     function test_editorFidelitySave_data() {
         return [
             {tag: "title only", field: "draftTitle", input: "  Revised title  ", write: {title: "Revised title"}},

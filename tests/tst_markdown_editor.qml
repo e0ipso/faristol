@@ -548,4 +548,28 @@ TestCase {
         verify(editor.insertResource(editor.reserveInsertion(2), {id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", title: "warranty.pdf", mime: "application/pdf"}, ""))
         compare(editor.text, "```\ncode line\n```\n\n[warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)")
     }
+
+    // A body opens at its start with the view at the top, and an edit keeps the caret where it is
+    // (JOPL-0181). tst_connected.qml opens the editor again with F2.
+    function test_opensAtTheTop() {
+        const flickable = editor.textArea.parent.parent as Flickable
+        verify(flickable)
+        let body = "First paragraph"
+        for (let line = 1; line <= 60; ++line)
+            body += "\n\nLine " + line
+        editor.text = body
+        verify(waitForPolish(editor.textArea))
+        verify(flickable.contentHeight > flickable.height, "the body is taller than the editor")
+        compare(editor.textArea.cursorPosition, 0)
+        compare(flickable.contentY, 0)
+        verify(!editor.textArea.canUndo, "loading adds nothing to undo")
+        compare(editor.text, body)
+
+        editor.textArea.cursorPosition = editor.textArea.length
+        appendText("!")
+        compare(editor.textArea.cursorPosition, editor.textArea.length, "an edit keeps the caret")
+        tryVerify(() => flickable.contentY > 0, 1000, "the view follows the caret to the end")
+
+        compare(editor.text, body + "!")
+    }
 }

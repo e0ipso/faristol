@@ -13,7 +13,24 @@ FocusScope {
     id: editor
     // The note body as Markdown. Setting it loads the editor; editing updates it.
     property string text
-    onTextChanged: markdownDocument.markdown = text
+    // A new body, and the editor when it shows again, open at the start of the body with the view at
+    // the top (JOPL-0181). Edits come back as text the document already holds, so they keep the caret.
+    onTextChanged: {
+        if (markdownDocument.markdown === text)
+            return
+        markdownDocument.markdown = text
+        editor.showStart()
+    }
+    onVisibleChanged: {
+        if (visible)
+            editor.showStart()
+    }
+    function showStart() {
+        area.cursorPosition = 0
+        const flickable = scroll.contentItem as Flickable
+        if (flickable)
+            flickable.contentY = 0
+    }
     property alias placeholderText: area.placeholderText
     property alias leftPadding: area.leftPadding
     property alias rightPadding: area.rightPadding
@@ -98,6 +115,7 @@ FocusScope {
     }
 
     C.ScrollView {
+        id: scroll
         anchors.fill: parent
         C.TextArea {
             id: area
