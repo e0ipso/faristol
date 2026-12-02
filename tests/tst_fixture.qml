@@ -2,7 +2,7 @@ import QtTest
 import "../src/Sample.js" as Sample
 
 TestCase {
-    name: "SampleLibrary"
+    name: "Fixture"
 
     function test_nestedNotebook() {
         const procedure = Sample.books.find(book => book.id === "proc")
