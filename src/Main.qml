@@ -53,7 +53,8 @@ C.ApplicationWindow {
     readonly property bool canSearchBodies: librarySource === "fixture" || serviceLibrary
     // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
     readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
-    // Sources that accept edits and new notes. The folder source gains this with JOPL-0102.
+    // Sources that accept edits and new notes. The folder source gains this with JOPL-0102,
+    // except while library.syncFolderReadOnly reports end-to-end encryption.
     readonly property bool canSaveNotes: librarySource === "fixture" || serviceLibrary
     property int connectedPort: 41184
     property bool pending: false
@@ -105,10 +106,9 @@ C.ApplicationWindow {
     // Opens the sync folder if it passes validation and remembers it. A folder that fails
     // leaves an empty library with the reason. JOPL-0101 loads the folder's notebooks and notes.
     function openSyncFolder(folder) {
-        const reason = library.syncFolderProblem(folder)
+        const reason = library.openSyncFolder(folder)
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
-        library.closeLibrary()
         librarySource = reason ? "none" : "folder"
         books = []
         notes = []

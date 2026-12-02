@@ -1,7 +1,6 @@
 #include "Library.h"
 #include "Api.h"
-#include <QDir>
-#include <QFileInfo>
+#include "SyncTarget.h"
 
 using namespace Qt::StringLiterals;
 
@@ -42,10 +41,29 @@ void Library::attach(LibrarySource *source)
 
 void Library::activate(LibrarySource *source)
 {
+    // Another library replaces the open sync folder.
+    if (source)
+        setSyncFolder({}, false);
     if (active == source)
         return;
     active = source;
     Q_EMIT sourceChanged();
+}
+
+void Library::setSyncFolder(const QString &path, bool encrypted)
+{
+    if (syncFolder == path && syncFolderEncrypted == encrypted)
+        return;
+    const bool wasReadOnly = syncFolderReadOnly();
+    syncFolder = path;
+    syncFolderEncrypted = encrypted;
+    if (wasReadOnly != syncFolderReadOnly())
+        Q_EMIT syncFolderChanged();
+}
+
+bool Library::syncFolderReadOnly() const
+{
+    return !syncFolder.isEmpty() && syncFolderEncrypted;
 }
 
 QString Library::source() const
@@ -72,24 +90,12 @@ void Library::openFixture(const QVariantList &folders, const QVariantList &notes
     fixture.open(folders, notes);
 }
 
-void Library::closeLibrary()
+QString Library::openSyncFolder(const QString &path)
 {
+    const auto status = SyncTarget::inspect(path);
     activate(nullptr);
-}
-
-QString Library::syncFolderProblem(const QString &path) const
-{
-    const QFileInfo folder(path);
-    const auto shown = QDir::toNativeSeparators(path);
-    if (path.isEmpty() || folder.isRelative())
-        return tr("The stored sync folder is not a full path. Choose the Joplin sync folder again.");
-    if (!folder.exists())
-        return tr("Folio cannot find the sync folder %1. Connect its drive or choose the folder again.").arg(shown);
-    if (!folder.isDir())
-        return tr("%1 is not a folder. Choose the Joplin sync folder again.").arg(shown);
-    if (!folder.isReadable() || !folder.isExecutable())
-        return tr("Folio cannot read the sync folder %1. Check its permissions.").arg(shown);
-    return {};
+    setSyncFolder(status.problem.isEmpty() ? path : QString(), status.encrypted);
+    return status.problem;
 }
 
 void Library::loadNote(const QString &id, int requestId)
@@ -124,6 +130,14 @@ void Library::retrySearchLoad()
 
 void Library::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits)
 {
+    // The folder may have changed since it was opened, for example after a Joplin sync.
+    if (!syncFolder.isEmpty()) {
+        const auto problem = SyncTarget::writeProblem(syncFolder);
+        if (!problem.isEmpty()) {
+            Q_EMIT failed(problem);
+            return;
+        }
+    }
     if (active)
         active->saveNote(folder, original, edits);
     else

@@ -13,19 +13,21 @@ class Library : public QObject
     Q_OBJECT
     // "none", "service" or "fixture".
     Q_PROPERTY(QString source READ source NOTIFY sourceChanged)
+    // The open sync folder uses end-to-end encryption, so Folio must not write to it.
+    Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
 public:
     explicit Library(Api *service, QObject *parent = nullptr);
 
     QString source() const;
+    bool syncFolderReadOnly() const;
 
     Q_INVOKABLE void connectService(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void disconnectService();
     // Opens the sample library with these rows. Edits stay in memory.
     Q_INVOKABLE void openFixture(const QVariantList &folders, const QVariantList &notes);
-    // Closes the active source; later operations fail until a source emits libraryReady.
-    Q_INVOKABLE void closeLibrary();
-    // Returns why Folio cannot open this sync folder, or an empty string. JOPL-0100 adds format checks.
-    Q_INVOKABLE QString syncFolderProblem(const QString &path) const;
+    // Validates the sync folder and, if it passes, makes it the open folder. Returns why Folio
+    // cannot open it, or an empty string. The folder is checked again before every save.
+    Q_INVOKABLE QString openSyncFolder(const QString &path);
 
     Q_INVOKABLE void loadNote(const QString &id, int requestId);
     Q_INVOKABLE void previewNote(const QString &id, int requestId);
@@ -37,6 +39,7 @@ public:
 
 Q_SIGNALS:
     void sourceChanged();
+    void syncFolderChanged();
     void libraryReady(QVariantList folders, QVariantList notes);
     void searchBodiesReady(QVariantMap bodies);
     void searchNotesReconciled(QVariantList updated, QStringList removed);
@@ -53,9 +56,12 @@ private:
     Api *service;
     FixtureSource fixture;
     LibrarySource *active = nullptr;
+    QString syncFolder;
+    bool syncFolderEncrypted = false;
 
     void attach(LibrarySource *source);
     void activate(LibrarySource *source);
+    void setSyncFolder(const QString &path, bool encrypted);
     template<typename... Args>
     void relay(LibrarySource *source, void (LibrarySource::*from)(Args...), void (Library::*to)(Args...));
 };

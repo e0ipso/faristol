@@ -40,8 +40,11 @@ TestCase {
         win = null
     }
 
+    // A disposable folder with the info.json of a plain Joplin sync target, version 3.
     function existingFolder() {
-        return new URL(StandardPaths.writableLocation(StandardPaths.TempLocation)).pathname
+        return fixture.makeSyncFolder(JSON.stringify({
+            version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"
+        }))
     }
 
     function connectionKeys() {

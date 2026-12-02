@@ -3,6 +3,8 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDir>
+#include <QFile>
 #include <QDesktopServices>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -286,6 +288,35 @@ public:
         QSettings().clear();
     }
 
+    // Creates a disposable sync folder inside a temporary directory, never in a Joplin profile.
+    // An empty text leaves that file out. Returns the folder's absolute path.
+    Q_INVOKABLE QString makeSyncFolder(const QString &infoJson, const QString &versionText = QString())
+    {
+        if (!syncFolders.isValid())
+            qFatal("Could not create disposable sync folders");
+        QDir root(syncFolders.path());
+        const auto name = u"sync-"_s + QString::number(++syncFolderCount);
+        if (!root.mkdir(name) || !root.mkdir(name + u"/.sync"_s))
+            qFatal("Could not create a disposable sync folder");
+        const auto path = root.filePath(name);
+        if (!infoJson.isEmpty())
+            writeSyncFile(path, u"info.json"_s, infoJson);
+        if (!versionText.isEmpty())
+            writeSyncFile(path, u".sync/version.txt"_s, versionText);
+        return path;
+    }
+
+    // Replaces a file in a folder that makeSyncFolder created.
+    Q_INVOKABLE void writeSyncFile(const QString &folder, const QString &name, const QString &text)
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
+            qFatal("Sync files are written only in disposable sync folders");
+        QFile out(QDir(folder).filePath(name));
+        const auto bytes = text.toUtf8();
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(bytes) != bytes.size())
+            qFatal("Could not write a disposable sync file");
+    }
+
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
     {
         unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};
@@ -466,6 +497,8 @@ private:
     bool commitWrite = true;
     bool denyDetails = false;
     QString handoff;
+    QTemporaryDir syncFolders;
+    int syncFolderCount = 0;
 };
 
 class ConnectedSetup : public QObject

@@ -8,7 +8,8 @@ set_tests_properties(folio.fixture folio.artwork-catalog folio.cover-contrast PR
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
-    ../src/Library.cpp ../src/Library.h ../src/LibrarySource.cpp ../src/LibrarySource.h)
+    ../src/Library.cpp ../src/Library.h ../src/LibrarySource.cpp ../src/LibrarySource.h
+    ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
 target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Network Qt6::Widgets)
 add_test(NAME folio.connected-reader COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connected.qml")
