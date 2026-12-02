@@ -100,8 +100,14 @@ TestCase {
         compare(fixture.unexpectedConnections, 0)
     }
 
+    // Each batch maps a note ID to {body, markup_language}; this returns the bodies by ID.
     function searchedBodies() {
-        return Object.assign({}, ...bodies.signalArguments.map(args => args[0]))
+        const batches = Object.assign({}, ...bodies.signalArguments.map(args => args[0]))
+        for (const id of Object.keys(batches)) {
+            compare(batches[id].markup_language, 1, id)
+            batches[id] = batches[id].body
+        }
+        return batches
     }
 
     function test_searchReconcilesMovedNote() {

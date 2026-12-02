@@ -655,6 +655,47 @@ TestCase {
         compare(fixture.unexpectedConnections, 0)
     }
 
+    readonly property string htmlBody: "<p>Fish &amp; rice with saffron.</p><script>var hiddenScriptWord = 1</script>"
+        + "<style>.hiddenStyleWord { color: red }</style><p>Serve warm.</p>"
+
+    // HTML note bodies are read as HTML in both sources: entities decoded, scripts and styles dropped.
+    function test_htmlBodyExcerpts_data() {
+        return [{tag: "connected", connected: true}, {tag: "sample library", connected: false}]
+    }
+
+    function test_htmlBodyExcerpts(data) {
+        if (data.connected) {
+            const html = Object.assign(connectedNote(secondNoteId, "Dinner plan", htmlBody), {markup_language: 2})
+            startConnected(connectedNote(firstNoteId, "Premiere handbook", "Fish & chips on **Friday**."), html)
+            connectFixture()
+        } else {
+            const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+            const html = Object.assign(sampleNote(secondNoteId, "Dinner plan", htmlBody), {markup_language: 2})
+            const markdown = sampleNote(firstNoteId, "Premiere handbook", "Fish & chips on **Friday**.")
+            openWindow({fixtureBooks: books, fixtureNotes: [markdown, html].concat(Sample.notes())})
+        }
+        tryCompare(win, "searchState", "complete")
+        startSearch()
+
+        enterQuery("fish & rice")
+        compare(win.searchResults.notes.map(result => result.id), [secondNoteId])
+        const note = win.searchResults.notes[0]
+        verify(note.excerpt.startsWith("Fish & rice with saffron."), note.excerpt)
+        compare(note.matchRanges.excerpt.map(range => note.excerpt.substr(range.start, range.length)), ["Fish & rice"])
+        for (const hidden of ["&amp;", "hiddenScriptWord", "hiddenStyleWord", "<p>"])
+            verify(!note.excerpt.includes(hidden), hidden + " in " + note.excerpt)
+
+        for (const term of ["hiddenScriptWord", "hiddenStyleWord", "amp"]) {
+            enterQuery(term)
+            compare(win.searchResults.notes.map(result => result.id), [], term)
+        }
+
+        // Markdown bodies keep their own readable text.
+        enterQuery("fish & chips")
+        compare(win.searchResults.notes.map(result => result.id), [firstNoteId])
+        compare(win.searchResults.notes[0].excerpt, "Fish & chips on Friday.")
+    }
+
     // Assistive technology reads the role, and hears each change of the accessible name.
     function compareAnnounced(item, role, description) {
         compare(item.Accessible.role, role, description + " role")

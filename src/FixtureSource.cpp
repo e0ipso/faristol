@@ -46,7 +46,7 @@ void FixtureSource::searchBodies(QVariantList rows)
             continue;
         const auto note = forReader(notes.at(index).toMap());
         if (note.contains(u"body"_s) && !note.value(u"deleted_time"_s).toLongLong())
-            bodies.insert(note.value(u"id"_s).toString(), note.value(u"body"_s));
+            bodies.insert(note.value(u"id"_s).toString(), searchBodyEntry(note));
     }
     if (!bodies.isEmpty())
         Q_EMIT searchBodiesReady(bodies);

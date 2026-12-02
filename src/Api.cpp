@@ -312,7 +312,7 @@ bool Api::indexSearchDetails(SearchLoad &load, const QVariantMap &row, const QJs
     if (!note[u"deleted_time"_s].toInteger()) {
         const auto readable = noteForReader(note);
         if (readable.contains(u"body"_s))
-            load.bodies.insert(id, readable.value(u"body"_s));
+            load.bodies.insert(id, searchBodyEntry(readable));
     }
     return true;
 }

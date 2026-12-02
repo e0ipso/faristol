@@ -349,7 +349,7 @@ C.ApplicationWindow {
     }
 
     // Search matches and excerpts use the note's readable text, without Markdown syntax.
-    // Body batches have no markup language, so they are read as Markdown.
+    // HTML notes (markup language 2) are read as HTML, everything else as Markdown.
     function searchBodyEntry(body, markup, generation) {
         const text = typeof body === "string" ? MarkdownSections.readableText(body, markup) : undefined
         return {body: body, text: text, folded: text === undefined ? undefined : foldSearchText(text), generation: generation}
@@ -851,7 +851,7 @@ C.ApplicationWindow {
             const bodies = new Map(win.searchBodies)
             for (const id of Object.keys(batch)) {
                 if (bodies.get(id)?.generation !== win.searchLoadGeneration)
-                    bodies.set(id, win.searchBodyEntry(batch[id], 1))
+                    bodies.set(id, win.searchBodyEntry(batch[id].body, Number(batch[id].markup_language)))
             }
             win.searchBodies = bodies
         }

@@ -31,6 +31,7 @@ public:
 
 Q_SIGNALS:
     void libraryReady(QVariantList folders, QVariantList notes);
+    // Maps each note ID to {body, markup_language}, so excerpts read HTML notes as HTML.
     void searchBodiesReady(QVariantMap bodies);
     // Notes whose details no longer match the library list: moved or renamed rows, and IDs the source no longer has.
     void searchNotesReconciled(QVariantList updated, QStringList removed);
@@ -52,7 +53,7 @@ protected:
     // trash, or `failure` once. A note row has no body.
     virtual void listFolders(RowsReady ready, Failure failure) = 0;
     virtual void listNotes(RowsReady ready, Failure failure) = 0;
-    // Search bodies: reads the bodies of these note rows and emits searchBodiesReady,
+    // Search bodies: reads the bodies of these note rows and emits searchBodiesReady (see searchBodyEntry),
     // searchNotesReconciled and, last, searchLoadFinished.
     virtual void searchBodies(QVariantList notes) = 0;
     // Save preflight: checks that the note `id` is still in `folder` at `version`, or, when `id`
@@ -61,4 +62,6 @@ protected:
 
     // Lists the folders, then the notes, and gives both lists to `listed`.
     void listLibrary(LibraryListed listed, Failure failure);
+    // One searchBodiesReady entry for a note as the reader gets it.
+    static QVariantMap searchBodyEntry(const QVariantMap &note);
 };
