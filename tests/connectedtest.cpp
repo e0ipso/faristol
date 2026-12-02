@@ -4,8 +4,11 @@
 #include <QAccessible>
 #include <QApplication>
 #include <QClipboard>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -323,6 +326,33 @@ public:
         const auto bytes = text.toUtf8();
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(bytes) != bytes.size())
             qFatal("Could not write a disposable sync file");
+    }
+
+    // Creates a directory, such as locks or .resource, in a folder that makeSyncFolder created.
+    Q_INVOKABLE void makeSyncDirectory(const QString &folder, const QString &name)
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s) || !QDir(folder).mkpath(name))
+            qFatal("Could not create a directory in a disposable sync folder");
+    }
+
+    // Maps every entry under a disposable sync folder to its modification time, size and, for a
+    // file, a SHA-256 hash of its content. Two equal snapshots mean nothing was written,
+    // renamed, created or deleted.
+    Q_INVOKABLE QVariantMap syncFolderSnapshot(const QString &folder) const
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
+            qFatal("Only disposable sync folders are inspected");
+        QVariantMap snapshot;
+        QDirIterator entries(folder, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (entries.hasNext()) {
+            const auto info = entries.nextFileInfo();
+            QString state = QString::number(info.lastModified().toMSecsSinceEpoch()) + u':' + QString::number(info.size());
+            QFile file(info.filePath());
+            if (info.isFile() && file.open(QIODevice::ReadOnly))
+                state += u':' + QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
+            snapshot.insert(QDir(folder).relativeFilePath(info.filePath()), state);
+        }
+        return snapshot;
     }
 
     // Reads the direct children of an item in the live QAccessible tree, the tree that

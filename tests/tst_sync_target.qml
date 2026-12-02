@@ -102,7 +102,7 @@ TestCase {
         compare(target.problem, "")
         save()
         compare(failures.count, 1)
-        // The folder passes; no sync-folder source can save yet, so the library reports that instead.
+        // The folder passes; its library is read only after control returns to the event loop, so no library is open yet.
         verify(failures.signalArguments[0][0].indexOf("No library is open") >= 0, failures.signalArguments[0][0])
 
         // Joplin syncs a newer format into the open folder: the next save checks it again and stops.

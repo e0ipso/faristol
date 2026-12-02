@@ -1,5 +1,6 @@
 #pragma once
 #include "FixtureSource.h"
+#include "SyncFolderSource.h"
 #include <QObject>
 
 class Api;
@@ -7,11 +8,12 @@ class Api;
 // The one object QML uses for the shown library. It routes every operation to the active
 // source and passes on that source's signals. A source becomes active when it emits
 // libraryReady. Failures from any source are passed on, so a failed connection is reported
-// while the previous library stays open.
+// while the previous library stays open. The sync folder source also reports through failed
+// how many files it skipped.
 class Library : public QObject
 {
     Q_OBJECT
-    // "none", "service" or "fixture".
+    // "none", "folder", "service" or "fixture".
     Q_PROPERTY(QString source READ source NOTIFY sourceChanged)
     // The open sync folder uses end-to-end encryption, so Folio must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
@@ -27,8 +29,9 @@ public:
     Q_INVOKABLE int servicePort() const;
     // Opens the sample library with these rows. Edits stay in memory.
     Q_INVOKABLE void openFixture(const QVariantList &folders, const QVariantList &notes);
-    // Validates the sync folder and, if it passes, makes it the open folder. Returns why Folio
-    // cannot open it, or an empty string. The folder is checked again before every save.
+    // Validates the sync folder and, if it passes, makes it the open folder and reads its
+    // notebooks and notes after control returns to the event loop. Returns why Folio cannot open
+    // it, or an empty string. The folder is checked again before every save.
     Q_INVOKABLE QString openSyncFolder(const QString &path);
 
     Q_INVOKABLE void loadNote(const QString &id, int requestId);
@@ -57,6 +60,7 @@ Q_SIGNALS:
 private:
     Api *service;
     FixtureSource fixture;
+    SyncFolderSource folder;
     LibrarySource *active = nullptr;
     QString syncFolder;
     bool syncFolderEncrypted = false;

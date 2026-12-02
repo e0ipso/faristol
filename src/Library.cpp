@@ -10,6 +10,7 @@ Library::Library(Api *service, QObject *parent)
 {
     attach(service);
     attach(&fixture);
+    attach(&folder);
 }
 
 template<typename... Args>
@@ -42,8 +43,10 @@ void Library::attach(LibrarySource *source)
 void Library::activate(LibrarySource *source)
 {
     // Another library replaces the open sync folder.
-    if (source)
+    if (source && source != &folder) {
+        folder.close();
         setSyncFolder({}, false);
+    }
     if (active == source)
         return;
     active = source;
@@ -70,6 +73,8 @@ QString Library::source() const
 {
     if (!active)
         return u"none"_s;
+    if (active == &folder)
+        return u"folder"_s;
     return active == service ? u"service"_s : u"fixture"_s;
 }
 
@@ -99,7 +104,10 @@ QString Library::openSyncFolder(const QString &path)
 {
     const auto status = SyncTarget::inspect(path);
     activate(nullptr);
+    folder.close();
     setSyncFolder(status.problem.isEmpty() ? path : QString(), status.encrypted);
+    if (status.problem.isEmpty())
+        folder.open(path);
     return status.problem;
 }
 
