@@ -221,6 +221,111 @@ TestCase {
         compare(win.sourceName, "Sample library")
     }
 
+    // Tabs until the active focus item matches, so each step uses only the keyboard.
+    function tabUntil(matches, description) {
+        verify(waitForPolish(win))
+        for (let step = 0; step < 40 && !matches(win.activeFocusItem); ++step)
+            keyClick(Qt.Key_Tab)
+        verify(matches(win.activeFocusItem), description + " is in the tab order, focus is on " + win.activeFocusItem)
+        return win.activeFocusItem
+    }
+
+    function connectionActionFocused(item) {
+        return item instanceof Controls.ToolButton && item.text === "Connect Joplin"
+    }
+
+    function connectWithKeyboard(enterPort) {
+        tabUntil(connectionActionFocused, "Connect Joplin")
+        keyClick(Qt.Key_Space)
+        const popup = dialog("Connect to local Joplin")
+        tryCompare(popup, "opened", true)
+        tryCompare(tokenField(), "activeFocus", true)
+        compare(tokenField().text, "", "The dialog never shows a token")
+        typeText("fixture")
+        if (enterPort) {
+            const port = portField()
+            for (let step = 0; step < 5 && !port.contentItem.activeFocus; ++step)
+                keyClick(Qt.Key_Tab)
+            verify(port.contentItem.activeFocus, "The port field follows the token field")
+            keyClick(Qt.Key_A, Qt.ControlModifier)
+            typeText(String(fixture.port))
+        }
+        keyClick(Qt.Key_Return)
+        tryCompare(popup, "visible", false)
+        verify(win.serviceLibrary)
+        compare(win.sourceName, "Local Joplin")
+        compare(win.connectedPort, fixture.port)
+        tryCompare(win, "searchState", "complete")
+    }
+
+    // One keyboard-only session across the connected flow: connect, browse, read, search
+    // with a folded accent, edit, save, disconnect, then restart and connect with the stored port.
+    function test_keyboardOnlyConnectedJourney() {
+        win.destroy()
+        fixture.clearSettings()
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "Rice dishes", body: "Arròs negre needs **squid ink**.",
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        win = folio.createObject(test)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+
+        connectWithKeyboard(true)
+        const pings = fixture.requests.filter(request => request.path === "/ping").length
+
+        tabUntil(item => !!item?.artwork && item.modelData?.id === folderId, "Connected notebook cover")
+        keyClick(Qt.Key_Return)
+        tryVerify(() => win.book?.id === folderId && !win.pending && win.current?.id === noteId)
+        tryVerify(() => win.activeFocusItem?.row?.note?.id === noteId, 5000, "The open note's sidebar row has focus")
+
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const field = findChild(win.contentItem, "searchField")
+        tryCompare(field, "activeFocus", true)
+        typeText("arros")
+        tryCompare(win, "query", "arros")
+        tryCompare(findChild(win.contentItem, "searchResultCount"), "text", "1 result")
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === noteId && !win.pending)
+
+        keyClick(Qt.Key_F2)
+        tryCompare(win, "editing", true)
+        const draft = findChild(win.contentItem, "draftBody")
+        tryCompare(draft, "activeFocus", true)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        typeText(" Serve hot.")
+        verify(win.draftChanged)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryVerify(() => !win.editing && !win.pending)
+        const saved = "Arròs negre needs **squid ink**. Serve hot."
+        compare(fixture.storedNote().body, saved)
+        compare(win.current.body, saved)
+        compare(win.confirmation, "Saved")
+        tryVerify(() => win.activeFocusItem?.row?.note?.id === noteId, 5000, "Focus returns to the saved note's row")
+
+        const disconnect = tabUntil(item => item === disconnectAction(), "Disconnect")
+        keyClick(Qt.Key_Space)
+        tryCompare(win, "serviceLibrary", false)
+        compare(win.sourceName, "Sample library")
+        verify(!disconnect.visible)
+        tryVerify(() => !!win.activeFocusItem?.artwork && !!win.activeFocusItem.modelData, 5000, "Focus lands on a shelf cover, not " + win.activeFocusItem)
+
+        // After a restart the successful port is remembered and the token is not,
+        // so only the token is typed again.
+        win.destroy()
+        win = folio.createObject(test)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        compare(win.librarySource, "fixture")
+        connectWithKeyboard(false)
+        compare(fixture.requests.filter(request => request.path === "/ping").length, pings + 1)
+        compare(fixture.unexpectedConnections, 0)
+    }
+
     function typeText(text) {
         for (const character of text)
             keyClick(character)
