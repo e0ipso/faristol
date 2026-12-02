@@ -45,13 +45,20 @@ add_test(NAME folio.import COMMAND folio-connected-tests -input "${CMAKE_CURRENT
 add_test(NAME folio.formcard COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_formcard.qml")
 set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements folio.read-only folio.configure folio.cover-override folio.first-run folio.import folio.formcard PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
+# These suites open Main.qml. A binding loop there may show while a test file loads, before
+# QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
+set_tests_properties(folio.connected-reader folio.notebook-navigation folio.search folio.connection-actions
+    folio.connection-preferences folio.window-state folio.sync-folder folio.announcements folio.read-only
+    folio.configure folio.cover-override folio.first-run folio.import PROPERTIES
+    FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 # Live colour scheme switching needs the KDE platform theme, a private session bus and a
 # disposable kdeglobals, which color-scheme-session.sh provides.
 add_test(NAME folio.color-scheme COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/color-scheme-session.sh"
     "$<TARGET_FILE:folio-connected-tests>" -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_color_scheme.qml")
 set_tests_properties(folio.color-scheme PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
+    FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 find_program(APPSTREAMCLI appstreamcli)
 if(APPSTREAMCLI)

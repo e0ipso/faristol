@@ -1635,21 +1635,29 @@ C.ApplicationWindow {
         // links; the library loads the others, and each loaded one becomes a card or a player.
         readonly property var linkIds:typeof note?.body === "string"
             ? MarkdownSections.attachmentLinkIds(note.body, note.markup_language).filter(id => !win.notes.some(row => row.id === id)) : []
-        // Counts the settled link loads, so the sections split again.
-        property int settledLinks:0
+        // The linkIds whose loads ended ready. Library.resource() starts a load, and a source that
+        // answers at once emits resourceChanged before it returns, so the loads start here and not
+        // in the sections binding, which would then depend on itself (JOPL-0186).
+        property var readyLinkIds:[]
+        function settleLinks() {
+            const ready = linkIds.filter(id => library.resource(id).state === "ready")
+            if (ready.join() !== readyLinkIds.join())
+                readyLinkIds = ready
+        }
+        onLinkIdsChanged:settleLinks()
+        Component.onCompleted:settleLinks()
         readonly property var sections:{
             const body = note?.body
             if (typeof body !== "string")
                 return []
-            void settledLinks
-            return MarkdownSections.displaySections(body, note.markup_language,
-                id => linkIds.includes(id) && library.resource(id).state === "ready")
+            const ready = readyLinkIds
+            return MarkdownSections.displaySections(body, note.markup_language, id => ready.includes(id))
         }
         Connections {
             target:noteSections.linkIds.length ? library : null
             function onResourceChanged(id) {
                 if (noteSections.linkIds.includes(id))
-                    ++noteSections.settledLinks
+                    Qt.callLater(noteSections.settleLinks)
             }
         }
         // The note style that the editor also uses (JOPL-0165).
