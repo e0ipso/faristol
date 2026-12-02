@@ -515,6 +515,11 @@ void Api::discardCreateDraft()
     submittedCreate = {};
 }
 
+int Api::connectedPort() const
+{
+    return credentials.port;
+}
+
 void Api::disconnectLibrary()
 {
     connectingLibrary.reset();

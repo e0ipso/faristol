@@ -833,7 +833,7 @@ C.ApplicationWindow {
             win.connectedLastReadId=""
             win.librarySource=library.source;win.problem=""
             if(connected){
-                win.connectedPort=portBox.value
+                win.connectedPort=library.servicePort()
                 if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
             }
             // The sample library keeps the order of its rows.

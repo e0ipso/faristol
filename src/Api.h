@@ -13,6 +13,8 @@ public:
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     // Forgets the token and the connected library; replies to earlier requests are ignored.
     Q_INVOKABLE void disconnectLibrary();
+    // The port of the last connection that succeeded. It is set before libraryReady.
+    int connectedPort() const;
     void loadNote(QString id, int requestId) override;
     void previewNote(QString id, int requestId) override;
     void loadNotebook(QString id, int requestId) override;

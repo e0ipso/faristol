@@ -200,6 +200,36 @@ TestCase {
         compare(fixture.requests.length, 0)
     }
 
+    // A connection that does not start from the dialog stores the port that answered, not the dialog's field.
+    function test_connectionOutsideDialogRemembersRequestPort() {
+        fixture.setSetting("Connection/port", 12345)
+        win = folio.createObject(test)
+        verify(win)
+        compare(offeredPort(), 12345)
+        connectionDialog().close()
+        tryCompare(connectionDialog(), "visible", false)
+        service.connectLibrary(token, fixture.port)
+        tryVerify(() => win.serviceLibrary, 10000)
+        compare(win.connectedPort, fixture.port)
+        compare(Number(stored.value("port")), fixture.port)
+
+        restart()
+        compare(offeredPort(), fixture.port)
+    }
+
+    function test_failedConnectionOutsideDialogStoresNothing() {
+        win = folio.createObject(test)
+        verify(win)
+        failures.clear()
+        service.connectLibrary(token, fixture.closedPort)
+        failures.wait(10000)
+        service.connectLibrary("rejected-token", fixture.port)
+        failures.wait(10000)
+        verify(!win.serviceLibrary)
+        compare(win.connectedPort, 41184)
+        compare(connectionKeys(), [])
+    }
+
     function test_failedConnectionKeepsStoredPort() {
         fixture.setSetting("Connection/port", 12345)
         win = folio.createObject(test)
@@ -273,4 +303,5 @@ TestCase {
     }
 
     Settings { id: stored; category: "Connection" }
+    SignalSpy { id: failures; target: test.service; signalName: "failed" }
 }

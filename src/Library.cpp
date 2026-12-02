@@ -78,6 +78,11 @@ void Library::connectService(QString secret, int port, QString draftFolder, QStr
     service->connectLibrary(std::move(secret), port, std::move(draftFolder), std::move(draftNote));
 }
 
+int Library::servicePort() const
+{
+    return service->connectedPort();
+}
+
 void Library::disconnectService()
 {
     service->disconnectLibrary();

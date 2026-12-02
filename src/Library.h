@@ -23,6 +23,8 @@ public:
 
     Q_INVOKABLE void connectService(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void disconnectService();
+    // The port the service answered on when it last became ready.
+    Q_INVOKABLE int servicePort() const;
     // Opens the sample library with these rows. Edits stay in memory.
     Q_INVOKABLE void openFixture(const QVariantList &folders, const QVariantList &notes);
     // Validates the sync folder and, if it passes, makes it the open folder. Returns why Folio
