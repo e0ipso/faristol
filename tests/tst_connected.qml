@@ -490,6 +490,7 @@ TestCase {
 
     function test_leaveEditorFocus_data() {
         return [
+            {tag: "Save", change: true, leave: "save"},
             {tag: "Cancel", change: false, leave: "cancel"},
             {tag: "Discard", change: true, leave: "discard"}
         ]

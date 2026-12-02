@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import org.kde.kirigami as K
 import "../src" as Folio
 import "../src/Sample.js" as Sample
 
@@ -329,6 +330,70 @@ TestCase {
         activateByTab(visibleItem(item => item.objectName === "libraryAction", "Library action"), "Library action")
         tryVerify(() => win.book === null)
         expectViewFocus("Library")
+    }
+
+    function expectSidebarFocus(list, id, description) {
+        tryVerify(() => win.activeFocusItem?.row?.note?.id === id, 5000,
+                  description + ": focus is on " + (win.activeFocusItem?.text ?? win.activeFocusItem))
+        const row = win.activeFocusItem
+        compare(list.currentIndex, win.sidebarIndex(id), description + ": the current row is the focused row")
+        const ring = findVisibleItem(row, item => item.objectName === "sidebarFocus")
+        verify(ring, description + ": the focused row shows a focus ring")
+        verify(ring.border.width > 0, description)
+        verify(Qt.colorEqual(ring.border.color, row.K.Theme.focusColor), description + ": the ring uses the focus color")
+        return row
+    }
+
+    function test_sidebarListFocus_data() {
+        return [
+            {tag: "default width", properties: {}},
+            {tag: "720 px with a 16 pt font", properties: {width: 720, height: 600, font: Qt.font({pointSize: 16})}}
+        ]
+    }
+
+    function test_sidebarListFocus(data) {
+        openWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "gate")
+        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        verify(expectSidebarFocus(list, "gate", "Opened note").highlighted)
+
+        // Another note opened elsewhere moves the current row with it.
+        win.openNoteInNotebook(win.notes.find(note => note.id === "cache"))
+        tryVerify(() => win.current?.id === "cache")
+        // Let the navigation's deferred focus move run before typing.
+        wait(0)
+        expectSidebarFocus(list, "cache", "Note opened outside the list")
+
+        keyClick(Qt.Key_Up)
+        expectSidebarFocus(list, "sso", "Up")
+        compare(win.current.id, "cache")
+        keyClick(Qt.Key_Return)
+        tryVerify(() => win.current?.id === "sso")
+        expectSidebarFocus(list, "sso", "Return")
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        expectSidebarFocus(list, "login", "Down")
+        keyClick(Qt.Key_Enter)
+        tryVerify(() => win.current?.id === "login")
+        expectSidebarFocus(list, "login", "Enter")
+    }
+
+    function test_sidebarListSkipsHeadings() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win.openBook(win.byId.get("bravo"))
+        tryVerify(() => win.book?.id === "bravo")
+        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        tryVerify(() => win.activeFocusItem?.row?.folder?.id === "proc")
+        keyClick(Qt.Key_Down)
+        tryVerify(() => win.activeFocusItem?.row?.folder?.id === "tickets")
+        keyClick(Qt.Key_Down)
+        // The Notes heading is not a stop.
+        expectSidebarFocus(list, "handoff", "Down past a heading")
+        keyClick(Qt.Key_Up)
+        tryVerify(() => win.activeFocusItem?.row?.folder?.id === "tickets")
+        keyClick(Qt.Key_Return)
+        tryVerify(() => win.book?.id === "tickets")
     }
 
     function test_focusAfterAncestorMenu() {

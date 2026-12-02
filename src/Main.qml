@@ -525,6 +525,14 @@ C.ApplicationWindow {
         item?.forceActiveFocus(Qt.TabFocusReason)
         return !!item
     }
+    // The next entry row from a sidebar row, skipping section headings.
+    function stepSidebarRow(index, step) {
+        for (let next = index + step; next >= 0 && next < sidebarRows.length; next += step) {
+            if (!sidebarRows[next].heading)
+                return next
+        }
+        return -1
+    }
     function sidebarIndex(id) {
         return id ? sidebarRows.findIndex(r => (r.note ?? r.folder)?.id === id) : -1
     }
@@ -605,8 +613,12 @@ C.ApplicationWindow {
     function showNote(n){
         current=n
         readerScroll.contentItem.contentY=0
+        // The sidebar's current row follows the open note and takes focus, as before.
+        const row = sidebarIndex(n.id)
+        if (row >= 0)
+            toc.currentIndex = row
         if (book && !toc.activeFocus)
-            toc.forceActiveFocus()
+            focusSidebarRow(row)
     }
     function readNote(n){
         showNote(n)
@@ -1061,6 +1073,7 @@ C.ApplicationWindow {
                         C.ScrollBar.vertical:C.ScrollBar {}
                         delegate:Loader {
                             required property var modelData
+                            required property int index
                             id:sidebarRow
                             width:ListView.view.width
                             sourceComponent:modelData.heading ? sidebarHeading : sidebarEntry
@@ -1092,9 +1105,34 @@ C.ApplicationWindow {
                                     enabled:selected || (!win.editing&&!win.pending)
                                     highlighted:selected
                                     focusPolicy:Qt.StrongFocus
+                                    // The list gives focus to its current row through this row's loader.
+                                    focus:true
                                     // Leave room for the child notebook's forward cue.
                                     rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
-                                    onClicked:row.folder ? win.openBook(row.folder) : win.openNote(row.note)
+                                    function activate() {
+                                        if (row.folder)
+                                            win.openBook(row.folder)
+                                        else
+                                            win.openNote(row.note)
+                                    }
+                                    onClicked:activate()
+                                    // The focused row is the list's current row.
+                                    onActiveFocusChanged:if (activeFocus) toc.currentIndex = sidebarRow.index
+                                    Keys.onUpPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1))
+                                    Keys.onDownPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
+                                    Keys.onReturnPressed:activate()
+                                    Keys.onEnterPressed:activate()
+                                    // The style draws a selected row in the highlight color, which hides its
+                                    // own focus tint, so keyboard focus gets a ring in the focus color.
+                                    Rectangle {
+                                        objectName:"sidebarFocus"
+                                        anchors.fill:parent
+                                        visible:entry.visualFocus || (entry.activeFocus && entry.focusReason === Qt.OtherFocusReason)
+                                        color:"transparent"
+                                        radius:K.Units.cornerRadius
+                                        border.width:Math.max(1, K.Units.smallSpacing/2)
+                                        border.color:K.Theme.focusColor
+                                    }
                                     K.Icon {
                                         id:forward
                                         objectName:"sidebarForward"
