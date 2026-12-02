@@ -307,6 +307,41 @@ C.ApplicationWindow {
         }
     }
 
+    // The readable text without its fenced code, or the whole text when it holds no prose.
+    function proseText(passage, code) {
+        if (!code?.length)
+            return passage
+        const prose = []
+        let cursor = 0
+        for (const range of code) {
+            prose.push(passage.slice(cursor, range.start).trim())
+            cursor = range.end
+        }
+        prose.push(passage.slice(cursor).trim())
+        return prose.filter(part => !!part).join(" ") || passage
+    }
+
+    // Start a prose hit's excerpt no earlier than its prose, so code before it stays out of view.
+    function passageStart(passage, hit, code) {
+        let floor = 0
+        for (const range of code ?? []) {
+            if (range.end <= hit)
+                floor = Math.max(floor, range.end + 1)
+            else if (range.start <= hit)
+                return excerptStart(passage, hit)
+        }
+        return Math.max(floor, excerptStart(passage, hit))
+    }
+
+    // The first hit in prose, or the first hit in fenced code when no prose hit exists.
+    function firstSearchHit(passage, matcher, entry) {
+        if (!entry.code?.length)
+            return matchRanges(passage, matcher, entry.folded, 1)[0]
+        const hits = matchRanges(passage, matcher, entry.folded)
+        const inCode = hit => entry.code.some(range => hit.start >= range.start && hit.start < range.end)
+        return hits.find(hit => !inCode(hit)) ?? hits[0]
+    }
+
     function buildSearchResults(term) {
         const results = {notes: [], notebooks: []}
         if (!term)
@@ -327,15 +362,17 @@ C.ApplicationWindow {
             const entry = canSearchBodies ? searchBodies.get(note.id) : undefined
             const passage = typeof entry?.text === "string" ? entry.text : ""
             const tagged = !search.tag || !!entry?.tags?.includes(search.tag)
-            const firstHit = passage && tagged ? matchRanges(passage, matcher, entry.folded, 1)[0] : undefined
+            const firstHit = passage && tagged ? firstSearchHit(passage, matcher, entry) : undefined
             if (!titleRanges.length && !(firstHit && tagged))
                 continue
 
-            const start = firstHit ? excerptStart(passage, firstHit.start) : 0
-            const end = Math.min(passage.length, start + 160)
-            const excerptBody = passage.slice(start, end)
+            // A title match shows the opening prose. A body match shows the passage around its hit.
+            const shown = titleRanges.length ? proseText(passage, entry?.code) : passage
+            const start = titleRanges.length ? 0 : passageStart(passage, firstHit.start, entry.code)
+            const end = Math.min(shown.length, start + 160)
+            const excerptBody = shown.slice(start, end)
             const prefix = start ? "…" : ""
-            const excerpt = prefix + excerptBody + (end < passage.length ? "…" : "")
+            const excerpt = prefix + excerptBody + (end < shown.length ? "…" : "")
             const excerptRanges = matchRanges(excerptBody, matcher)
             for (const range of excerptRanges)
                 range.start += prefix.length
@@ -366,10 +403,21 @@ C.ApplicationWindow {
 
     // Search matches and excerpts use the note's readable text, without Markdown syntax.
     // HTML notes (markup language 2) are read as HTML, everything else as Markdown.
+    // The entry keeps the ranges of fenced code in the text.
     function searchBodyEntry(body, markup, generation) {
-        const text = typeof body === "string" ? MarkdownSections.readableText(body, markup) : undefined
-        const tags = text === undefined ? [] : MarkdownSections.tags(body, markup).map(tag => foldSearchText(tag).toLowerCase())
-        return {body: body, text: text, folded: text === undefined ? undefined : foldSearchText(text), tags: tags, generation: generation}
+        if (typeof body !== "string")
+            return {body: body, text: undefined, folded: undefined, tags: [], code: [], generation: generation}
+        const code = []
+        let text = ""
+        for (const part of MarkdownSections.readableParts(body, markup)) {
+            if (text)
+                text += " "
+            if (part.kind === "code")
+                code.push({start: text.length, end: text.length + part.text.length})
+            text += part.text
+        }
+        const tags = MarkdownSections.tags(body, markup).map(tag => foldSearchText(tag).toLowerCase())
+        return {body: body, text: text, folded: foldSearchText(text), tags: tags, code: code, generation: generation}
     }
 
     function recordSearchBody(note) {

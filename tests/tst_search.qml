@@ -878,4 +878,37 @@ TestCase {
         compare(win.searchResults.notes.map(result => result.id).sort(), ["again", "tagged"])
         tryCompare(control("searchField"), "activeFocus", true)
     }
+
+    function excerptRangeTexts(result) {
+        return result.matchRanges.excerpt.map(range => result.excerpt.substr(range.start, range.length))
+    }
+
+    function test_excerptsPreferProse() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const mixed = sampleNote("mixed", "Mixed sample",
+            "```py\n" + "settle(ledger)\n".repeat(20) + "```\n\nOnce the ledger is closed, archive it.")
+        const codeOnly = sampleNote("code-only", "Deploy steps", "Run the step below.\n\n```sh\nrun quokka-tool now\n```")
+        openWindow({fixtureBooks: books, fixtureNotes: [mixed, codeOnly].concat(Sample.notes())})
+        startSearch()
+
+        // A title match shows the opening prose, not the first body hit inside PHP code.
+        enterQuery("gate")
+        const gate = win.searchResults.notes.find(result => result.id === "gate")
+        verify(gate.titleMatch)
+        compare(gate.excerpt.indexOf("Drop into a console:"), 0, gate.excerpt)
+        verify(!gate.excerpt.includes("$v"), gate.excerpt)
+
+        // A body hit in prose wins over earlier hits in fenced code.
+        enterQuery("ledger")
+        const prose = win.searchResults.notes.find(result => result.id === "mixed")
+        verify(prose.excerpt.includes("Once the ledger is closed"), prose.excerpt)
+        verify(!prose.excerpt.includes("settle("), prose.excerpt)
+        compare(excerptRangeTexts(prose), ["ledger"])
+
+        // A note whose only hit is in code still shows that code with the hit highlighted.
+        enterQuery("quokka")
+        const code = win.searchResults.notes.find(result => result.id === "code-only")
+        verify(code.excerpt.includes("run quokka-tool now"), code.excerpt)
+        compare(excerptRangeTexts(code), ["quokka"])
+    }
 }

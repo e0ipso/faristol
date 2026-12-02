@@ -150,15 +150,22 @@ function plainLine(line) {
     }).join("")
 }
 
-// Readable note text for search excerpts. Fenced examples keep their code but not their fences.
-function readableText(body, markup) {
+// Readable note text for search excerpts, in parts of kind "prose" or "code" with collapsed
+// whitespace. Fenced examples keep their code but not their fences. HTML notes are one prose part.
+function readableParts(body, markup) {
+    let parts
     if (markup === 2) {
-        return (body || "").replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ")
+        parts = [{kind: "prose", text: (body || "").replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ")
             .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-            .replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
-            .replace(/\s+/gu, " ").trim()
+            .replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")}]
+    } else {
+        parts = sections(body, markup).map(section => section.kind === "code" ? {kind: "code", text: section.text}
+            : {kind: "prose", text: section.text.split("\n").map(plainLine).join("\n")})
     }
-    return sections(body, markup).map(section => section.kind === "code" ? section.text
-        : section.text.split("\n").map(plainLine).join("\n"))
-        .join("\n").replace(/\s+/gu, " ").trim()
+    return parts.map(part => ({kind: part.kind, text: part.text.replace(/\s+/gu, " ").trim()})).filter(part => part.text)
+}
+
+// The readable parts joined by single spaces.
+function readableText(body, markup) {
+    return readableParts(body, markup).map(part => part.text).join(" ")
 }
