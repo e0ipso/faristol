@@ -357,4 +357,33 @@ TestCase {
         compare(fixture.createdNoteCount, 1)
         compare(failed.count, 0)
     }
+
+    function test_connectRejectsInvalidInput_data() {
+        return [
+            {tag: "port 0", token: "fixture", port: 0, problem: "Enter a Joplin port from 1 to 65535."},
+            {tag: "port 65536", token: "fixture", port: 65536, problem: "Enter a Joplin port from 1 to 65535."},
+            {tag: "negative port", token: "fixture", port: -1, problem: "Enter a Joplin port from 1 to 65535."},
+            {tag: "empty token", token: "", port: -2, problem: "Enter the Web Clipper authorization token."},
+            {tag: "blank token", token: " \t ", port: -2, problem: "Enter the Web Clipper authorization token."},
+            {tag: "secret with bad port", token: "secret-token", port: 70000, problem: "Enter a Joplin port from 1 to 65535."}
+        ]
+    }
+
+    function test_connectRejectsInvalidInput(data) {
+        // -2 stands for the fixture port, which is only known at run time.
+        service.connectLibrary(data.token, data.port === -2 ? fixture.port : data.port)
+        compare(failed.count, 1)
+        compare(failed.signalArguments[0][0], data.problem)
+        if (data.token.trim())
+            verify(!failed.signalArguments[0][0].includes(data.token.trim()))
+        compare(library.count, 0)
+        compare(fixture.requests.length, 0)
+        compare(fixture.unexpectedConnections, 0)
+
+        // A valid connect afterwards is the first traffic the fixture sees.
+        failed.clear()
+        connectFixture()
+        compare(fixture.requests[0].path, "/ping")
+        compare(requests("GET", "/ping").length, 1)
+    }
 }

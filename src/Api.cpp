@@ -58,12 +58,22 @@ Api::Api()
 }
 void Api::connectLibrary(QString secret, int selectedPort, QString draftFolder, QString draftNote)
 {
+    // The dialog checks these too, but other callers reach the network only through here.
+    if (selectedPort < 1 || selectedPort > 65535) {
+        Q_EMIT failed(tr("Enter a Joplin port from 1 to 65535."));
+        return;
+    }
+    secret = secret.trimmed();
+    if (secret.isEmpty()) {
+        Q_EMIT failed(tr("Enter the Web Clipper authorization token."));
+        return;
+    }
     if (!draftFolder.isEmpty() && selectedPort != credentials.port) {
         Q_EMIT failed(tr("Use the original Joplin port while this draft is open."));
         return;
     }
     auto library = std::make_shared<LibraryLoad>();
-    library->credentials = {secret.trimmed(), selectedPort};
+    library->credentials = {secret, selectedPort};
     library->draftFolder = draftFolder;
     library->draftNote = draftNote;
     connectingLibrary = library;
