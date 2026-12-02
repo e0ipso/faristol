@@ -734,8 +734,8 @@ TestCase {
         verify(win.draftChanged)
         keyClick(Qt.Key_S, Qt.ControlModifier)
         tryCompare(win, "editing", false)
-        compare(fixture.storedNote().body, "Intro! with _emphasis_" + rest)
-        compare(win.current.body, "Intro! with _emphasis_" + rest)
+        compare(fixture.storedNote().body, "Intro! with **emphasis**" + rest)
+        compare(win.current.body, "Intro! with **emphasis**" + rest)
     }
 
     function test_editorFidelityCancel() {
