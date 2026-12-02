@@ -65,6 +65,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "›"
                     horizontalAlignment: Text.AlignHCenter
+                    Accessible.ignored: true
                 }
                 C.ToolButton {
                     id: crumb

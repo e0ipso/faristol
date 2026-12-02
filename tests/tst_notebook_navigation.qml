@@ -307,6 +307,28 @@ TestCase {
         }
     }
 
+    function collectItems(item, matches, found = []) {
+        if (matches(item))
+            found.push(item)
+        for (const child of item.children)
+            collectItems(child, matches, found)
+        return found
+    }
+
+    function test_separatorsAreIgnored() {
+        const bar = openBreadcrumbs()
+        const separators = collectItems(bar, item => item.text === "›" && item.clicked === undefined)
+            .filter(item => item.visible)
+        compare(separators.length, 2)
+        const bravo = crumbButton(bar, "Bravo")
+        const charlie = crumbButton(bar, "Charlie")
+        for (const [separator, next] of [[separators[0], bravo], [separators[1], charlie]]) {
+            verify(separator.Accessible.ignored, "The separator is hidden from assistive technology")
+            verify(separator.width > 0)
+            compare(separator.mapToItem(bar, separator.width, 0).x, next.mapToItem(bar, 0, 0).x)
+        }
+    }
+
     function test_sidebarHierarchy() {
         // The narrow review width with a larger desktop font.
         openWindow({width: 720, height: 600, font: Qt.font({pointSize: 16}),
