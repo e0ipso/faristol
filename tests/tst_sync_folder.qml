@@ -47,6 +47,7 @@ TestCase {
     }
 
     function cleanup() {
+        fixture.recordAnnouncements(false)
         if (win)
             win.destroy()
         win = null
@@ -323,6 +324,106 @@ TestCase {
         field.text = "route"
         compare(win.searchResults.notes.map(result => result.id), [route])
         compare(win.searchResults.notes[0].titleMatch, true)
+        fixture.clearSettings()
+    }
+
+    function control(name) {
+        const item = findChild(win.contentItem, name)
+        verify(item, "Missing control: " + name)
+        return item
+    }
+
+    function findVisibleItem(item, matches) {
+        if (!item.visible)
+            return null
+        if (matches(item))
+            return item
+        for (const child of item.children) {
+            const match = findVisibleItem(child, matches)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    function openFolderWindow(path) {
+        fixture.clearSettings()
+        fixture.setSetting("Connection/syncFolder", path)
+        win = folio.createObject(test)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        tryVerify(() => win.books.length > 0)
+        compare(win.librarySource, "folder")
+    }
+
+    // Cross-ticket flow: a sync folder library (JOPL-0101) opens a note in the reader with the
+    // read-only notice and the Joplin handoff (JOPL-0137), and its #tag link searches the folder
+    // note bodies (JOPL-0127, JOPL-0140).
+    function test_folderNoteReadOnlyAndTagSearch() {
+        const tagged = "a123456789abcdef0123456789abcdef"
+        const pouch = "b123456789abcdef0123456789abcdef"
+        const gearbox = "c123456789abcdef0123456789abcdef"
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[archive + ".md"] = notebook(archive, "Archive", {})
+        files[tagged + ".md"] = note(tagged, travel, "Packing", "Pack the #gear bag.\n\n```sh\necho #gear\n```",
+                                     "2026-11-03T10:00:00.000Z", {})
+        files[pouch + ".md"] = note(pouch, archive, "Pouch", "Charger in the #Gear pouch.", "2026-11-02T10:00:00.000Z", {})
+        files[gearbox + ".md"] = note(gearbox, travel, "Car", "Check the #gearbox oil.", "2026-11-01T10:00:00.000Z", {})
+        fixture.handoff = ""
+        openFolderWindow(makeFolder(files))
+        tryVerify(() => [tagged, pouch, gearbox].every(id => win.searchBodies.has(id)))
+
+        win.openNoteInNotebook(win.notes.find(row => row.id === tagged))
+        tryVerify(() => win.current?.id === tagged && !win.pending)
+        compare(win.current.read_only_reason, "library")
+        verify(!win.canEdit)
+        const text = "Folio does not edit notes in this library."
+        compare(win.readOnlyText, text)
+        const notice = control("readOnlyNotice")
+        verify(notice.visible)
+        compare(notice.text, text)
+        const handoff = notice.actions[0]
+        compare(handoff.text, "Open in Joplin")
+        verify(handoff.visible, "A folder note offers the Joplin handoff")
+        handoff.trigger()
+        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + tagged)
+        const edit = control("editNoteAction")
+        verify(!edit.enabled)
+        compare(edit.Accessible.description, text)
+
+        let reader
+        tryVerify(() => !!(reader = findVisibleItem(control("readerScroll"), item => item.objectName === "noteBody")
+                           ) && reader.links.length === 1)
+        compare(reader.links[0].href, "folio-tag:gear", "The tag inside code is not a link")
+        for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
+            keyClick(Qt.Key_Tab)
+        compare(win.activeFocusItem.objectName, "readerLink")
+        compare(win.activeFocusItem.Accessible.name, "Search for tag #gear")
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", true)
+        compare(win.query, "#gear")
+        tryCompare(win.searchResults.notes, "length", 2)
+        compare(win.searchResults.notes.map(result => result.id).sort(), [tagged, pouch])
+        compare(win.searchResults.notebooks.length, 0, "A tag search lists no notebooks")
+        fixture.clearSettings()
+    }
+
+    // Cross-ticket flow: a skipped folder file (JOPL-0101) is shown in the window alert and spoken
+    // once, assertively (JOPL-0142), without the file contents.
+    function test_skippedFolderFileIsAnnounced() {
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[packing + ".md"] = "not an item " + secret
+        fixture.recordAnnouncements(true)
+        openFolderWindow(makeFolder(files))
+        tryVerify(() => win.problem.indexOf("skipped 1 file ") >= 0, 5000, win.problem)
+        verify(win.problem.indexOf(secret) < 0, "The alert never quotes the file")
+        wait(50)
+        const spoken = fixture.announcements().filter(entry => entry.message === win.problem)
+        compare(spoken.map(entry => entry.assertive ? "assertive" : "polite"), ["assertive"])
+        verify(fixture.announcements().every(entry => entry.message.indexOf(secret) < 0))
         fixture.clearSettings()
     }
 }
