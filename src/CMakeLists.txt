@@ -7,6 +7,7 @@ qt_add_qml_module(folio-markdown
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/com/canpicasoft/folio/markdown"
     SOURCES
         MarkdownDocument.cpp MarkdownDocument.h
+        MarkdownFile.cpp MarkdownFile.h
         MarkdownSource.cpp MarkdownSource.h
         MarkdownWriter.cpp MarkdownWriter.h
 )
@@ -49,6 +50,7 @@ qt_add_qml_module(joplin-folio
         Breadcrumbs.qml
         ConfigurePage.qml
         FirstRunPage.qml
+        ImportWizard.qml
         Jacket.qml
         MarkdownEditor.qml
         MarkdownSections.js

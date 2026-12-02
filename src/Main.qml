@@ -65,6 +65,9 @@ C.ApplicationWindow {
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
+    // The import wizard is saving its note (JOPL-0138).
+    property bool importing: false
+    readonly property alias importWizard: importer
     property bool creating: false
     property string draftTitleBaseline: ""
     property string draftBodyBaseline: ""
@@ -1115,6 +1118,52 @@ C.ApplicationWindow {
         confirmation=text
         confirmationTimer.restart()
     }
+    // Import (JOPL-0138): every notebook of the library tree in order, {id, label, depth}.
+    function notebookTree() {
+        const rows = [], seen = new Set()
+        const add = (parent, depth) => {
+            for (const notebook of subbooks(parent)) {
+                if (seen.has(notebook.id))
+                    continue
+                seen.add(notebook.id)
+                rows.push({id: notebook.id, label: label(notebook), depth: depth})
+                add(notebook, depth + 1)
+            }
+        }
+        add(null, 0)
+        return rows
+    }
+    readonly property bool canImport: canSaveNotes && books.length > 0 && !editing && !pending && !searchActive
+    function startImport() {
+        if (!canImport)
+            return
+        importer.notebooks = notebookTree()
+        importer.defaultNotebookId = book?.id ?? ""
+        importer.start()
+    }
+    // Creates the imported note through the same create path as New note, in the chosen notebook.
+    function importNote(notebookId, title, body) {
+        if (pending || !canSaveNotes || !byId.has(notebookId))
+            return
+        importing = true
+        pending = true
+        library.saveNote(notebookId, {}, {title: title, body: body})
+    }
+    function finishImport(n) {
+        importing = false
+        pending = false
+        notes = sortedRows([n].concat(notes.filter(row => row.id !== n.id)), noteOrder)
+        recordSearchBody(n)
+        importer.close()
+        showBook(byId.get(n.parent_id) ?? null)
+        readNote(n)
+        confirm(qsTr("Imported “%1”").arg(n.title))
+    }
+    function failImport(reason) {
+        importing = false
+        pending = false
+        importer.problem = reason
+    }
     function discardDraft(){
         if(creating)library.discardCreateDraft()
         editing=false;creating=false;clearReload()
@@ -1251,13 +1300,18 @@ C.ApplicationWindow {
             win.pending = false
             retryOpen.forceActiveFocus(Qt.TabFocusReason)
         }
-        function onSaved(n){win.pending=false;win.applySave(n)}
+        function onSaved(n){
+            if(win.importing){win.finishImport(n);return}
+            win.pending=false;win.applySave(n)
+        }
         function onSaveConflict(reason){
+            if(win.importing){win.failImport(reason);return}
             win.pending=false
             win.saveConflicted=win.editing&&!win.creating
             win.problem=reason
         }
         function onFailed(reason){
+            if(win.importing){win.failImport(reason);return}
             win.pending=false
             if(connection.visible)connection.problem=reason
             else win.problem=reason
@@ -1269,10 +1323,11 @@ C.ApplicationWindow {
     Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
     Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible;onActivated:configure.open()}
+    Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
     Shortcut {
         sequence:"Escape"
-        enabled:!discard.visible&&!connection.visible&&!win.pending
+        enabled:!discard.visible&&!connection.visible&&!importer.visible&&!win.pending
         onActivated: {
             if (win.editing)
                 win.cancelEdit()
@@ -1805,6 +1860,7 @@ C.ApplicationWindow {
                 }
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
+                Action {objectName:"importAction";shortcut:importShortcut;visible:win.canSaveNotes&&win.books.length>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
                 Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
                     // A disabled button gets no hover, but its handler does, so the reason still shows.
                     HoverHandler {id:editHover}
@@ -2842,6 +2898,25 @@ C.ApplicationWindow {
         onAboutToShow:syncFolder=win.librarySource === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
         onOpened:configurePage.focusFirstField()
         onClosed:win.restoreFocus("view")
+    }
+    ImportWizard {
+        id:importer
+        anchors.centerIn:parent
+        width:Math.min(36*win.u,win.width-2*K.Units.largeSpacing)
+        height:Math.min(30*win.u,win.height-2*K.Units.largeSpacing)
+        busy:win.importing
+        previewComponent:NoteSections {
+            note:importer.previewNote
+            copyable:false
+            bodyName:"importPreviewBody"
+        }
+        onImportRequested:(notebookId, title, body) => win.importNote(notebookId, title, body)
+        onClosed: {
+            // A create that Folio could not confirm must not become the next import or new note.
+            if (importer.problem)
+                library.discardCreateDraft()
+            win.restoreFocus("view")
+        }
     }
     C.Dialog {
         id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")

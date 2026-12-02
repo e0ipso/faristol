@@ -112,4 +112,26 @@ TestCase {
     function test_readableTextDropsImages(data) {
         compare(MarkdownSections.readableText(data.body, 1), data.expected)
     }
+    // JOPL-0138: the title of an imported file.
+    function test_importTitle_data() {
+        return [
+            {tag: "atx", body: "Intro\n\n## The *real* title ##\n\n# Later", fileName: "a.md", expected: "The real title"},
+            {tag: "setext", body: "Trip plan\n=========\n\nText", fileName: "a.md", expected: "Trip plan"},
+            {tag: "fenced heading is code", body: "~~~\n# not this\n~~~\n\nPlain", fileName: "Notes.final.md", expected: "Notes.final"},
+            {tag: "list before rule", body: "- item\n---", fileName: "List.markdown", expected: "List"},
+            {tag: "empty heading", body: "#\n\nText", fileName: ".md", expected: ".md"}
+        ]
+    }
+
+    function test_importTitle(data) {
+        compare(MarkdownSections.importTitle(data.body, data.fileName), data.expected)
+    }
+
+    function test_resourceLinks() {
+        const a = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", b = "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2"
+        const body = "![x](:/" + a + ") [y](:/" + b + ") <img src=\":/" + a + "\">\n\n[ref]: :/" + b + "\n" +
+            "[web](https://example.com/:/" + a + ") [short](:/abc)"
+        compare(MarkdownSections.resourceLinks(body), [a, b.toLowerCase()])
+        compare(MarkdownSections.resourceLinks("No links"), [])
+    }
 }

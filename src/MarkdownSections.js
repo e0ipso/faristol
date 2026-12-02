@@ -213,3 +213,38 @@ function readableParts(body, markup) {
 function readableText(body, markup) {
     return readableParts(body, markup).map(part => part.text).join(" ")
 }
+
+// The title of an imported Markdown file (JOPL-0138): the text of its first heading outside code,
+// or else the file name without its extension.
+function importTitle(body, fileName) {
+    for (const section of sections(body, 1)) {
+        if (section.kind !== "markdown")
+            continue
+        const lines = section.text.split("\n")
+        for (let i = 0; i < lines.length; i++) {
+            const atx = /^ {0,3}#{1,6}[ \t]+(.*)$/.exec(lines[i])
+            const setext = i + 1 < lines.length && lines[i].trim() && /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[i + 1])
+                && !/^ {0,3}(?:[-*+>]|\d{1,9}[.)]|#)/.test(lines[i])
+            const title = atx || setext ? plainLine(atx ? lines[i] : lines[i].trim()).trim() : ""
+            if (title)
+                return title
+        }
+    }
+    const name = String(fileName ?? "")
+    const dot = name.lastIndexOf(".")
+    return (dot > 0 ? name.slice(0, dot) : name).trim()
+}
+
+// The distinct Joplin resource IDs that a Markdown body links or embeds as :/<32 hex digits>, in
+// order. An imported file brings none of these resources with it.
+function resourceLinks(body) {
+    const found = []
+    const pattern = /(?:\]\(\s*<?|\]:[ \t]*<?|\bsrc\s*=\s*["']?):[/]([0-9a-fA-F]{32})(?![0-9a-fA-F])/g
+    let match
+    while ((match = pattern.exec(String(body ?? ""))) !== null) {
+        const id = match[1].toLowerCase()
+        if (!found.includes(id))
+            found.push(id)
+    }
+    return found
+}
