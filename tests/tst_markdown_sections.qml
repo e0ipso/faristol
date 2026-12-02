@@ -22,7 +22,7 @@ TestCase {
         return [
             {tag: "link", body: "Read the [console guide](https://example.com/a \"Title\") first.", expected: "Read the console guide first."},
             {tag: "reference", body: "See [the docs][docs].\n\n[docs]: https://example.com", expected: "See the docs."},
-            {tag: "image", body: "![Diagram](img/a.png) below", expected: "Diagram below"},
+            {tag: "image", body: "![Diagram](img/a.png) below", expected: "below"},
             {tag: "autolink", body: "Go to <https://example.com>.", expected: "Go to https://example.com."},
             {tag: "emphasis", body: "**Bold**, *em*, __strong__, _under_ and ~~gone~~", expected: "Bold, em, strong, under and gone"},
             {tag: "identifier", body: "Set field_mpx_gated and 2 * 3 * 4", expected: "Set field_mpx_gated and 2 * 3 * 4"},
@@ -76,5 +76,19 @@ TestCase {
         compare(MarkdownSections.searchedTag("#work"), "work")
         compare(MarkdownSections.searchedTag("#work notes"), "")
         compare(MarkdownSections.searchedTag("work"), "")
+    }
+
+    function test_readableTextDropsImages_data() {
+        return [
+            {tag: "alt text", body: "Before ![Gate diagram](img/gate.png) after", expected: "Before after"},
+            {tag: "no alt text", body: "Before ![](img/gate.png) after", expected: "Before after"},
+            {tag: "reference image", body: "Before ![Gate diagram][fig] after\n\n[fig]: img/gate.png", expected: "Before after"},
+            {tag: "linked image", body: "[![Badge](badge.svg)](https://example.com) and [the docs](https://example.com)", expected: "and the docs"},
+            {tag: "escaped bang", body: "Wow\\![link](https://example.com)", expected: "Wow!link"}
+        ]
+    }
+
+    function test_readableTextDropsImages(data) {
+        compare(MarkdownSections.readableText(data.body, 1), data.expected)
     }
 }

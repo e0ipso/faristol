@@ -115,12 +115,14 @@ function tags(body, markup) {
 }
 
 // Remove inline Markdown syntax from text outside code spans. Keep link text and drop destinations.
+// Drop images with their alt text, so neither shows in excerpts nor matches a search.
 function plainInline(text) {
     // Hold escaped punctuation in the Private Use Area so syntax rules skip it.
     return text
         .replace(/\\([!-\/:-@\[-`{-~])/g, (_, mark) => String.fromCharCode(0xE000 + mark.charCodeAt(0)))
-        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-        .replace(/!?\[([^\]]*)\]\[[^\]]*\]/g, "$1")
+        .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, "")
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/\[([^\]]*)\]\[[^\]]*\]/g, "$1")
         .replace(/<((?:https?|mailto):[^>\s]+)>/g, "$1")
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/(\*\*|__|~~)(\S(?:.*?\S)?)\1/g, "$2")
