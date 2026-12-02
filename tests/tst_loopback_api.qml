@@ -178,6 +178,54 @@ TestCase {
         compare(fixture.foreignConnections, data.foreign ? 1 : 0)
     }
 
+    readonly property string missingDraftProblem:
+        "The draft’s original note or notebook is missing from this Joplin library. Open the original profile in Joplin and try again."
+
+    function test_reconnectGuardsKeepDraftTarget_data() {
+        return [
+            {tag: "different port", missing: "", problem: "Use the original Joplin port while this draft is open."},
+            {tag: "missing notebook", missing: "notebook", problem: missingDraftProblem},
+            {tag: "missing note", missing: "note", problem: missingDraftProblem}
+        ]
+    }
+
+    function test_reconnectGuardsKeepDraftTarget(data) {
+        connectFixture()
+        const original = loadOriginal()
+        const draftEdit = {body: "Draft kept through the refused reconnect"}
+
+        if (data.missing) {
+            // The other library answers to another token, so an accepted reconnect would replace the credentials.
+            fixture.setToken("other-library")
+            if (data.missing === "notebook")
+                fixture.setNotebookList([{id: otherFolderId, title: "Unused notebook", parent_id: ""}])
+            else
+                fixture.listStoredNote(false)
+            service.connectLibrary("other-library", fixture.port, folderId, noteId)
+        } else {
+            service.connectLibrary("fixture", fixture.foreignPort, folderId, noteId)
+        }
+        compare(waitForSignal(failed)[0], data.problem)
+        compare(library.count, 1)
+        compare(fixture.foreignConnections, 0)
+        compare(requests("PUT", notePath).length, 0)
+        compare(fixture.storedNote().body, originalBody)
+
+        // Restore the original library and token, then save the draft through the unchanged connection.
+        fixture.setToken("fixture")
+        fixture.setNotebookList([])
+        fixture.listStoredNote(true)
+        failed.clear()
+        service.saveNote(folderId, original, draftEdit)
+        const note = waitForSignal(saved)[0]
+        compare(note.id, noteId)
+        compare(note.parent_id, folderId)
+        compare(note.body, draftEdit.body)
+        compare(requests("PUT", notePath).map(request => request.body), [draftEdit])
+        compare(fixture.storedNote().body, draftEdit.body)
+        compare(failed.count, 0)
+    }
+
     function test_redirect_data() {
         return [{tag: "ping", path: "/ping"}, {tag: "library", path: "/folders"}]
     }

@@ -189,6 +189,7 @@ public:
         token = u"fixture"_s;
         redirectPath.clear();
         paginated = false;
+        storedListed = true;
         setWriteReply({}, true);
         handoff.clear();
     }
@@ -212,6 +213,12 @@ public:
     {
         replyMode = mode;
         commitWrite = commit;
+    }
+
+    // Leaves the stored note out of the note list while its detail stays readable.
+    Q_INVOKABLE void listStoredNote(bool listed)
+    {
+        storedListed = listed;
     }
 
     Q_INVOKABLE void advanceVersion()
@@ -326,7 +333,7 @@ private:
             auto summary = stored;
             summary.insert(u"updated_time"_s, 1700000000000LL);
             QJsonArray notes;
-            if (!paginated || page == 1)
+            if (storedListed && (!paginated || page == 1))
                 notes.append(selectedFields(summary, fields));
             if ((!paginated || page == 2) && !secondNote.isEmpty())
                 notes.append(selectedFields(secondNote, fields));
@@ -415,6 +422,7 @@ private:
     QString redirectPath;
     QString replyMode;
     bool paginated = false;
+    bool storedListed = true;
     bool commitWrite = true;
     bool denyDetails = false;
     QString handoff;
