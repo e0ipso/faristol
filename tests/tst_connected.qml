@@ -275,6 +275,73 @@ TestCase {
         compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
     }
 
+    function readerText() {
+        return findVisibleItem(win.contentItem, item => item.objectName === "noteBody")
+    }
+
+    function expectFocusedLink(reader, label, description) {
+        tryVerify(() => win.activeFocusItem?.objectName === "readerLink", 5000,
+                  description + ": focus is on " + win.activeFocusItem)
+        const link = win.activeFocusItem
+        compare(link.Accessible.name, label, description)
+        const ring = findChild(link, "linkFocus")
+        verify(ring.visible, description + ": the focused link shows focus")
+        verify(ring.border.width > 0, description)
+        verify(Qt.colorEqual(ring.border.color, ring.K.Theme.focusColor), description + ": the ring uses the focus color")
+        const start = reader.positionToRectangle(reader.text.length ? reader.links.find(range => range.href === link.href).start : 0)
+        const topLeft = link.mapToItem(reader, 0, 0)
+        verify(topLeft.x <= start.x && topLeft.x + link.width > start.x && topLeft.y <= start.y
+               && topLeft.y + link.height >= start.y + start.height, description + ": the ring surrounds the link")
+    }
+
+    function test_keyboardLinks_data() {
+        return [{tag: "default width", width: 0}, {tag: "720 px with a larger font", width: 720}]
+    }
+
+    function test_keyboardLinks(data) {
+        const targetId = "44444444444444444444444444444444"
+        const missingId = "55555555555555555555555555555555"
+        resetFixture("Read [Referenced note](:/" + targetId + ") and [Project page](https://example.test/page).\n\n"
+                     + "[Missing note](:/" + missingId + ")")
+        fixture.setSecondNote(Object.assign(fixture.storedNote(), {
+            id: targetId, parent_id: "33333333333333333333333333333333", title: "Referenced note", body: "Target content"
+        }))
+        connectFixture()
+        if (data.width) {
+            win.font = Qt.font({family: win.font.family, pointSize: 16})
+            win.width = data.width
+        }
+        openFixtureNotebook()
+        const reader = readerText()
+        verify(reader)
+        tryCompare(reader.links, "length", 3)
+
+        for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
+            keyClick(Qt.Key_Tab)
+        expectFocusedLink(reader, "Referenced note", "Tab into the reader")
+        keyClick(Qt.Key_Tab)
+        expectFocusedLink(reader, "Project page", "Tab")
+        keyClick(Qt.Key_Tab)
+        expectFocusedLink(reader, "Missing note", "Tab")
+        keyClick(Qt.Key_Backtab)
+        expectFocusedLink(reader, "Project page", "Shift+Tab")
+
+        fixture.handoff = ""
+        keyClick(Qt.Key_Return)
+        compare(fixture.handoff, "https://example.test/page")
+        compare(win.current.id, noteId)
+        keyClick(Qt.Key_Tab)
+        keyClick(Qt.Key_Enter)
+        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
+
+        keyClick(Qt.Key_Backtab)
+        keyClick(Qt.Key_Backtab)
+        expectFocusedLink(reader, "Referenced note", "Shift+Tab")
+        keyClick(Qt.Key_Return)
+        tryVerify(() => !win.pending && win.current?.id === targetId)
+        compare(win.current.body, "Target content")
+    }
+
     function test_editorShortcuts() {
         resetFixture("Original Markdown")
         connectFixture()

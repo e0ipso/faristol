@@ -525,6 +525,8 @@ public Q_SLOTS:
             qFatal("Could not create disposable Folio settings");
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
         QDesktopServices::setUrlHandler(u"joplin"_s, this, "openNote");
+        // Web links record the URL in the fixture instead of starting a browser.
+        QDesktopServices::setUrlHandler(u"https"_s, this, "openNote");
         // Product QML reads `library`. Test files bind `harnessService` and
         // `harnessFixture` to TestCase properties so qmllint can resolve them.
         // `service` is the REST source that `library` routes to once it connects.
@@ -539,6 +541,7 @@ public Q_SLOTS:
     void cleanupTestCase()
     {
         QDesktopServices::unsetUrlHandler(u"joplin"_s);
+        QDesktopServices::unsetUrlHandler(u"https"_s);
     }
 
     void openNote(const QUrl &url)

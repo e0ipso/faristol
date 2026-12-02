@@ -155,6 +155,22 @@ TestCase {
         expectFocus(control(data.target), data.tag)
     }
 
+    // Users open the note in the reader to follow its links.
+    function test_previewLinksStayInert() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: [
+            sampleNote("linked", "Linked reference", "See [the guide](https://example.test/guide) and [gate](:/gate).")
+        ].concat(Sample.notes())})
+        startSearch()
+        enterQuery("linked reference")
+        tryVerify(() => win.searchPreviewNote?.id === "linked")
+        const body = control("searchPreviewBody")
+        tryVerify(() => body.visible && body.getText(0, body.length).includes("the guide"))
+        verify(!body.keyboardLinks)
+        compare(body.links.length, 0)
+        verify(!findChild(body, "readerLink"), "Preview links take no keyboard focus")
+        verify(!body.activeFocusOnTab)
+    }
+
     function test_ambiguousNotebookPaths() {
         openSample()
         startSearch()

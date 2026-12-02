@@ -533,6 +533,17 @@ C.ApplicationWindow {
         }
         return -1
     }
+    // Scrolls a flickable only as far as needed to show part of an item, by default all of it.
+    function reveal(flickable, item, top = 0, height = item.height) {
+        const y = item.mapToItem(flickable.contentItem, 0, top).y
+        let target = flickable.contentY
+        if (y + height > flickable.contentY + flickable.height)
+            target = y + height - flickable.height
+        if (y < target)
+            target = y
+        flickable.contentY = Math.max(flickable.originY, Math.min(target,
+            flickable.originY + flickable.contentHeight - flickable.height))
+    }
     function sidebarIndex(id) {
         return id ? sidebarRows.findIndex(r => (r.note ?? r.folder)?.id === id) : -1
     }
@@ -861,8 +872,75 @@ C.ApplicationWindow {
         selectedTextColor:K.Theme.highlightedTextColor
     }
     component NoteText: ReadOnlyText {
+        id:noteText
         property string sourceText
         readonly property color linkColor:K.Theme.linkColor
+        // The reader lets keyboard users reach its links. Search-preview links stay inert.
+        property bool keyboardLinks:false
+        // Link ranges in document order: {start, end, href}.
+        property var links:[]
+        signal linkFocused(rect area)
+
+        // TextEdit has no list of its anchors, so read each character's link from the layout.
+        function findLinks() {
+            const found = []
+            if (keyboardLinks && textFormat !== TextEdit.PlainText) {
+                for (let position = 0; position < length; ++position) {
+                    const box = positionToRectangle(position)
+                    const href = linkAt(box.x + 1, box.y + box.height / 2)
+                    const last = found[found.length - 1]
+                    if (href && last?.href === href && last.end === position)
+                        last.end = position + 1
+                    else if (href)
+                        found.push({start: position, end: position + 1, href: href})
+                }
+            }
+            links = found
+        }
+
+        // The area of a link, from its first to its last line. Reading the width makes
+        // bindings that call this follow line wrapping.
+        function linkArea(range) {
+            const right = width
+            const first = positionToRectangle(range.start)
+            const last = positionToRectangle(range.end - 1)
+            const end = positionToRectangle(range.end)
+            if (first.y === last.y)
+                return Qt.rect(first.x, first.y, Math.min(right, end.y === last.y ? end.x : last.x + last.width) - first.x, first.height)
+            return Qt.rect(0, first.y, right, last.y + last.height - first.y)
+        }
+
+        // One focus stop per link, in document order, so Tab and Shift+Tab move between them.
+        Repeater {
+            model:noteText.links
+            Item {
+                id:link
+                required property var modelData
+                objectName:"readerLink"
+                readonly property string href:modelData.href
+                readonly property rect area:noteText.linkArea(modelData)
+                readonly property real margin:K.Units.smallSpacing / 2
+                x:area.x - margin;y:area.y - margin
+                width:area.width + 2 * margin;height:area.height + 2 * margin
+                activeFocusOnTab:true
+                Accessible.role:Accessible.Link
+                Accessible.name:noteText.getText(modelData.start, modelData.end)
+                Accessible.onPressAction:noteText.linkActivated(href)
+                onActiveFocusChanged:if (activeFocus) noteText.linkFocused(Qt.rect(x, y, width, height))
+                // Return follows the link through the same handler as a mouse click.
+                Keys.onReturnPressed:noteText.linkActivated(href)
+                Keys.onEnterPressed:noteText.linkActivated(href)
+                Rectangle {
+                    objectName:"linkFocus"
+                    anchors.fill:parent
+                    visible:link.activeFocus
+                    color:"transparent"
+                    radius:K.Units.cornerRadius
+                    border.width:Math.max(1, link.margin)
+                    border.color:K.Theme.focusColor
+                }
+            }
+        }
 
         function render() {
             if (textFormat === TextEdit.RichText)
@@ -885,6 +963,7 @@ C.ApplicationWindow {
 
         Component.onCompleted: render()
         onSourceTextChanged: render()
+        onTextChanged: Qt.callLater(findLinks)
         onLinkColorChanged: Qt.callLater(updateLinkColors)
     }
     component Action: C.ToolButton {
@@ -1315,12 +1394,15 @@ C.ApplicationWindow {
                                     required property var modelData
                                     Layout.fillWidth:true;spacing:0
                                     NoteText {
+                                        id:bodyText
                                         objectName:"noteBody"
                                         visible:section.modelData.kind!=="code";Layout.fillWidth:true
                                         font:win.font
                                         textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
                                         sourceText:section.modelData.kind==="code" ? "" : section.modelData.text
+                                        keyboardLinks:true
                                         onLinkActivated: link=>win.followLink(link)
+                                        onLinkFocused: area=>win.reveal(readerScroll.contentItem, bodyText, area.y, area.height)
                                     }
                                     Rectangle {
                                         objectName:"codeBlock"
