@@ -886,7 +886,9 @@ bool MarkdownDocument::build(const Split &split)
     const QString definitions = MarkdownSource::referenceDefinitions(m_markdown);
     QTextCursor cursor(target);
     for (qsizetype index = 0; index < m_split.segments.size(); ++index) {
-        const QTextBlock previous = target->lastBlock();
+        // A position, not a block: removing the import placeholder can end the last block's
+        // QTextBlock, as next to a table, while the text at its position stays (JOPL-0180).
+        const int previous = target->lastBlock().position();
         const Segment &segment = m_split.segments[index];
         if (segment.kind == Segment::Raw || !insertRich(cursor, segment, definitions))
             insertRaw(cursor, segment.text, int(index));
@@ -898,7 +900,7 @@ bool MarkdownDocument::build(const Split &split)
             leading.removeSelectedText();
             markSegment(target->firstBlock(), 0);
         } else {
-            markSegment(previous.next(), int(index));
+            markSegment(target->findBlock(previous).next(), int(index));
         }
     }
 
@@ -944,7 +946,7 @@ bool MarkdownDocument::insertRich(QTextCursor &cursor, const Segment &segment, c
     if (segment.kind == Segment::Rich && !MarkdownSource::protect(segment.text, &source, &spans))
         return false;
     QTextDocument *target = document();
-    const QTextBlock previous = target->lastBlock();
+    const int previous = target->lastBlock().position();
     cursor.movePosition(QTextCursor::End);
     cursor.insertBlock(QTextBlockFormat(), QTextCharFormat());
     const int start = cursor.position();
@@ -958,7 +960,7 @@ bool MarkdownDocument::insertRich(QTextCursor &cursor, const Segment &segment, c
     placeholder.setPosition(start + 1, QTextCursor::KeepAnchor);
     placeholder.removeSelectedText();
     if (!spans.isEmpty())
-        restoreSpans(target, previous.next(), spans);
+        restoreSpans(target, target->findBlock(previous).next(), spans);
     return true;
 }
 

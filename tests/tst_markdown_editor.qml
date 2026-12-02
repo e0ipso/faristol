@@ -77,7 +77,9 @@ TestCase {
             {tag: "references and footnotes", body: "A [link][ref] and a note[^1].\n\n[ref]: https://example.com \"Title\"\n[^1]: The note."},
             {tag: "math", body: "Inline $x_1$ math.\n\n$$\nE = mc^2\n$$"},
             {tag: "tags and escapes", body: "#tag and \\*literal\\* and C:\\Users and a_b_c"},
-            {tag: "unclosed fence", body: "Text\n\n```\nnot closed"}
+            {tag: "unclosed fence", body: "Text\n\n```\nnot closed"},
+            {tag: "table first", body: "| A | B |\n| - | - |\n| 1 | 2 |\n\n```sh\nls\n```"},
+            {tag: "inline html after a table", body: "Intro\n\n|A|B|\n|-|-|\n|1|2|\n\nSee <b>bold</b> here."}
         ]
     }
 
@@ -88,6 +90,25 @@ TestCase {
         compare(editor.text, data.body, "a document whose text is unchanged writes the body unchanged")
         touch(editor.textArea.length)
         compare(editor.text, data.body)
+    }
+
+    // A body that starts with a table shows formatted, as it does after a paragraph, and so do the
+    // blocks after a table (JOPL-0180).
+    function test_tableFirstShowsFormatted() {
+        const body = "| A | B |\n| - | - |\n| 1 | 2 |\n\n```sh\nls\n```\n\nSee <b>bold</b> here."
+        editor.text = body
+        compare(shown().indexOf("|"), -1, "table markup does not show")
+        compare(shown().indexOf("```"), -1, "the fence does not show")
+        const cell = editor.formatAt(positionOf("1"))
+        verify(cell.table)
+        verify(!cell.source)
+        verify(editor.formatAt(positionOf("ls")).codeBlock)
+        verify(editor.formatAt(positionOf("<b>")).source)
+        verify(!editor.formatAt(positionOf("See")).source)
+        compare(editor.text, body)
+        editor.textArea.insert(positionOf("ls") + 2, " -l")
+        compare(editor.text, "| A | B |\n| - | - |\n| 1 | 2 |\n\n```sh\nls -l\n```\n\nSee <b>bold</b> here.",
+                "an edit elsewhere keeps the table as written")
     }
 
     function test_formattingShows() {
