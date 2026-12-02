@@ -118,6 +118,11 @@ void leaveBlockFormat(QTextCursor &cursor)
     }
 }
 
+// GitHub-flavoured Markdown without md4c's underline extension (MD_FLAG_UNDERLINE), so _text_ and
+// __text__ are emphasis and strong emphasis, as Joplin shows them (JOPL-0158).
+constexpr int md4cUnderline = 0x4000;
+constexpr auto importFeatures = QTextDocument::MarkdownFeatures::fromInt(QTextDocument::MarkdownDialectGitHub & ~md4cUnderline);
+
 bool hasBlankLine(const QString &separator)
 {
     static const QRegularExpression blankLine(u"(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)"_s);
@@ -307,7 +312,7 @@ bool MarkdownDocument::insertRich(QTextCursor &cursor, const Segment &segment, c
     // format, so a placeholder paragraph goes first and is removed with its line break.
     if (segment.kind == Segment::Rich && !definitions.isEmpty())
         source += u"\n\n"_s + definitions;
-    cursor.insertMarkdown(u"x\n\n"_s + source, QTextDocument::MarkdownDialectGitHub);
+    cursor.insertMarkdown(u"x\n\n"_s + source, importFeatures);
     QTextCursor placeholder(target);
     placeholder.setPosition(start - 1);
     placeholder.setPosition(start + 1, QTextCursor::KeepAnchor);

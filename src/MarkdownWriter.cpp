@@ -23,13 +23,11 @@ struct Run {
     bool bold = false;
     bool italic = false;
     bool strike = false;
-    bool underline = false;
     QString href;
 
     bool sameStyle(const Run &other) const
     {
-        return raw == other.raw && code == other.code && bold == other.bold && italic == other.italic && strike == other.strike && underline == other.underline
-            && href == other.href;
+        return raw == other.raw && code == other.code && bold == other.bold && italic == other.italic && strike == other.strike && href == other.href;
     }
     // Whitespace that can move outside emphasis without changing what the reader shows.
     bool isSpace() const
@@ -40,13 +38,11 @@ struct Run {
     }
 };
 
-// Underline is how the reader shows _text_, from the importer's underline extension.
 enum class Mark {
     Link,
     Bold,
     Italic,
-    Strike,
-    Underline
+    Strike
 };
 
 struct Open {
@@ -65,8 +61,6 @@ bool hasMark(const Run &run, const Open &open)
         return run.italic;
     case Mark::Strike:
         return run.strike;
-    case Mark::Underline:
-        return run.underline;
     }
     return false;
 }
@@ -92,8 +86,6 @@ QString opener(const Open &open)
         return u"*"_s;
     case Mark::Strike:
         return u"~~"_s;
-    case Mark::Underline:
-        return u"_"_s;
     }
     return {};
 }
@@ -127,7 +119,6 @@ QList<Run> runs(const QTextBlock &block, bool plainWeight)
         run.italic = format.fontItalic();
         run.strike = format.fontStrikeOut();
         run.href = format.isAnchor() ? format.anchorHref() : QString();
-        run.underline = !format.isAnchor() && format.fontUnderline();
         if (!out.isEmpty() && out.last().sameStyle(run))
             out.last().text += run.text;
         else
@@ -316,8 +307,6 @@ QString writeInline(const QList<Run> &runs, const QString &continuation, bool li
             missing.append({Mark::Italic, {}});
         if (run.strike && !isOpen(Mark::Strike))
             missing.append({Mark::Strike, {}});
-        if (run.underline && !isOpen(Mark::Underline))
-            missing.append({Mark::Underline, {}});
         std::stable_sort(missing.begin(), missing.end(), [&](const Open &left, const Open &right) {
             return persistence(index, left) > persistence(index, right);
         });

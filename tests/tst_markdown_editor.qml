@@ -99,6 +99,23 @@ TestCase {
         verify(!editor.formatAt(positionOf("cell")).source)
     }
 
+    // _text_ and __text__ show as italic and bold, as Joplin shows them, not as underline (JOPL-0158).
+    function test_underscoreEmphasisShows() {
+        editor.text = "_one_ and __two__ and ___three___"
+        compare(shown(), "one and two and three")
+        const one = editor.formatAt(positionOf("one"))
+        verify(one.italic)
+        verify(!one.bold)
+        verify(!one.underline)
+        const two = editor.formatAt(positionOf("two"))
+        verify(two.bold)
+        verify(!two.italic)
+        verify(!two.underline)
+        const three = editor.formatAt(positionOf("three"))
+        verify(three.bold && three.italic && !three.underline)
+        verify(!editor.formatAt(positionOf("and")).italic)
+    }
+
     // A video shows as its Markdown image syntax or its HTML, as written, and saves back unchanged.
     function test_videoShowsAsSource() {
         const html = "<video src=\"" + video + "\" controls></video>"
@@ -117,11 +134,11 @@ TestCase {
     function test_editedBlockOnly() {
         editor.text = "* one\n* two\n\nPara with _em_  \n\n|A|B|\n|-|-|\n|1|2|"
         editor.textArea.insert(positionOf("Para") + 4, "graph")
-        compare(editor.text, "* one\n* two\n\nParagraph with _em_\n\n|A|B|\n|-|-|\n|1|2|")
+        compare(editor.text, "* one\n* two\n\nParagraph with *em*\n\n|A|B|\n|-|-|\n|1|2|")
         editor.textArea.insert(positionOf("two") + 3, "!")
-        compare(editor.text, "- one\n- two!\n\nParagraph with _em_\n\n|A|B|\n|-|-|\n|1|2|")
+        compare(editor.text, "- one\n- two!\n\nParagraph with *em*\n\n|A|B|\n|-|-|\n|1|2|")
         editor.textArea.insert(positionOf("1") + 1, "0")
-        compare(editor.text, "- one\n- two!\n\nParagraph with _em_\n\n| A | B |\n| --- | --- |\n| 10 | 2 |")
+        compare(editor.text, "- one\n- two!\n\nParagraph with *em*\n\n| A | B |\n| --- | --- |\n| 10 | 2 |")
     }
 
     function test_editedMarkdown_data() {
@@ -137,7 +154,7 @@ TestCase {
             {tag: "quote", body: "> quoted", typed: "!", written: "> quoted!"},
             {tag: "link", body: "[Folio](<https://example.com/a b>) site", typed: "!", written: "[Folio](<https://example.com/a b>) site!"},
             {tag: "code span with backtick", body: "``a`b``", typed: "!", written: "``a`b!``"},
-            {tag: "underscore emphasis", body: "_under_ and __double__ end", typed: "!", written: "_under_ and _double_ end!"},
+            {tag: "underscore emphasis", body: "_under_ and __double__ end", typed: "!", written: "*under* and **double** end!"},
             {tag: "soft line break", body: "one\ntwo", typed: "!", written: "one two!"},
             {tag: "literal syntax", body: "", typed: "# 2 * 3 [x] <b> _a_ snake_case 1. ~ \\*",
                 written: "\\# 2 \\* 3 \\[x\\] \\<b> \\_a\\_ snake_case 1. \\~ \\\\\\*"},
