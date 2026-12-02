@@ -48,6 +48,8 @@ C.ApplicationWindow {
     readonly property bool serviceLibrary: librarySource === "service"
     // Sources that provide note bodies to search: inline fixture bodies or the service's search index.
     readonly property bool canSearchBodies: librarySource === "fixture" || serviceLibrary
+    // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
+    readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
     // Sources that accept edits and new notes. The folder source gains this with JOPL-0102.
     readonly property bool canSaveNotes: librarySource === "fixture" || serviceLibrary
     property int connectedPort: 41184
@@ -521,7 +523,7 @@ C.ApplicationWindow {
             const targetId=match[1]
             const note=notes.find(row=>row.id===targetId)
             if(note)openNoteInNotebook(note)
-            else if(serviceLibrary)openInJoplin(targetId)
+            else if(canOpenInJoplin)openInJoplin(targetId)
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
     }
     function home(){
@@ -861,7 +863,7 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("network-disconnect")
                     onClicked:win.disconnectLibrary()
                 }
-                Action {objectName:"noteHandoff";visible:win.serviceLibrary&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
+                Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
                 Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
                 Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}

@@ -213,6 +213,44 @@ TestCase {
         mouseClick(reader, rect.x, y)
     }
 
+    function test_handoffBySource_data() {
+        return [
+            {tag: "fixture", source: "fixture", handoff: false},
+            {tag: "folder", source: "folder", handoff: true},
+            {tag: "service", source: "service", handoff: true}
+        ]
+    }
+
+    // Open in Joplin needs only a real Joplin note ID, not the Web Clipper service.
+    function test_handoffBySource(data) {
+        const missingId = "55555555555555555555555555555555"
+        const missingUrl = "joplin://x-callback-url/openNote?id=" + missingId
+        const body = "[Missing note](:/" + missingId + ")"
+        resetFixture(body)
+        if (data.source === "service") {
+            connectFixture()
+            openFixtureNotebook()
+        } else {
+            win = folio.createObject(test)
+            verify(win)
+            win.librarySource = data.source
+            win.books = [{id: folderId, parent_id: "", title: "Fixture notebook"}]
+            win.notes = [{id: noteId, parent_id: folderId, title: "Known title", body: body,
+                          updated_time: detailTime, markup_language: 1}]
+            win.openBook(win.books[0])
+            compare(win.current?.id, noteId)
+        }
+        compare(win.librarySource, data.source)
+        compare(findChild(win.contentItem, "noteHandoff").visible, data.handoff)
+
+        fixture.handoff = ""
+        clickNoteLink("Missing note")
+        compare(fixture.handoff, data.handoff ? missingUrl : "")
+        compare(win.current.id, noteId)
+        if (data.handoff)
+            checkHandoff()
+    }
+
     function test_internalLinks() {
         const targetId = "44444444444444444444444444444444"
         const targetNotebook = "33333333333333333333333333333333"
