@@ -26,7 +26,7 @@ Where the earlier branch overview and the sidebar mockup differ, use the sidebar
 
 ### 1. Open a local Joplin library
 
-Use the prototype’s connection model as the **first-release assumption**. Joplin Desktop owns the profile and runs its local Web Clipper service. Folio connects to that service over loopback using the port and authorization token from Joplin’s settings. A real library therefore requires Joplin Desktop to be running with the service enabled. An editable, clearly labeled sample library lets someone try Folio before connecting.
+Use the prototype’s connection model as the **first-release assumption**. Joplin Desktop owns the profile and runs its local Web Clipper service. Folio connects to that service over loopback using the port and authorization token from Joplin’s settings. A real library therefore requires Joplin Desktop to be running with the service enabled. An editable, clearly labeled sample library lets someone try Folio before connecting. Disconnecting returns to it.
 
 - Opening, searching, reading, and saving work without an internet connection or cloud account. Folio has no sync setup, sync controls, remote endpoint, publishing, or collaboration flow in this release. Any sync independently configured in Joplin Desktop belongs to that app.
 - A successful save means Joplin has acknowledged a local write. Folio keeps the token in memory for the session and uses the local API for writes. Sample edits stay in the sample library.

@@ -1,6 +1,6 @@
 # Joplin Folio
 
-A native KDE desktop app for browsing nested Joplin notebooks and editing Markdown notes. It starts with a sample library. To use your own notes, enable the Web Clipper service in Joplin Desktop and enter its local port and token in **Connect Joplin**. Both apps run on the same computer.
+A native KDE desktop app for browsing nested Joplin notebooks and editing Markdown notes. It starts with a sample library. To use your own notes, enable the Web Clipper service in Joplin Desktop and enter its local port and token in **Connect Joplin**. Both apps run on the same computer. **Disconnect** forgets the token and returns to the sample library.
 
 The [product requirements](PRD.md) distinguish the working prototype from planned features. The [sidebar](<docs/design/Sidebar mockup.html>) and [search](<docs/design/Search mockup.html>) designs open locally in a browser.
 

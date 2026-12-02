@@ -12,7 +12,8 @@ add_test(NAME folio.connected-reader COMMAND folio-connected-tests -input "${CMA
 add_test(NAME folio.loopback-api COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_loopback_api.qml")
 add_test(NAME folio.notebook-navigation COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_notebook_navigation.qml")
 add_test(NAME folio.search COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_search.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search PROPERTIES
+add_test(NAME folio.connection-actions COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_connection_actions.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 
 find_program(APPSTREAMCLI appstreamcli)

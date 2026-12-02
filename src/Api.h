@@ -12,6 +12,8 @@ class Api : public QObject
 public:
     Api();
     Q_INVOKABLE void connectLibrary(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
+    // Forgets the token and the connected library; replies to earlier requests are ignored.
+    Q_INVOKABLE void disconnectLibrary();
     Q_INVOKABLE void retrySearchLoad();
     Q_INVOKABLE void loadNote(QString id, int requestId);
     Q_INVOKABLE void previewNote(QString id, int requestId);

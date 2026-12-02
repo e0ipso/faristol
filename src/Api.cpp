@@ -461,6 +461,16 @@ void Api::discardCreateDraft()
     submittedCreate = {};
 }
 
+void Api::disconnectLibrary()
+{
+    connectingLibrary.reset();
+    searchLoad.reset();
+    submittedCreate = {};
+    // Keep the port: it is not secret, and the dialog offers it again.
+    credentials.token.clear();
+    ++libraryRevision;
+}
+
 void Api::createNote(const QString &folder, QJsonObject draft)
 {
     const bool retrying = !submittedCreate.isEmpty();

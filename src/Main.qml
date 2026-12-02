@@ -69,7 +69,8 @@ C.ApplicationWindow {
     property int searchNotebookRequestId: 0
     property string sourceName: online ? qsTr("Local Joplin") : qsTr("Sample library")
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
-    Component.onCompleted: {
+    Component.onCompleted: loadStoredSampleNotes()
+    function loadStoredSampleNotes() {
         if(prefs.stored) { try { notes=JSON.parse(prefs.stored) } catch(e) {} }
     }
     function emoji(b) {
@@ -557,6 +558,31 @@ C.ApplicationWindow {
         else discardDraft()
     }
     property bool quitting: false
+    property bool disconnecting: false
+    function disconnectLibrary() {
+        if (!online || pending)
+            return
+        if (editing && draftChanged) {
+            disconnecting = true
+            discard.open()
+            return
+        }
+        if (editing)
+            discardDraft()
+        service.disconnectLibrary()
+        closeSearch()
+        searchBodies = new Map()
+        searchNotebookRequests = new Map()
+        searchState = "complete"
+        openingNote = null
+        connectedLastReadId = ""
+        online = false
+        problem = ""
+        books = Sample.books
+        notes = Sample.notes()
+        loadStoredSampleNotes()
+        home()
+    }
     onClosing: event=>{
         if(pending){event.accepted=false;return}
         if(editing&&draftChanged){event.accepted=false;quitting=true;discard.open()}
@@ -796,6 +822,14 @@ C.ApplicationWindow {
                     onClicked:win.startSearch()
                 }
                 Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.themedIcon(win.online?"network-connect":"network-server");onClicked:connection.open()}
+                Action {
+                    objectName:"disconnectAction"
+                    visible:win.online
+                    enabled:!win.pending
+                    text:qsTr("Disconnect")
+                    icon.name:win.themedIcon("network-disconnect")
+                    onClicked:win.disconnectLibrary()
+                }
                 Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
                 Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
@@ -1489,7 +1523,12 @@ C.ApplicationWindow {
     C.Dialog {
         id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")
         standardButtons:C.Dialog.Discard|C.Dialog.Cancel
-        onDiscarded:{const exitApp=win.quitting;win.discardDraft();close();if(exitApp)win.close()}
-        onClosed:win.quitting=false
+        onDiscarded:{
+            const exitApp=win.quitting, leave=win.disconnecting
+            win.discardDraft();close()
+            if(exitApp)win.close()
+            else if(leave)win.disconnectLibrary()
+        }
+        onClosed:{win.quitting=false;win.disconnecting=false}
     }
 }
