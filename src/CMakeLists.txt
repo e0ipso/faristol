@@ -27,6 +27,9 @@ function(folio_add_sample_attachments target)
         FILES
             "${PROJECT_SOURCE_DIR}/tests/data/attachments/attachments.json"
             "${PROJECT_SOURCE_DIR}/tests/data/attachments/whiteboard.png"
+            "${PROJECT_SOURCE_DIR}/tests/data/attachments/desktop-tour.webm"
+            "${PROJECT_SOURCE_DIR}/tests/data/attachments/warranty.pdf"
+            "${PROJECT_SOURCE_DIR}/tests/data/attachments/inventory.odt"
     )
 endfunction()
 
@@ -58,8 +61,10 @@ qt_add_qml_module(joplin-folio
         Jacket.qml
         MarkdownEditor.qml
         MarkdownFormatBar.qml
+        NoteAttachment.qml
         NoteCodeFrame.qml
         NoteStyle.qml
+        NoteVideo.qml
         MarkdownSections.js
         NotebookArtwork.js
 )

@@ -31,7 +31,7 @@ var entries = [
     ["handoff","bravo","Project handoff","The Procedures notebook contains recurring maintenance tasks. Tickets holds one-off requests."],
     ["week","personal","Weekend reading","- Essays on typography\n- A field guide to local birds"],
     ["whiteboard","digital","Whiteboard photo","![Desk layout sketch](:/"+attachments.image+")\n\nThe sketch from the planning session."],
-    ["tour","digital","Desktop tour recording","Watch [desktop-tour.webm](:/"+attachments.video+") before changing the panel layout."],
+    ["tour","digital","Desktop tour recording","Watch the recording before changing the panel layout.\n\n![desktop-tour.webm](:/"+attachments.video+")"],
     ["warranty","personal","Warranty papers","Keep these together:\n\n- [warranty.pdf](:/"+attachments.pdf+")\n- [inventory.odt](:/"+attachments.document+")"]
 ]
 function notes() {

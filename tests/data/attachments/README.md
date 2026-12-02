@@ -16,8 +16,9 @@ under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 `tests/connectedtest.cpp` and the design-capture fixture read it, serve the
 metadata at `GET /resources/<id>` and the bytes at `GET /resources/<id>/file`.
 `src/Sample.js` links the same IDs from its notes. `src/CMakeLists.txt` compiles
-`attachments.json` and `whiteboard.png` into the program and the connected tests, so
-the sample library shows the image (JOPL-0128). Keep the IDs stable.
+`attachments.json` and all four files into the program and the connected tests, so
+the sample library shows the image (JOPL-0128), plays the video and opens the
+PDF and the document (JOPL-0129). Keep the IDs stable.
 
 To change a file, edit `generate.py` and run it. It needs ImageMagick for the
 PNG and FFmpeg with libvpx for the WebM. Repeated runs with the same tools give the same bytes.

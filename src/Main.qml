@@ -982,6 +982,13 @@ C.ApplicationWindow {
         showNote(n)
         lastReadId=n.id
     }
+    // Hands a loaded attachment to the desktop's default application (JOPL-0129).
+    function openAttachment(id){
+        if(library.openResource(id))
+            confirm(qsTr("Opening in the default application"))
+        else
+            problem=qsTr("Folio could not open this attachment.")
+    }
     function openInJoplin(noteId){
         Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
     }
@@ -1552,7 +1559,27 @@ C.ApplicationWindow {
         property string bodyName:"noteBody"
         // Marks search matches in prose and code; see ReadOnlyText.highlighter. The reader marks none.
         property var highlighter:null
-        readonly property var sections:typeof note?.body === "string" ? MarkdownSections.displaySections(note.body, note.markup_language) : []
+        // JOPL-0129: links alone on a line that may name attachments. Links to known notes stay
+        // links; the library loads the others, and each loaded one becomes a card or a player.
+        readonly property var linkIds:typeof note?.body === "string"
+            ? MarkdownSections.attachmentLinkIds(note.body, note.markup_language).filter(id => !win.notes.some(row => row.id === id)) : []
+        // Counts the settled link loads, so the sections split again.
+        property int settledLinks:0
+        readonly property var sections:{
+            const body = note?.body
+            if (typeof body !== "string")
+                return []
+            void settledLinks
+            return MarkdownSections.displaySections(body, note.markup_language,
+                id => linkIds.includes(id) && library.resource(id).state === "ready")
+        }
+        Connections {
+            target:noteSections.linkIds.length ? library : null
+            function onResourceChanged(id) {
+                if (noteSections.linkIds.includes(id))
+                    ++noteSections.settledLinks
+            }
+        }
         // The note style that the editor also uses (JOPL-0165).
         readonly property alias noteStyle:noteStyle
         signal linkActivated(string link)
@@ -1575,18 +1602,42 @@ C.ApplicationWindow {
             }
         }
     }
-    // One section from MarkdownSections.displaySections(): prose, HTML, a fenced code block or an image.
+    // One section from MarkdownSections.displaySections(): prose, HTML, a fenced code block, or a
+    // resource: an image or video embed, or an attachment link on its own line (JOPL-0129).
     component NoteSection: ColumnLayout {
         id:section
-        // {kind, text, lang} or, for an image, {kind, id, alt}
+        // {kind, text, lang} or, for a resource, {kind, id, alt, text}
         required property var modelData
         property bool keyboardLinks:false
         property bool copyable:true
         property string bodyName:"noteBody"
         property var highlighter:null
-        required property MarkdownStyle noteStyle
+        required property NoteStyle noteStyle
         signal linkActivated(string link)
         signal linkFocused(Item text, rect area)
+
+        readonly property string kind:modelData.kind
+        readonly property bool embed:kind==="image"||kind==="video"
+        readonly property string resourceId:embed||kind==="attachment" ? modelData.id : ""
+        // The section's Library.resource() entry.
+        property var resource:({state: "loading"})
+        readonly property string resourceKind:resource.state==="ready" ? resource.kind ?? "image" : ""
+        // A ready video plays inline. Any other ready attachment link, and a file embed, is a card.
+        readonly property bool showsVideo:resourceKind==="video"
+        readonly property bool showsCard:resourceKind==="file"||(kind==="attachment"&&resourceKind==="image")
+        readonly property bool showsText:kind==="markdown"||kind==="html"
+        function refreshResource() {
+            resource = resourceId ? library.resource(resourceId) : {state: "loading"}
+        }
+        onResourceIdChanged:refreshResource()
+        Component.onCompleted:refreshResource()
+        Connections {
+            target:section.resourceId ? library : null
+            function onResourceChanged(id) {
+                if (id === section.resourceId)
+                    section.refreshResource()
+            }
+        }
 
         objectName:"noteSection"
         Layout.fillWidth:true;spacing:0
@@ -1594,20 +1645,43 @@ C.ApplicationWindow {
             id:bodyText
             objectName:section.bodyName
             noteStyle:section.noteStyle
-            visible:section.modelData.kind==="markdown"||section.modelData.kind==="html";Layout.fillWidth:true
+            visible:section.showsText;Layout.fillWidth:true
             font:win.font
-            textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
-            sourceText:section.modelData.kind==="markdown" ? MarkdownSections.linkTags(section.modelData.text)
-                : section.modelData.kind==="html" ? section.modelData.text : ""
+            textFormat:section.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
+            sourceText:section.kind==="markdown" ? MarkdownSections.linkTags(section.modelData.text)
+                : section.kind==="html" ? section.modelData.text : ""
             keyboardLinks:section.keyboardLinks
-            highlighter:section.modelData.kind==="code" ? null : section.highlighter
+            highlighter:section.kind==="code" ? null : section.highlighter
             onLinkActivated: link=>section.linkActivated(link)
             onLinkFocused: area=>section.linkFocused(bodyText, area)
         }
         NoteImage {
-            visible:section.modelData.kind==="image"
-            resourceId:section.modelData.kind==="image" ? section.modelData.id : ""
+            visible:section.embed&&!section.showsVideo&&!section.showsCard
+            resourceId:section.embed ? section.resourceId : ""
+            resource:section.resource
             alt:section.modelData.alt ?? ""
+            video:section.kind==="video"
+        }
+        Loader {
+            Layout.fillWidth:true
+            active:section.showsVideo
+            visible:active
+            sourceComponent:NoteVideo {
+                noteStyle:section.noteStyle
+                resource:section.resource
+                refreshingIcons:win.refreshingIcons
+            }
+        }
+        Loader {
+            Layout.fillWidth:true
+            active:section.showsCard
+            visible:active
+            sourceComponent:NoteAttachment {
+                noteStyle:section.noteStyle
+                resource:section.resource
+                openIcon:win.themedIcon("document-open")
+                onOpenRequested:win.openAttachment(section.resourceId)
+            }
         }
         NoteCodeFrame {
             visible:section.modelData.kind==="code";Layout.fillWidth:true
@@ -1627,12 +1701,15 @@ C.ApplicationWindow {
             }
         }
     }
-    // An image from a Joplin resource link, loaded through the library. It is never wider than the
-    // reading column. A missing or unreadable resource shows a placeholder with its name.
+    // An image from a Joplin resource link, loaded through the library by its NoteSection. It is
+    // never wider than the reading column. A missing or unreadable resource shows a placeholder
+    // with its name. A video embed shows the same loading text and placeholder until it plays.
     component NoteImage: ColumnLayout {
         id:noteImage
         property string resourceId
         property string alt
+        // The <video> element of an HTML note, so the texts name a video.
+        property bool video:false
         // See Library.resource().
         property var resource:({state: "loading"})
         readonly property string name:resource.title || alt || resourceId
@@ -1640,23 +1717,11 @@ C.ApplicationWindow {
 
         objectName:"noteImage"
         Layout.fillWidth:true;spacing:K.Units.smallSpacing
-        function refresh() {
-            resource = resourceId ? library.resource(resourceId) : {state: "loading"}
-        }
-        onResourceIdChanged:refresh()
-        Component.onCompleted:refresh()
-        Connections {
-            target:library
-            function onResourceChanged(id) {
-                if (id === noteImage.resourceId)
-                    noteImage.refresh()
-            }
-        }
         Image {
             id:picture
             objectName:"noteImagePicture"
             visible:noteImage.resource.state === "ready" && status === Image.Ready
-            source:noteImage.resource.state === "ready" ? noteImage.resource.source : ""
+            source:MarkdownSections.readyImage(noteImage.resource) ? noteImage.resource.source : ""
             asynchronous:true
             fillMode:Image.PreserveAspectFit
             // Scale a wide image down to the column, keeping its aspect ratio; never scale up.
@@ -1668,7 +1733,7 @@ C.ApplicationWindow {
         Caption {
             objectName:"noteImageLoading"
             visible:!noteImage.failed && !picture.visible
-            text:qsTr("Loading image “%1”…").arg(noteImage.name)
+            text:noteImage.video ? qsTr("Loading video “%1”…").arg(noteImage.name) : qsTr("Loading image “%1”…").arg(noteImage.name)
         }
         Rectangle {
             objectName:"noteImagePlaceholder"
@@ -1683,7 +1748,8 @@ C.ApplicationWindow {
             Accessible.name:placeholderText.text
             ColumnLayout {
                 id:placeholderText
-                readonly property string text:qsTr("Image not available: %1").arg(noteImage.name)
+                readonly property string text:noteImage.video ? qsTr("Video not available: %1").arg(noteImage.name)
+                                                              : qsTr("Image not available: %1").arg(noteImage.name)
                 x:K.Units.largeSpacing;y:K.Units.largeSpacing
                 width:parent.width - 2 * K.Units.largeSpacing
                 spacing:K.Units.smallSpacing

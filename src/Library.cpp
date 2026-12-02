@@ -1,6 +1,14 @@
 #include "Library.h"
 #include "Api.h"
 #include "SyncTarget.h"
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QLocale>
+#include <QMimeDatabase>
+#include <QRegularExpression>
+#include <QUrl>
 
 using namespace Qt::StringLiterals;
 
@@ -53,15 +61,9 @@ void Library::attach(LibrarySource *source)
     relay(source, &LibrarySource::saved, &Library::saved);
     relay(source, &LibrarySource::saveConflict, &Library::saveConflict);
     connect(source, &LibrarySource::resourceLoaded, this, [this, source](const QString &id, const QVariantMap &resource) {
-        const auto mime = resource.value(u"mime"_s).toString();
-        const auto title = resource.value(u"title"_s).toString();
-        if (!mime.startsWith(u"image/"_s)) {
-            settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, tr("This attachment is not an image.")}});
-            return;
-        }
-        const auto data = resource.value(u"data"_s).toByteArray();
-        const QString url = u"data:"_s + mime + u";base64,"_s + QString::fromLatin1(data.toBase64());
-        settleResource(source, id, {{u"state"_s, u"ready"_s}, {u"title"_s, title}, {u"mime"_s, mime}, {u"source"_s, url}});
+        // A load for a library that has closed since then writes no copy.
+        if (loadingResources.contains(resourceKey(source, id)))
+            settleResource(source, id, readyResource(id, resource));
     });
     connect(source, &LibrarySource::resourceFailed, this, [this, source](const QString &id, const QString &title, const QString &reason) {
         settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, reason}});
@@ -89,6 +91,77 @@ void Library::settleResource(LibrarySource *source, const QString &id, const QVa
     resources.insert(key, entry);
     if (source == active)
         Q_EMIT resourceChanged(id);
+}
+
+QVariantMap Library::readyResource(const QString &id, const QVariantMap &resource)
+{
+    const auto mime = resource.value(u"mime"_s).toString();
+    const auto title = resource.value(u"title"_s).toString();
+    const auto data = resource.value(u"data"_s).toByteArray();
+    if (mime.startsWith(u"image/"_s)) {
+        const QString url = u"data:"_s + mime + u";base64,"_s + QString::fromLatin1(data.toBase64());
+        return {{u"state"_s, u"ready"_s}, {u"kind"_s, u"image"_s}, {u"title"_s, title}, {u"mime"_s, mime}, {u"source"_s, url}};
+    }
+    const auto path = writeAttachment(id, title, mime, data);
+    if (path.isEmpty())
+        return {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, tr("Folio cannot make a copy of this attachment to show it.")}};
+    const auto type = QMimeDatabase().mimeTypeForName(mime);
+    const auto icon = type.isValid() ? type.iconName() : u"application-octet-stream"_s;
+    return {{u"state"_s, u"ready"_s},
+            {u"kind"_s, mime.startsWith(u"video/"_s) ? u"video"_s : u"file"_s},
+            {u"title"_s, title.isEmpty() ? QFileInfo(path).fileName() : title},
+            {u"mime"_s, mime},
+            {u"type"_s, type.isValid() && !type.comment().isEmpty() ? type.comment() : mime},
+            {u"icon"_s, icon},
+            {u"size"_s, data.size()},
+            {u"sizeText"_s, QLocale().formattedDataSize(data.size())},
+            {u"source"_s, QUrl::fromLocalFile(path).toString()}};
+}
+
+QString Library::writeAttachment(const QString &id, const QString &title, const QString &mime, const QByteArray &data)
+{
+    if (!attachmentDir) {
+        attachmentDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/joplin-folio-attachments-XXXXXX"_s);
+        if (!attachmentDir->isValid()) {
+            attachmentDir.reset();
+            return {};
+        }
+    }
+    // The title comes from the library, so only its last path part is a name. Characters that
+    // desktop file systems refuse, and names that start with a dot, fall back to the ID.
+    static const QRegularExpression unsafe(u"[\\x00-\\x1f/\\\\:*?\"<>|]"_s);
+    auto name = QFileInfo(title).fileName().remove(unsafe).trimmed().left(120);
+    if (name.isEmpty() || name.startsWith(u'.'))
+        name = id.toLower();
+    const auto suffix = QMimeDatabase().mimeTypeForName(mime).preferredSuffix();
+    if (QFileInfo(name).suffix().isEmpty() && !suffix.isEmpty())
+        name += u'.' + suffix;
+    // A numbered folder for each copy keeps two attachments with the same name apart.
+    const QDir folder(attachmentDir->path());
+    const auto number = QString::number(++attachmentCount);
+    if (!folder.mkdir(number))
+        return {};
+    const auto path = folder.filePath(number + u'/' + name);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(data) != data.size() || !file.flush()) {
+        file.remove();
+        return {};
+    }
+    file.close();
+    // The copy is for viewing: Folio never reads it back into the library.
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::ReadUser);
+    return path;
+}
+
+bool Library::openResource(const QString &id)
+{
+    if (!active || !LibrarySource::validResourceId(id))
+        return false;
+    const auto entry = resources.value(resourceKey(active, id));
+    if (entry.value(u"state"_s) != u"ready"_s || entry.value(u"kind"_s) == u"image"_s)
+        return false;
+    const QUrl url(entry.value(u"source"_s).toString());
+    return url.isLocalFile() && QDesktopServices::openUrl(url);
 }
 
 QVariantMap Library::resource(const QString &id)

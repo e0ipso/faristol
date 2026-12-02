@@ -45,12 +45,64 @@ function sections(body,markup) {
 const resourceImage = /!\[([^\]]*)\]\([ \t]*:[/]([0-9a-fA-F]{32})(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\)/g
 const resourceImageLine = new RegExp("^ {0,3}(?:" + resourceImage.source + "[ \t]*)+$")
 
+// A prose line that holds only one resource link, perhaps as a list item: [name](:/<id>).
+// The same link names a note, so only the caller can tell an attachment; see displaySections().
+const resourceLinkLine = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?\[([^\]]*)\]\([ \t]*:[/]([0-9a-fA-F]{32})(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\)[ \t]*$/
+// A <video> element of an HTML note, with its end tag.
+const htmlVideo = /<video\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/video\s*>/gi
+
+// An HTML note split at each <video> element whose source is a resource (JOPL-0129): {kind:
+// "video", id, alt, text} sections between the HTML. The text importer cannot play a video.
+function htmlSections(text) {
+    const out = []
+    let cursor = 0, match
+    const addHtml = end => {
+        const part = text.slice(cursor, end)
+        if (part.trim())
+            out.push({kind: "html", text: part})
+    }
+    htmlVideo.lastIndex = 0
+    while ((match = htmlVideo.exec(text)) !== null) {
+        const source = /\ssrc\s*=\s*(["']?):[/]([0-9a-fA-F]{32})\1(?=[\s/>])/i.exec(match[0])
+        if (!source)
+            continue
+        const title = /^<video\b(?:[^>"']|"[^"]*"|'[^']*')*?\stitle\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(match[0])
+        addHtml(match.index)
+        out.push({kind: "video", id: source[2].toLowerCase(), alt: title ? title[1] ?? title[2] : "", text: match[0]})
+        cursor = htmlVideo.lastIndex
+    }
+    addHtml(text.length)
+    return out
+}
+
+// The IDs of the links that are alone on a prose line, in order, without repeats. Each can be an
+// attachment or a note; displaySections() asks which.
+function attachmentLinkIds(body, markup) {
+    const ids = []
+    for (const section of sections(body, markup)) {
+        if (section.kind !== "markdown")
+            continue
+        for (const entry of tagLines(section.text)) {
+            const link = entry.prose ? resourceLinkLine.exec(entry.line) : null
+            if (link && !ids.includes(link[2].toLowerCase()))
+                ids.push(link[2].toLowerCase())
+        }
+    }
+    return ids
+}
+
 // The sections that NoteSections draws: sections() with each prose line that holds only resource
-// images replaced by one {kind: "image", id, alt, text} section per image. The importer would
-// read a :/ link as a qrc path, so the reader loads these images from the library instead.
-function displaySections(body, markup) {
+// images replaced by one {kind: "image", id, alt, text} section per image. The importer would read
+// a :/ link as a qrc path, so the reader loads resources from the library instead. JOPL-0129: a
+// prose line that holds only one link becomes an {kind: "attachment", id, alt, text} section when
+// `attachment(id)` is true, and an HTML note splits at its resource videos; see htmlSections().
+function displaySections(body, markup, attachment) {
     const out = []
     for (const section of sections(body, markup)) {
+        if (section.kind === "html") {
+            out.push(...htmlSections(section.text))
+            continue
+        }
         if (section.kind !== "markdown") {
             out.push(section)
             continue
@@ -63,6 +115,12 @@ function displaySections(body, markup) {
             prose = []
         }
         for (const entry of tagLines(section.text)) {
+            const link = entry.prose && attachment ? resourceLinkLine.exec(entry.line) : null
+            if (link && attachment(link[2].toLowerCase())) {
+                addProse()
+                out.push({kind: "attachment", id: link[2].toLowerCase(), alt: link[1], text: entry.line})
+                continue
+            }
             if (!entry.prose || !resourceImageLine.test(entry.line)) {
                 prose.push(entry.line)
                 continue
@@ -283,10 +341,18 @@ function resourceLinks(body) {
     return found
 }
 
+// Whether a Library.resource() entry is a loaded image. Entries without a kind are images.
+function readyImage(resource) {
+    return resource?.state === "ready" && (resource.kind ?? "image") === "image"
+}
+
 // The text that stands in for a resource image that is not ready: a resource entry from
 // Library.resource(), the image's alt text and its ID. NoteImage shows the same words.
 function resourceImageLabel(resource, alt, id) {
     const name = resource?.title || alt || id
+    // A video or another file that is ready shows its name; NoteSection draws it apart from prose.
+    if (resource?.state === "ready")
+        return name
     return resource?.state === "failed" ? qsTr("Image not available: %1").arg(name) : qsTr("Loading image “%1”…").arg(name)
 }
 
@@ -322,7 +388,7 @@ function resolveResourceImages(text, kind, resource) {
                 return tag
             const id = match[2].toLowerCase()
             const entry = resource(id)
-            if (entry?.state === "ready")
+            if (readyImage(entry))
                 return tag.replace(match[0], " src=\"" + entry.source + "\"")
             const alt = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag)
             return "<em>" + escapeHtml(resourceImageLabel(entry, alt ? alt[1] ?? alt[2] ?? alt[3] : "", id)) + "</em>"
@@ -336,7 +402,7 @@ function resolveResourceImages(text, kind, resource) {
         return part.replace(resourceImage, (image, alt, hex) => {
             const id = hex.toLowerCase()
             const found = resource(id)
-            if (found?.state === "ready")
+            if (readyImage(found))
                 return "![" + alt + "](" + found.source + ")"
             return "*" + escapeMarkdown(resourceImageLabel(found, alt, id)) + "*"
         })

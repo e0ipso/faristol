@@ -522,6 +522,13 @@ public:
         return resources;
     }
 
+    // Whether the local file of a file URL exists, can be written to, and its size (JOPL-0129).
+    Q_INVOKABLE QVariantMap attachmentFile(const QString &url) const
+    {
+        const QFileInfo file(QUrl(url).toLocalFile());
+        return {{u"exists"_s, file.exists()}, {u"writable"_s, file.isWritable()}, {u"size"_s, file.size()}};
+    }
+
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
     {
         unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};
@@ -802,6 +809,8 @@ public Q_SLOTS:
         QDesktopServices::setUrlHandler(u"joplin"_s, this, "openNote");
         // Web links record the URL in the fixture instead of starting a browser.
         QDesktopServices::setUrlHandler(u"https"_s, this, "openNote");
+        // Attachments that Folio hands to the default application record their file URL (JOPL-0129).
+        QDesktopServices::setUrlHandler(u"file"_s, this, "openNote");
         // Product QML reads `library`. Test files bind `harnessService` and
         // `harnessFixture` to TestCase properties so qmllint can resolve them.
         // `service` is the REST source that `library` routes to once it connects.
@@ -818,6 +827,7 @@ public Q_SLOTS:
         fixture.recordAnnouncements(false);
         QDesktopServices::unsetUrlHandler(u"joplin"_s);
         QDesktopServices::unsetUrlHandler(u"https"_s);
+        QDesktopServices::unsetUrlHandler(u"file"_s);
     }
 
     void openNote(const QUrl &url)

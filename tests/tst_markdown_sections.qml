@@ -37,6 +37,38 @@ TestCase {
         compare(MarkdownSections.displaySections("<p><img src=\":/" + a + "\"></p>", 2), [{kind: "html", text: "<p><img src=\":/" + a + "\"></p>"}])
     }
 
+    // JOPL-0129: a line with one link that the caller knows as an attachment, perhaps a list item,
+    // is an attachment section, and an HTML note splits at each <video> element whose source is a
+    // resource.
+    function test_displaySectionsSplitAttachments() {
+        const pdf = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", video = "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2"
+        const note = "11111111111111111111111111111111"
+        const body = "Keep:\n\n- [warranty.pdf](:/" + pdf + " \"Title\")\n2. [b](:/" + pdf + ")\n" +
+            "Inline [x](:/" + pdf + ") text\n[a](:/" + pdf + ") [b](:/" + pdf + ")\n" +
+            "[web](https://example.com)\n    [code](:/" + pdf + ")\n\n[Note](:/" + note + ")"
+        compare(MarkdownSections.attachmentLinkIds(body, 1), [pdf, note])
+        compare(MarkdownSections.displaySections(body, 1), [{kind: "markdown", text: body}])
+        compare(MarkdownSections.displaySections(body, 1, id => id === pdf), [
+            {kind: "markdown", text: "Keep:\n"},
+            {kind: "attachment", id: pdf, alt: "warranty.pdf", text: "- [warranty.pdf](:/" + pdf + " \"Title\")"},
+            {kind: "attachment", id: pdf, alt: "b", text: "2. [b](:/" + pdf + ")"},
+            {kind: "markdown", text: "Inline [x](:/" + pdf + ") text\n[a](:/" + pdf + ") [b](:/" + pdf + ")\n" +
+                                     "[web](https://example.com)\n    [code](:/" + pdf + ")\n\n[Note](:/" + note + ")"}
+        ])
+        const html = "<p>Intro</p><video controls title='Tour'><source src=\":/" + video + "\"></video>" +
+            "<VIDEO src=:/" + video + "></VIDEO><p>After</p><video src=\"https://e.test/a.webm\"></video>"
+        compare(MarkdownSections.displaySections(html, 2), [
+            {kind: "html", text: "<p>Intro</p>"},
+            {kind: "video", id: video.toLowerCase(), alt: "Tour", text: "<video controls title='Tour'><source src=\":/" + video + "\"></video>"},
+            {kind: "video", id: video.toLowerCase(), alt: "", text: "<VIDEO src=:/" + video + "></VIDEO>"},
+            {kind: "html", text: "<p>After</p><video src=\"https://e.test/a.webm\"></video>"}
+        ])
+        // A ready video or file inside prose shows its name; only an image gets its data URL.
+        const ready = {state: "ready", kind: "video", title: "tour.webm", source: "file:///tmp/tour.webm"}
+        compare(MarkdownSections.resolveResourceImages("See ![t](:/" + video + ")", "markdown", () => ready), "See *tour.webm*")
+        compare(MarkdownSections.resolveResourceImages("<img src=\":/" + video + "\">", "html", () => ready), "<em>tour.webm</em>")
+    }
+
     function test_readableTextDropsMarkdownSyntax_data() {
         return [
             {tag: "link", body: "Read the [console guide](https://example.com/a \"Title\") first.", expected: "Read the console guide first."},

@@ -14,6 +14,7 @@ TestCase {
     // qmllint disable unqualified
     readonly property var service: harnessService
     readonly property var fixture: harnessFixture
+    readonly property var lib: library
     // qmllint enable unqualified
 
     property var win
@@ -245,6 +246,98 @@ TestCase {
         // Each image is drawn at its own height: the fixture image is 64 px tall.
         for (let position = text().indexOf("\ufffc"); position >= 0; position = text().indexOf("\ufffc", position + 1))
             verify(reader.positionToRectangle(position).height >= 64, "Image line height at " + position)
+    }
+
+    // JOPL-0129: a video embed plays in the reader. Its controls take keyboard focus in order and
+    // play, pause, seek, mute and change the volume from the keyboard.
+    function test_readerVideoAttachment() {
+        const video = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        resetFixture("Tour:\n\n![desktop-tour.webm](:/" + video + ")\n\nAfter the tour.")
+        connectFixture()
+        openFixtureNotebook()
+        const reader = findChild(win.contentItem, "readerScroll")
+        let player
+        tryVerify(() => !!(player = findVisibleItem(reader, item => item.objectName === "noteVideo")), 5000,
+                  "The fixture video shows a player")
+        compare(player.Accessible.name, "Video desktop-tour.webm")
+        verify(player.resource.source.startsWith("file://"), player.resource.source)
+        verify(player.width <= findChild(win.contentItem, "readerColumn").width)
+        verify(!findVisibleItem(reader, item => item.objectName === "noteImagePlaceholderName"), "A video is not a missing image")
+        tryVerify(() => player.player.duration > 0 && player.player.seekable, 5000, "The video loads")
+
+        verify(waitForPolish(win))
+        player.playButton.forceActiveFocus(Qt.TabFocusReason)
+        compare(player.playButton.Accessible.name, "Play desktop-tour.webm")
+        keyClick(Qt.Key_Space)
+        tryVerify(() => player.playing || player.player.position > 0, 5000, "Space plays the video")
+        if (player.playing) {
+            keyClick(Qt.Key_Space)
+            tryVerify(() => !player.playing, 2000, "Space pauses the video")
+        }
+
+        keyClick(Qt.Key_Tab)
+        verify(player.seekBar.activeFocus, "Tab reaches the seek bar")
+        player.player.setPosition(0)
+        tryVerify(() => player.player.position === 0)
+        keyClick(Qt.Key_Right)
+        tryVerify(() => player.player.position > 0, 2000, "Right seeks forward")
+        const position = player.player.position
+        keyClick(Qt.Key_Left)
+        tryVerify(() => player.player.position < position, 2000, "Left seeks back")
+
+        keyClick(Qt.Key_Tab)
+        verify(player.muteButton.activeFocus, "Tab reaches Mute")
+        keyClick(Qt.Key_Space)
+        tryVerify(() => player.player.audioOutput.muted, 1000, "Space mutes")
+        keyClick(Qt.Key_Space)
+        tryVerify(() => !player.player.audioOutput.muted, 1000, "Space unmutes")
+        keyClick(Qt.Key_Tab)
+        verify(player.volumeBar.activeFocus, "Tab reaches the volume")
+        const volume = player.player.audioOutput.volume
+        keyClick(Qt.Key_Left)
+        tryVerify(() => player.player.audioOutput.volume < volume, 1000, "Left lowers the volume")
+        compare(player.volumeBar.Accessible.name, "Volume")
+        compare(player.seekBar.Accessible.name, "Seek")
+    }
+
+    // JOPL-0129: attachment links on their own lines show cards with the file name, type and size.
+    // Open hands a read-only session copy to the default application. A note link stays a link.
+    function test_readerAttachmentCards() {
+        const pdf = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", document = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
+        resetFixture("Keep these together:\n\n- [warranty.pdf](:/" + pdf + ")\n- [inventory.odt](:/" + document + ")\n\n" +
+                     "[Other note](:/" + noteId + ")")
+        connectFixture()
+        openFixtureNotebook()
+        const reader = findChild(win.contentItem, "readerScroll")
+        const cards = () => findVisibleItems(reader, item => item.objectName === "noteAttachment")
+        tryVerify(() => cards().length === 2, 5000, "Two attachment cards")
+        const [pdfCard, documentCard] = cards()
+        compare(pdfCard.name, "warranty.pdf")
+        compare(documentCard.name, "inventory.odt")
+        compare(pdfCard.resource.mime, "application/pdf")
+        verify(/PDF/.test(pdfCard.details) && /\d/.test(pdfCard.details), pdfCard.details)
+        compare(pdfCard.Accessible.name, "Attachment warranty.pdf, " + pdfCard.details)
+        verify(!!findChild(pdfCard, "noteAttachmentIcon").source, "The card shows the type's icon")
+        const pdfOpen = findChild(pdfCard, "noteAttachmentOpen"), documentOpen = findChild(documentCard, "noteAttachmentOpen")
+        compare(pdfOpen.Accessible.name, "Open warranty.pdf")
+        compare(documentOpen.Accessible.name, "Open inventory.odt")
+        // The note link is not a resource, so it stays text with its link.
+        const prose = findVisibleItems(reader, item => item.objectName === "noteBody").map(body => body.getText(0, body.length))
+        compare(prose, ["Keep these together:", "Other note"])
+
+        verify(waitForPolish(win))
+        mouseClick(pdfOpen)
+        verify(fixture.handoff.startsWith("file://") && fixture.handoff.endsWith("/warranty.pdf"), fixture.handoff)
+        verify(win.confirmation.length > 0, "Open confirms the handoff")
+        documentOpen.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        verify(fixture.handoff.endsWith("/inventory.odt"), "Space on Open hands the document over: " + fixture.handoff)
+        compare(fixture.attachmentFile(fixture.handoff), {exists: true, writable: false, size: documentCard.resource.size})
+        // Opening again uses the session copy; the file is fetched once.
+        compare(fixture.requests.filter(request => request.path === "/resources/" + document + "/file").length, 1)
+        // The library opens nothing that is not a loaded video or file.
+        verify(!lib.openResource(noteId))
+        verify(!lib.openResource("../" + document))
     }
 
     function test_copyCodeBlocks() {

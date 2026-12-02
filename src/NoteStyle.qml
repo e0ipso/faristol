@@ -32,6 +32,17 @@ MarkdownStyle {
     codeHeaderSpacing: K.Units.smallSpacing
     codeAccentWidth: Math.max(2, Math.round(K.Units.smallSpacing * .75))
 
+    // Video players and attachment cards (JOPL-0129). QML properties, as only the reader draws them.
+    readonly property color attachmentBackground: K.Theme.alternateBackgroundColor
+    readonly property color attachmentBorder: ruleColor
+    readonly property color attachmentSecondaryText: K.Theme.disabledTextColor
+    readonly property real attachmentPadding: K.Units.largeSpacing
+    readonly property real attachmentIconSize: K.Units.iconSizes.medium
+    readonly property real attachmentRadius: K.Units.cornerRadius
+    // A video is never taller than this, so the controls stay in view with the text around them.
+    readonly property real videoMaxHeight: 20 * K.Units.gridUnit
+    readonly property color videoBackground: K.Theme.alternateBackgroundColor
+
     FontMetrics {
         id: labelMetrics
         font: style.codeLabelFont

@@ -218,6 +218,53 @@ TestCase {
         compare(visibleItems(preview, item => item.objectName === "noteImagePicture").length, 0)
     }
 
+    // JOPL-0129: the preview plays the sample video, also from an HTML note's <video> element, and
+    // shows cards for the sample PDF and document that hand them to the default application.
+    function test_previewShowsVideoAndAttachments() {
+        const htmlVideo = sampleNote("html-video", "Clipped tour", "<p>Clip</p><video controls title=\"Clipped tour\">" +
+                                     "<source src=\":/" + Sample.attachments.video + "\" type=\"video/webm\"></video><p>End</p>")
+        htmlVideo.markup_language = 2
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes().concat([htmlVideo])})
+        startSearch()
+        enterQuery("desktop tour")
+        tryVerify(() => win.searchHits.some(hit => hit.id === "tour"))
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "tour"))
+        tryVerify(() => win.searchPreviewNote?.id === "tour")
+        const preview = control("searchPreviewScroll")
+        let player
+        tryVerify(() => !!(player = visibleItems(preview, item => item.objectName === "noteVideo")[0]), 5000,
+                  "The sample video shows a player in the preview")
+        compare(player.name, "desktop-tour.webm")
+        tryVerify(() => player.player.duration > 0, 5000, "The video loads")
+        verify(waitForPolish(win))
+        player.playButton.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        tryVerify(() => player.playing || player.player.position > 0, 5000, "Space plays the video in the preview")
+        player.player.stop()
+
+        control("searchField").forceActiveFocus()
+        enterQuery("clipped tour")
+        tryVerify(() => win.searchHits.some(hit => hit.id === "html-video"))
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "html-video"))
+        tryVerify(() => win.searchPreviewNote?.id === "html-video")
+        tryVerify(() => visibleItems(preview, item => item.objectName === "noteVideo").length === 1, 5000,
+                  "The HTML note's <video> plays in the preview")
+        compare(visibleItems(preview, item => item.objectName === "searchPreviewBody").map(body => body.getText(0, body.length).trim()),
+                ["Clip", "End"])
+
+        enterQuery("warranty papers")
+        tryVerify(() => win.searchHits.some(hit => hit.id === "warranty"))
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "warranty"))
+        tryVerify(() => win.searchPreviewNote?.id === "warranty")
+        let cards
+        tryVerify(() => (cards = visibleItems(preview, item => item.objectName === "noteAttachment")).length === 2, 5000,
+                  "The sample PDF and document show cards")
+        compare(cards.map(card => card.Accessible.name.split(",")[0]), ["Attachment warranty.pdf", "Attachment inventory.odt"])
+        verify(waitForPolish(win))
+        click(visibleItems(cards[0], item => item.objectName === "noteAttachmentOpen")[0])
+        verify(fixture.handoff.startsWith("file://") && fixture.handoff.endsWith("/warranty.pdf"), fixture.handoff)
+    }
+
     // JOPL-0160: the preview draws resource images inside text and list items, like the reader.
     function test_previewShowsInlineResourceImages() {
         const image = Sample.attachments.image
