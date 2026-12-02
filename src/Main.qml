@@ -293,26 +293,42 @@ C.ApplicationWindow {
         return space > hit - 50 ? space + 1 : hit - 30
     }
 
+    // The folded matcher for a search term, or null for an empty term. A term that is one #tag
+    // matches the whole tag only, so #work does not match #workshop.
+    function searchMatcher(term) {
+        const foldedTerm = foldSearchText(term)
+        if (!foldedTerm)
+            return null
+        const tag = MarkdownSections.searchedTag(term)
+        const tail = tag ? "(?!" + MarkdownSections.tagCharacter + ")" : ""
+        return {
+            tag: tag ? foldSearchText(tag).toLowerCase() : "",
+            matcher: new RegExp(foldedTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + tail, "giu")
+        }
+    }
+
     function buildSearchResults(term) {
         const results = {notes: [], notebooks: []}
         if (!term)
             return results
 
-        const foldedTerm = foldSearchText(term)
-        if (!foldedTerm)
+        const search = searchMatcher(term)
+        if (!search)
             return results
-        const matcher = new RegExp(foldedTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu")
+        const matcher = search.matcher
         const bodyOnly = []
         const noteCounts = new Map()
         for (const note of notes) {
             const notebookId = note.parent_id
             noteCounts.set(notebookId, (noteCounts.get(notebookId) || 0) + 1)
             const title = note.title || ""
-            const titleRanges = matchRanges(title, matcher)
+            // A tag search lists the notes whose prose holds the whole tag; titles hold no tags.
+            const titleRanges = search.tag ? [] : matchRanges(title, matcher)
             const entry = canSearchBodies ? searchBodies.get(note.id) : undefined
             const passage = typeof entry?.text === "string" ? entry.text : ""
-            const firstHit = passage ? matchRanges(passage, matcher, entry.folded, 1)[0] : undefined
-            if (!titleRanges.length && !firstHit)
+            const tagged = !search.tag || !!entry?.tags?.includes(search.tag)
+            const firstHit = passage && tagged ? matchRanges(passage, matcher, entry.folded, 1)[0] : undefined
+            if (!titleRanges.length && !(firstHit && tagged))
                 continue
 
             const start = firstHit ? excerptStart(passage, firstHit.start) : 0
@@ -335,7 +351,7 @@ C.ApplicationWindow {
         }
         results.notes = results.notes.concat(bodyOnly)
 
-        for (const notebook of books) {
+        for (const notebook of search.tag ? [] : books) {
             const titleRanges = matchRanges(notebook.title, matcher)
             if (titleRanges.length) {
                 results.notebooks.push({
@@ -352,7 +368,8 @@ C.ApplicationWindow {
     // HTML notes (markup language 2) are read as HTML, everything else as Markdown.
     function searchBodyEntry(body, markup, generation) {
         const text = typeof body === "string" ? MarkdownSections.readableText(body, markup) : undefined
-        return {body: body, text: text, folded: text === undefined ? undefined : foldSearchText(text), generation: generation}
+        const tags = text === undefined ? [] : MarkdownSections.tags(body, markup).map(tag => foldSearchText(tag).toLowerCase())
+        return {body: body, text: text, folded: text === undefined ? undefined : foldSearchText(text), tags: tags, generation: generation}
     }
 
     function recordSearchBody(note) {
@@ -425,6 +442,16 @@ C.ApplicationWindow {
         searchActive = true
         updateSearchSelection()
         findBox.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
+
+    // A tag link starts a new search for that tag, even when the reader was opened from another search.
+    function searchTag(tag) {
+        if (editing || pending)
+            return
+        if (searchOpened)
+            closeSearch()
+        findBox.text = "#" + tag
+        startSearch()
     }
 
     function closeSearch() {
@@ -711,6 +738,11 @@ C.ApplicationWindow {
         Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
     }
     function followLink(href){
+        const tag=MarkdownSections.linkedTag(href)
+        if(tag){
+            searchTag(tag)
+            return
+        }
         const match=String(href).match(/(?:^:|^qrc:)\/([0-9a-f]{32})(?:#.*)?$/i)
         if(match){
             const targetId=match[1]
@@ -1000,7 +1032,8 @@ C.ApplicationWindow {
                 width:area.width + 2 * margin;height:area.height + 2 * margin
                 activeFocusOnTab:true
                 Accessible.role:Accessible.Link
-                Accessible.name:noteText.getText(modelData.start, modelData.end)
+                Accessible.name:MarkdownSections.linkedTag(href) ? qsTr("Search for tag %1").arg(noteText.getText(modelData.start, modelData.end))
+                                                                  : noteText.getText(modelData.start, modelData.end)
                 Accessible.onPressAction:noteText.linkActivated(href)
                 onActiveFocusChanged:if (activeFocus) noteText.linkFocused(Qt.rect(x, y, width, height))
                 // Return follows the link through the same handler as a mouse click.
@@ -1090,7 +1123,8 @@ C.ApplicationWindow {
             visible:section.modelData.kind!=="code";Layout.fillWidth:true
             font:win.font
             textFormat:section.modelData.kind==="html" ? TextEdit.RichText : TextEdit.MarkdownText
-            sourceText:section.modelData.kind==="code" ? "" : section.modelData.text
+            sourceText:section.modelData.kind==="code" ? "" : section.modelData.kind==="markdown"
+                ? MarkdownSections.linkTags(section.modelData.text) : section.modelData.text
             keyboardLinks:section.keyboardLinks
             onLinkActivated: link=>section.linkActivated(link)
             onLinkFocused: area=>section.linkFocused(bodyText, area)

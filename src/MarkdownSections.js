@@ -40,6 +40,80 @@ function sections(body,markup) {
     return out
 }
 
+// A tag is # and a word: a letter or symbol first, then letters, digits, - or _. The engine has no \p{L}.
+var tagCharacter = "(?:[-_0-9]|[^\\s!-@\\[-`{-~\\u2000-\\u206f\\u3000-\\u303f])"
+const tagToken = new RegExp("(^|[\\s(])#([^\\s!-@\\[-`{-~\\u2000-\\u206f\\u3000-\\u303f]" + tagCharacter + "*)", "g")
+// Inline syntax whose text is never a tag: code spans, links and images, autolinks, HTML, bare URLs and escapes.
+const tagFree = /(`+)[^`]*?\1|!?\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])?|<[^>\s]*>|(?:https?|ftp|mailto):\S+|www\.\S+|\\[\s\S]/g
+
+// Split one prose line into plain pieces and tags, in order: {text} or {text, tag}.
+function tagPieces(line) {
+    const pieces = []
+    function addPlain(text) {
+        let cursor = 0, match
+        tagToken.lastIndex = 0
+        while ((match = tagToken.exec(text)) !== null) {
+            const start = match.index + match[1].length
+            pieces.push({text: text.slice(cursor, start)}, {text: "#" + match[2], tag: match[2]})
+            cursor = tagToken.lastIndex
+        }
+        pieces.push({text: text.slice(cursor)})
+    }
+    let cursor = 0, match
+    tagFree.lastIndex = 0
+    while ((match = tagFree.exec(line)) !== null) {
+        addPlain(line.slice(cursor, match.index))
+        pieces.push({text: match[0]})
+        cursor = tagFree.lastIndex
+    }
+    addPlain(line.slice(cursor))
+    return pieces.filter(piece => piece.text)
+}
+
+// The prose lines of a Markdown section that can hold tags, with indented code and HTML lines marked.
+function tagLines(text) {
+    let previousBlank = true, inCode = false
+    return text.split("\n").map(line => {
+        const blank = !line.trim()
+        inCode = !blank && /^(?: {4}|\t)/.test(line) && (previousBlank || inCode)
+        const prose = !blank && !inCode && !/^ {0,3}</.test(line)
+        previousBlank = blank
+        return {line: line, prose: prose}
+    })
+}
+
+// Markdown with each tag turned into a folio-tag: link, so the reader can start a tag search.
+function linkTags(text) {
+    return tagLines(text).map(entry => !entry.prose ? entry.line : tagPieces(entry.line).map(piece =>
+        piece.tag ? "[" + piece.text + "](folio-tag:" + encodeURIComponent(piece.tag) + ")" : piece.text).join("")).join("\n")
+}
+
+// The tag name of a folio-tag: link, or "" for any other link.
+function linkedTag(href) {
+    const match = /^folio-tag:(.+)$/.exec(String(href))
+    return match ? decodeURIComponent(match[1]) : ""
+}
+
+// The tag a search term names, without its #, or "" when the term is not one whole tag.
+function searchedTag(term) {
+    const pieces = tagPieces(term)
+    return pieces.length === 1 && pieces[0].tag && pieces[0].text === term ? pieces[0].tag : ""
+}
+
+// The tags in the prose of a note, without their #. Code, headings markers, links and HTML notes hold none.
+function tags(body, markup) {
+    const found = []
+    for (const section of sections(body, markup)) {
+        if (section.kind !== "markdown")
+            continue
+        for (const entry of tagLines(section.text)) {
+            if (entry.prose)
+                found.push(...tagPieces(entry.line).filter(piece => piece.tag).map(piece => piece.tag))
+        }
+    }
+    return found
+}
+
 // Remove inline Markdown syntax from text outside code spans. Keep link text and drop destinations.
 function plainInline(text) {
     // Hold escaped punctuation in the Private Use Area so syntax rules skip it.

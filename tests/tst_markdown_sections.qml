@@ -47,4 +47,34 @@ TestCase {
         compare(MarkdownSections.readableText("<p>Fish &amp; <b>rice</b></p><script>x()</script><p>done</p>", 2),
                 "Fish & rice done")
     }
+
+    function test_tags_data() {
+        return [
+            {tag: "prose", body: "Plan the #work week and #café-2 now", expected: ["work", "café-2"]},
+            {tag: "line start and brackets", body: "#todo first\n\n(#later) and #done.", expected: ["todo", "later", "done"]},
+            {tag: "heading marker", body: "# Heading\n\n## Notes #wip", expected: ["wip"]},
+            {tag: "code span", body: "Run `#notatag` then #real", expected: ["real"]},
+            {tag: "fenced code", body: "Before #a\n\n```sh\n#comment\n```\n\nAfter", expected: ["a"]},
+            {tag: "indented code", body: "Intro\n\n    #define X\n\nOutro", expected: []},
+            {tag: "url fragment", body: "See https://example.com/page#part and [x](https://e.test/#frag) and <https://e.test/#a>", expected: []},
+            {tag: "link text", body: "[#linked](https://example.com) stays a link", expected: []},
+            {tag: "glued and numbers", body: "issue#12, #12 and C# and \\#escaped", expected: []},
+            {tag: "html note", body: "<p>#html</p>", markup: 2, expected: []}
+        ]
+    }
+
+    function test_tags(data) {
+        compare(MarkdownSections.tags(data.body, data.markup ?? 1), data.expected)
+    }
+
+    function test_linkTags() {
+        compare(MarkdownSections.linkTags("Plan #work, `#code` and [#x](https://e.test)\n\n    #indented"),
+                "Plan [#work](folio-tag:work), `#code` and [#x](https://e.test)\n\n    #indented")
+        compare(MarkdownSections.linkTags("# Heading #wip"), "# Heading [#wip](folio-tag:wip)")
+        compare(MarkdownSections.linkedTag("folio-tag:caf%C3%A9"), "café")
+        compare(MarkdownSections.linkedTag("https://example.com/#work"), "")
+        compare(MarkdownSections.searchedTag("#work"), "work")
+        compare(MarkdownSections.searchedTag("#work notes"), "")
+        compare(MarkdownSections.searchedTag("work"), "")
+    }
 }

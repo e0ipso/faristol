@@ -822,4 +822,60 @@ TestCase {
         compare(control("searchPreviewTitle").text, "Draft one")
         compare(previewText(), firstBody)
     }
+
+    function tagNotes() {
+        return [
+            sampleNote("tagged", "Weekly plan", "Plan the #work week.\n\nSee #work-log too."),
+            sampleNote("workshop", "Workshop", "Bring the #workshop kit."),
+            sampleNote("coded", "Coded", "Prose only.\n\n```sh\necho #work\n```"),
+            sampleNote("again", "Retro", "Close the sprint. #Work done.")
+        ]
+    }
+
+    function test_tagSearchMatchesWholeTag() {
+        openWindow({fixtureBooks: Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}]),
+                    fixtureNotes: tagNotes().concat(Sample.notes())})
+        startSearch()
+        enterQuery("#work")
+        tryCompare(win.searchResults.notes, "length", 2)
+        compare(win.searchResults.notes.map(result => result.id).sort(), ["again", "tagged"])
+        compare(win.searchResults.notebooks.length, 0, "A tag search lists no notebooks")
+        const tagged = win.searchResults.notes.find(result => result.id === "tagged")
+        compare(tagged.matchRanges.excerpt.map(range => tagged.excerpt.substr(range.start, range.length)), ["#work"])
+        enterQuery("#workshop")
+        compare(win.searchResults.notes.map(result => result.id), ["workshop"])
+        enterQuery("#work-log")
+        compare(win.searchResults.notes.map(result => result.id), ["tagged"])
+    }
+
+    function test_readerTagLinkStartsSearch() {
+        openWindow({fixtureBooks: Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}]),
+                    fixtureNotes: tagNotes().concat(Sample.notes())})
+        startSearch()
+        enterQuery("weekly plan")
+        tryVerify(() => win.searchPreviewNote?.id === "tagged")
+        const preview = control("searchPreviewBody")
+        tryVerify(() => preview.getText(0, preview.length).includes("#work"))
+        compare(preview.links.length, 0, "Preview tags stay inert")
+        verify(!findChild(preview, "readerLink"))
+
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === "tagged")
+        const reader = visibleItems(control("readerScroll"), item => item.objectName === "noteBody")[0]
+        tryCompare(reader.links, "length", 2)
+        compare(reader.links.map(link => link.href), ["folio-tag:work", "folio-tag:work-log"])
+        for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
+            keyClick(Qt.Key_Tab)
+        compare(win.activeFocusItem.objectName, "readerLink")
+        compare(win.activeFocusItem.Accessible.name, "Search for tag #work")
+        compare(win.activeFocusItem.Accessible.role, Accessible.Link)
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", true)
+        compare(control("searchField").text, "#work")
+        compare(win.query, "#work")
+        tryCompare(win.searchResults.notes, "length", 2)
+        compare(win.searchResults.notes.map(result => result.id).sort(), ["again", "tagged"])
+        tryCompare(control("searchField"), "activeFocus", true)
+    }
 }
