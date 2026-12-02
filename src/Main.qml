@@ -1031,6 +1031,9 @@ C.ApplicationWindow {
         C.ToolTip.text:win.withShortcut(text, shortcut)
         C.ToolTip.visible:!!shortcut && (hovered || visualFocus)
     }
+    // Assistive technology hears a status or alert when its text changes, without a focus move.
+    component StatusText: Txt {Accessible.role:Accessible.StatusBar;Accessible.name:text}
+    component Alert: K.InlineMessage {type:K.MessageType.Error;Accessible.role:Accessible.AlertMessage;Accessible.name:text}
     component BigTitle: Txt {font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal}
     ColumnLayout {
         anchors.fill:parent;spacing:0
@@ -1144,8 +1147,9 @@ C.ApplicationWindow {
             }
         }
         Rule {}
-        K.InlineMessage {visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive;type:K.MessageType.Error;text:win.problem;Layout.fillWidth:true}
-        C.ProgressBar {visible:win.pending;indeterminate:true;Layout.fillWidth:true}
+        Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive;text:win.problem;Layout.fillWidth:true}
+        C.ProgressBar {objectName:"pendingProgress";visible:win.pending;indeterminate:true;Layout.fillWidth:true
+            Accessible.role:Accessible.StatusBar;Accessible.name:qsTr("Working…")}
         RowLayout {
             visible:!win.searchActive
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
@@ -1440,14 +1444,15 @@ C.ApplicationWindow {
                                     : win.emptyNotebook ? qsTr("Empty notebook") : qsTr("Select a note")
                             }
                             Rule {}
-                            Txt {
+                            StatusText {
+                                objectName:"openingNote"
                                 visible:!!win.openingNote && !win.noteOpenFailed
                                 text:qsTr("Opening note…")
                             }
-                            K.InlineMessage {
+                            Alert {
+                                objectName:"noteOpenError"
                                 visible:win.noteOpenFailed
                                 Layout.fillWidth:true
-                                type:K.MessageType.Error
                                 text:win.problem
                             }
                             Button {
@@ -1601,7 +1606,7 @@ C.ApplicationWindow {
                     // Keep the summary row's height when there is no query.
                     Layout.minimumHeight:win.textHeight
                     spacing:K.Units.largeSpacing
-                    Txt {
+                    StatusText {
                         objectName:"searchResultCount"
                         visible:!!win.query
                         font.bold:true
@@ -1644,6 +1649,8 @@ C.ApplicationWindow {
                             type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
                             text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
                                                                : qsTr("Loading note contents…")
+                            Accessible.role:win.searchState === "failed" ? Accessible.AlertMessage : Accessible.StatusBar
+                            Accessible.name:text
                             actions: [
                                 K.Action {
                                     text:qsTr("Retry")
@@ -1835,16 +1842,15 @@ C.ApplicationWindow {
                                      || qsTr("Untitled note")
                             }
                             Rule {visible:!!win.selectedSearchResult}
-                            Txt {
+                            StatusText {
                                 objectName:"searchPreviewLoading"
                                 visible:win.searchPreviewLoading
                                 text:qsTr("Loading note preview…")
                             }
-                            K.InlineMessage {
+                            Alert {
                                 objectName:"searchPreviewError"
                                 Layout.fillWidth:true
                                 visible:!!win.searchPreviewError
-                                type:K.MessageType.Error
                                 text:win.searchPreviewError
                             }
                             Action {
@@ -1940,7 +1946,7 @@ C.ApplicationWindow {
             RowLayout {Txt {id:portLabel;text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:portLabel.text
                     Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}}
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Folio remembers the port. It keeps the token only for this session.")}
-            K.InlineMessage {visible:!!connection.problem;text:connection.problem;type:K.MessageType.Error;Layout.fillWidth:true}
+            Alert {objectName:"connectionError";visible:!!connection.problem;text:connection.problem;Layout.fillWidth:true}
             RowLayout {Layout.alignment:Qt.AlignRight
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
                 C.Button {

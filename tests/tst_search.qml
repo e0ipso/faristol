@@ -563,6 +563,46 @@ TestCase {
         compare(fixture.unexpectedConnections, 0)
     }
 
+    // Assistive technology reads the role, and hears each change of the accessible name.
+    function compareAnnounced(item, role, description) {
+        compare(item.Accessible.role, role, description + " role")
+        compare(item.Accessible.name, item.text, description + " text")
+    }
+
+    function test_statusAndAlertsAreAnnounced() {
+        startConnected(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."),
+                       connectedNote(secondNoteId, "Publishing checklist", publishingBody))
+        fixture.holdNoteDetails(secondNoteId)
+        connectFixture()
+        tryCompare(fixture, "heldDetailCount", 1)
+
+        const banner = control("problemBanner")
+        win.problem = "First problem"
+        verify(banner.visible)
+        compareAnnounced(banner, Accessible.AlertMessage, "first problem")
+        win.problem = "Second problem"
+        compare(banner.Accessible.name, "Second problem")
+        compareAnnounced(banner, Accessible.AlertMessage, "second problem")
+        win.problem = ""
+
+        startSearch()
+        enterQuery("premiere")
+        const count = control("searchResultCount")
+        const message = control("searchLoadMessage")
+        compare(count.text, "1 result so far")
+        compareAnnounced(count, Accessible.StatusBar, "partial count")
+        compare(message.text, "Loading note contents…")
+        compareAnnounced(message, Accessible.StatusBar, "loading message")
+
+        fixture.releaseNoteDetails(true)
+        tryCompare(message, "text", "Some note contents could not be loaded.")
+        compareAnnounced(message, Accessible.AlertMessage, "partial failure")
+
+        win.retrySearch()
+        tryCompare(count, "text", "2 results")
+        compareAnnounced(count, Accessible.StatusBar, "final count")
+    }
+
     function test_connectedIgnoresLatePreview() {
         const firstBody = "The original draft."
         const secondBody = "The revised draft."
