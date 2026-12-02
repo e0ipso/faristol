@@ -3,6 +3,7 @@ set -euo pipefail
 
 capture_session() {
     local capture_dir=$1 folio_binary=$2 tools_path=$3 window port desktop_weight fixed_weight
+    local settings="$XDG_CONFIG_HOME/Can Picasoft/Joplin Folio.conf"
     app_pid='' fixture_pid=''
     kwin_x11 --no-kactivities > "$capture_dir/kwin.log" 2>&1 &
     wm_pid=$!
@@ -84,6 +85,12 @@ capture_session() {
         local label=$1 expected_size=$2 state=$3 size
         xte 'mousemove 1500 900'
         sleep 0.35
+        # Every capture shows a fixture library. Stop if Folio shows its first-run page instead.
+        if ! atspi wait-gone 'Open your Joplin notes' 5; then
+            import -window "$window" "$capture_dir/$label-first-run.png"
+            printf '%s shows the first-run page instead of the fixture library.\n' "$label" >&2
+            return 1
+        fi
         import -window "$window" "$capture_dir/$label.png"
         size=$(identify -format '%wx%h' "$capture_dir/$label.png")
         if [[ "$size" != "$expected_size" ]]; then
@@ -103,10 +110,31 @@ capture_session() {
         type_keys "mousemove $((x + $1)) $((y + $2))" 'mouseclick 1'
     }
 
+    start_fixture() {
+        local mode=$1
+        coproc LOOPBACK { exec python3 "$tools_path/fixture.py" "$mode" 2> "$capture_dir/fixture-$mode.log"; }
+        fixture_pid=$LOOPBACK_PID
+        read -r -t 10 port <&"${LOOPBACK[0]}"
+        printf 'Fixture %s port: %s\n' "$mode" "$port"
+    }
+
+    stop_fixture() {
+        kill "$fixture_pid"
+        wait "$fixture_pid" 2>/dev/null || true
+        fixture_pid=
+    }
+
     connect_fixture() {
         local shown_port
+        # A fresh profile opens on the first-run page. Seeing it here proves that the
+        # screenshot check for that page can find it.
+        if ! atspi wait-app 30 || ! atspi wait-name 'Open your Joplin notes' 30 > /dev/null; then
+            printf 'Folio did not open on its first-run page.\n' >&2
+            import -window "$window" "$capture_dir/connection-diagnostic.png"
+            return 1
+        fi
         # Press the action through AT-SPI, so a new toolbar action cannot move the target.
-        if ! atspi wait-app 30 || ! atspi press 'Connect Joplin' \
+        if ! atspi press 'Connect Joplin' \
             || ! atspi wait-name 'Connect to local Joplin' 10 > /dev/null; then
             printf 'The connection dialog did not open from the Connect Joplin action.\n' >&2
             import -window "$window" "$capture_dir/connection-diagnostic.png"
@@ -126,8 +154,16 @@ capture_session() {
             return 1
         fi
         type_keys 'key space'
+        if ! atspi wait-gone 'Open your Joplin notes' 10; then
+            printf 'Folio did not open the fixture library on port %s.\n' "$port" >&2
+            import -window "$window" "$capture_dir/connection-diagnostic.png"
+            return 1
+        fi
         sleep 0.5
-        type_keys 'keydown Control_L' 'key k' 'keyup Control_L' 'str gate'
+    }
+
+    find_text() {
+        type_keys 'keydown Control_L' 'key k' 'keyup Control_L' "str $1"
     }
 
     printf 'image\tscheme\tdesktop_font_pt\tfixed_font_pt\tdesktop_font_weight\tfixed_font_weight\tcontent_size_px\tscale\tstate\n' > "$capture_dir/native-states.tsv"
@@ -138,57 +174,69 @@ capture_session() {
     kwin_x11 --version
     printf 'Private profile: %s\n' "$HOME"
 
+    # The library captures read src/Sample.js through the loopback library fixture. Its covers
+    # are stored per-notebook cover choices in the private profile, as the cover picker stores them.
+    mkdir -p "${settings%/*}"
+    python3 "$tools_path/fixture.py" covers > "$settings"
+    start_fixture library
+
     apply_theme BreezeLight 10 10
     launch light
-    type_keys 'keydown Control_L' 'key k' 'keyup Control_L' 'str console' 'key Return'
-    type_keys 'key Escape'
+    connect_fixture
+    find_text console
+    type_keys 'key Return' 'key Escape'
     click_client 1085 128
-    screenshot reader 1240x812 'Sample library · Work › Bravo › Procedures · Gate a video'
+    screenshot reader 1240x812 'Library fixture · Work › Bravo › Procedures · Gate a video'
     type_keys 'key F2'
-    screenshot editor 1240x812 'Sample library · Procedures · Gate a video · unchanged Markdown draft'
+    screenshot editor 1240x812 'Library fixture · Procedures · Gate a video · unchanged Markdown draft'
     type_keys 'key Escape' 'keydown Alt_L' 'key Up' 'keyup Alt_L'
-    screenshot bravo 1240x812 'Sample library · Work › Bravo · Procedures, Tickets and Project handoff'
+    screenshot bravo 1240x812 'Library fixture · Work › Bravo · Procedures, Tickets and Project handoff'
     type_keys 'key Escape'
-    screenshot shelf-light 1240x812 'Sample library · six covers · Resume Gate a video'
+    screenshot shelf-light 1240x812 'Library fixture · six covers · Resume Gate a video'
     close_app
 
     apply_theme BreezeDark 10 10
     launch dark
-    screenshot shelf-dark 1240x812 'Sample library · six covers · Resume Gate a video'
-    type_keys 'keydown Control_L' 'key k' 'keyup Control_L' 'str console' 'key Return'
-    type_keys 'key Escape'
+    connect_fixture
+    find_text console
+    type_keys 'key Return' 'key Escape'
     click_client 1085 128
     type_keys 'keydown Alt_L' 'key Up' 'keyup Alt_L'
-    screenshot bravo-dark 1240x812 'Sample library · Work › Bravo · dark sidebar with Procedures, Tickets and Project handoff'
+    screenshot bravo-dark 1240x812 'Library fixture · Work › Bravo · dark sidebar with Procedures, Tickets and Project handoff'
+    type_keys 'key Escape'
+    screenshot shelf-dark 1240x812 'Library fixture · six covers · Resume Gate a video'
     close_app
+    stop_fixture
 
-    coproc SEARCH_SERVER { exec python3 "$tools_path/fixture.py" 2> "$capture_dir/fixture.log"; }
-    fixture_pid=$SEARCH_SERVER_PID
-    read -r -t 10 port <&"${SEARCH_SERVER[0]}"
-    printf 'Search fixture port: %s\n' "$port"
+    # The search captures start from a clean Folio profile with no stored covers.
+    rm -f -- "$settings"
+    start_fixture search
 
     apply_theme BreezeLight 10 10
     launch wide-search
     connect_fixture
-    screenshot search-wide 1240x812 'Loopback fixture · gate · 3 notes, 1 notebook · Gate a video preview'
+    find_text gate
+    screenshot search-wide 1240x812 'Search fixture · gate · 3 notes, 1 notebook · Gate a video preview'
     close_app
 
     apply_theme BreezeDark 10 10
     launch wide-search-dark
     connect_fixture
-    screenshot search-wide-dark 1240x812 'Loopback fixture · gate · 3 notes, 1 notebook · dark Gate a video preview'
+    find_text gate
+    screenshot search-wide-dark 1240x812 'Search fixture · gate · 3 notes, 1 notebook · dark Gate a video preview'
     close_app
 
     apply_theme BreezeLight 16 14
     launch narrow-search
     connect_fixture
+    find_text gate
     python3 "$tools_path/resize.py" "$window" 720 812
     sleep 0.35
-    screenshot search-narrow-results 720x812 'Loopback fixture · gate · 3 notes, 1 notebook · results pane'
+    screenshot search-narrow-results 720x812 'Search fixture · gate · 3 notes, 1 notebook · results pane'
     type_keys 'key Tab' 'key Tab' 'key space'
-    screenshot search-narrow-preview 720x812 'Loopback fixture · gate · Gate a video preview pane'
+    screenshot search-narrow-preview 720x812 'Search fixture · gate · Gate a video preview pane'
     type_keys 'key space'
-    screenshot search-narrow-return 720x812 'Loopback fixture · returned to gate results with Gate a video selected'
+    screenshot search-narrow-return 720x812 'Search fixture · returned to gate results with Gate a video selected'
     close_app
     cleanup_session
     trap - EXIT
@@ -227,7 +275,8 @@ BUS
 
 {
     git -C "$root" rev-parse HEAD
-    sha256sum "$app" "$tools"/{capture.sh,fixture.py,font-weight.qml,gate-a-video.md,resize.py} "$tools/../orca-check/atspi.py"
+    sha256sum "$app" "$tools"/{capture.sh,fixture.py,font-weight.qml,gate-a-video.md,resize.py} \
+        "$tools/../orca-check/atspi.py" "$root/src/Sample.js"
     printf 'Platform: XCB · style: Breeze · icons: breeze · display scale: 1 · timezone: UTC\n'
     env -i PATH="$PATH" HOME="$profile" XDG_CONFIG_HOME="$profile/config" \
         XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" XDG_RUNTIME_DIR="$profile/run" \

@@ -28,30 +28,48 @@ directory for each revision and record the commit before building.
 
 | Native capture | State | Reference |
 | --- | --- | --- |
-| `shelf-light.png`, `shelf-dark.png` | Open **Gate a video**, then return home. The six sample covers and **Resume · Gate a video** appear in each scheme. | **Library.png**, **Library dark.png** |
+| `shelf-light.png`, `shelf-dark.png` | Open **Gate a video**, then return home. The six fixture covers and **Resume · Gate a video** appear in each scheme. | **Library.png**, **Library dark.png** |
 | `bravo-dark.png` | In Breeze Dark, open **Gate a video** and go up to **Work › Bravo**. The sidebar shows the dark Bravo banner, Procedures, Tickets and Project handoff. | **Sidebar mockup.html** in its dark scheme (`sidebar-bravo-dark.png`) |
 | `bravo.png` | Go up from Procedures to **Work › Bravo**. Procedures and Tickets are children. Project handoff is a direct note. | **Sidebar mockup.html** for the persistent sidebar, **Notebook hierarchy.png** for the right-hand shelf |
 | `reader.png`, `editor.png` | Open **Gate a video** in Procedures and press F2 to capture the unchanged Markdown draft. Cancel the draft after capture. | **Notebook.png** and the Procedures state of **Sidebar mockup.html**. Compare the editor's title scale, content column and sidebar with the reader. |
 | `search-wide.png`, `search-wide-dark.png` | Search `gate` and preview the first hit, **Gate a video**, in Breeze Light and in Breeze Dark. Notes has two title hits and one body hit. Notebooks has **Release gates**. | **Search mockup.html** seeded with `gate` at 1240 px, in its light and dark schemes (`search-wide.png`, `search-wide-dark.png`) |
 | `search-narrow-results.png`, `search-narrow-preview.png`, `search-narrow-return.png` | At 720 px with 16 pt DejaVu Sans and 14 pt DejaVu Sans Mono, show the results, Tab past **Clear search** to **Preview**, press Space, then press Space on **Results** to return. The query and selected note persist. | **Search mockup.html** at 720 px for the matched viewport and at 540 px for the separate results and preview states |
 
-The shelf, reader, editor and Bravo captures use Folio's built-in sample
-library. The search captures use [the fixture](fixture.py), which serves the search mockup's
-notebook tree and four notes from a random loopback port. Its `gate` query
-matches **Gate a video**, **Gate a release**, **Publishing checklist** and
-**Release gates**. The fixture also has three Work notes with attachments,
-as the sample library does: **Whiteboard photo** embeds an image, **Desktop
-tour recording** links a video, and **Warranty papers** attaches a PDF and an
-OpenDocument text. It serves their metadata at `/resources/<id>` and their
-bytes at `/resources/<id>/file` from
-[tests/data/attachments](../../../tests/data/attachments/README.md). The fixture uses the same Procedures ID and note body as
-the sample. The script opens the connection dialog by pressing **Connect
+Every capture connects Folio to a loopback fixture, as a user connects to
+the Joplin service. Folio has no built-in sample library, so the captures
+bring their own data. [The fixture](fixture.py) runs in two modes on a
+random loopback port:
+
+- `library` serves the notebooks and notes of
+  [src/Sample.js](../../../src/Sample.js), the rows that the QML tests
+  inject. The shelf, reader, editor and Bravo captures use it. Joplin
+  folders have no cover, so before these captures the script writes the six
+  fixture covers from `fixture.py covers` to the private profile as stored
+  cover choices, the same settings that Folio's cover picker writes.
+- `search` serves the search mockup's notebook tree and four notes. The
+  search captures use it, from a profile with no stored covers. Its `gate`
+  query matches **Gate a video**, **Gate a release**, **Publishing
+  checklist** and **Release gates**.
+
+Both modes have three notes with attachments: **Whiteboard photo** embeds
+an image, **Desktop tour recording** links a video, and **Warranty
+papers** attaches a PDF and an OpenDocument text. The fixture serves their
+metadata at `/resources/<id>` and their bytes at `/resources/<id>/file`
+from [tests/data/attachments](../../../tests/data/attachments/README.md).
+The search mode uses the same Procedures ID and note body as
+the library mode. The script opens the connection dialog by pressing **Connect
 Joplin** through the accessibility tree, with
 [the Orca check's AT-SPI helper](../orca-check/atspi.py), so new toolbar
 actions do not change its target. It stops with
 `connection-diagnostic.png` if the dialog does not open. The app connects
 with a disposable token after the script reads the fixture port back from
 the dialog's **Local port** field.
+
+A fresh profile opens on Folio's first-run page. The script checks through
+AT-SPI that the page shows **Open your Joplin notes** before it connects.
+Before each screenshot it checks that the page has gone. If the page still
+shows, the script saves `<capture>-first-run.png` and stops with a nonzero
+exit status.
 
 ## Review a capture
 
