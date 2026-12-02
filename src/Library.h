@@ -60,14 +60,14 @@ public:
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
     // image's source is a data URL. A video or another file is copied, read-only, into a private
     // folder for the session (JOPL-0129). That copy never passes through memory and may be up to
-    // LibrarySource::maxAttachmentSize bytes (JOPL-0184). Its source is the copy's file URL, and the entry also
-    // has `size` in bytes, `sizeText`, `type` (the MIME type's description) and `icon` (a theme
-    // icon name). Starts a load when needed and emits resourceChanged when it ends. Loaded
+    // LibrarySource::maxAttachmentSize bytes (JOPL-0184). Its source is the copy's file URL. Every
+    // ready entry also has `size` in bytes, `sizeText`, `type` (the MIME type's description) and
+    // `icon` (a theme icon name). Starts a load when needed and emits resourceChanged when it ends. Loaded
     // resources stay cached for the session; a failure is tried again after the next libraryReady.
     Q_INVOKABLE QVariantMap resource(const QString &id);
-    // Hands the loaded video or file `id` of the open library to the desktop's default
-    // application. Returns false, and opens nothing, while that resource is not loaded or when
-    // it is an image.
+    // Hands the loaded resource `id` of the open library to the desktop's default application.
+    // An image is written to a read-only session copy on its first Open (JOPL-0190). Returns
+    // false, and opens nothing, while that resource is not loaded or when no copy can be made.
     Q_INVOKABLE bool openResource(const QString &id);
     // Attach file: stores the local file `file`, a dropped file:// URL, as a new resource of the
     // open library. Emits resourceCreated(requestId, {id, title, mime}) or resourceCreateFailed
@@ -132,6 +132,10 @@ private:
     void copyAttachment(LibrarySource *source, const QString &id, const QVariantMap &resource);
     // Makes a new numbered folder for a session copy and returns the copy's path, or an empty string.
     QString attachmentPath(const QString &id, const QString &title, const QString &mime);
+    // Writes `data` to a new session copy and returns its path, or an empty string.
+    QString writeCopy(const QString &id, const QString &title, const QString &mime, const QByteArray &data);
+    // The `type`, `icon`, `size` and `sizeText` of a resource entry.
+    static QVariantMap fileDetails(const QString &mime, qint64 size);
     // Makes the session copy at `path` read-only and returns its ready entry.
     static QVariantMap attachmentEntry(const QString &path, const QString &title, const QString &mime);
     static QVariantMap copyFailure(const QString &title);

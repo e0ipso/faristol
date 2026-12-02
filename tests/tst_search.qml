@@ -14,6 +14,7 @@ TestCase {
     // qmllint disable unqualified
     readonly property var service: harnessService
     readonly property var fixture: harnessFixture
+    readonly property var lib: library
     // qmllint enable unqualified
 
     property var win
@@ -26,6 +27,7 @@ TestCase {
 
     Component { id: folio; Folio.Main {} }
     SignalSpy { id: previewReady; target: test.service; signalName: "notePreviewReady" }
+    SignalSpy { id: createdSpy; target: test.lib; signalName: "resourceCreated" }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
     // Counts the notes sampleNote() made in this test.
@@ -263,6 +265,62 @@ TestCase {
         verify(waitForPolish(win))
         click(visibleItems(cards[0], item => item.objectName === "noteAttachmentOpen")[0])
         verify(fixture.handoff.startsWith("file://") && fixture.handoff.endsWith("/warranty.pdf"), fixture.handoff)
+    }
+
+    // JOPL-0190: a line that holds only a link to an image resource shows the image, in the preview
+    // and the reader. An image that Folio cannot decode shows a card with its type, size and icon,
+    // and Open hands a copy of the file to the default application.
+    function test_linkOnlyImageResources() {
+        const folder = fixture.makeSyncFolder("")
+        fixture.writeSyncFile(folder, "photo.heic", "These bytes are not a picture.")
+        openWindow({fixtureBooks: Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}]),
+                    fixtureNotes: Sample.notes().concat([
+            sampleNote("linked-image", "Linked whiteboard", "[whiteboard.png](:/" + Sample.attachments.image + ")")
+        ])})
+        createdSpy.clear()
+        lib.attachFile("file://" + folder + "/photo.heic", 901)
+        tryCompare(createdSpy, "count", 1)
+        const heic = createdSpy.signalArguments[0][1]
+        compare(heic.mime, "image/heif")
+
+        startSearch()
+        enterQuery("linked whiteboard")
+        tryVerify(() => win.searchHits.some(hit => hit.id === "linked-image"))
+        win.selectSearchResult(win.searchHits.find(hit => hit.id === "linked-image"))
+        tryVerify(() => win.searchPreviewNote?.id === "linked-image")
+        const preview = control("searchPreviewScroll")
+        let picture
+        tryVerify(() => !!(picture = visibleItems(preview, item => item.objectName === "noteImagePicture")[0]), 5000,
+                  "The linked image renders in the preview")
+        compare(picture.status, Image.Ready)
+        compare(picture.implicitWidth, 96)
+        compare(visibleItems(preview, item => item.objectName === "noteAttachment").length, 0)
+
+        win.openSearchResult(win.selectedSearchResult)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === "linked-image")
+        const reader = control("readerScroll")
+        tryVerify(() => visibleItems(reader, item => item.objectName === "noteImagePicture").length === 1, 5000,
+                  "The linked image renders in the reader")
+        compare(visibleItems(reader, item => item.objectName === "noteAttachment").length, 0)
+
+        win.readNote(sampleNote("linked-heic", "Holiday photo", "[photo.heic](:/" + heic.id + ")"))
+        let card
+        tryVerify(() => !!(card = visibleItems(reader, item => item.objectName === "noteAttachment")[0]), 5000,
+                  "An image that Folio cannot decode shows a card")
+        compare(visibleItems(reader, item => item.objectName === "noteImagePicture").length, 0)
+        compare(visibleItems(reader, item => item.objectName === "noteImagePlaceholder").length, 0)
+        compare(visibleItems(card, item => item.objectName === "noteAttachmentName")[0].text, "photo.heic")
+        const details = visibleItems(card, item => item.objectName === "noteAttachmentDetails")[0].text
+        verify(/^.+ · 30 bytes$/.test(details) && details.startsWith(lib.resource(heic.id).type), details)
+        compare(lib.resource(heic.id).icon, "image-heif")
+        verify(waitForPolish(win))
+        click(visibleItems(card, item => item.objectName === "noteAttachmentOpen")[0])
+        verify(fixture.handoff.startsWith("file://") && fixture.handoff.endsWith("/photo.heic"), fixture.handoff)
+        const copy = fixture.attachmentFile(fixture.handoff)
+        verify(copy.exists && !copy.writable, JSON.stringify(copy))
+        compare(copy.size, 30)
+        compare(win.problem, "")
     }
 
     // JOPL-0160: the preview draws resource images inside text and list items, like the reader.

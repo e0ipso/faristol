@@ -123,17 +123,38 @@ QVariantMap Library::readyResource(const QString &id, const QVariantMap &resourc
     const auto title = resource.value(u"title"_s).toString();
     const auto data = resource.value(u"data"_s).toByteArray();
     if (LibrarySource::readsIntoMemory(mime)) {
-        const QString url = u"data:"_s + mime + u";base64,"_s + QString::fromLatin1(data.toBase64());
-        return {{u"state"_s, u"ready"_s}, {u"kind"_s, u"image"_s}, {u"title"_s, title}, {u"mime"_s, mime}, {u"source"_s, url}};
+        // An image that Folio cannot decode shows as a card, so it has the details of one too (JOPL-0190).
+        QVariantMap entry = fileDetails(mime, data.size());
+        entry.insert({{u"state"_s, u"ready"_s},
+                      {u"kind"_s, u"image"_s},
+                      {u"title"_s, title},
+                      {u"mime"_s, mime},
+                      {u"source"_s, QString(u"data:"_s + mime + u";base64,"_s + QString::fromLatin1(data.toBase64()))}});
+        return entry;
     }
+    const auto path = writeCopy(id, title, mime, data);
+    return path.isEmpty() ? copyFailure(title) : attachmentEntry(path, title, mime);
+}
+
+QString Library::writeCopy(const QString &id, const QString &title, const QString &mime, const QByteArray &data)
+{
     const auto path = attachmentPath(id, title, mime);
     QFile file(path);
     if (path.isEmpty() || !file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(data) != data.size() || !file.flush()) {
         file.remove();
-        return copyFailure(title);
+        return {};
     }
     file.close();
-    return attachmentEntry(path, title, mime);
+    return path;
+}
+
+QVariantMap Library::fileDetails(const QString &mime, qint64 size)
+{
+    const auto type = QMimeDatabase().mimeTypeForName(mime);
+    return {{u"type"_s, type.isValid() && !type.comment().isEmpty() ? type.comment() : mime},
+            {u"icon"_s, type.isValid() ? type.iconName() : u"application-octet-stream"_s},
+            {u"size"_s, size},
+            {u"sizeText"_s, QLocale().formattedDataSize(size)}};
 }
 
 QVariantMap Library::copyFailure(const QString &title)
@@ -145,18 +166,13 @@ QVariantMap Library::attachmentEntry(const QString &path, const QString &title, 
 {
     // The copy is for viewing: Folio never reads it back into the library.
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadUser);
-    const auto size = QFileInfo(path).size();
-    const auto type = QMimeDatabase().mimeTypeForName(mime);
-    const auto icon = type.isValid() ? type.iconName() : u"application-octet-stream"_s;
-    return {{u"state"_s, u"ready"_s},
-            {u"kind"_s, mime.startsWith(u"video/"_s) ? u"video"_s : u"file"_s},
-            {u"title"_s, title.isEmpty() ? QFileInfo(path).fileName() : title},
-            {u"mime"_s, mime},
-            {u"type"_s, type.isValid() && !type.comment().isEmpty() ? type.comment() : mime},
-            {u"icon"_s, icon},
-            {u"size"_s, size},
-            {u"sizeText"_s, QLocale().formattedDataSize(size)},
-            {u"source"_s, QUrl::fromLocalFile(path).toString()}};
+    QVariantMap entry = fileDetails(mime, QFileInfo(path).size());
+    entry.insert({{u"state"_s, u"ready"_s},
+                  {u"kind"_s, mime.startsWith(u"video/"_s) ? u"video"_s : u"file"_s},
+                  {u"title"_s, title.isEmpty() ? QFileInfo(path).fileName() : title},
+                  {u"mime"_s, mime},
+                  {u"source"_s, QUrl::fromLocalFile(path).toString()}});
+    return entry;
 }
 
 void Library::copyAttachment(LibrarySource *source, const QString &id, const QVariantMap &resource)
@@ -229,10 +245,23 @@ bool Library::openResource(const QString &id)
 {
     if (!active || !LibrarySource::validResourceId(id))
         return false;
-    const auto entry = resources.value(resourceKey(active, id));
-    if (entry.value(u"state"_s) != u"ready"_s || entry.value(u"kind"_s) == u"image"_s)
+    const auto key = resourceKey(active, id);
+    auto entry = resources.value(key);
+    if (entry.value(u"state"_s) != u"ready"_s)
         return false;
-    const QUrl url(entry.value(u"source"_s).toString());
+    if (entry.value(u"kind"_s) == u"image"_s && !entry.contains(u"copy"_s)) {
+        // An image is held as a data URL. Its first Open writes the session copy (JOPL-0190).
+        const auto source = entry.value(u"source"_s).toString();
+        const auto comma = source.indexOf(u',');
+        const auto data = QByteArray::fromBase64(QStringView(source).mid(comma + 1).toLatin1());
+        const auto path = comma < 0 ? QString() : writeCopy(id, entry.value(u"title"_s).toString(), entry.value(u"mime"_s).toString(), data);
+        if (path.isEmpty())
+            return false;
+        QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadUser);
+        entry.insert(u"copy"_s, QUrl::fromLocalFile(path).toString());
+        resources.insert(key, entry);
+    }
+    const QUrl url(entry.value(entry.contains(u"copy"_s) ? u"copy"_s : u"source"_s).toString());
     return url.isLocalFile() && QDesktopServices::openUrl(url);
 }
 

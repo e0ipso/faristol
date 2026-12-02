@@ -10,7 +10,7 @@ Rectangle {
     id: card
     objectName: "noteAttachment"
     required property NoteStyle noteStyle
-    // A ready Library.resource() entry of kind "file".
+    // A ready Library.resource() entry of kind "file", or of kind "image" that Folio cannot decode.
     required property var resource
     property string openIcon: "document-open"
     signal openRequested()

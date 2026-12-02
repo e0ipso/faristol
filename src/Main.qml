@@ -1702,9 +1702,11 @@ C.ApplicationWindow {
         // The section's Library.resource() entry.
         property var resource:({state: "loading"})
         readonly property string resourceKind:resource.state==="ready" ? resource.kind ?? "image" : ""
-        // A ready video plays inline. Any other ready attachment link, and a file embed, is a card.
+        // A ready video plays inline. An attachment link to an image shows the image, and a card
+        // when Folio cannot decode it (JOPL-0190). Any other ready file is a card.
         readonly property bool showsVideo:resourceKind==="video"
-        readonly property bool showsCard:resourceKind==="file"||(kind==="attachment"&&resourceKind==="image")
+        readonly property bool linkedImage:kind==="attachment"&&resourceKind==="image"
+        readonly property bool showsCard:resourceKind==="file"||(linkedImage&&sectionImage.undecodable)
         readonly property bool showsText:kind==="markdown"||kind==="html"
         function refreshResource() {
             resource = resourceId ? library.resource(resourceId) : {state: "loading"}
@@ -1736,8 +1738,9 @@ C.ApplicationWindow {
             onLinkFocused: area=>section.linkFocused(bodyText, area)
         }
         NoteImage {
-            visible:section.embed&&!section.showsVideo&&!section.showsCard
-            resourceId:section.embed ? section.resourceId : ""
+            id:sectionImage
+            visible:(section.embed||section.linkedImage)&&!section.showsVideo&&!section.showsCard
+            resourceId:section.embed||section.linkedImage ? section.resourceId : ""
             resource:section.resource
             alt:section.modelData.alt ?? ""
             video:section.kind==="video"
@@ -1793,7 +1796,9 @@ C.ApplicationWindow {
         // See Library.resource().
         property var resource:({state: "loading"})
         readonly property string name:resource.title || alt || resourceId
-        readonly property bool failed:resource.state === "failed" || picture.status === Image.Error
+        readonly property bool failed:resource.state === "failed" || undecodable
+        // The resource loaded, but its picture is not one Folio can show, such as a HEIC photo.
+        readonly property bool undecodable:picture.status === Image.Error
 
         objectName:"noteImage"
         Layout.fillWidth:true;spacing:K.Units.smallSpacing
