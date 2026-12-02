@@ -3079,13 +3079,16 @@ C.ApplicationWindow {
     C.Dialog {
         id:configure;objectName:"configureDialog"
         modal:true;anchors.centerIn:parent
-        width:Math.min(30*win.u,win.width-2*K.Units.largeSpacing)
+        width:Math.min(36*win.u,win.width-2*K.Units.largeSpacing)
+        // The height follows the page, capped by the window. The FormCard groups bring their
+        // own margins, as in a FormCardDialog (JOPL-0168).
+        height:Math.min(implicitHeight,win.height-2*K.Units.largeSpacing)
+        padding:0
         title:qsTr("Configure Folio")
         standardButtons:C.Dialog.RestoreDefaults|C.Dialog.Close
         property string syncFolder: ""
         contentItem:ConfigurePage {
             id:configurePage
-            implicitHeight:19*win.u
             port:win.connectedPort
             cardSize:win.cardSize
             notebookOrder:win.notebookOrder
@@ -3093,6 +3096,8 @@ C.ApplicationWindow {
             syncFolder:configure.syncFolder
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
+            lockedReason:win.editing ? qsTr("Save or discard the open note first.")
+                : win.pending ? qsTr("Wait until Folio finishes loading or saving.") : ""
             onPortEdited: port => win.setPortPreference(port)
             onCardSizeEdited: size => win.setCardSizePreference(size)
             onNotebookOrderEdited: order => win.setSortPreference("notebookOrder", order)

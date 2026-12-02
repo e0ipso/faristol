@@ -233,12 +233,93 @@ TestCase {
         const dialog = openWithShortcut()
         verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
         verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
-        for (const name of ["portPreference", "cardSizePreference", "notebookOrderPreference", "noteOrderPreference"]) {
+        for (const name of ["syncFolderPreference", "chooseSyncFolderPreference", "portPreference",
+                "cardSizePreference", "notebookOrderPreference", "noteOrderPreference", "restoreDefaultsScope"]) {
             const control = findChild(dialog.contentItem, name)
             const corner = control.mapToItem(dialog.contentItem, 0, 0)
             verify(corner.y + control.height <= dialog.contentItem.height + 0.5, name + " is inside the dialog")
             verify(corner.x + control.width <= dialog.contentItem.width + 0.5, name + " fits the dialog width")
         }
+    }
+
+    function visibleText(item, text) {
+        return findVisibleItem(item, candidate => candidate.text === text)
+    }
+
+    // The page shows Library and Display FormCard groups, a description for every setting and
+    // the scope of Restore defaults, and the dialog is as tall as its content (JOPL-0168).
+    function test_formCardGroupsDescribeEachSetting() {
+        openWindow()
+        const dialog = openWithShortcut()
+        const page = dialog.contentItem
+        for (const text of ["Library", "Display",
+                "Folio reads and saves notes here.",
+                "Where Joplin's Web Clipper listens.",
+                "How large notebooks show on the shelf.",
+                "The order of notebooks on the shelf.",
+                "The order of notes in a notebook."])
+            verify(visibleText(page, text), text + " is shown")
+        const scope = findChild(page, "restoreDefaultsScope")
+        verify(scope.visible)
+        verify(/port, card size and sort orders/.test(scope.text), scope.text)
+        compare(page.background, null, "the page paints no inset of its own")
+        compare(page.height, page.implicitHeight, "the dialog follows the page height")
+    }
+
+    // A disabled control says why it cannot change (JOPL-0168).
+    function test_disabledControlsStateTheirReason() {
+        openWindow()
+        const dialog = openWithShortcut()
+        win.pending = true
+        const reason = "Wait until Folio finishes loading or saving."
+        verify(!findChild(dialog.contentItem, "portPreference").enabled)
+        verify(!findChild(dialog.contentItem, "chooseSyncFolderPreference").enabled)
+        let shown = 0
+        const count = item => {
+            if (item.visible && item.text === reason)
+                ++shown
+            for (const child of item.children)
+                count(child)
+        }
+        count(dialog.contentItem)
+        compare(shown, 2, "the sync folder and the port both state the reason")
+        win.pending = false
+        verify(findChild(dialog.contentItem, "portPreference").enabled)
+        verify(!visibleText(dialog.contentItem, reason))
+    }
+
+    // The middle-elided sync folder shows its full path on hover (JOPL-0168).
+    function test_syncFolderPathShowsOnHover() {
+        const folder = fixture.makeSyncFolder(JSON.stringify({
+            version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"
+        }))
+        fixture.setSetting("Connection/syncFolder", folder)
+        openWindow()
+        const dialog = openWithShortcut()
+        const path = findChild(dialog.contentItem, "syncFolderPreference")
+        compare(path.text, folder)
+        compare(path.pathToolTip.text, folder)
+        mouseMove(path, path.width / 2, path.height / 2)
+        tryCompare(path.pathToolTip, "visible", true)
+    }
+
+    // A typed value outside the port range shows an inline status and stores nothing (JOPL-0168).
+    function test_invalidPortShowsStatus() {
+        openWindow()
+        const dialog = openWithShortcut()
+        const port = findChild(dialog.contentItem, "portPreference")
+        const status = findChild(dialog.contentItem, "portStatus")
+        tryCompare(port, "activeFocus", true)
+        verify(!status.visible)
+        // Port 0 is outside the range; the spin box keeps its last valid value.
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        keyClick(Qt.Key_0)
+        tryCompare(status, "visible", true)
+        compare(port.value, 41184)
+        compare(fixture.settingsValues()["Connection/port"], undefined)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        keyClick(Qt.Key_8)
+        tryCompare(status, "visible", false)
     }
 
     function test_closeReturnsFocus() {

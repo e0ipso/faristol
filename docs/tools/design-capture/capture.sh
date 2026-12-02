@@ -162,6 +162,21 @@ capture_session() {
         sleep 0.5
     }
 
+    # Opens Configure Folio through its toolbar action and captures the FormCard page (JOPL-0168).
+    capture_configure() {
+        local label=$1 state=$2
+        if ! atspi press 'Configure Folio…' || ! atspi wait-name 'Web Clipper port' 10 > /dev/null; then
+            printf 'The Configure Folio dialog did not open.\n' >&2
+            import -window "$window" "$capture_dir/$label-diagnostic.png"
+            return 1
+        fi
+        # The dialog moves focus to the port field when it has opened.
+        sleep 0.5
+        screenshot "$label" 1240x812 "$state"
+        type_keys 'key Escape'
+        atspi wait-gone 'Web Clipper port' 10
+    }
+
     find_text() {
         type_keys 'keydown Control_L' 'key k' 'keyup Control_L' "str $1"
     }
@@ -193,6 +208,7 @@ capture_session() {
     screenshot bravo 1240x812 'Library fixture · Work › Bravo · Procedures, Tickets and Project handoff'
     type_keys 'key Escape'
     screenshot shelf-light 1240x812 'Library fixture · six covers · Resume Gate a video'
+    capture_configure configure-light 'Configure Folio · Library and Display groups'
     close_app
 
     apply_theme BreezeDark 10 10
@@ -205,6 +221,7 @@ capture_session() {
     screenshot bravo-dark 1240x812 'Library fixture · Work › Bravo · dark sidebar with Procedures, Tickets and Project handoff'
     type_keys 'key Escape'
     screenshot shelf-dark 1240x812 'Library fixture · six covers · Resume Gate a video'
+    capture_configure configure-dark 'Configure Folio · dark Library and Display groups'
     close_app
     stop_fixture
 

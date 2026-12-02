@@ -2,9 +2,11 @@ import QtQuick
 import QtQuick.Controls as C
 import QtQuick.Layouts
 import org.kde.kirigami as K
+import org.kde.kirigamiaddons.formcard as FormCard
 
-// The Configure Folio page (JOPL-0065). It shows Folio's own preferences and reports changes
-// through signals, so Main stores them. The token, the host and KDE theming are never shown.
+// The Configure Folio page (JOPL-0065), as FormCard groups (JOPL-0168). It shows Folio's own
+// preferences and reports changes through signals, so Main stores them at once. The token, the
+// host and KDE theming are never shown.
 K.Page {
     id: page
     // The stored Web Clipper port.
@@ -20,10 +22,14 @@ K.Page {
     property bool portEditable: true
     // Whether another sync folder can be chosen now.
     property bool syncFolderEditable: true
+    // Why the port or the sync folder cannot change now. Shown under a disabled control.
+    property string lockedReason: ""
     signal portEdited(int port)
     signal cardSizeEdited(string size)
     signal notebookOrderEdited(string order)
     signal noteOrderEdited(string order)
+    // The user asks to choose another sync folder (JOPL-0104). Main opens the folder dialog.
+    signal chooseSyncFolder()
 
     readonly property var sortOrders: [
         {value: "title-asc", text: qsTr("Title, A to Z")},
@@ -33,6 +39,52 @@ K.Page {
         {value: "created-desc", text: qsTr("Created, newest first")},
         {value: "created-asc", text: qsTr("Created, oldest first")}
     ]
+
+    // One setting in a FormCard: its name and a one-sentence description, with the control after
+    // them. The control keeps its own focus and accessible name, so the row itself takes no focus.
+    component Setting: FormCard.AbstractFormDelegate {
+        id: setting
+        // The setting's name.
+        required property string label
+        // One sentence on what the setting does, or why it cannot change now.
+        required property string description
+        // The control, placed after the name.
+        default property alias control: controlSlot.data
+
+        // Compact rows, so the page fits a 600 px window with a 16 pt font.
+        verticalPadding: K.Units.smallSpacing
+        focusPolicy: Qt.NoFocus
+        hoverEnabled: false
+        background: null
+        Accessible.ignored: true
+        contentItem: RowLayout {
+            spacing: K.Units.largeSpacing
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 0
+                C.Label {
+                    Layout.fillWidth: true
+                    text: setting.label
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    Accessible.ignored: true
+                }
+                C.Label {
+                    Layout.fillWidth: true
+                    text: setting.description
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: K.Theme.disabledTextColor
+                    Accessible.ignored: true
+                }
+            }
+            RowLayout {
+                id: controlSlot
+                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                spacing: K.Units.smallSpacing
+            }
+        }
+    }
 
     // A list of {value, text} choices that shows the stored value and reports the user's choice.
     component Choice: C.ComboBox {
@@ -52,95 +104,164 @@ K.Page {
             currentIndex = Qt.binding(() => choice.chosenIndex)
         }
     }
-    // The user asks to choose another sync folder (JOPL-0104). Main opens the folder dialog.
-    signal chooseSyncFolder()
 
     title: qsTr("Configure Folio")
-    padding: K.Units.largeSpacing
-    K.Theme.colorSet: K.Theme.Window
-    K.Theme.inherit: false
-    background: Rectangle { color: K.Theme.backgroundColor }
+    padding: 0
+    // The dialog draws the background; the cards sit on it.
+    background: null
+    implicitHeight: form.implicitHeight + topPadding + bottomPadding
+    implicitWidth: form.implicitWidth + leftPadding + rightPadding
+    // The cards fill the dialog, with a margin that shows their rounded edges.
+    readonly property real cardWidth: width - 2 * K.Units.largeSpacing
+
+    // Whether text names a port from 1 to 65535.
+    function validPort(text: string): bool {
+        return /^[0-9]+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535
+    }
 
     function focusFirstField() {
         portBox.forceActiveFocus(Qt.TabFocusReason)
     }
 
-    K.FormLayout {
+    ColumnLayout {
+        id: form
         anchors.fill: parent
+        spacing: 0
 
-        K.Separator {
-            K.FormData.isSection: true
-            K.FormData.label: qsTr("Library")
+        FormCard.FormHeader {
+            title: qsTr("Library")
+            topPadding: K.Units.smallSpacing
+            maximumWidth: page.cardWidth
         }
-        RowLayout {
-            K.FormData.label: qsTr("Sync folder:")
-            spacing: K.Units.smallSpacing
-            C.Label {
-                objectName: "syncFolderPreference"
+        FormCard.FormCard {
+            maximumWidth: page.cardWidth
+            Setting {
+                id: syncFolderSetting
+                label: qsTr("Sync folder")
+                description: !page.syncFolderEditable && page.lockedReason ? page.lockedReason
+                    : qsTr("Folio reads and saves notes here.")
+                C.Label {
+                    id: syncFolderPath
+                    objectName: "syncFolderPreference"
+                    Layout.maximumWidth: 10 * K.Units.gridUnit
+                    text: page.syncFolder || qsTr("None")
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    color: page.syncFolder ? K.Theme.textColor : K.Theme.disabledTextColor
+                    Accessible.name: qsTr("Sync folder: %1").arg(text)
+                    // The path is shortened in the middle, so hovering shows all of it.
+                    property alias pathToolTip: pathToolTip
+                    HoverHandler { id: syncFolderHover }
+                    C.ToolTip {
+                        id: pathToolTip
+                        visible: syncFolderHover.hovered && page.syncFolder !== ""
+                        text: page.syncFolder
+                        delay: K.Units.toolTipDelay
+                    }
+                }
+                C.Button {
+                    objectName: "chooseSyncFolderPreference"
+                    text: qsTr("Choose…")
+                    icon.name: "document-open-folder"
+                    enabled: page.syncFolderEditable
+                    Accessible.name: qsTr("Choose sync folder")
+                    Accessible.description: syncFolderSetting.description
+                    onClicked: page.chooseSyncFolder()
+                }
+            }
+            FormCard.FormDelegateSeparator {}
+            Setting {
+                id: portSetting
+                label: qsTr("Web Clipper port")
+                description: !page.portEditable && page.lockedReason ? page.lockedReason
+                    : qsTr("Where Joplin's Web Clipper listens.")
+                C.SpinBox {
+                    id: portBox
+                    objectName: "portPreference"
+                    from: 1
+                    to: 65535
+                    editable: true
+                    enabled: page.portEditable
+                    value: page.port
+                    // A port shows as typed, without digit grouping.
+                    textFromValue: (value, locale) => String(value)
+                    valueFromText: (text, locale) => Number(text)
+                    Accessible.name: qsTr("Web Clipper port")
+                    Accessible.description: portStatus.visible ? portStatus.text : portSetting.description
+                    onValueModified: page.portEdited(value)
+                }
+            }
+            K.InlineMessage {
+                id: portStatus
+                objectName: "portStatus"
                 Layout.fillWidth: true
-                Layout.maximumWidth: 14 * K.Units.gridUnit
-                text: page.syncFolder || qsTr("None")
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-                color: page.syncFolder ? K.Theme.textColor : K.Theme.disabledTextColor
-                Accessible.name: qsTr("Sync folder: %1").arg(text)
+                Layout.margins: K.Units.smallSpacing
+                type: K.MessageType.Error
+                // The spin box keeps its last valid value until the typed text is a port.
+                visible: page.portEditable && !page.validPort((portBox.contentItem as TextInput)?.text ?? "")
+                text: qsTr("Enter a port from 1 to 65535.")
             }
-            C.Button {
-                objectName: "chooseSyncFolderPreference"
-                text: qsTr("Choose…")
-                icon.name: "folder-open"
-                enabled: page.syncFolderEditable
-                Accessible.name: qsTr("Choose sync folder")
-                onClicked: page.chooseSyncFolder()
-            }
-        }
-        C.SpinBox {
-            id: portBox
-            objectName: "portPreference"
-            K.FormData.label: qsTr("Web Clipper port:")
-            from: 1
-            to: 65535
-            editable: true
-            enabled: page.portEditable
-            value: page.port
-            // A port shows as typed, without digit grouping.
-            textFromValue: (value, locale) => String(value)
-            valueFromText: (text, locale) => Number(text)
-            Accessible.name: qsTr("Web Clipper port")
-            onValueModified: page.portEdited(value)
         }
 
-        K.Separator {
-            K.FormData.isSection: true
-            K.FormData.label: qsTr("Display")
+        FormCard.FormHeader {
+            title: qsTr("Display")
+            topPadding: K.Units.largeSpacing
+            maximumWidth: page.cardWidth
         }
-        Choice {
-            objectName: "cardSizePreference"
-            K.FormData.label: qsTr("Notebook card size:")
-            model: [
-                {value: "small", text: qsTr("Small")},
-                {value: "medium", text: qsTr("Medium")},
-                {value: "large", text: qsTr("Large")}
-            ]
-            chosen: page.cardSize
-            Accessible.name: qsTr("Notebook card size")
-            onChosenEdited: value => page.cardSizeEdited(value)
+        FormCard.FormCard {
+            maximumWidth: page.cardWidth
+            Setting {
+                id: cardSizeSetting
+                label: qsTr("Notebook card size")
+                description: qsTr("How large notebooks show on the shelf.")
+                Choice {
+                    objectName: "cardSizePreference"
+                    model: [
+                        {value: "small", text: qsTr("Small")},
+                        {value: "medium", text: qsTr("Medium")},
+                        {value: "large", text: qsTr("Large")}
+                    ]
+                    chosen: page.cardSize
+                    Accessible.name: qsTr("Notebook card size")
+                    Accessible.description: cardSizeSetting.description
+                    onChosenEdited: value => page.cardSizeEdited(value)
+                }
+            }
+            FormCard.FormDelegateSeparator {}
+            Setting {
+                id: notebookOrderSetting
+                label: qsTr("Sort notebooks by")
+                description: qsTr("The order of notebooks on the shelf.")
+                Choice {
+                    objectName: "notebookOrderPreference"
+                    model: page.sortOrders
+                    chosen: page.notebookOrder
+                    Accessible.name: qsTr("Sort notebooks by")
+                    Accessible.description: notebookOrderSetting.description
+                    onChosenEdited: value => page.notebookOrderEdited(value)
+                }
+            }
+            FormCard.FormDelegateSeparator {}
+            Setting {
+                id: noteOrderSetting
+                label: qsTr("Sort notes by")
+                description: qsTr("The order of notes in a notebook.")
+                Choice {
+                    objectName: "noteOrderPreference"
+                    model: page.sortOrders
+                    chosen: page.noteOrder
+                    Accessible.name: qsTr("Sort notes by")
+                    Accessible.description: noteOrderSetting.description
+                    onChosenEdited: value => page.noteOrderEdited(value)
+                }
+            }
         }
-        Choice {
-            objectName: "notebookOrderPreference"
-            K.FormData.label: qsTr("Sort notebooks by:")
-            model: page.sortOrders
-            chosen: page.notebookOrder
-            Accessible.name: qsTr("Sort notebooks by")
-            onChosenEdited: value => page.notebookOrderEdited(value)
-        }
-        Choice {
-            objectName: "noteOrderPreference"
-            K.FormData.label: qsTr("Sort notes by:")
-            model: page.sortOrders
-            chosen: page.noteOrder
-            Accessible.name: qsTr("Sort notes by")
-            onChosenEdited: value => page.noteOrderEdited(value)
+
+        // The scope of the dialog's Restore Defaults button, whose label depends on the style.
+        FormCard.FormSectionText {
+            objectName: "restoreDefaultsScope"
+            Layout.maximumWidth: page.cardWidth
+            text: qsTr("Restoring defaults resets the port, card size and sort orders.")
         }
     }
 }
