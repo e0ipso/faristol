@@ -30,6 +30,7 @@ Folio’s primary library is the local folder that Joplin Desktop uses as its Fi
 
 - Opening, searching, reading, and saving work without an internet connection or cloud account. Folio reads and writes the folder that the user picks. It does not configure or run Joplin’s sync, and it has no remote endpoint, publishing, or collaboration flow in this release. Joplin picks up Folio’s changes on its next sync.
 - A successful save means Folio wrote the item into the folder atomically, then read it back and verified it. When Folio uses the Web Clipper service, it keeps the token in memory for the session and never stores it.
+- Folio keeps its own preferences on a **Configure Folio** page: the sync folder path, the Web Clipper port, the window state, and the sort order. The token, the host, and the KDE colors, fonts, icons, and spacing are never Folio preferences.
 - If the folder or the service is unavailable, the token is rejected, or a save fails, identify the problem and allow retry. Keep an unsaved draft available. Never report success for an unverified save. Folio refuses a folder whose sync target version it does not support and refuses to edit encrypted items. It never deletes or renames item files. If a note changed on disk after Folio loaded it, Folio keeps the draft and offers a reload. When Joplin syncs a note that also changed elsewhere, Joplin resolves the conflict with its auto-merge or a conflict copy.
 
 ### 2. Browse notebooks at any depth
@@ -44,9 +45,9 @@ The breadcrumb starts at **Library** and follows parent IDs through the current 
 
 ### 3. Give notebooks a recognizable identity
 
-Ship **at least 20 distinct predefined geometric patterns**. A notebook ID deterministically selects a pattern and its associated artwork palette. Keep the assignment stable across restarts, renames, and moves. Repeat that identity on the shelf, in the sidebar header, and in the search preview swatch. Larger libraries can reuse covers, so the notebook title and path remain visible identifiers.
+Ship **at least 20 distinct predefined geometric patterns**. A notebook’s default cover is the pattern and associated artwork palette that its ID deterministically selects. Folio uses the default when the notebook has no cover override. Keep the assignment stable across restarts, renames, and moves. Repeat that identity on the shelf, in the sidebar header, and in the search preview swatch. Larger libraries can reuse covers, so the notebook title and path remain visible identifiers.
 
-Joplin’s custom notebook emoji is independent of the cover. Show it wherever the notebook is identified by name, including breadcrumbs and search paths. User-uploaded covers and a pattern picker are deferred. The catalog requirement establishes the count and behavior; the remaining artwork can be designed separately.
+Joplin’s custom notebook emoji is independent of the cover. Show it wherever the notebook is identified by name, including breadcrumbs and search paths. The user can override a notebook’s cover with another predefined pattern. Folio stores the override locally, keyed by notebook ID, and never writes it to Joplin. Each card has a **Reset cover** action that restores the default cover. User-uploaded covers are deferred. The catalog requirement establishes the count and behavior; the remaining artwork can be designed separately.
 
 #### KDE theming
 
@@ -78,7 +79,7 @@ Full local Joplin feature coverage remains a longer-term goal. For this release,
 | Mixed notebook | Open **🦐 Work › Bravo**. **Procedures** and **Tickets** appear as children, and **Project handoff** appears as a direct note. Open Procedures, switch notes, go up to Bravo, and open Tickets using the sidebar. |
 | Deep path | In a 120-level fixture, search for the deepest note, open it, use **Alt+↑** to reach its parent notebook level, and use **…** to jump to the top ancestor. Every ancestor remains reachable in a narrow window. |
 | Ambiguous search | Search **Procedures** and distinguish the notebooks under **🦐 Work › Bravo** and **FOSS Dev** by path. Search **premiere** and find **Publishing checklist** by its body. Open it and return to the same result. |
-| Notebook identity | Verify at least 20 different motifs. Rename and move a notebook. Its cover assignment and emoji persist. |
+| Notebook identity | Verify at least 20 different motifs. Rename and move a notebook. Its cover assignment and emoji persist. Override a notebook’s cover, then rename it, move it, and restart Folio; the override persists. Reset the cover, then rename, move, and restart again; the default cover persists. |
 | KDE theming | With Folio open and a search result selected, switch between Breeze Light, Breeze Dark, and a user-defined high-contrast color scheme. Change the desktop accent. The shelf, sidebar, reader, editor, and search preview adopt the new roles without a restart. Selected text and match highlights remain readable, keyboard focus stays visible, and the cover motif stays recognizable. |
 | Fonts and icons | Choose a larger desktop font and a different icon theme. Verify that controls and action icons follow those settings, and that navigation, search, and saving remain usable by keyboard at a narrow window width. |
 | Recovery and fidelity | Use a disposable sync folder and a disposable Joplin Desktop profile that syncs to it. Interrupt a save, then change a note in Joplin and let it sync while a Folio draft is open. The draft stays recoverable in both cases. Open a note with tags, an attachment, and plugin markup; verify these survive an unrelated title edit after Joplin syncs again. |
