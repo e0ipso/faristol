@@ -570,6 +570,36 @@ TestCase {
         compare([swatch.motif, String(swatch.paper), String(swatch.ink), String(swatch.spot)], shelfArtwork)
     }
 
+    function test_notebookArtworkSurvivesMove() {
+        const archiveId = "33333333333333333333333333333333"
+        const label = "🦊 Fixture notebook"
+        resetFixture("Notebook content")
+        fixture.setNotebookList([
+            {id: folderId, title: "Fixture notebook", parent_id: "", icon: '{"emoji":"🦊"}', deleted_time: 0},
+            {id: archiveId, title: "Archive", parent_id: "", icon: "", deleted_time: 0}
+        ])
+        connectFixture()
+
+        compare(win.emoji(win.byId.get(folderId)), "🦊")
+        const artwork = visibleArtwork(label)
+        verify(artwork[0] !== visibleArtwork("Archive")[0])
+
+        verify(fixture.moveNotebook(folderId, archiveId))
+        service.connectLibrary("fixture", fixture.port)
+        tryVerify(() => win.byId.get(folderId)?.parent_id === archiveId)
+        compare(win.emoji(win.byId.get(folderId)), "🦊")
+        clickVisibleText("Archive")
+        tryCompare(win, "pending", false)
+        compare(win.book.id, archiveId)
+        compare(visibleArtwork(label), artwork)
+        clickVisibleText(label)
+        tryCompare(win, "pending", false)
+        compare(win.book.id, folderId)
+        compare(win.book.parent_id, archiveId)
+        verify(!win.onShelf)
+        compare(visibleArtwork(label), artwork)
+    }
+
     function test_resumeUsesLastReadNote() {
         const newerId = "44444444444444444444444444444444"
         const olderBody = "Text of the older note"

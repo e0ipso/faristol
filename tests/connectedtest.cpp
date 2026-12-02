@@ -246,6 +246,20 @@ public:
         notebookTitle = title;
     }
 
+    // Moves a notebook from the list set by setNotebookList under another parent.
+    Q_INVOKABLE bool moveNotebook(const QString &id, const QString &parentId)
+    {
+        for (qsizetype i = 0; i < notebookList.size(); ++i) {
+            auto notebook = notebookList.at(i).toObject();
+            if (notebook.value(u"id"_s).toString() != id)
+                continue;
+            notebook.insert(u"parent_id"_s, parentId);
+            notebookList.replace(i, notebook);
+            return true;
+        }
+        return false;
+    }
+
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
     {
         unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};
