@@ -167,6 +167,8 @@ TestCase {
             let copy
             tryVerify(() => !!(copy = findVisibleItem(win.contentItem, item =>
                 item.text === "Copy code" && !!findVisibleText(item.parent, block.label))), 5000, block.label)
+            // The button is visible before the reader's layouts place it; a click at that point misses it.
+            verify(waitForPolish(win), block.label)
             fixture.clipboard = "clipboard before " + block.label
             win.confirmation = ""
             mouseClick(copy)
