@@ -69,7 +69,7 @@ TestCase {
         verify(win)
         compare(win.librarySource, "none")
         verify(win.problem.includes(missingFolder), win.problem)
-        verify(win.sourceName !== "Sample library")
+        compare(win.sourceName, "")
         compare(win.books.length, 0)
         compare(win.notes.length, 0)
         // A drive that comes back later must still open, so the path stays stored.
@@ -92,7 +92,7 @@ TestCase {
     function test_chosenFolderIsStoredWithoutCredentials() {
         win = folio.createObject(test)
         verify(win)
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, "none")
         const folder = existingFolder()
         verify(win.openSyncFolder(folder))
         compare(win.librarySource, "folder")
@@ -196,7 +196,7 @@ TestCase {
         compare(win.connectedPort, fixture.port)
         compare(offeredPort(), fixture.port)
         // Remembering the port never connects on its own.
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, "none")
         compare(fixture.requests.length, 0)
     }
 

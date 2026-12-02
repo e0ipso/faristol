@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
 import "../src" as Folio
+import "../src/Sample.js" as Sample
 
 TestCase {
     id: test
@@ -31,7 +32,8 @@ TestCase {
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
         openFailed.clear()
-        win = folio.createObject(test)
+        // The tests start in the injected fixture library; Folio itself never opens it (JOPL-0105).
+        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
     }
 
@@ -130,21 +132,24 @@ TestCase {
         return draft
     }
 
-    function verifySampleLibrary(resumeId) {
+    // JOPL-0105: Disconnect never loads the fixture library. With no library open, the
+    // first-run state shows (JOPL-0104).
+    function verifyNoLibraryAfterDisconnect() {
         verify(!win.serviceLibrary)
-        compare(win.sourceName, "Sample library")
-        verify(!!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
-        verify(win.books.some(book => book.id === "proc"))
-        verify(!win.books.some(book => book.id === folderId))
+        compare(win.librarySource, "none")
+        verify(win.firstRun)
+        compare(win.sourceName, "")
+        verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
+        compare(win.books.length, 0)
+        compare(win.notes.length, 0)
         verify(!win.book)
         verify(!win.current)
-        verify(win.onShelf)
-        compare(win.resumeNote?.id, resumeId)
+        compare(win.resumeNote, null)
         verify(!disconnectAction().visible)
     }
 
-    function test_disconnectReturnsToSampleLibrary() {
-        const resumeId = readSampleNote()
+    function test_disconnectShowsFirstRun() {
+        readSampleNote()
         verify(!disconnectAction().visible)
         connectThroughDialog()
         compare(win.sourceName, "Local Joplin")
@@ -153,7 +158,7 @@ TestCase {
         win.openBook(win.books.find(book => book.id === folderId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
         mouseClick(disconnectAction())
-        verifySampleLibrary(resumeId)
+        verifyNoLibraryAfterDisconnect()
         verify(!dialog("Discard this draft?").visible)
     }
 
@@ -182,7 +187,7 @@ TestCase {
     }
 
     function test_disconnectWithDirtyDraftAsks(data) {
-        const resumeId = readSampleNote()
+        readSampleNote()
         connectThroughDialog()
         const draft = editFixtureNote("Unsaved edit")
         mouseClick(disconnectAction())
@@ -195,7 +200,7 @@ TestCase {
             clickVisibleText("Discard", overlay())
             tryCompare(prompt, "visible", false)
             verify(!win.editing)
-            verifySampleLibrary(resumeId)
+            verifyNoLibraryAfterDisconnect()
             compare(fixture.storedNote().body, "Original Markdown")
         } else {
             clickVisibleText("Cancel", overlay())
@@ -218,7 +223,7 @@ TestCase {
         verify(action.activeFocus, "Disconnect is in the tab order")
         keyClick(Qt.Key_Space)
         tryCompare(win, "serviceLibrary", false)
-        compare(win.sourceName, "Sample library")
+        verifyNoLibraryAfterDisconnect()
     }
 
     // Tabs until the active focus item matches, so each step uses only the keyboard.
@@ -309,9 +314,9 @@ TestCase {
         const disconnect = tabUntil(item => item === disconnectAction(), "Disconnect")
         keyClick(Qt.Key_Space)
         tryCompare(win, "serviceLibrary", false)
-        compare(win.sourceName, "Sample library")
+        verifyNoLibraryAfterDisconnect()
         verify(!disconnect.visible)
-        tryVerify(() => !!win.activeFocusItem?.artwork && !!win.activeFocusItem.modelData, 5000, "Focus lands on a shelf cover, not " + win.activeFocusItem)
+        tryVerify(() => win.activeFocusItem?.objectName === "chooseSyncFolder", 5000, "Focus lands on the first-run action, not " + win.activeFocusItem)
 
         // After a restart the successful port is remembered and the token is not,
         // so only the token is typed again.
@@ -320,7 +325,7 @@ TestCase {
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, "none")
         connectWithKeyboard(false)
         compare(fixture.requests.filter(request => request.path === "/ping").length, pings + 1)
         compare(fixture.unexpectedConnections, 0)
@@ -464,43 +469,25 @@ TestCase {
         verifyActions("after Disconnect", "Connect Joplin", true, false)
     }
 
-    // JOPL-0119: Disconnect brings back the sample library with the edits and notes saved
-    // before Connect in the same session, and Resume still finds a new sample note.
-    function test_sampleEditsSurviveConnectAndDisconnect() {
+    // JOPL-0105 replaces JOPL-0119: edits made in the fixture library before Connect never come
+    // back after Disconnect, because Disconnect never reloads that library.
+    function test_disconnectNeverReloadsFixtureEdits() {
         win.openBook(win.books.find(book => book.id === "proc"))
         verify(win.current)
-        const editedId = win.current.id
         win.edit(false)
         verify(win.editing)
         findChild(win.contentItem, "draftBody").text = "Edited sample body"
         win.save()
         tryVerify(() => !win.editing && !win.pending)
         compare(win.current.body, "Edited sample body")
-
-        win.edit(true)
-        verify(win.creating)
-        findChild(win.contentItem, "draftTitle").text = "Session note"
-        findChild(win.contentItem, "draftBody").text = "Created before Connect"
-        win.save()
-        tryVerify(() => !win.editing && !win.pending)
-        const createdId = win.current.id
-        verify(createdId && createdId !== editedId)
         win.home()
-        compare(win.resumeNote?.id, createdId)
 
         connectThroughDialog()
         mouseClick(disconnectAction())
-        tryCompare(win, "librarySource", "fixture")
-        verify(!win.serviceLibrary)
-
-        compare(win.resumeNote?.id, createdId, "Resume resolves to the new sample note")
-        compare(win.resumeNote.title, "Session note")
-        win.openNoteInNotebook(win.resumeNote)
-        tryVerify(() => !win.pending && win.current?.id === createdId)
-        compare(win.current.body, "Created before Connect")
-
-        win.openNoteInNotebook(win.notes.find(note => note.id === editedId))
-        tryVerify(() => !win.pending && win.current?.id === editedId)
-        compare(win.current.body, "Edited sample body")
+        tryCompare(win, "serviceLibrary", false)
+        verifyNoLibraryAfterDisconnect()
+        wait(50)
+        compare(win.librarySource, "none", "No fixture libraryReady arrives later")
+        compare(win.books.length, 0)
     }
 }

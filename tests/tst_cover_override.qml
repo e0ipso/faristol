@@ -2,9 +2,10 @@ import QtQuick
 import QtTest
 import "../src" as Folio
 import "../src/NotebookArtwork.js" as NotebookArtwork
+import "../src/Sample.js" as Sample
 
 // Per-notebook cover overrides with Change cover and Reset cover (JOPL-0069). Every library is a
-// loopback fixture, a disposable sync folder or the sample library, never a Joplin profile.
+// loopback fixture, a disposable sync folder or the injected fixture library, never a Joplin profile.
 TestCase {
     id: test
     name: "CoverOverride"
@@ -287,15 +288,21 @@ TestCase {
         writeNotebooks("service", "Fixture notebook", "")
         openLibrary("service")
         compare(cardArtwork(label), expected(NotebookArtwork.forNotebookId(folderId)))
-        win.disconnectLibrary()
-        tryCompare(win, "librarySource", "fixture")
+        openFixtureLibrary()
         compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
     }
 
-    function test_fixtureResetReturnsFixtureCover() {
-        win = folio.createObject(test)
+    // The fixture library opens only when a test injects its rows (JOPL-0105).
+    function openFixtureLibrary() {
+        if (win)
+            win.destroy()
+        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         tryCompare(win, "librarySource", "fixture")
+    }
+
+    function test_fixtureResetReturnsFixtureCover() {
+        openFixtureLibrary()
         compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
         chooseCover("🦐 Work", 9)
         compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(9)))

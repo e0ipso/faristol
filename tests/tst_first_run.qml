@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../src" as Folio
+import "../src/Sample.js" as Sample
 
 // The first-run state that asks for the sync folder (JOPL-0104). Every folder is a disposable
 // folder that the harness creates in a temporary directory, never a Joplin profile.
@@ -73,6 +74,56 @@ TestCase {
 
     function storedFolder() {
         return String(fixture.settingsValues()["Connection/syncFolder"] ?? "")
+    }
+
+    function findVisibleText(item, text) {
+        if (!item.visible)
+            return null
+        if (item.text === text)
+            return item
+        for (const child of item.children) {
+            const match = findVisibleText(child, text)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    // JOPL-0105: with nothing stored, Folio opens no library, so no sample notebooks show.
+    function test_freshStartShowsFirstRunWithoutSampleLibrary() {
+        compare(fixture.settingsKeys().length, 0)
+        win = folio.createObject(test)
+        verify(win)
+        verify(waitForPolish(win))
+        compare(win.librarySource, "none")
+        verify(win.firstRun)
+        verify(control("firstRun").visible)
+        compare(win.books.length, 0)
+        compare(win.notes.length, 0)
+        compare(win.sourceName, "")
+        verify(!findVisibleText(win.contentItem, "Sample library"), "No sample library label shows")
+    }
+
+    // JOPL-0105: stored "SampleLibrary" keys from earlier versions never restore Resume, and
+    // reading a note writes nothing to that category.
+    function test_legacySampleSettingsAreIgnored() {
+        const gate = Sample.notes().find(note => note.id === "gate")
+        verify(gate)
+        fixture.setSetting("SampleLibrary/last", gate.id)
+        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        verify(win)
+        compare(win.librarySource, "fixture")
+        compare(win.resumeNote, null)
+        compare(win.sourceName, "")
+        win.openNoteInNotebook(gate)
+        tryVerify(() => !win.pending && win.current?.id === gate.id)
+        win.home()
+        compare(win.resumeNote?.id, gate.id, "Resume lasts for the session")
+        const other = Sample.notes().find(note => note.id !== gate.id && note.parent_id === gate.parent_id)
+        verify(other)
+        win.openNoteInNotebook(other)
+        tryVerify(() => !win.pending && win.current?.id === other.id)
+        compare(fixture.settingsValues()["SampleLibrary/last"], gate.id, "Reading a note does not store it")
     }
 
     function test_noSourceShowsFirstRunInsteadOfShelf() {
@@ -202,7 +253,7 @@ TestCase {
 
     // Configure Folio changes the folder later.
     function test_configureChoosesAnotherFolder() {
-        win = folio.createObject(test)
+        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         verify(waitForPolish(win))
         compare(win.librarySource, "fixture")

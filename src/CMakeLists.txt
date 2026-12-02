@@ -15,8 +15,8 @@ qt_add_qml_module(folio-markdown
 )
 target_link_libraries(folio-markdown PRIVATE Qt6::Gui Qt6::Quick)
 
-# The sample library's attachments (JOPL-0126), which FixtureSource reads from :/folio/attachments.
-# The connected tests compile in the same files.
+# The fixture library's attachments (JOPL-0126), which FixtureSource reads from :/folio/attachments.
+# Only the connected tests compile them in; the app never opens the fixture library (JOPL-0105).
 function(folio_add_sample_attachments target)
     qt_add_resources(${target} "folio_sample_attachments"
         PREFIX "/folio/attachments"
@@ -26,7 +26,6 @@ function(folio_add_sample_attachments target)
             "${PROJECT_SOURCE_DIR}/tests/data/attachments/whiteboard.png"
     )
 endfunction()
-folio_add_sample_attachments(joplin-folio)
 
 target_link_libraries(joplin-folio PRIVATE
     Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus KF6::Kirigami folio-markdownplugin
@@ -57,5 +56,4 @@ qt_add_qml_module(joplin-folio
         MarkdownEditor.qml
         MarkdownSections.js
         NotebookArtwork.js
-        Sample.js
 )

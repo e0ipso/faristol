@@ -1,12 +1,12 @@
 # Joplin Folio
 
-A native KDE desktop app for browsing nested Joplin notebooks and editing Markdown notes. It starts with a sample library. To use your own notes, connect Folio to the Web Clipper service of Joplin Desktop. Both apps run on the same computer.
+A native KDE desktop app for browsing nested Joplin notebooks and editing Markdown notes. When no library is open, Folio asks you to choose the sync folder of Joplin Desktop or to connect to its Web Clipper service. Both apps run on the same computer. To use the service:
 
 1. In Joplin Desktop, open the Web Clipper section of the settings: **Tools → Options → Web Clipper** on Linux and Windows, or **Joplin → Preferences → Web Clipper** on macOS.
 2. Enable the service. The same section shows its port and authorization token.
 3. In Folio, choose **Connect Joplin** and enter the token. The port starts at 41184, Joplin's usual port. Change it if Joplin shows a different one.
 
-Folio keeps the token only for the current session, so after a restart you enter it again. It remembers the port of the last successful connection and offers it next time; the port starts at 41184 until then. Folio never connects on its own at start-up. **Disconnect** forgets the token and returns to the sample library.
+Folio keeps the token only for the current session, so after a restart you enter it again. It remembers the port of the last successful connection and offers it next time; the port starts at 41184 until then. Folio never connects on its own at start-up. **Disconnect** forgets the token and shows the choice of a sync folder or the service again.
 
 The [product requirements](PRD.md) distinguish the working prototype from planned features. The [sidebar](<docs/design/Sidebar mockup.html>) and [search](<docs/design/Search mockup.html>) designs open locally in a browser.
 

@@ -9,7 +9,6 @@ import org.kde.kirigami as K
 import com.canpicasoft.folio.markdown
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
-import "Sample.js" as Sample
 
 C.ApplicationWindow {
     id: win
@@ -37,18 +36,21 @@ C.ApplicationWindow {
 
     property var books: []
     property var notes: []
-    // The rows the sample library opens with. Edits to them stay in memory.
-    property var fixtureBooks: Sample.books
-    property var fixtureNotes: Sample.notes()
+    // Rows that tests inject to open the in-memory fixture library (JOPL-0105). Folio itself
+    // leaves them empty, so it never opens that library.
+    property var fixtureBooks: []
+    property var fixtureNotes: []
     property var book: null
     property var current: null
     property var openingNote: null
     property int noteOpenRequestId: 0
     readonly property bool noteOpenFailed: openingNote?.failed === true
     readonly property var readerNote: current ?? openingNote?.summary ?? null
-    property string connectedLastReadId: ""
+    // The note last read in the open library, for Resume. It lasts until another library loads
+    // and is never stored.
+    property string lastReadId: ""
     // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
-    // service), or "fixture" (the bundled sample data, which JOPL-0105 limits to tests).
+    // service), or "fixture" (rows that only tests inject).
     // `library` routes loading, search indexing and saving to the active source.
     property string librarySource: "none"
     readonly property bool serviceLibrary: librarySource === "service"
@@ -100,11 +102,10 @@ C.ApplicationWindow {
     property var searchNotebookRequests: new Map()
     property int searchNotebookRequestId: 0
     readonly property string sourceName: ({
-        folder: qsTr("Sync folder"), service: qsTr("Local Joplin"), fixture: qsTr("Sample library")
+        folder: qsTr("Sync folder"), service: qsTr("Local Joplin")
     })[librarySource] ?? ""
-    // Only the last-read sample note is stored. Sample edits stay in memory.
-    Settings { id: prefs; category: "SampleLibrary"; property string last: "" }
-    // Connection preferences, kept apart from the sample data: the sync folder path and the port of
+    // Folio never reads or writes the legacy "SampleLibrary" category (JOPL-0105).
+    // Connection preferences: the sync folder path and the port of
     // the last successful connection. Tokens and other credentials are never stored, and the host is
     // always the loopback address. Keys are read and written explicitly: declared Settings properties
     // would write every default back whenever one key is missing, which erases stored values.
@@ -115,8 +116,8 @@ C.ApplicationWindow {
     // App-wide preferences that Restore defaults on the Configure Folio page resets (JOPL-0065).
     // Each entry names its Settings object, key and default, and applies the default to the window.
     // Notebook card size (JOPL-0134) and sort order (JOPL-0135) add their entries here. Restore
-    // defaults leaves the open sync folder, the window state, the sample library and per-notebook
-    // covers alone, and never touches notes.
+    // defaults leaves the open sync folder, the window state and per-notebook covers alone, and
+    // never touches notes.
     readonly property var appPreferences: [
         {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value},
         {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value},
@@ -289,7 +290,8 @@ C.ApplicationWindow {
     }
     Component.onCompleted: {
         restoreWindowState()
-        library.openFixture(fixtureBooks, fixtureNotes)
+        if (fixtureBooks.length || fixtureNotes.length)
+            library.openFixture(fixtureBooks, fixtureNotes)
         const port = connectionPrefs.value("port")
         connectedPort = validPort(port) ? Number(port) : 41184
         const size = shelfPrefs.value("cardSize")
@@ -366,8 +368,7 @@ C.ApplicationWindow {
     }
     readonly property var byId: new Map(books.map(b=>[b.id,b]))
     readonly property var resumeNote: {
-        const id = serviceLibrary ? connectedLastReadId : prefs.last
-        const note = id && notes.find(n => n.id === id)
+        const note = lastReadId && notes.find(n => n.id === lastReadId)
         return note && (serviceLibrary || byId.has(note.parent_id)) ? note : null
     }
     readonly property var byParent: {
@@ -979,10 +980,7 @@ C.ApplicationWindow {
     }
     function readNote(n){
         showNote(n)
-        if (serviceLibrary)
-            connectedLastReadId=n.id
-        else
-            prefs.last=n.id
+        lastReadId=n.id
     }
     function openInJoplin(noteId){
         Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
@@ -1194,10 +1192,13 @@ C.ApplicationWindow {
         searchNotebookRequests = new Map()
         searchState = "complete"
         openingNote = null
-        connectedLastReadId = ""
+        lastReadId = ""
         problem = ""
-        // The sample library comes back with the edits and notes saved before Connect (JOPL-0119).
-        library.reopenFixture()
+        // With no library open, the first-run state shows (JOPL-0104). JOPL-0111 reopens the
+        // configured sync folder here.
+        librarySource = library.source
+        books = []
+        notes = []
         home()
     }
     onClosing: event=>{
@@ -1213,7 +1214,7 @@ C.ApplicationWindow {
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
-            win.connectedLastReadId=""
+            win.lastReadId=""
             win.librarySource=library.source;win.problem=""
             if(connected){
                 win.connectedPort=library.servicePort()
