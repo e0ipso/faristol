@@ -1,0 +1,226 @@
+import QtQuick
+import QtTest
+import "../src" as Folio
+
+// The first-run state that asks for the sync folder (JOPL-0104). Every folder is a disposable
+// folder that the harness creates in a temporary directory, never a Joplin profile.
+TestCase {
+    id: test
+    name: "FirstRun"
+    when: windowShown
+
+    // connectedtest.cpp exposes the harness objects as context properties.
+    // qmllint disable unqualified
+    readonly property var service: harnessService
+    readonly property var fixture: harnessFixture
+    // qmllint enable unqualified
+
+    property var win
+    readonly property string missingFolder: "/nonexistent/folio-first-run"
+    readonly property string travel: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+    Component { id: folio; Folio.Main {} }
+
+    function init() {
+        fixture.clearSettings()
+    }
+
+    function cleanup() {
+        if (win) {
+            const dialog = windowObject("syncFolderDialog")
+            if (dialog?.visible)
+                dialog.close()
+            win.destroy()
+        }
+        win = null
+        fixture.clearSettings()
+    }
+
+    // Shortcuts and dialogs are window content, outside the content item's children.
+    function windowObject(name) {
+        for (let i = 0; i < win.contentData.length; ++i) {
+            if (win.contentData[i].objectName === name)
+                return win.contentData[i]
+        }
+        return null
+    }
+
+    function control(name) {
+        const item = findChild(win.contentItem, name)
+        verify(item, "Missing control: " + name)
+        return item
+    }
+
+    function folderWithNotebook() {
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, travel + ".md", [
+            "Travel", "", "id: " + travel, "parent_id: ", "created_time: 2026-11-01T09:00:00.000Z",
+            "updated_time: 2026-11-01T09:00:00.000Z", "deleted_time: 0", "encryption_applied: 0", "type_: 2"
+        ].join("\n"))
+        return path
+    }
+
+    // A window whose stored folder no longer validates, so no library is open.
+    function openFirstRunWindow() {
+        fixture.setSetting("Connection/syncFolder", missingFolder)
+        win = folio.createObject(test)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        compare(win.librarySource, "none")
+        verify(waitForPolish(win))
+    }
+
+    function storedFolder() {
+        return String(fixture.settingsValues()["Connection/syncFolder"] ?? "")
+    }
+
+    function test_noSourceShowsFirstRunInsteadOfShelf() {
+        openFirstRunWindow()
+        verify(win.firstRun)
+        verify(control("firstRun").visible)
+        verify(!control("shelf").visible, "The shelf is hidden")
+        verify(!control("readerPage").visible, "The reader is hidden")
+        compare(win.books.length, 0)
+        compare(win.notes.length, 0)
+        // The validation error shows in the first-run state, not in a second banner.
+        const problem = control("firstRunProblem")
+        verify(problem.visible)
+        verify(problem.text.includes(missingFolder), problem.text)
+        verify(!control("problemBanner").visible)
+        compare(control("firstRunTitle").text, "Open your Joplin notes")
+    }
+
+    function test_firstRunUsesKdeIconsAndThemeRoles() {
+        openFirstRunWindow()
+        const choose = control("chooseSyncFolder")
+        compare(choose.text, "Choose sync folder…")
+        compare(choose.icon.name, "folder-open")
+        const connect = control("connectServiceAction")
+        compare(connect.text, "Connect to Joplin service")
+        compare(connect.icon.name, "network-server")
+    }
+
+    function test_helpTextNamesTheFileSystemSetting() {
+        openFirstRunWindow()
+        const help = control("firstRunHelp")
+        verify(help.visible)
+        // Joplin's own labels: the Options and Preferences menus, the Synchronisation section,
+        // the File system target and its directory field.
+        for (const label of ["Tools → Options", "Joplin → Preferences", "Synchronisation", "File system",
+                             "Directory to synchronise with"])
+            verify(help.text.includes(label), "The help names " + label)
+        compare(control("chooseSyncFolder").Accessible.description, help.text)
+        verify(!help.text.includes("Web Clipper"), "The Web Clipper text stays in the service dialog")
+    }
+
+    function test_keyboardReachesBothActionsAndHelp() {
+        openFirstRunWindow()
+        const choose = control("chooseSyncFolder")
+        tryCompare(choose, "activeFocus", true, 5000, "The first action has focus when the state shows")
+        keyClick(Qt.Key_Tab)
+        tryCompare(control("connectServiceAction"), "activeFocus", true)
+        keyClick(Qt.Key_Tab)
+        tryCompare(control("firstRunHelp"), "activeFocus", true)
+        keyClick(Qt.Key_Backtab)
+        keyClick(Qt.Key_Space)
+        const connection = windowObject("connectionDialog")
+        tryCompare(connection, "opened", true)
+        verify(connection.contentItem.children[0].text.includes("Web Clipper"))
+        keyClick(Qt.Key_Escape)
+        tryCompare(connection, "visible", false)
+        tryCompare(control("connectServiceAction"), "activeFocus", true)
+        keyClick(Qt.Key_Backtab)
+        tryCompare(choose, "activeFocus", true)
+        keyClick(Qt.Key_Space)
+        tryCompare(windowObject("syncFolderDialog"), "visible", true)
+    }
+
+    function test_chosenFolderLoadsAndIsRemembered() {
+        openFirstRunWindow()
+        const path = folderWithNotebook()
+        const before = fixture.syncFolderSnapshot(path)
+        mouseClick(control("chooseSyncFolder"))
+        const dialog = windowObject("syncFolderDialog")
+        tryCompare(dialog, "visible", true)
+        dialog.selectedFolder = "file://" + path
+        dialog.accept()
+        compare(win.librarySource, "folder")
+        verify(!win.firstRun)
+        tryVerify(() => win.books.length === 1)
+        compare(win.books[0].id, travel)
+        verify(control("shelf").visible)
+        verify(!control("firstRun").visible)
+        compare(storedFolder(), path)
+        compare(fixture.syncFolderSnapshot(path), before, "Choosing the folder changes nothing in it")
+        win.destroy()
+        win = null
+        wait(0)
+        // A restart opens the remembered folder.
+        win = folio.createObject(test)
+        verify(win)
+        compare(win.librarySource, "folder")
+        tryVerify(() => win.books.length === 1)
+    }
+
+    function test_invalidChosenFolderShowsItsError() {
+        openFirstRunWindow()
+        const emptyFolder = fixture.makeSyncFolder("{not json")
+        verify(!win.chooseSyncFolder("file://" + emptyFolder))
+        verify(win.firstRun)
+        verify(control("firstRunProblem").visible)
+        compare(control("firstRunProblem").text, win.problem)
+        verify(!!win.problem)
+        compare(storedFolder(), missingFolder, "A refused folder replaces nothing that is stored")
+    }
+
+    function test_folderOutsideThisComputerIsRefused() {
+        openFirstRunWindow()
+        verify(!win.chooseSyncFolder("https://example.invalid/joplin"))
+        compare(win.problem, "Choose a folder on this computer.")
+        verify(control("firstRunProblem").visible)
+        compare(storedFolder(), missingFolder)
+    }
+
+    function test_localFolderPath_data() {
+        return [
+            {tag: "plain", url: "file:///home/reader/Joplin", path: "/home/reader/Joplin"},
+            {tag: "escaped", url: "file:///home/reader/My%20Notes", path: "/home/reader/My Notes"},
+            {tag: "drive", url: "file:///C:/Joplin", path: "C:/Joplin"},
+            {tag: "remote host", url: "file://server/share", path: ""},
+            {tag: "web", url: "https://example.invalid/joplin", path: ""},
+            {tag: "malformed escape", url: "file:///home/%E0%A4%A", path: ""},
+            {tag: "empty", url: "", path: ""}
+        ]
+    }
+
+    function test_localFolderPath(data) {
+        win = folio.createObject(test)
+        verify(win)
+        compare(win.localFolderPath(data.url), data.path)
+    }
+
+    // Configure Folio changes the folder later.
+    function test_configureChoosesAnotherFolder() {
+        win = folio.createObject(test)
+        verify(win)
+        verify(waitForPolish(win))
+        compare(win.librarySource, "fixture")
+        verify(!win.firstRun)
+        const configure = windowObject("configureDialog")
+        configure.open()
+        tryCompare(configure, "opened", true)
+        const choose = findChild(configure.contentItem, "chooseSyncFolderPreference")
+        verify(choose)
+        verify(choose.enabled)
+        mouseClick(choose)
+        tryCompare(configure, "visible", false)
+        const dialog = windowObject("syncFolderDialog")
+        tryCompare(dialog, "visible", true)
+        const path = folderWithNotebook()
+        dialog.selectedFolder = "file://" + path
+        dialog.accept()
+        compare(win.librarySource, "folder")
+        compare(storedFolder(), path)
+    }
+}

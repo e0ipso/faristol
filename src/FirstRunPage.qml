@@ -1,0 +1,136 @@
+import QtQuick
+import QtQuick.Controls as C
+import QtQuick.Layouts
+import org.kde.kirigami as K
+
+// The first-run state (JOPL-0104). It takes the place of the shelf while no library is open,
+// asks for the Joplin sync folder and offers the Web Clipper service as the other source.
+// Main opens the dialogs and the folder, so this page only reports the user's choice.
+C.ScrollView {
+    id: page
+    // Why the last folder could not open, or an empty string.
+    required property string problem
+    // While a library opens or a connection runs, the actions wait.
+    property bool busy: false
+    signal chooseFolder()
+    signal connectService()
+
+    // Where Joplin Desktop shows the sync folder. The labels match Joplin's own settings:
+    // Tools > Options (Joplin > Preferences on macOS), the Synchronisation section, the
+    // "Synchronisation target" setting with "File system", and its directory field.
+    readonly property string helpText: qsTr("In Joplin Desktop, open Tools → Options (Joplin → Preferences on macOS), then Synchronisation. Set the synchronisation target to File system. Folio opens the folder in “Directory to synchronise with”.")
+
+    function focusFirstAction() {
+        if (!chooseAction.visible || !chooseAction.enabled)
+            return false
+        chooseAction.forceActiveFocus(Qt.TabFocusReason)
+        return true
+    }
+
+    K.Theme.colorSet: K.Theme.Window
+    K.Theme.inherit: false
+    background: Rectangle { color: K.Theme.backgroundColor }
+    contentWidth: availableWidth
+    // Set here rather than from the content's implicit height, which follows the view height.
+    contentHeight: column.implicitHeight + 2 * K.Units.gridUnit
+    C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+
+    Item {
+        width: page.availableWidth
+        height: Math.max(page.availableHeight, page.contentHeight)
+
+        ColumnLayout {
+            id: column
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 2 * K.Units.gridUnit, 30 * K.Units.gridUnit)
+            spacing: K.Units.largeSpacing
+
+            K.Icon {
+                source: "folder-sync"
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: K.Units.iconSizes.huge
+                Layout.preferredHeight: K.Units.iconSizes.huge
+                Accessible.ignored: true
+            }
+            K.Heading {
+                objectName: "firstRunTitle"
+                text: qsTr("Open your Joplin notes")
+                level: 1
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                Layout.fillWidth: true
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+            C.Label {
+                text: qsTr("Choose the folder that Joplin synchronises to. Folio reads your notebooks and notes from it.")
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                color: K.Theme.textColor
+                Layout.fillWidth: true
+            }
+            K.InlineMessage {
+                id: problemMessage
+                objectName: "firstRunProblem"
+                type: K.MessageType.Error
+                visible: !!page.problem
+                text: page.problem
+                Layout.fillWidth: true
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+                Announcer { target: problemMessage }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: K.Units.largeSpacing
+                C.Button {
+                    id: chooseAction
+                    objectName: "chooseSyncFolder"
+                    text: qsTr("Choose sync folder…")
+                    icon.name: "folder-open"
+                    enabled: !page.busy
+                    Accessible.description: page.helpText
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    onClicked: page.chooseFolder()
+                }
+                C.Button {
+                    objectName: "connectServiceAction"
+                    text: qsTr("Connect to Joplin service")
+                    icon.name: "network-server"
+                    enabled: !page.busy
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    onClicked: page.connectService()
+                }
+            }
+            // The help text takes keyboard focus, so it can be reached and read without a mouse.
+            C.Label {
+                id: help
+                objectName: "firstRunHelp"
+                text: page.helpText
+                textFormat: Text.PlainText
+                activeFocusOnTab: true
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                // Secondary text in the theme's small font, as in Main's footer.
+                font: K.Theme.smallFont
+                color: K.Theme.disabledTextColor
+                Layout.fillWidth: true
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                Accessible.focusable: true
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: -K.Units.smallSpacing
+                    visible: help.activeFocus
+                    color: "transparent"
+                    radius: K.Units.cornerRadius
+                    border.width: 1
+                    border.color: K.Theme.focusColor
+                }
+            }
+        }
+    }
+}

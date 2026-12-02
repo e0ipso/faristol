@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as C
 import QtQuick.Layouts
+import QtQuick.Dialogs as D
 import QtCore
 import org.kde.kirigami as K
 import "NotebookArtwork.js" as NotebookArtwork
@@ -50,6 +51,9 @@ C.ApplicationWindow {
     // `library` routes loading, search indexing and saving to the active source.
     property string librarySource: "none"
     readonly property bool serviceLibrary: librarySource === "service"
+    // With no library open, the first-run state asks for the sync folder (JOPL-0104).
+    readonly property bool firstRun: librarySource === "none"
+    onFirstRunChanged: if (firstRun) restoreFocus("view")
     // Sources whose search index provides note bodies.
     readonly property bool canSearchBodies: librarySource === "fixture" || librarySource === "folder" || serviceLibrary
     // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
@@ -230,6 +234,44 @@ C.ApplicationWindow {
         current = null
         problem = reason
         return !reason
+    }
+    // The local path of a folder that the folder dialog returns, or an empty string for a
+    // folder that is not on this computer.
+    function localFolderPath(folderUrl) {
+        const text = String(folderUrl ?? "")
+        if (!text.startsWith("file://"))
+            return ""
+        let path
+        try {
+            path = decodeURIComponent(text.slice("file://".length))
+        } catch (error) {
+            return ""
+        }
+        // A drive letter path: file:///C:/Joplin is C:/Joplin.
+        if (/^\/[A-Za-z]:\//.test(path))
+            return path.slice(1)
+        return path.startsWith("/") ? path : ""
+    }
+    // Opens the folder dialog at the stored sync folder, if there is one.
+    function showSyncFolderDialog() {
+        if (pending)
+            return
+        const folder = String(connectionPrefs.value("syncFolder", ""))
+        if (folder.startsWith("/"))
+            syncFolderDialog.currentFolder = "file://" + folder.split("/").map(encodeURIComponent).join("/")
+        syncFolderDialog.open()
+    }
+    // Opens the folder chosen in the folder dialog. The folder is validated, opened and, when it
+    // opens, stored by openSyncFolder. A refused folder shows its reason in the first-run state.
+    function chooseSyncFolder(folderUrl) {
+        if (pending)
+            return false
+        const path = localFolderPath(folderUrl)
+        if (!path) {
+            problem = qsTr("Choose a folder on this computer.")
+            return false
+        }
+        return openSyncFolder(path)
     }
     function emoji(b) {
         if (!b) return ""
@@ -716,6 +758,10 @@ C.ApplicationWindow {
     function focusTarget(target) {
         if (editing || searchActive || discard.visible || connection.visible)
             return
+        if (firstRun) {
+            firstRunPage.focusFirstAction()
+            return
+        }
         if (target === "search" && focusFirstOf([searchAction, findBox, libraryAction]))
             return
         if (target === "reader" && current && focusSidebarRow(sidebarIndex(current.id)))
@@ -1613,7 +1659,7 @@ C.ApplicationWindow {
             }
         }
         Rule {}
-        Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive;text:win.problem;Layout.fillWidth:true
+        Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive&&!win.firstRun;text:win.problem;Layout.fillWidth:true
             actions: [
                 K.Action {
                     objectName:"reloadNote"
@@ -1628,8 +1674,18 @@ C.ApplicationWindow {
         C.ProgressBar {id:pendingProgress;objectName:"pendingProgress";visible:win.pending;indeterminate:true;Layout.fillWidth:true
             Accessible.role:Accessible.StatusBar;Accessible.name:qsTr("Working…")
             Announcer {target:pendingProgress}}
+        FirstRunPage {
+            id:firstRunPage
+            objectName:"firstRun"
+            visible:win.firstRun&&!win.searchActive
+            Layout.fillHeight:true;Layout.fillWidth:true
+            problem:win.problem
+            busy:win.pending
+            onChooseFolder:win.showSyncFolderDialog()
+            onConnectService:connection.open()
+        }
         RowLayout {
-            visible:!win.searchActive
+            visible:!win.searchActive&&!win.firstRun
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
             Rectangle {
                 id:sidebar
@@ -2455,7 +2511,7 @@ C.ApplicationWindow {
     }
     Timer {id:confirmationTimer;interval:2*K.Units.humanMoment;onTriggered:win.confirmation=""}
     C.Dialog {
-        id:connection;modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
+        id:connection;objectName:"connectionDialog";modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
         property string problem: ""
         readonly property bool canConnect: !!token.text.trim()&&!win.pending
         function submit() {
@@ -2486,6 +2542,14 @@ C.ApplicationWindow {
         onAboutToShow:portBox.value=win.connectedPort
         onOpened:token.forceActiveFocus()
         onClosed:{token.clear();connection.problem=""}
+    }
+    // The desktop's folder dialog. On KDE and in a sandbox it is the portal's native dialog.
+    D.FolderDialog {
+        id:syncFolderDialog
+        objectName:"syncFolderDialog"
+        title:qsTr("Choose the Joplin sync folder")
+        onAccepted:win.chooseSyncFolder(selectedFolder)
+        onRejected:win.restoreFocus("view")
     }
     // Actions for one notebook card (JOPL-0069).
     C.Menu {
@@ -2579,7 +2643,12 @@ C.ApplicationWindow {
             port:win.connectedPort
             syncFolder:configure.syncFolder
             portEditable:!win.editing&&!win.pending
+            syncFolderEditable:!win.editing&&!win.pending
             onPortEdited: port => win.setPortPreference(port)
+            onChooseSyncFolder:{
+                configure.close()
+                win.showSyncFolderDialog()
+            }
         }
         onReset:win.restoreDefaultPreferences()
         onAboutToShow:syncFolder=win.librarySource === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""

@@ -19,6 +19,7 @@ qt_add_qml_module(joplin-folio
         Announcer.qml
         Breadcrumbs.qml
         ConfigurePage.qml
+        FirstRunPage.qml
         Jacket.qml
         MarkdownSections.js
         NotebookArtwork.js
