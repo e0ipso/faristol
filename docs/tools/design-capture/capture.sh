@@ -278,7 +278,9 @@ BUS
     sha256sum "$app" "$tools"/{capture.sh,fixture.py,font-weight.qml,gate-a-video.md,resize.py} \
         "$tools/../orca-check/atspi.py" "$root/src/Sample.js"
     printf 'Platform: XCB · style: Breeze · icons: breeze · display scale: 1 · timezone: UTC\n'
-    env -i PATH="$PATH" HOME="$profile" XDG_CONFIG_HOME="$profile/config" \
+    # xvfb-run stops Xvfb without waiting for it, and Xvfb's Mesa can write its shader cache
+    # after the profile is removed. With the cache off, nothing writes to the profile late.
+    env -i PATH="$PATH" HOME="$profile" XDG_CONFIG_HOME="$profile/config" MESA_SHADER_CACHE_DISABLE=true \
         XDG_DATA_HOME="$profile/data" XDG_CACHE_HOME="$profile/cache" XDG_RUNTIME_DIR="$profile/run" \
         XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 LANG=C.UTF-8 TZ=UTC \
         QT_QPA_PLATFORM=xcb QT_QPA_PLATFORMTHEME=kde QT_QUICK_CONTROLS_STYLE=org.kde.desktop \
