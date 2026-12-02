@@ -44,7 +44,7 @@ TestCase {
         win = folio.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
-        tryCompare(win, "online", true)
+        tryCompare(win, "serviceLibrary", true)
     }
 
     function open(body, overrides = {}, omitted = [], forbidden = false) {
@@ -379,7 +379,7 @@ TestCase {
         tokenField().text = token
         clickVisibleText("Connect", "text", overlay)
         tryVerify(() => !tokenField())
-        verify(win.online)
+        verify(win.serviceLibrary)
         tryCompare(win, "searchState", "complete")
     }
 
@@ -396,7 +396,7 @@ TestCase {
     }
 
     function openConnectionDialog() {
-        clickVisibleText(win.online ? "Joplin connection" : "Connect Joplin")
+        clickVisibleText(win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
         const popup = connectionPopup()
         verify(popup)
         tryCompare(popup, "opened", true)
@@ -417,7 +417,7 @@ TestCase {
     function waitForDialogProblem(dialog, problem) {
         tryVerify(() => !win.pending && !!findVisibleText(dialog.overlay, problem), 10000, problem)
         verify(dialog.popup.opened)
-        verify(!win.online)
+        verify(!win.serviceLibrary)
         compare(win.problem, "")
     }
 
@@ -440,7 +440,7 @@ TestCase {
 
         submitConnection(dialog, "fixture", fixture.port)
         tryCompare(dialog.popup, "visible", false)
-        verify(win.online)
+        verify(win.serviceLibrary)
         compare(win.connectedPort, fixture.port)
         compare(win.problem, "")
         tryCompare(win, "searchState", "complete")
@@ -472,7 +472,7 @@ TestCase {
         dialog = openConnectionDialog()
         compare(dialog.tokenField.text, "")
         verify(!findVisibleText(dialog.overlay, rejectedProblem))
-        verify(!win.online)
+        verify(!win.serviceLibrary)
     }
 
     function test_recoverDraftAfterRejectedSave() {

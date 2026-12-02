@@ -75,7 +75,7 @@ TestCase {
     }
 
     function openConnectionDialog() {
-        clickVisibleText(win.online ? "Joplin connection" : "Connect Joplin")
+        clickVisibleText(win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
         const popup = dialog("Connect to local Joplin")
         verify(popup)
         tryCompare(popup, "opened", true)
@@ -90,7 +90,7 @@ TestCase {
         tokenField().text = "fixture"
         clickVisibleText("Connect", overlay())
         tryCompare(popup, "visible", false)
-        verify(win.online)
+        verify(win.serviceLibrary)
         tryCompare(win, "searchState", "complete")
     }
 
@@ -120,7 +120,7 @@ TestCase {
     }
 
     function verifySampleLibrary(resumeId) {
-        verify(!win.online)
+        verify(!win.serviceLibrary)
         compare(win.sourceName, "Sample library")
         verify(!!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
         verify(win.books.some(book => book.id === "proc"))
@@ -149,7 +149,7 @@ TestCase {
     function test_disconnectForgetsToken() {
         connectThroughDialog()
         mouseClick(disconnectAction())
-        verify(!win.online)
+        verify(!win.serviceLibrary)
 
         // The service no longer holds the token, so the fixture rejects the request.
         service.loadNote(noteId, 7)
@@ -163,7 +163,7 @@ TestCase {
         tokenField().text = "fixture"
         clickVisibleText("Connect", overlay())
         tryCompare(popup, "visible", false)
-        verify(win.online)
+        verify(win.serviceLibrary)
     }
 
     function test_disconnectWithDirtyDraftAsks_data() {
@@ -177,7 +177,7 @@ TestCase {
         mouseClick(disconnectAction())
         const prompt = dialog("Discard this draft?")
         tryCompare(prompt, "opened", true)
-        verify(win.online)
+        verify(win.serviceLibrary)
         verify(win.editing)
 
         if (data.discard) {
@@ -189,7 +189,7 @@ TestCase {
         } else {
             clickVisibleText("Cancel", overlay())
             tryCompare(prompt, "visible", false)
-            verify(win.online)
+            verify(win.serviceLibrary)
             verify(win.editing)
             compare(draft.text, "Unsaved edit")
             compare(win.current.id, noteId)
@@ -206,7 +206,7 @@ TestCase {
             keyClick(Qt.Key_Tab)
         verify(action.activeFocus, "Disconnect is in the tab order")
         keyClick(Qt.Key_Space)
-        tryCompare(win, "online", false)
+        tryCompare(win, "serviceLibrary", false)
         compare(win.sourceName, "Sample library")
     }
 
@@ -231,7 +231,7 @@ TestCase {
         compare(tokenField().text, "fixture")
         keyClick(data.key)
         tryCompare(popup, "visible", false)
-        verify(win.online)
+        verify(win.serviceLibrary)
         verify(connectAttempted())
     }
 
@@ -248,7 +248,7 @@ TestCase {
         typeText(String(fixture.port))
         keyClick(data.key)
         tryCompare(popup, "visible", false)
-        verify(win.online)
+        verify(win.serviceLibrary)
         compare(win.connectedPort, fixture.port)
         verify(connectAttempted())
     }
@@ -274,7 +274,7 @@ TestCase {
         keyClick(Qt.Key_Enter)
         verify(!win.pending)
         verify(popup.opened)
-        verify(!win.online)
+        verify(!win.serviceLibrary)
         compare(fixture.requests.length, 0)
     }
 
@@ -284,7 +284,7 @@ TestCase {
         typeText("fixture")
         keyClick(Qt.Key_Escape)
         tryCompare(popup, "visible", false)
-        verify(!win.online)
+        verify(!win.serviceLibrary)
         verify(!win.pending)
         compare(fixture.requests.length, 0)
     }

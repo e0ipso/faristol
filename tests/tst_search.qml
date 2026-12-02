@@ -265,7 +265,7 @@ TestCase {
 
     function connectFixture() {
         service.connectLibrary("fixture", fixture.port)
-        tryCompare(win, "online", true)
+        tryCompare(win, "serviceLibrary", true)
     }
 
     function requests(method, path) {

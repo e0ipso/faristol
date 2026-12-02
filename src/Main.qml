@@ -41,7 +41,15 @@ C.ApplicationWindow {
     readonly property bool noteOpenFailed: openingNote?.failed === true
     readonly property var readerNote: current ?? openingNote?.summary ?? null
     property string connectedLastReadId: ""
-    property bool online: false
+    // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
+    // service), or "fixture" (the bundled sample data, which JOPL-0105 limits to tests).
+    property string librarySource: "fixture"
+    // The service loads note details and search bodies on request, and Joplin decides what is editable.
+    readonly property bool serviceLibrary: librarySource === "service"
+    // Sources that provide note bodies to search: inline fixture bodies or the service's search index.
+    readonly property bool canSearchBodies: librarySource === "fixture" || serviceLibrary
+    // Sources that accept edits and new notes. The folder source gains this with JOPL-0102.
+    readonly property bool canSaveNotes: librarySource === "fixture" || serviceLibrary
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
@@ -67,7 +75,9 @@ C.ApplicationWindow {
     // Their request IDs are negative so they never match a note-open request.
     property var searchNotebookRequests: new Map()
     property int searchNotebookRequestId: 0
-    property string sourceName: online ? qsTr("Local Joplin") : qsTr("Sample library")
+    readonly property string sourceName: ({
+        folder: qsTr("Sync folder"), service: qsTr("Local Joplin"), fixture: qsTr("Sample library")
+    })[librarySource] ?? ""
     Settings { id: prefs; category: "SampleLibrary"; property string stored: ""; property string last: "" }
     Component.onCompleted: loadStoredSampleNotes()
     function loadStoredSampleNotes() {
@@ -80,9 +90,9 @@ C.ApplicationWindow {
     }
     readonly property var byId: new Map(books.map(b=>[b.id,b]))
     readonly property var resumeNote: {
-        const id = online ? connectedLastReadId : prefs.last
+        const id = serviceLibrary ? connectedLastReadId : prefs.last
         const note = id && notes.find(n => n.id === id)
-        return note && (online || byId.has(note.parent_id)) ? note : null
+        return note && (serviceLibrary || byId.has(note.parent_id)) ? note : null
     }
     readonly property var byParent: {
         const groups=new Map()
@@ -162,8 +172,9 @@ C.ApplicationWindow {
             noteCounts.set(notebookId, (noteCounts.get(notebookId) || 0) + 1)
             const title = note.title || ""
             const titleRanges = matchRanges(title, matcher)
-            const body = online ? searchBodies.get(note.id)?.body
-                                : (!note.is_locked && !note.encryption_applied ? note.body : undefined)
+            const body = !canSearchBodies ? undefined
+                : serviceLibrary ? searchBodies.get(note.id)?.body
+                : (!note.is_locked && !note.encryption_applied ? note.body : undefined)
             const passage = typeof body === "string" ? body.replace(/\s+/gu, " ").trim() : ""
             matcher.lastIndex = 0
             const firstHit = matcher.exec(passage)
@@ -335,7 +346,7 @@ C.ApplicationWindow {
         previewScroll.contentItem.contentY = 0
         if (result?.kind !== "note")
             return
-        if (online) {
+        if (serviceLibrary) {
             searchPreviewLoading = true
             service.previewNote(result.id, searchPreviewRequest)
         } else {
@@ -414,7 +425,7 @@ C.ApplicationWindow {
         const notebook = byId.get(note.parent_id)
         if (notebook)
             openBook(notebook, note)
-        else if (online) {
+        else if (serviceLibrary) {
             showBook(null)
             openNote(note)
         }
@@ -430,7 +441,7 @@ C.ApplicationWindow {
     function openNote(n){
         if(editing||pending||!n)return
         problem=""
-        if(online){
+        if(serviceLibrary){
             openingNote = {
                 requestId: ++noteOpenRequestId,
                 notebookId: book?.id,
@@ -476,7 +487,7 @@ C.ApplicationWindow {
     }
     function readNote(n){
         showNote(n)
-        if (online)
+        if (serviceLibrary)
             connectedLastReadId=n.id
         else
             prefs.last=n.id
@@ -490,7 +501,7 @@ C.ApplicationWindow {
             const targetId=match[1]
             const note=notes.find(row=>row.id===targetId)
             if(note)openNoteInNotebook(note)
-            else if(online)openInJoplin(targetId)
+            else if(serviceLibrary)openInJoplin(targetId)
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
     }
     function home(){
@@ -501,17 +512,17 @@ C.ApplicationWindow {
         problem=""
         shelfScroll.contentItem.contentY=0
     }
-    readonly property bool canEdit: !!current && (online
+    readonly property bool canEdit: !!current && canSaveNotes && (serviceLibrary
         ? current.editable === true && current.parent_id === book?.id
         : current.markup_language!==2 && !current.encryption_applied && !current.is_locked)
     readonly property bool titleChanged: titleInput.text !== draftTitleBaseline
     readonly property bool bodyChanged: bodyInput.text !== draftBodyBaseline
     readonly property bool draftChanged: titleChanged || bodyChanged
     readonly property bool canSave: editing && !pending && (creating || draftChanged)
-        && (creating || !online || canEdit)
+        && canSaveNotes && (creating || !serviceLibrary || canEdit)
         && ((!creating && !titleChanged) || !!titleInput.text.trim())
     function edit(isNew){
-        if(pending||!book||(!isNew&&!canEdit))return
+        if(pending||!book||!canSaveNotes||(!isNew&&!canEdit))return
         openingNote=null
         creating=isNew; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
         draftTitleBaseline=titleInput.text
@@ -524,7 +535,7 @@ C.ApplicationWindow {
         if(creating||titleChanged)changes.title=titleInput.text.trim()
         if(creating||bodyChanged)changes.body=bodyInput.text
         const original=creating?{}:current
-        if(online){
+        if(serviceLibrary){
             pending=true
             service.saveNote(book.id,original,changes)
         }else{
@@ -537,9 +548,9 @@ C.ApplicationWindow {
     function applySave(n){
         const rows=notes.slice(), i=rows.findIndex(r=>r.id===n.id)
         if(i<0)rows.unshift(n);else rows[i]=n
-        notes=rows; if(!online)prefs.stored=JSON.stringify(notes)
-        if(online)recordSearchBody(n)
-        if(online && creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
+        notes=rows; if(!serviceLibrary)prefs.stored=JSON.stringify(notes)
+        if(serviceLibrary)recordSearchBody(n)
+        if(serviceLibrary && creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
             current=n;creating=false
             draftTitleBaseline=n.title
             draftBodyBaseline=n.body
@@ -549,7 +560,7 @@ C.ApplicationWindow {
         editing=false;creating=false;problem="";readNote(n)
     }
     function discardDraft(){
-        if(online&&creating)service.discardCreateDraft()
+        if(serviceLibrary&&creating)service.discardCreateDraft()
         editing=false;creating=false
     }
     function cancelEdit(){
@@ -560,7 +571,7 @@ C.ApplicationWindow {
     property bool quitting: false
     property bool disconnecting: false
     function disconnectLibrary() {
-        if (!online || pending)
+        if (!serviceLibrary || pending)
             return
         if (editing && draftChanged) {
             disconnecting = true
@@ -576,7 +587,7 @@ C.ApplicationWindow {
         searchState = "complete"
         openingNote = null
         connectedLastReadId = ""
-        online = false
+        librarySource = "fixture"
         problem = ""
         books = Sample.books
         notes = Sample.notes()
@@ -596,7 +607,7 @@ C.ApplicationWindow {
             win.searchState="loading"
             win.openingNote=null
             win.connectedLastReadId=""
-            win.online=true;win.connectedPort=portBox.value;win.problem=""
+            win.librarySource="service";win.connectedPort=portBox.value;win.problem=""
             win.books=f.slice().sort((a,b)=>a.title.localeCompare(b.title))
             win.notes=n.slice().sort((a,b)=>b.updated_time-a.updated_time)
             if(win.editing) {
@@ -821,17 +832,17 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("search")
                     onClicked:win.startSearch()
                 }
-                Action {visible:win.online||(!win.book&&!win.editing);enabled:!win.pending;text:win.online?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.themedIcon(win.online?"network-connect":"network-server");onClicked:connection.open()}
+                Action {visible:win.serviceLibrary||(!win.book&&!win.editing);enabled:!win.pending;text:win.serviceLibrary?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.themedIcon(win.serviceLibrary?"network-connect":"network-server");onClicked:connection.open()}
                 Action {
                     objectName:"disconnectAction"
-                    visible:win.online
+                    visible:win.serviceLibrary
                     enabled:!win.pending
                     text:qsTr("Disconnect")
                     icon.name:win.themedIcon("network-disconnect")
                     onClicked:win.disconnectLibrary()
                 }
-                Action {objectName:"noteHandoff";visible:win.online&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
-                Action {visible:!!win.book&&!win.editing;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
+                Action {objectName:"noteHandoff";visible:win.serviceLibrary&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
+                Action {visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
                 Button {visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)}
                 Action {visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");onClicked:win.cancelEdit()}
                 Button {visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
@@ -1151,7 +1162,7 @@ C.ApplicationWindow {
                                     }
                                 }
                             }
-                            Button {visible:win.emptyNotebook&&!win.pending&&!win.readerNote;text:qsTr("Write the first note");icon.name:win.themedIcon("document-new");onClicked:win.edit(true)}
+                            Button {visible:win.emptyNotebook&&!win.pending&&!win.readerNote&&win.canSaveNotes;text:qsTr("Write the first note");icon.name:win.themedIcon("document-new");onClicked:win.edit(true)}
                         }
                     }
                 }
@@ -1485,7 +1496,7 @@ C.ApplicationWindow {
         RowLayout {
             Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
             Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
-            K.Icon {source:win.themedIcon(win.online?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
+            K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
             Txt {text:win.sourceName;font:K.Theme.smallFont}
             Item {Layout.fillWidth:true}
             Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}

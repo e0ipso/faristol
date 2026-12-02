@@ -193,7 +193,7 @@ TestCase {
         fixture.setNotebookList(notebooks)
         openWindow({width: 1240, books: Sample.books, notes: Sample.notes()})
         service.connectLibrary("fixture", fixture.port)
-        tryCompare(win, "online", true)
+        tryCompare(win, "serviceLibrary", true)
         tryCompare(win, "searchState", "complete")
         compare(win.books.length, 120)
 
