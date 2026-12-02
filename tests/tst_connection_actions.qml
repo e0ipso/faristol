@@ -8,6 +8,13 @@ TestCase {
     name: "ConnectionActions"
     when: windowShown
 
+    // connectedtest.cpp exposes the harness objects as context properties.
+    // Holding them here lets the tests reach them through the TestCase.
+    // qmllint disable unqualified
+    readonly property var service: harnessService
+    readonly property var fixture: harnessFixture
+    // qmllint enable unqualified
+
     property var win
     readonly property string noteId: "11111111111111111111111111111111"
     readonly property string folderId: "22222222222222222222222222222222"
@@ -15,7 +22,7 @@ TestCase {
 
     Component { id: folio; Folio.Main {} }
 
-    SignalSpy { id: openFailed; target: service; signalName: "noteOpenFailed" }
+    SignalSpy { id: openFailed; target: test.service; signalName: "noteOpenFailed" }
 
     function init() {
         fixture.reset({
@@ -46,8 +53,12 @@ TestCase {
         return null
     }
 
+    function overlayOf(content: Item): Item {
+        return content.Controls.Overlay.overlay
+    }
+
     function overlay() {
-        return win.contentItem.Controls.Overlay.overlay
+        return overlayOf(win.contentItem)
     }
 
     function clickVisibleText(text, root = win.contentItem) {
