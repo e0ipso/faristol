@@ -663,6 +663,38 @@ TestCase {
         editor.anchors.rightMargin = 0
     }
 
+    // JOPL-0192: images shrink to the text column when the editor narrows and grow back to their
+    // own width when it widens, with no undo step and no change to the Markdown.
+    function test_imagesFollowTheColumn() {
+        const desk = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        const body = "![Desk layout](:/" + desk + ")"
+        resources.entries = {[desk]: {state: "ready", kind: "image", title: "desk.png", mime: "image/png", source: pictureUrl}}
+        editor.resources = resources
+        editor.text = body
+        tryVerify(() => imageCount() === 1, 5000, shown())
+        verify(editor.insertResource(editor.reserveInsertion(editor.textArea.length), {id: imageId, title: "wide.png", mime: "image/png"}, whiteboard))
+        const saved = body + "\n\n![wide.png](:/" + imageId + ")"
+        compare(editor.text, saved)
+        const widthAt = position => editor.textArea.positionToRectangle(position + 1).x - editor.textArea.positionToRectangle(position).x
+        const dropped = shown().lastIndexOf("￼")
+        compare(widthAt(0), 48)
+        compare(widthAt(dropped), 96)
+
+        editor.anchors.rightMargin = test.width - 40
+        const column = 40 - editor.textArea.leftPadding - editor.textArea.rightPadding
+        tryVerify(() => widthAt(0) <= column + 1 && widthAt(dropped) <= column + 1, 5000, widthAt(0) + " " + widthAt(dropped))
+        verify(widthAt(0) > 0 && widthAt(dropped) > 0)
+        compare(editor.text, saved)
+
+        editor.anchors.rightMargin = 0
+        tryVerify(() => widthAt(0) === 48 && widthAt(dropped) === 96, 5000, widthAt(0) + " " + widthAt(dropped))
+        compare(editor.text, saved)
+        // The drop is the only undo step: one Undo removes it and leaves nothing to undo.
+        editor.textArea.undo()
+        compare(editor.text, body)
+        verify(!editor.textArea.canUndo, "resizing adds no undo step")
+    }
+
     // JOPL-0185: without a resource API, or for a picture that cannot be read, images stay source.
     function test_resourceImagesNeedAPicture() {
         const desk = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"

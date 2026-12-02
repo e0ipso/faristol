@@ -118,8 +118,7 @@ FocusScope {
     }
     // Inserts the stored resource and puts the caret after it. `image` is the dropped file.
     function insertResource(reservation: int, resource: var, image: url): bool {
-        const done = markdownDocument.insertResource(reservation, resource, image,
-                                                     area.width - area.leftPadding - area.rightPadding)
+        const done = markdownDocument.insertResource(reservation, resource, image)
         if (done.start === undefined)
             return false
         area.cursorPosition = done.start
@@ -130,22 +129,18 @@ FocusScope {
     // as the library. Each image shows its source until its resource loads. A video, and an image
     // that cannot load, keep showing their source.
     property var resources: null
+    // An image is at most as wide as the text column and follows it when the editor narrows or
+    // widens (JOPL-0192).
     function showResourceImages() {
-        // An image fits the text column, so it waits until the editor has a width.
-        const maxWidth = area.width - area.leftPadding - area.rightPadding
-        if (!editor.resources || maxWidth <= 0)
+        if (!editor.resources)
             return
         for (const id of markdownDocument.resourceImageIds) {
             const entry = editor.resources.resource(id)
             if (entry?.state === "ready" && (entry.kind ?? "image") === "image")
-                markdownDocument.showResourceImage(id, entry.source, maxWidth)
+                markdownDocument.showResourceImage(id, entry.source)
         }
     }
     onResourcesChanged: Qt.callLater(editor.showResourceImages)
-    onWidthChanged: {
-        if (markdownDocument.resourceImageIds.length)
-            Qt.callLater(editor.showResourceImages)
-    }
     Connections {
         target: markdownDocument.resourceImageIds.length ? editor.resources : null
         ignoreUnknownSignals: true

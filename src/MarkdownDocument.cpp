@@ -58,6 +58,18 @@ void addPicture(QTextDocument *document, const QString &href, const QImage &pict
     document->addResource(QTextDocument::ImageResource, QUrl(u"qrc"_s + href), picture);
 }
 
+// An image named `href` that shows as wide as its picture but at most as wide as the text column.
+// The layout applies the limit, so the image follows the column when the editor narrows or widens
+// without a format change, an undo step or a change to the Markdown (JOPL-0192).
+QTextImageFormat columnImage(const QString &href, const QString &alt)
+{
+    QTextImageFormat format;
+    format.setName(href);
+    format.setProperty(QTextFormat::ImageAltText, alt);
+    format.setMaximumWidth(QTextLength(QTextLength::PercentageLength, 100));
+    return format;
+}
+
 // Source text shows in the system's fixed-width font, as the reader shows code.
 QTextCharFormat rawFormat(QTextCharFormat format)
 {
@@ -811,7 +823,7 @@ QTextCursor MarkdownDocument::blockInsertionPoint(QTextCursor cursor) const
     return cursor;
 }
 
-QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap &resource, const QUrl &image, qreal maxWidth)
+QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap &resource, const QUrl &image)
 {
     QTextDocument *target = document();
     if (!target || !m_insertions.contains(reservation))
@@ -847,14 +859,7 @@ QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap 
     if (!picture.isNull()) {
         // The document draws the image from its resources, under the link's name.
         addPicture(target, href, picture);
-        QTextImageFormat format;
-        format.setName(href);
-        format.setProperty(QTextFormat::ImageAltText, label);
-        if (maxWidth > 0 && picture.width() > maxWidth) {
-            format.setWidth(maxWidth);
-            format.setHeight(picture.height() * maxWidth / picture.width());
-        }
-        cursor.insertImage(format);
+        cursor.insertImage(columnImage(href, label));
     } else if (media) {
         cursor.insertText(syntax, rawFormat({}));
     } else {
@@ -866,7 +871,7 @@ QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap 
     return selection(cursor.position(), cursor.position());
 }
 
-bool MarkdownDocument::showResourceImage(const QString &id, const QUrl &source, qreal maxWidth)
+bool MarkdownDocument::showResourceImage(const QString &id, const QUrl &source)
 {
     QTextDocument *target = document();
     if (!target || !m_resourceImageIds.contains(id))
@@ -901,12 +906,6 @@ bool MarkdownDocument::showResourceImage(const QString &id, const QUrl &source, 
 
     const QString href = u":/"_s + id;
     addPicture(target, href, picture);
-    QTextImageFormat image;
-    image.setName(href);
-    if (maxWidth > 0 && picture.width() > maxWidth) {
-        image.setWidth(maxWidth);
-        image.setHeight(picture.height() * maxWidth / picture.width());
-    }
     // A segment that saves unchanged keeps saving its source: the image writes the same syntax,
     // but the writer may spell the segment around it differently.
     const QStringList before = writeSegments();
@@ -920,8 +919,7 @@ bool MarkdownDocument::showResourceImage(const QString &id, const QUrl &source, 
         QTextCursor cursor(target);
         cursor.beginEditBlock();
         for (auto it = found.crbegin(); it != found.crend(); ++it) {
-            QTextImageFormat format = image;
-            format.setProperty(QTextFormat::ImageAltText, it->alt);
+            QTextImageFormat format = columnImage(href, it->alt);
             if (it->format.isAnchor()) {
                 format.setAnchor(true);
                 format.setAnchorHref(it->format.anchorHref());

@@ -82,18 +82,19 @@ public:
     Q_INVOKABLE void releaseInsertion(int reservation);
     // Inserts a link to the stored resource {id, title, mime} at the reserved position, as one
     // undo step, and ends the reservation. An image shows as an image, as wide as it is but at most
-    // maxWidth, and saves as ![title](:/id); `image` is the dropped file, read for the picture
-    // only. A video shows and saves as that image syntax, written as source. Any other file is a
-    // link, [title](:/id). Each one is a paragraph of its own, splitting the paragraph at the
-    // position, so the reader shows it as an image, a player or an attachment card (JOPL-0191).
+    // as wide as the text column, and saves as ![title](:/id); `image` is the dropped file, read for
+    // the picture only. A video shows and saves as that image syntax, written as source. Any other
+    // file is a link, [title](:/id). Each one is a paragraph of its own, splitting the paragraph at
+    // the position, so the reader shows it as an image, a player or an attachment card (JOPL-0191).
     // Returns the caret position after the insertion, {start, end}, or an empty map when the
     // reservation has ended.
-    Q_INVOKABLE QVariantMap insertResource(int reservation, const QVariantMap &resource, const QUrl &image, qreal maxWidth);
+    Q_INVOKABLE QVariantMap insertResource(int reservation, const QVariantMap &resource, const QUrl &image);
     // Shows the loaded images of the resource `id` that still show as source as the picture at
-    // `source`, a data: URL or a local file URL, as wide as it is but at most maxWidth (JOPL-0185).
-    // The Markdown does not change: a segment that was unchanged still saves byte for byte. Returns
-    // false, and changes nothing, when no such image is loaded or the picture cannot be read.
-    Q_INVOKABLE bool showResourceImage(const QString &id, const QUrl &source, qreal maxWidth);
+    // `source`, a data: URL or a local file URL, as wide as it is but at most as wide as the text
+    // column (JOPL-0185, JOPL-0192). The Markdown does not change: a segment that was unchanged still
+    // saves byte for byte. Returns false, and changes nothing, when no such image is loaded or the
+    // picture cannot be read.
+    Q_INVOKABLE bool showResourceImage(const QString &id, const QUrl &source);
 
 Q_SIGNALS:
     void textDocumentChanged();
