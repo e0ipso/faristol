@@ -274,8 +274,8 @@ void SyncFolderSource::open(const QString &folder, bool canWrite)
     Q_EMIT loadProgress(true, 0, 0);
     watcher->setFuture(promise->future());
     // The worker gets only the folder path and the promise, never this object.
-    QThreadPool::globalInstance()->start([promise, folder]() {
-        promise->addResult(scan(folder, *promise));
+    QThreadPool::globalInstance()->start([promise, folder, canWrite]() {
+        promise->addResult(scan(folder, canWrite, *promise));
         promise->finish();
     });
 }
@@ -298,7 +298,7 @@ void SyncFolderSource::close()
     skipped = 0;
 }
 
-SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, QPromise<Scan> &promise)
+SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, bool canWrite, QPromise<Scan> &promise)
 {
     Scan items;
     // Only root files are items. locks/, .resource/, temp/ and other directories are never read.
@@ -330,6 +330,11 @@ SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, QPromise<Sc
             items.notes.insert(id, item->fields);
         }
     }
+    if (promise.isCanceled())
+        return {};
+    items.folderRows = sortedFolders(items.folders);
+    items.noteRows = noteRows(items.notes, canWrite);
+    items.bodies = bodyEntries(items.noteRows, items.notes, canWrite);
     return items;
 }
 
@@ -340,19 +345,14 @@ void SyncFolderSource::load(Scan items)
     skipped = items.skipped;
     Q_EMIT loadProgress(false, 0, 0);
 
-    listLibrary(
-        [this](QVariantList listedFolders, QVariantList listedNotes) {
-            const auto count = skipped;
-            Q_EMIT libraryReady(listedFolders, listedNotes);
-            searchBodies(listedNotes);
-            if (count == 1)
-                Q_EMIT failed(tr("Folio skipped 1 file in the sync folder because it is not a valid Joplin item."));
-            else if (count > 1)
-                Q_EMIT failed(tr("Folio skipped %1 files in the sync folder because they are not valid Joplin items.").arg(count));
-        },
-        [this](QString reason) {
-            Q_EMIT failed(reason);
-        });
+    // The worker listed the rows as listLibrary would, so they reach QML in the same order.
+    const auto count = skipped;
+    Q_EMIT libraryReady(items.folderRows, items.noteRows);
+    emitSearchBodies(items.bodies);
+    if (count == 1)
+        Q_EMIT failed(tr("Folio skipped 1 file in the sync folder because it is not a valid Joplin item."));
+    else if (count > 1)
+        Q_EMIT failed(tr("Folio skipped %1 files in the sync folder because they are not valid Joplin items.").arg(count));
 }
 
 void SyncFolderSource::listFolders(RowsReady ready, Failure)
@@ -362,13 +362,18 @@ void SyncFolderSource::listFolders(RowsReady ready, Failure)
 
 void SyncFolderSource::listNotes(RowsReady ready, Failure)
 {
+    ready(noteRows(notes, writable));
+}
+
+QVariantList SyncFolderSource::noteRows(const QHash<QString, QVariantMap> &items, bool canWrite)
+{
     // Trashed notes and conflict copies stay out of notebooks, as in Joplin Desktop. Both can
     // still be opened by ID.
     QVariantList rows;
-    for (const auto &note : std::as_const(notes)) {
+    for (const auto &note : items) {
         if (flag(note, u"deleted_time"_s) || flag(note, u"is_conflict"_s))
             continue;
-        auto row = forReader(note);
+        auto row = forReader(note, canWrite);
         row.remove(u"body"_s);
         rows.append(row);
     }
@@ -379,21 +384,31 @@ void SyncFolderSource::listNotes(RowsReady ready, Failure)
         const auto rightTime = right.value(u"updated_time"_s).toLongLong();
         return leftTime != rightTime ? leftTime > rightTime : left.value(u"id"_s).toString() < right.value(u"id"_s).toString();
     });
-    ready(rows);
+    return rows;
+}
+
+QVariantMap SyncFolderSource::bodyEntries(const QVariantList &rows, const QHash<QString, QVariantMap> &items, bool canWrite)
+{
+    QVariantMap bodies;
+    for (const auto &row : rows) {
+        const auto id = row.toMap().value(u"id"_s).toString();
+        const auto found = items.constFind(id);
+        if (found == items.cend())
+            continue;
+        const auto note = forReader(*found, canWrite);
+        if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s))
+            bodies.insert(id, searchBodyEntry(note));
+    }
+    return bodies;
 }
 
 void SyncFolderSource::searchBodies(QVariantList rows)
 {
-    QVariantMap bodies;
-    for (const auto &row : std::as_const(rows)) {
-        const auto id = row.toMap().value(u"id"_s).toString();
-        const auto found = notes.constFind(id);
-        if (found == notes.cend())
-            continue;
-        const auto note = forReader(*found);
-        if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s))
-            bodies.insert(id, searchBodyEntry(note));
-    }
+    emitSearchBodies(bodyEntries(rows, notes, writable));
+}
+
+void SyncFolderSource::emitSearchBodies(const QVariantMap &bodies)
+{
     if (!bodies.isEmpty())
         Q_EMIT searchBodiesReady(bodies);
     Q_EMIT searchLoadFinished(true);
@@ -911,6 +926,11 @@ std::optional<QByteArray> SyncFolderSource::editedNoteContent(const QByteArray &
 // markup Folio cannot show. An encrypted note shows as locked, with no content.
 QVariantMap SyncFolderSource::forReader(QVariantMap note) const
 {
+    return forReader(std::move(note), writable);
+}
+
+QVariantMap SyncFolderSource::forReader(QVariantMap note, bool canWrite)
+{
     note.remove(cipherText);
     const bool encrypted = flag(note, u"encryption_applied"_s);
     if (encrypted)
@@ -923,7 +943,7 @@ QVariantMap SyncFolderSource::forReader(QVariantMap note) const
         note.remove(u"body"_s);
     const auto reason = readOnlyReason(locked, markup, flag(note, u"deleted_time"_s), !note.value(u"share_id"_s).toString().isEmpty());
     // A folder with end-to-end encryption is read-only as a whole.
-    note.insert(u"editable"_s, writable && reason.isEmpty());
-    note.insert(u"read_only_reason"_s, reason.isEmpty() && !writable ? u"library"_s : reason);
+    note.insert(u"editable"_s, canWrite && reason.isEmpty());
+    note.insert(u"read_only_reason"_s, reason.isEmpty() && !canWrite ? u"library"_s : reason);
     return note;
 }

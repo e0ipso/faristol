@@ -81,23 +81,35 @@ private:
     // same note again, so a retry never makes a second note.
     QString unconfirmedCreate;
 
-    // The item files of a folder, as the worker thread read them.
+    // The item files of a folder, as the worker thread read them, and the rows that load emits:
+    // the sorted libraryReady lists and the searchBodiesReady entries. The worker lists them, so
+    // a large folder does not block the GUI thread (JOPL-0204).
     struct Scan {
         QHash<QString, QVariantMap> folders;
         QHash<QString, QVariantMap> notes;
         int skipped = 0;
+        QVariantList folderRows;
+        QVariantList noteRows;
+        QVariantMap bodies;
     };
     // The read of the open folder, or nothing when no read is running.
     QFutureWatcher<Scan> *reading = nullptr;
 
     // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
     // Reports the number of item files as its progress range and the files read as its value.
-    static Scan scan(const QString &folder, QPromise<Scan> &promise);
-    // Runs on the GUI thread. Keeps the items of a finished read and emits them.
+    // `canWrite` is whether the folder opened writable; the rows show it.
+    static Scan scan(const QString &folder, bool canWrite, QPromise<Scan> &promise);
+    // Runs on the GUI thread. Keeps the items of a finished read and emits the rows it listed.
     void load(Scan items);
+    // The listNotes rows of the notes `items`, newest first, for a folder that `canWrite` or not.
+    static QVariantList noteRows(const QHash<QString, QVariantMap> &items, bool canWrite);
+    // The searchBodiesReady entries of the note rows `rows` that have a readable body.
+    static QVariantMap bodyEntries(const QVariantList &rows, const QHash<QString, QVariantMap> &items, bool canWrite);
+    void emitSearchBodies(const QVariantMap &bodies);
     // Reads the item file `id` again, so an opened note shows its current content.
     std::optional<QVariantMap> readNote(const QString &id) const;
     QVariantMap forReader(QVariantMap note) const;
+    static QVariantMap forReader(QVariantMap note, bool canWrite);
     // A resourceLoaded entry for the resource `id`, or {title, reason} when it cannot be read.
     QVariantMap readResource(const QString &id) const;
     // The resourceLoaded entry for a video or another file: the path of `blob`, which Library copies.

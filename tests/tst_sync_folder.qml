@@ -262,8 +262,11 @@ TestCase {
         for (const name of Object.keys(files))
             fixture.writeSyncFile(path, name, files[name])
         const before = fixture.syncFolderSnapshot(path)
-        load(path)
+        const library = load(path)
         compare(lib.syncFolderReadOnly, true)
+        // The worker thread lists the rows (JOPL-0204), and they show the read-only folder too.
+        compare(library.notes[0].editable, false)
+        compare(library.notes[0].read_only_reason, "library")
         lib.loadNote(packing, 1)
         const loaded = opened.signalArguments[0][1]
         compare(loaded.editable, false)
@@ -280,12 +283,16 @@ TestCase {
     // JOPL-0137: each folder note says why Folio cannot edit it.
     function test_readOnlyReasons() {
         const path = libraryFolder()
-        load(path)
+        const library = load(path)
         const reasons = {}
         reasons[packing] = ""
         reasons[htmlNote] = "html"
         reasons[lockedNote] = "encrypted"
         for (const id of Object.keys(reasons)) {
+            // The listed row says the same as the opened note (JOPL-0204).
+            const row = library.notes.find(note => note.id === id)
+            compare(row.read_only_reason, reasons[id], id)
+            compare(row.editable, reasons[id] === "", id)
             opened.clear()
             lib.loadNote(id, 7)
             tryCompare(opened, "count", 1)
