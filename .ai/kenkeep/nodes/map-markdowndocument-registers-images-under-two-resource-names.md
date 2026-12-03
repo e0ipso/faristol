@@ -22,6 +22,8 @@ Note images use names such as `:/<resource id>`. In a `TextEdit`, Qt Quick sizes
 
 `addPicture()` in `src/MarkdownDocument.cpp` therefore adds the picture with `QTextDocument::addResource` twice: under `baseUrl().resolved(href)` and under `qrc` + `href`. Use it for every image added to a note document; one name alone gives an image with the wrong size or no picture.
 
+Editor images carry a `QTextImageFormat` maximum width of 100% (`QTextLength::PercentageLength`) instead of a fixed width. The layout scales an image down when the editor narrows and back to its own width when it widens, without a format change, an undo step or a change to the saved Markdown. Do not set a fixed image width from the editor width.
+
 <!-- kk:related:start -->
 # Related
 

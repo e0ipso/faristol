@@ -1,0 +1,32 @@
+---
+type: practice
+title: Delete a library resource only when no note can link it
+description: >-
+  Each source refuses when a note or an unconfirmed create may link the resource; sync folders remove <id>.md first.
+tags:
+  - joplin
+  - sync
+  - filesystem
+  - resources
+  - attachments
+kk_schema_version: 3
+kk_id: practice-delete-library-resources-only-when-no-note-can-link-them
+kk_derived_from: []
+kk_relates_to:
+  - practice-learn-sync-folder-note-ids-with-watchsynccreations
+kk_depends_on: []
+kk_confidence: medium
+---
+Folio deletes a resource that it stored, such as the images of a failed Word import, only when no note links it. Each library source checks this itself:
+
+- Joplin service (`Api::deleteUnlinkedResource` in `src/Api.cpp`): first `GET /notes/:id` for the create that Folio could not confirm (only a 404 lets the delete go on), then `GET /resources/:id/notes`, then `DELETE /resources/:id`. `/resources/:id/notes` lists only the links that Joplin has indexed, and Joplin indexes them after the note is saved, so it is only a second guard. The unconfirmed-note check is the first guard.
+- Sync folder (`SyncFolderSource::removeResource`): refuses when the unconfirmed note file `<id>.md` exists or a loaded note body contains `:/<id>`. It removes the resource item `<id>.md` before the blob `.resource/<id>`, so no client reads an item whose blob is already gone. Joplin reads the missing item file as a deleted resource on its next sync.
+- Sample library: refuses when a note links the resource.
+
+Add the same guards to any new source or delete path.
+
+<!-- kk:related:start -->
+# Related
+
+- Related: [practice-learn-sync-folder-note-ids-with-watchsynccreations](practice-learn-sync-folder-note-ids-with-watchsynccreations.md)
+<!-- kk:related:end -->

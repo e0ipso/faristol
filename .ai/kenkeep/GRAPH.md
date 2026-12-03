@@ -1,11 +1,11 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:8e9d46c47a496861aea0376bd26c5403b8ab37a92d4d8251da51de4d61a21f42'
-node_count: 26
+nodes_hash: 'sha256:22d54e9f453646ebd511b05bfa18e16ab360ee10e42f1b0f8a98cef782e3892a'
+node_count: 32
 ---
 # kenkeep Graph
 
-Total nodes: 26
+Total nodes: 32
 
 ## map-announcer-speaks-status-text-that-stays-shown
 
@@ -95,6 +95,22 @@ Total nodes: 26
 - **tags:** testing, qml, qmllint
 - **relates_to:** map-qml-tests-load-product-qml-from-src
 
+## practice-build-formcard-settings-rows-from-abstractformdelegate
+
+- **kind:** practice
+- **title:** Build FormCard settings rows from AbstractFormDelegate with real controls
+- **path:** practice-build-formcard-settings-rows-from-abstractformdelegate.md
+- **tags:** qml, kde, formcard, accessibility, settings
+- **relates_to:** practice-store-typed-spinbox-values-when-editing-finishes
+
+## practice-delete-library-resources-only-when-no-note-can-link-them
+
+- **kind:** practice
+- **title:** Delete a library resource only when no note can link it
+- **path:** practice-delete-library-resources-only-when-no-note-can-link-them.md
+- **tags:** joplin, sync, filesystem, resources, attachments
+- **relates_to:** practice-learn-sync-folder-note-ids-with-watchsynccreations
+
 ## practice-design-captures-write-qt6-font-strings
 
 - **kind:** practice
@@ -126,6 +142,21 @@ Total nodes: 26
 - **tags:** cpp, qt6, editor, qtextdocument, tables
 - **relates_to:** map-markdowndocument-registers-images-under-two-resource-names
 
+## practice-keep-the-import-wizard-a-qt-quick-controls-dialog
+
+- **kind:** practice
+- **title:** Keep the import wizard a Qt Quick Controls Dialog
+- **path:** practice-keep-the-import-wizard-a-qt-quick-controls-dialog.md
+- **tags:** qml, kde, dialog, import
+- **relates_to:** practice-name-accelerator-buttons-for-accessibility
+
+## practice-learn-sync-folder-note-ids-with-watchsynccreations
+
+- **kind:** practice
+- **title:** Learn random sync-folder note IDs with fixture.watchSyncCreations
+- **path:** practice-learn-sync-folder-note-ids-with-watchsynccreations.md
+- **tags:** testing, qml, harness, sync, linux
+
 ## practice-measure-streaming-memory-with-peak-resident-reset
 
 - **kind:** practice
@@ -133,6 +164,14 @@ Total nodes: 26
 - **path:** practice-measure-streaming-memory-with-peak-resident-reset.md
 - **tags:** testing, memory, linux, attachments
 - **relates_to:** practice-simulate-file-drops-with-the-harness-dragfiles
+
+## practice-name-accelerator-buttons-for-accessibility
+
+- **kind:** practice
+- **title:** Give buttons with & accelerators an explicit accessible name
+- **path:** practice-name-accelerator-buttons-for-accessibility.md
+- **tags:** qml, accessibility, orca, shortcuts
+- **relates_to:** practice-keep-the-import-wizard-a-qt-quick-controls-dialog
 
 ## practice-qml-javascript-engine-limits
 
@@ -195,6 +234,14 @@ Total nodes: 26
 - **path:** practice-simulate-file-drops-with-the-harness-dragfiles.md
 - **tags:** testing, qml, drag-and-drop, harness
 - **relates_to:** practice-bind-harness-objects-to-testcase-properties
+
+## practice-store-typed-spinbox-values-when-editing-finishes
+
+- **kind:** practice
+- **title:** Store a typed SpinBox value when editing finishes
+- **path:** practice-store-typed-spinbox-values-when-editing-finishes.md
+- **tags:** qml, kde, spinbox, settings
+- **relates_to:** practice-read-and-write-folio-settings-explicitly
 
 ## practice-wait-for-layout-and-fresh-values-in-qml-tests
 
