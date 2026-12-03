@@ -38,6 +38,9 @@
 #include <optional>
 #include <utility>
 
+#include <sys/inotify.h>
+#include <unistd.h>
+
 using namespace Qt::StringLiterals;
 
 Q_IMPORT_QML_PLUGIN(com_canpicasoft_folio_markdownPlugin)
@@ -675,6 +678,42 @@ public:
         return memoryStatus("VmHWM:");
     }
 
+    ~ConnectedFixture() override
+    {
+        stopWatchingSyncCreations();
+    }
+
+    // Records the names of the files that are created in a directory of a disposable sync folder
+    // (Linux inotify), until syncCreations reads them. A failed save removes its temporary file,
+    // so this is how a test learns the ID of a note that Folio tried to write.
+    Q_INVOKABLE void watchSyncCreations(const QString &folder, const QString &name)
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
+            qFatal("Only disposable sync folders are watched");
+        stopWatchingSyncCreations();
+        creationWatch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (creationWatch < 0 || inotify_add_watch(creationWatch, QFile::encodeName(QDir(folder).filePath(name)).constData(), IN_CREATE) < 0)
+            qFatal("Could not watch a disposable sync folder");
+    }
+
+    // The names of the files created since watchSyncCreations, in order. Stops the watch.
+    Q_INVOKABLE QStringList syncCreations()
+    {
+        QStringList names;
+        alignas(inotify_event) char buffer[4096];
+        ssize_t length = 0;
+        while (creationWatch >= 0 && (length = ::read(creationWatch, buffer, sizeof buffer)) > 0) {
+            for (ssize_t offset = 0; offset < length;) {
+                const auto *event = reinterpret_cast<const inotify_event *>(buffer + offset);
+                if (event->len > 0)
+                    names.append(QFile::decodeName(event->name));
+                offset += static_cast<ssize_t>(sizeof(inotify_event) + event->len);
+            }
+        }
+        stopWatchingSyncCreations();
+        return names;
+    }
+
     Q_INVOKABLE void setUnlistedNotebook(const QString &id, const QString &title)
     {
         unlistedNotebook = {{u"id"_s, id}, {u"title"_s, title}, {u"parent_id"_s, QString()}, {u"deleted_time"_s, 0}};
@@ -1104,6 +1143,15 @@ private:
     QTemporaryDir largeFiles;
     QMap<QString, QJsonObject> largeAttachments;
     QMap<QString, QString> largePaths;
+    // The inotify descriptor of watchSyncCreations, or -1.
+    int creationWatch = -1;
+
+    void stopWatchingSyncCreations()
+    {
+        if (creationWatch >= 0)
+            ::close(creationWatch);
+        creationWatch = -1;
+    }
 };
 
 class ConnectedSetup : public QObject

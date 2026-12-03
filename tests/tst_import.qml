@@ -23,6 +23,16 @@ TestCase {
     SignalSpy { id: deletions; target: test.folioLibrary; signalName: "resourceDeleted" }
     SignalSpy { id: created; target: test.folioLibrary; signalName: "resourceCreated" }
     SignalSpy { id: saves; target: test.folioLibrary; signalName: "saved" }
+    // A sync folder that becomes read-only as soon as the import's image is stored, so the note
+    // save fails at its rename after Folio chose the note's ID.
+    property string lockAfterImage: ""
+    Connections {
+        target: test.folioLibrary
+        function onResourceCreated() {
+            if (test.lockAfterImage)
+                test.fixture.setSyncFolderWritable(test.lockAfterImage, false)
+        }
+    }
 
     readonly property string serviceNote: "11111111111111111111111111111111"
     readonly property string serviceFolder: "22222222222222222222222222222222"
@@ -39,6 +49,9 @@ TestCase {
     }
 
     function cleanup() {
+        if (lockAfterImage)
+            fixture.setSyncFolderWritable(lockAfterImage, true)
+        lockAfterImage = ""
         if (win)
             win.destroy()
         win = null
@@ -461,6 +474,62 @@ TestCase {
         verify(added.every(name => name === ".resource" || name === "temp"), added.join(", "))
     }
 
+    // JOPL-0194: the note save fails after Folio chose the note's ID, so the note is unconfirmed.
+    // When its file is in the folder, as after a write that Folio could not confirm, the note may
+    // link the image, so closing keeps the image. Without the file, closing deletes the image.
+    function test_syncFolderKeepsImagesAnUnconfirmedNoteMayLink_data() {
+        return [{tag: "note file exists", landed: true}, {tag: "no note file", landed: false}]
+    }
+
+    function test_syncFolderKeepsImagesAnUnconfirmedNoteMayLink(data) {
+        fixture.usePandoc(true)
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, travel + ".md", itemFile("Travel", {
+            id: travel, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            encryption_applied: 0, parent_id: "", deleted_time: 0, type_: 2
+        }))
+        fixture.makeSyncDirectory(path, "temp")
+        fixture.setSetting("Connection/syncFolder", path)
+        win = folio.createObject(test)
+        tryVerify(() => win.books.length === 1)
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        win.importWizard.next()
+        chooseNotebook(travel)
+        win.importWizard.next()
+        fixture.watchSyncCreations(path, "temp")
+        lockAfterImage = path
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        fixture.setSyncFolderWritable(path, true)
+        lockAfterImage = ""
+        verify(!!win.importWizard.problem)
+        verify(win.importWizard.problem.indexOf("Your draft stays available") >= 0, win.importWizard.problem)
+        compare(created.count, 1)
+        const id = created.signalArguments[0][1].id
+        verify(fixture.pathExists(path + "/" + id + ".md"))
+        verify(fixture.pathExists(path + "/.resource/" + id))
+        // The temporary file of the failed note write names the note's ID.
+        const notes = fixture.syncCreations().map(name => /^([0-9a-f]{32})\.md\.folio-tmp-/.exec(name)).filter(match => match && match[1] !== id)
+        compare(notes.length, 1)
+        const note = notes[0][1]
+        verify(!fixture.pathExists(path + "/" + note + ".md"))
+        if (data.landed) {
+            // The library never read this file, so only the unconfirmed note check can refuse.
+            fixture.writeSyncFile(path, note + ".md", itemFile("Quarterly report", {
+                id: note, parent_id: travel, created_time: "2026-11-02T09:00:00.000Z", updated_time: "2026-11-02T09:00:00.000Z",
+                encryption_applied: 0, deleted_time: 0, type_: 1
+            }))
+        }
+
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, !data.landed])
+        compare(fixture.pathExists(path + "/" + id + ".md"), data.landed)
+        compare(fixture.pathExists(path + "/.resource/" + id), data.landed)
+    }
+
     // JOPL-0194: the sample library deletes a stored image that no note links, and keeps a linked
     // one and any resource that Folio did not store.
     function test_sampleLibraryDeletesOnlyUnlinkedStoredImages() {
@@ -843,6 +912,33 @@ TestCase {
         compare(wizard.step, 1)
         clickWizard("importCancel")
         tryCompare(wizard, "visible", false)
+    }
+
+    // JOPL-0169: Alt with the marked letter of Cancel closes the wizard on every step and imports
+    // nothing. Whether the style underlines the letter is not checked here.
+    function test_cancelAccelerator_data() {
+        return [{tag: "file", step: 0}, {tag: "notebook", step: 1}, {tag: "review", step: 2}]
+    }
+
+    function test_cancelAccelerator(data) {
+        openSample()
+        const before = JSON.stringify(win.notes)
+        openWizardWithKeyboard()
+        const wizard = win.importWizard
+        wizard.chooseFile(importFile("Keys.md", body))
+        verify(wizard.fileReady)
+        if (data.step > 0) {
+            wizard.next()
+            chooseNotebook(win.books[0].id)
+        }
+        if (data.step > 1)
+            wizard.next()
+        compare(wizard.step, data.step)
+        verify(waitForPolish(win))
+        keyClick(Qt.Key_C, Qt.AltModifier)
+        tryCompare(wizard, "visible", false)
+        compare(saves.count, 0)
+        compare(JSON.stringify(win.notes), before)
     }
 
     // JOPL-0169: the dialog fits each step's content instead of a fixed size with empty space.
