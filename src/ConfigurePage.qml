@@ -349,7 +349,7 @@ K.Page {
         FormCard.FormSectionText {
             objectName: "restoreDefaultsScope"
             Layout.maximumWidth: page.cardWidth
-            text: qsTr("Restoring defaults resets the port, card size and sort orders.")
+            text: qsTr("Defaults reset the port, card size, sort orders and sidebar.")
         }
     }
 }

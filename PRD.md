@@ -18,7 +18,7 @@ Folio gives each notebook a recognizable cover. Opening it reveals its immediate
 | Reading | [Native note reader](docs/design/Notebook.png) | Reading width, title and date, selectable text, copyable code blocks, tables |
 | Search | [Interactive search mockup](<docs/design/Search mockup.html>) | Grouped results, full paths, highlights, preview, open and return |
 
-Where the earlier branch overview and the sidebar mockup differ, use the sidebar mockup. The overview supplies the right-hand shelf. The sidebar stays visible inside both branch and leaf notebooks. Use the search mockup for search behavior and the KDE palette for its production controls.
+Where the earlier branch overview and the sidebar mockup differ, use the sidebar mockup. The overview supplies the right-hand shelf. The sidebar is shown inside both branch and leaf notebooks by default; beside a note or a draft, the user can hide it. Use the search mockup for search behavior and the KDE palette for its production controls.
 
 ![Folio’s top-level notebook shelf in the native KDE prototype](docs/design/Library.png)
 
@@ -39,7 +39,7 @@ The library shows top-level notebooks. A cover shows the notebook’s title, its
 
 Opening a notebook with children shows its child covers and its own notes. A notebook containing only notes opens its reader. An empty notebook offers **New note**. A notebook with children and zero direct notes still opens its child shelf.
 
-Inside a notebook, the left sidebar has a stable width as depth changes. The parent action sits above the current notebook heading. Below it, **Notebooks** lists immediate children and **Notes** lists direct notes. Omit empty sections. Selecting a child replaces the sidebar contents. Selecting a note changes the reader and retains the sidebar’s scroll position and selected row.
+Inside a notebook, the left sidebar has a stable width as depth changes. The **Show sidebar** toolbar action and F9 hide and show it beside the reader and the editor; Folio remembers the choice, and Restore defaults shows it again. Without the sidebar, the note column keeps its reading measure and is centred. The parent action sits above the current notebook heading. Below it, **Notebooks** lists immediate children and **Notes** lists direct notes. Omit empty sections. Selecting a child replaces the sidebar contents. Selecting a note changes the reader and retains the sidebar’s scroll position and selected row.
 
 The breadcrumb starts at **Library** and follows parent IDs through the current notebook. Each level is selectable. When the path exceeds the available width, the **…** control exposes a scrollable, keyboard-accessible path. **Alt+↑** goes up one level. Repeated titles must resolve to the correct notebook by ID.
 

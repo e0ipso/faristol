@@ -939,6 +939,168 @@ TestCase {
             verify(field.width >= prompt, "Search width " + field.width + " shows the whole prompt (" + prompt + ")")
     }
 
+    // A long note at the top of Procedures, so the reader and the editor can scroll.
+    function longNoteLibrary() {
+        const notes = Sample.notes()
+        const paragraphs = Array.from({length: 120}, (_, index) =>
+            "Paragraph " + index + " explains one step of the long procedure in enough words to wrap.")
+        notes.unshift({id: "long", parent_id: "proc", title: "Long procedure", body: paragraphs.join("\n\n"),
+                       markup_language: 1, updated_time: notes[0].updated_time + 1000})
+        return {fixtureBooks: Sample.books, fixtureNotes: notes}
+    }
+
+    function windowContent(name) {
+        for (let i = 0; i < win.contentData.length; ++i) {
+            if (win.contentData[i].objectName === name)
+                return win.contentData[i]
+        }
+        return null
+    }
+
+    function flickableOf(item) {
+        for (let node = item; node; node = node.parent) {
+            if (node instanceof Flickable)
+                return node
+        }
+        return null
+    }
+
+    function scrollFraction(view) {
+        return (view.contentY - view.originY) / (view.contentHeight - view.height)
+    }
+
+    // Scrolls to the middle of the note and returns the scroll position as a fraction.
+    function scrollToMiddle(view) {
+        tryVerify(() => view.contentHeight > 2 * view.height, 5000, "The note is long enough to scroll")
+        view.contentY = view.originY + (view.contentHeight - view.height) / 2
+        return scrollFraction(view)
+    }
+
+    function sidebarList() {
+        return findChild(win.contentItem, "sidebarList")
+    }
+
+    function expectSidebar(shown, description) {
+        const action = findChild(win.contentItem, "sidebarAction")
+        tryCompare(sidebarList(), "visible", shown, 5000, description)
+        compare(action.checked, shown, description + ": action state")
+        // The state that the accessibility bridge publishes to AT-SPI.
+        const published = fixture.accessibleState(action)
+        verify(published.checkable, description + ": published as checkable")
+        compare(published.checked, shown, description + ": published checked state")
+        verify(waitForPolish(win))
+    }
+
+    // Without the sidebar, the note column keeps the reading measure in the middle of the page.
+    function expectCentredColumn(column, description) {
+        const page = findChild(win.contentItem, "readerPage")
+        verify(column.width <= page.measure + 1, description + ": width " + column.width + " within " + page.measure)
+        // The reader centres its column in the area beside its scroll bar.
+        const area = column.objectName === "readerColumn" ? column.parent : page
+        const left = column.mapToItem(area, 0, 0).x
+        verify(left > 0, description + ": the column has free space to its left")
+        fuzzyCompare(left, area.width - left - column.width, 1.5, description + ": centred")
+    }
+
+    function test_sidebarToggle_data() {
+        return [{tag: "reader", editing: false}, {tag: "editor", editing: true}]
+    }
+
+    // F9 and Show sidebar hide and show the sidebar beside the reader and the editor (JOPL-0202).
+    function test_sidebarToggle(data) {
+        openWindow(longNoteLibrary())
+        const shortcut = windowContent("sidebarShortcut")
+        compare(shortcut.nativeText, "F9")
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        const sidebar = sidebarList()
+        expectSidebar(true, "Shown by default")
+        const longRow = sidebarEntry("long", sidebar)
+        verify(longRow.highlighted)
+        const sidebarY = sidebar.contentY
+
+        let view
+        let column
+        let body
+        if (data.editing) {
+            win.edit(false)
+            tryCompare(win, "editing", true)
+            body = visibleItem(item => item.objectName === "draftBody", "Draft body")
+            body.textArea.insert(0, "Draft text. ")
+            body.textArea.cursorPosition = 40
+            view = flickableOf(body.textArea)
+            column = findChild(win.contentItem, "draftColumn")
+        } else {
+            view = visibleItem(item => item.objectName === "readerScroll", "Reader").contentItem
+            column = findChild(win.contentItem, "readerColumn")
+        }
+        const fraction = scrollToMiddle(view)
+        const draft = body?.text
+
+        verify(win.focusSidebarRow(win.sidebarIndex("long")))
+        verify(longRow.activeFocus)
+        keyClick(Qt.Key_F9)
+        expectSidebar(false, "F9 hides the sidebar")
+        compare(windowContent("sidebarStatus").Accessible.name, "Sidebar hidden")
+        compare(String(fixture.settingsValues()["Layout/showSidebar"]), "false")
+        expectCentredColumn(column, data.tag + " without the sidebar")
+        tryVerify(() => Math.abs(scrollFraction(view) - fraction) < .02, 5000,
+                  "The " + data.tag + " keeps its scroll position: " + scrollFraction(view) + " vs " + fraction)
+        if (data.editing) {
+            verify(body.textArea.activeFocus, "The draft takes the focus from the hidden sidebar")
+            compare(body.text, draft)
+            compare(body.textArea.cursorPosition, 40)
+            verify(win.editing)
+        } else {
+            verify(findChild(win.contentItem, "readerScroll").activeFocus, "The reader takes the focus from the hidden sidebar")
+        }
+
+        const action = findChild(win.contentItem, "sidebarAction")
+        mouseClick(action)
+        expectSidebar(true, "The action shows the sidebar")
+        compare(windowContent("sidebarStatus").Accessible.name, "Sidebar shown")
+        compare(String(fixture.settingsValues()["Layout/showSidebar"]), "true")
+        verify(sidebarEntry("long", sidebar).highlighted, "The sidebar keeps its selection")
+        fuzzyCompare(sidebar.contentY, sidebarY, 1)
+        tryVerify(() => Math.abs(scrollFraction(view) - fraction) < .02, 5000, "The " + data.tag + " keeps its scroll position")
+        if (data.editing) {
+            compare(body.text, draft)
+            compare(body.textArea.cursorPosition, 40)
+        }
+
+        // The action follows F9 after a click replaced its checked binding.
+        keyClick(Qt.Key_F9)
+        expectSidebar(false, "F9 after a click")
+        keyClick(Qt.Key_F9)
+        expectSidebar(true, "F9 again")
+    }
+
+    // The choice survives a restart; the shelf of a notebook with child notebooks keeps its sidebar.
+    function test_sidebarChoicePersists() {
+        fixture.setSetting("Layout/showSidebar", false)
+        openWindow(longNoteLibrary())
+        win.openBook(win.byId.get("work"))
+        tryVerify(() => win.book?.id === "work" && win.onShelf)
+        verify(waitForPolish(win))
+        verify(sidebarList().visible, "The shelf keeps its sidebar")
+        verify(!findChild(win.contentItem, "sidebarAction").visible, "The shelf has no sidebar action")
+        verify(!windowContent("sidebarShortcut").enabled)
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        expectSidebar(false, "A stored hidden sidebar stays hidden")
+        expectCentredColumn(findChild(win.contentItem, "readerColumn"), "Reader after a restart")
+        compare(windowContent("sidebarStatus").Accessible.name, "", "Opening the window announces nothing")
+
+        keyClick(Qt.Key_F9)
+        expectSidebar(true, "F9 shows it")
+        win.destroy()
+        win = null
+        openWindow(longNoteLibrary())
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        expectSidebar(true, "A stored shown sidebar")
+    }
+
     // Sample library edits stay in memory and new notes get Joplin-style IDs (JOPL-0099).
     function test_fixtureEditsStayInMemory() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})

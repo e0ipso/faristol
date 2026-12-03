@@ -599,6 +599,22 @@ public:
         return children;
     }
 
+    // Reads an item's own entry in the live QAccessible tree: its name, role, and checkable and
+    // checked states, as platform bridges such as AT-SPI publish them. Empty without one.
+    Q_INVOKABLE QVariantMap accessibleState(QObject *object) const
+    {
+        auto *interface = object ? QAccessible::queryAccessibleInterface(object) : nullptr;
+        if (!interface)
+            return {};
+        const QAccessible::State state = interface->state();
+        return QVariantMap{
+            {u"name"_s, interface->text(QAccessible::Name)},
+            {u"role"_s, static_cast<int>(interface->role())},
+            {u"checkable"_s, bool(state.checkable)},
+            {u"checked"_s, bool(state.checked)},
+        };
+    }
+
     // Switches the KDE colour scheme as System Settings does: it writes an installed scheme such
     // as BreezeDark into kdeglobals and sends the KGlobalSettings palette notification on the
     // session bus. It writes only to an XDG_CONFIG_HOME inside the temporary directory, which

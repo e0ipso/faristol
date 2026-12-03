@@ -158,7 +158,8 @@ C.ApplicationWindow {
         {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value},
         {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value},
         {settings: shelfPrefs, key: "notebookOrder", defaultValue: "title-asc", apply: value => win.setSortOrder("notebookOrder", value)},
-        {settings: shelfPrefs, key: "noteOrder", defaultValue: "updated-desc", apply: value => win.setSortOrder("noteOrder", value)}
+        {settings: shelfPrefs, key: "noteOrder", defaultValue: "updated-desc", apply: value => win.setSortOrder("noteOrder", value)},
+        {settings: layoutPrefs, key: "showSidebar", defaultValue: true, apply: value => win.sidebarPreferred = value}
     ]
     function restoreDefaultPreferences() {
         for (const preference of appPreferences) {
@@ -168,6 +169,91 @@ C.ApplicationWindow {
     }
     // Shelf display preferences, read and written explicitly like connectionPrefs.
     Settings { id: shelfPrefs; category: "Shelf" }
+    // Layout preferences, read and written explicitly like connectionPrefs: whether the notebook
+    // sidebar shows beside the reader and the editor (JOPL-0202).
+    Settings { id: layoutPrefs; category: "Layout" }
+    // The user's choice to show the sidebar beside a note. The shelf of a notebook with child
+    // notebooks always shows it; the choice applies to the reader and the editor.
+    property bool sidebarPreferred: true
+    // A note or an empty leaf notebook is open, where the sidebar can be hidden.
+    readonly property bool noteView: !!book && !onShelf
+    readonly property bool sidebarShown: !!book && (onShelf || sidebarPreferred)
+    // The last sidebar change, for assistive technology.
+    property string sidebarAnnouncement: ""
+    function storedFlag(value, fallback) {
+        return value === true || value === "true" ? true : value === false || value === "false" ? false : fallback
+    }
+    function setSidebarPreference(shown) {
+        if (shown === sidebarPreferred)
+            return
+        const focusInSidebar = contains(sidebar, activeFocusItem)
+        layoutPrefs.setValue("showSidebar", shown)
+        keepNotePosition(() => sidebarPreferred = shown)
+        sidebarAnnouncement = shown ? qsTr("Sidebar shown") : qsTr("Sidebar hidden")
+        if (!shown && focusInSidebar)
+            focusNote()
+    }
+    function toggleSidebar() {
+        if (noteView && !searchActive)
+            setSidebarPreference(!sidebarPreferred)
+    }
+    function contains(container, item) {
+        for (let node = item; node; node = node.parent) {
+            if (node === container)
+                return true
+        }
+        return false
+    }
+    // Moves keyboard focus to the open note: the draft text while editing, else the reader.
+    function focusNote() {
+        if (editing)
+            bodyInput.forceActiveFocus(Qt.OtherFocusReason)
+        else
+            readerScroll.forceActiveFocus(Qt.OtherFocusReason)
+    }
+    // The reader's and the editor's scroll positions, as fractions of their scroll ranges, while a
+    // change of the note column's width lays the note out again; see keepNotePosition().
+    property var notePositions: null
+    readonly property var noteViews: [readerScroll.contentItem, flickableOf(bodyInput.textArea)]
+    function flickableOf(item) {
+        for (let node = item; node; node = node.parent) {
+            if (node instanceof Flickable)
+                return node
+        }
+        return null
+    }
+    // Runs `change`, which changes the width of the note column, and keeps the part of the note
+    // that the reader and the editor show. The text reflows over the next frames, so the
+    // positions are applied again until the layout settles.
+    function keepNotePosition(change) {
+        notePositions = noteViews.map(view => {
+            const range = view ? view.contentHeight - view.height : 0
+            return range > 0 ? (view.contentY - view.originY) / range : -1
+        })
+        change()
+        applyNotePositions()
+        notePositionTimer.restart()
+    }
+    function applyNotePositions() {
+        if (!notePositions)
+            return
+        noteViews.forEach((view, index) => {
+            const fraction = notePositions[index]
+            if (view && fraction >= 0)
+                view.contentY = view.originY + fraction * Math.max(0, view.contentHeight - view.height)
+        })
+    }
+    Timer {id:notePositionTimer;interval:250;onTriggered:{win.applyNotePositions();win.notePositions=null}}
+    Connections {
+        target:win.notePositions ? win.noteViews[0] : null
+        function onContentHeightChanged() { win.applyNotePositions() }
+        function onHeightChanged() { win.applyNotePositions() }
+    }
+    Connections {
+        target:win.notePositions ? win.noteViews[1] : null
+        function onContentHeightChanged() { win.applyNotePositions() }
+        function onHeightChanged() { win.applyNotePositions() }
+    }
     // Notebook card sizes (JOPL-0134). Each one scales the readable card width and the card height,
     // and caps the shelf columns. "medium" is the JOPL-0037 sizing.
     readonly property var cardSizes: ({
@@ -346,6 +432,7 @@ C.ApplicationWindow {
             if (validSortOrder(order))
                 win[name] = order
         }
+        sidebarPreferred = storedFlag(layoutPrefs.value("showSidebar"), true)
         const folder = connectionPrefs.value("syncFolder", "")
         if (folder)
             openSyncFolder(String(folder))
@@ -903,7 +990,8 @@ C.ApplicationWindow {
         const row = sidebarIndex(current?.id)
         if (focusSidebarRow(row >= 0 ? row : sidebarRows.findIndex(r => !r.heading)))
             return
-        focusFirstOf([coverRepeater.itemAt(0), writeFirstNote, parentAction, findBox, libraryAction])
+        // With the sidebar hidden (JOPL-0202), the note takes the focus.
+        focusFirstOf([coverRepeater.itemAt(0), writeFirstNote, parentAction, readerScroll, findBox, libraryAction])
     }
     function shown(item) {
         for (let node = item; node; node = node.parent) {
@@ -1587,6 +1675,8 @@ C.ApplicationWindow {
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
     Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible;onActivated:configure.open()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
+    // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
+    Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible;onActivated:win.toggleSidebar()}
     Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
     // Ctrl+F finds in the note text from anywhere in the draft; the editor handles it while it has the focus (JOPL-0048).
     Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
@@ -2175,6 +2265,25 @@ C.ApplicationWindow {
                 spacing:K.Units.mediumSpacing
                 Layout.fillWidth:toolbar.stacked
                 Layout.preferredWidth:Math.max(0,naturalWidth)
+                Action {
+                    id:sidebarAction
+                    objectName:"sidebarAction"
+                    shortcut:sidebarShortcut
+                    visible:win.noteView
+                    checkable:true
+                    checked:win.sidebarShown
+                    // Assistive technology gets the checked state only when it is set here.
+                    Accessible.checkable:true
+                    Accessible.checked:checked
+                    display:C.AbstractButton.IconOnly
+                    text:qsTr("Show sidebar")
+                    icon.name:win.themedIcon("sidebar-show-symbolic")
+                    // A click changes `checked` itself, so the binding comes back after the change.
+                    onToggled: {
+                        win.setSidebarPreference(checked)
+                        checked = Qt.binding(() => win.sidebarShown)
+                    }
+                }
                 // Hide navigation while a draft is open, so Save and Cancel keep the action space.
                 Action {
                     objectName:"backToSearchResults"
@@ -2285,7 +2394,7 @@ C.ApplicationWindow {
                 readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
                 // Depend only on the window width, so mixed and leaf notebooks keep one sidebar width.
                 readonly property real fixedWidth:Math.round(Math.min(win.width*.29,20*win.u))
-                visible:!!win.book
+                visible:win.sidebarShown
                 Layout.preferredWidth:fixedWidth;Layout.minimumWidth:fixedWidth;Layout.maximumWidth:fixedWidth
                 Layout.fillHeight:true
                 K.Theme.colorSet:K.Theme.Window
@@ -2331,6 +2440,7 @@ C.ApplicationWindow {
                     }
                     ListView {
                         id:toc
+                        objectName:"sidebarList"
                         Layout.fillHeight:true;Layout.fillWidth:true;clip:true
                         bottomMargin:sidebar.inset
                         model:win.sidebarRows
@@ -2574,6 +2684,7 @@ C.ApplicationWindow {
                 readonly property real margin:Math.min(width*.10,4*win.u)
                 // A comfortable reading measure that follows the desktop font.
                 readonly property real measure:48*win.textHeight
+                readonly property bool centred:!sidebar.visible
                 ReadingScroll {
                     id:readerScroll;objectName:"readerScroll";anchors.fill:parent;visible:!win.editing
                     Accessible.name:qsTr("Note")
@@ -2582,6 +2693,8 @@ C.ApplicationWindow {
                         ColumnLayout {
                             objectName:"readerColumn"
                             Layout.fillWidth:true;Layout.maximumWidth:page.measure;Layout.margins:page.margin
+                            // Without the sidebar the column keeps the measure and sits in the middle (JOPL-0202).
+                            Layout.alignment:page.centred ? Qt.AlignHCenter : Qt.AlignLeft
                             spacing:K.Units.gridUnit
                             Txt {
                                 objectName:"noteDate"
@@ -2650,7 +2763,7 @@ C.ApplicationWindow {
                     id:draftColumn
                     objectName:"draftColumn"
                     visible:win.editing
-                    x:page.margin;y:page.margin
+                    x:page.centred ? Math.max(page.margin, (page.width-width)/2) : page.margin;y:page.margin
                     width:Math.min(page.width-2*page.margin,page.measure);height:page.height-2*page.margin
                     spacing:K.Units.gridUnit
                     // The title uses the reader's title scale. On a short page with a large font it shrinks,
@@ -3267,6 +3380,14 @@ C.ApplicationWindow {
         }
         onOpened:(motifRepeater.itemAt(Math.max(0, current)) as Item)?.forceActiveFocus(Qt.TabFocusReason)
         onClosed:win.focusCover(book?.id)
+    }
+    // Speaks the sidebar change, which moves no focus (JOPL-0202).
+    Item {
+        id:sidebarStatus
+        objectName:"sidebarStatus"
+        Accessible.role:Accessible.StatusBar
+        Accessible.name:win.sidebarAnnouncement
+        Announcer {target:sidebarStatus}
     }
     C.Dialog {
         id:configure;objectName:"configureDialog"
