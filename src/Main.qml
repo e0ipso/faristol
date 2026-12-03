@@ -1266,32 +1266,36 @@ C.ApplicationWindow {
     property var deleteRequests: ({})
     // The window waits for deleteRequests before it closes, up to closeDeadline.
     property bool closingAfterDeletes: false
-    // The resource IDs that Folio still has to delete from the library `key`.
+    // The deletes that Folio still has to make in the library `key`, as {id, note}: the resource
+    // ID, and the unconfirmed note of the import that stored it, or "". Settings keep only IDs:
+    // "<id>" or "<id>:<note>" (JOPL-0201).
     function pendingDeletes(key) {
-        return String(pendingDeletePrefs.value(key, "")).split(" ").filter(id => /^[0-9a-f]{32}$/.test(id))
+        return String(pendingDeletePrefs.value(key, "")).split(" ").map(entry => /^([0-9a-f]{32})(?::([0-9a-f]{32}))?$/.exec(entry))
+            .filter(match => match).map(match => ({id: match[1], note: match[2] ?? ""}))
     }
-    function setPendingDeletes(key, ids) {
-        pendingDeletePrefs.setValue(key, ids.join(" "))
+    function setPendingDeletes(key, entries) {
+        pendingDeletePrefs.setValue(key, entries.map(entry => entry.note ? entry.id + ":" + entry.note : entry.id).join(" "))
     }
-    // Deletes resources that this library stored, unless a note links them. Each ID goes to the
-    // pending list before its request, so a delete that fails or never answers, as when Folio
-    // quits, is tried again on the next load of the library. `retry` marks that one retry.
-    function deleteStoredResources(ids, retry) {
-        if (!ids.length)
+    // Deletes resources that this library stored, unless a note links them. `entries` are
+    // {id, note}, as pendingDeletes gives them. Each entry goes to the pending list before its
+    // request, so a delete that fails or never answers, as when Folio quits, is tried again on the
+    // next load of the library. `retry` marks that one retry, which checks the note again.
+    function deleteStoredResources(entries, retry) {
+        if (!entries.length)
             return
         const key = resumeKey
-        const pendingIds = key ? pendingDeletes(key) : []
+        const pending = key ? pendingDeletes(key) : []
         if (key && !retry)
-            setPendingDeletes(key, pendingIds.concat(ids.filter(id => !pendingIds.includes(id))))
+            setPendingDeletes(key, pending.concat(entries.filter(entry => !pending.some(other => other.id === entry.id))))
         const requests = Object.assign({}, deleteRequests)
-        for (const id of ids)
-            requests[id] = {key: key, retry: retry}
+        for (const entry of entries)
+            requests[entry.id] = {key: key, retry: retry}
         deleteRequests = requests
-        for (const id of ids) {
+        for (const entry of entries) {
             if (retry)
-                library.deletePendingResource(id)
+                library.deletePendingResource(entry.id, entry.note)
             else
-                library.deleteUnlinkedResource(id)
+                library.deleteUnlinkedResource(entry.id)
         }
     }
     function finishDelete(id, deleted) {
@@ -1303,14 +1307,15 @@ C.ApplicationWindow {
         deleteRequests = requests
         // A pending delete gets one retry, so a resource that a note links is not tried again.
         if (request.key && (deleted || request.retry))
-            setPendingDeletes(request.key, pendingDeletes(request.key).filter(other => other !== id))
+            setPendingDeletes(request.key, pendingDeletes(request.key).filter(other => other.id !== id))
         if (closingAfterDeletes && !Object.keys(requests).length)
             Qt.callLater(finishClosing)
     }
     // Images stored for an import that ended without a note. Each source checks the unconfirmed
-    // note before discardCreateDraft forgets it (JOPL-0194).
+    // note before discardCreateDraft forgets it (JOPL-0194), and a retry checks it again (JOPL-0201).
     function cleanUpImport() {
-        deleteStoredResources(Object.values(importedImages), false)
+        const note = library.unconfirmedNote()
+        deleteStoredResources(Object.values(importedImages).map(id => ({id: id, note: note})), false)
         importedImages = {}
         // A create that Folio could not confirm must not become the next import or new note.
         if (importer.problem)
@@ -1467,7 +1472,7 @@ C.ApplicationWindow {
             win.notes=win.sortedRows(n,win.noteOrder)
             win.restoreLastRead()
             // Deletes that failed earlier get one retry when their library loads (JOPL-0196).
-            if(win.resumeKey)win.deleteStoredResources(win.pendingDeletes(win.resumeKey).filter(id => !(id in win.deleteRequests)), true)
+            if(win.resumeKey)win.deleteStoredResources(win.pendingDeletes(win.resumeKey).filter(entry => !(entry.id in win.deleteRequests)), true)
             if(win.editing) {
                 win.book=win.byId.get(win.book.id)
             } else {

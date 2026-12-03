@@ -55,6 +55,9 @@ public:
     Q_INVOKABLE void retrySearchLoad();
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits);
     Q_INVOKABLE void discardCreateDraft();
+    // The ID of the open library's new note whose save was not confirmed, or an empty string.
+    // Folio keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
+    Q_INVOKABLE QString unconfirmedNote() const;
     Q_INVOKABLE bool editable(const QVariantMap &note) const;
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
@@ -82,8 +85,10 @@ public:
     // Delete pending resource: deletes the resource `id` that attachFile stored in the open library
     // in an earlier session, or earlier in this one, and that Folio could not delete then
     // (JOPL-0196). The source applies the same guards as deleteUnlinkedResource, so a resource that
-    // a note links stays. Emits resourceDeleted(id, deleted) the same way.
-    Q_INVOKABLE void deletePendingResource(const QString &id);
+    // a note links stays. `note` is the unconfirmed note of the import that stored the resource, as
+    // unconfirmedNote gave it then, or empty: while that note exists, the resource stays
+    // (JOPL-0201). Emits resourceDeleted(id, deleted) the same way.
+    Q_INVOKABLE void deletePendingResource(const QString &id, const QString &note);
 
 Q_SIGNALS:
     void sourceChanged();
@@ -139,7 +144,7 @@ private:
     void refuseAttach(int requestId, const QString &reason);
     // Asks the active source to delete the resource `id`, or answers false when `allowed` is false
     // or Folio cannot write to the open library.
-    void deleteResource(const QString &id, bool allowed);
+    void deleteResource(const QString &id, const QString &earlierNote, bool allowed);
     void settleResource(LibrarySource *source, const QString &id, const QVariantMap &entry);
     // The resourceChanged entry for a resource loaded into memory.
     QVariantMap readyResource(const QString &id, const QVariantMap &resource);

@@ -430,9 +430,26 @@ TestCase {
         return fixture.createdResourceIds()[0]
     }
 
+    // The entries that Folio must still delete from the library `key`: a resource ID, and after a
+    // colon the unconfirmed note of its import, if any (JOPL-0196, JOPL-0201).
+    function pendingEntries(key) {
+        return String(fixture.settingsValues()["PendingDeletes/" + key] ?? "").split(" ").filter(entry => entry)
+    }
+
     // The resource IDs that Folio must still delete from the library `key` (JOPL-0196).
     function pendingDeletes(key) {
-        return String(fixture.settingsValues()["PendingDeletes/" + key] ?? "").split(" ").filter(id => id)
+        return pendingEntries(key).map(entry => entry.split(":")[0])
+    }
+
+    // Starts Folio again with the same settings, as after a quit.
+    function restartFolio() {
+        win.destroy()
+        win = null
+        // destroy() deletes the window later; it must not answer the next load as well.
+        wait(0)
+        deletions.clear()
+        win = folio.createObject(test)
+        verify(win)
     }
 
     // JOPL-0196: quitting Folio with the wizard open after a failed save deletes the stored image
@@ -485,6 +502,46 @@ TestCase {
         // The first delete was refused; a linked resource gets no second one.
         compare(fixture.requests.filter(request => request.method === "DELETE").length, data.linked ? 1 : 2)
         // One retry ends the entry, so a linked resource is not tried again.
+        tryVerify(() => pendingDeletes(key).length === 0)
+    }
+
+    // JOPL-0201: the retry of a pending delete checks the unconfirmed note of its import again,
+    // because Joplin may not have indexed that note's links yet. While the note exists the image
+    // stays; once Joplin answers 404 for it, the retry deletes the unlinked image.
+    function test_retryChecksTheUnconfirmedNoteOfTheImport_data() {
+        return [{tag: "note exists", exists: true}, {tag: "note missing", exists: false}]
+    }
+
+    function test_retryChecksTheUnconfirmedNoteOfTheImport(data) {
+        const id = failServiceImport()
+        const key = "service-" + fixture.port
+        const post = fixture.requests.find(request => request.method === "POST" && request.path === "/notes")
+        verify(post)
+        const note = post.body.id
+        // Joplin stored the note after the failure, but has not indexed its links.
+        fixture.setDetailReply(note, 200, JSON.stringify({id: note}))
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, false])
+        compare(pendingEntries(key), [id + ":" + note])
+
+        if (!data.exists)
+            fixture.clearDetailReplies()
+        const before = fixture.requests.length
+        restartFolio()
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "serviceLibrary", true)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, !data.exists])
+        compare(fixture.createdResourceIds(), data.exists ? [id] : [])
+        const paths = fixture.requests.slice(before).map(request => request.method + " " + request.path)
+        const checked = paths.indexOf("GET /notes/" + note)
+        verify(checked >= 0, paths.join(", "))
+        if (data.exists)
+            verify(!paths.some(path => path.startsWith("DELETE ")), paths.join(", "))
+        else
+            compare(paths.slice(checked + 1).filter(path => path.includes(id)), ["GET /resources/" + id + "/notes", "DELETE /resources/" + id])
         tryVerify(() => pendingDeletes(key).length === 0)
     }
 
@@ -605,6 +662,67 @@ TestCase {
         compare(deletion(0), [id, !data.landed])
         compare(fixture.pathExists(path + "/" + id + ".md"), data.landed)
         compare(fixture.pathExists(path + "/.resource/" + id), data.landed)
+    }
+
+    // JOPL-0201: through a sync folder, the retry of a pending delete checks the import's
+    // unconfirmed note again. A note file that the library has not read keeps the image; without
+    // that file the retry deletes the image.
+    function test_syncFolderRetryChecksTheUnconfirmedNote_data() {
+        return [{tag: "note file exists", landed: true}, {tag: "no note file", landed: false}]
+    }
+
+    function test_syncFolderRetryChecksTheUnconfirmedNote(data) {
+        fixture.usePandoc(true)
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, travel + ".md", itemFile("Travel", {
+            id: travel, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            encryption_applied: 0, parent_id: "", deleted_time: 0, type_: 2
+        }))
+        fixture.makeSyncDirectory(path, "temp")
+        fixture.setSetting("Connection/syncFolder", path)
+        const key = "folder-" + encodeURIComponent(path)
+        win = folio.createObject(test)
+        tryVerify(() => win.books.length === 1)
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        win.importWizard.next()
+        chooseNotebook(travel)
+        win.importWizard.next()
+        fixture.watchSyncCreations(path, "temp")
+        lockAfterImage = path
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        verify(!!win.importWizard.problem)
+        compare(created.count, 1)
+        const id = created.signalArguments[0][1].id
+        const notes = fixture.syncCreations().map(name => /^([0-9a-f]{32})\.md\.folio-tmp-/.exec(name)).filter(match => match && match[1] !== id)
+        compare(notes.length, 1)
+        const note = notes[0][1]
+        if (data.landed) {
+            // The note file lands, and the delete on close is refused.
+            fixture.setSyncFolderWritable(path, true)
+            fixture.writeSyncFile(path, note + ".md", itemFile("Quarterly report", {
+                id: note, parent_id: travel, created_time: "2026-11-02T09:00:00.000Z", updated_time: "2026-11-02T09:00:00.000Z",
+                encryption_applied: 0, deleted_time: 0, type_: 1
+            }))
+        }
+        // Otherwise the folder is still read-only, so the delete on close fails.
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, false])
+        compare(pendingEntries(key), [id + ":" + note])
+
+        fixture.setSyncFolderWritable(path, true)
+        lockAfterImage = ""
+        // The next load reads the note file, which does not link the image.
+        restartFolio()
+        tryVerify(() => win.books.length === 1)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, !data.landed])
+        compare(fixture.pathExists(path + "/" + id + ".md"), data.landed)
+        compare(fixture.pathExists(path + "/.resource/" + id), data.landed)
+        tryVerify(() => pendingDeletes(key).length === 0)
     }
 
     // JOPL-0196: a sync folder that is read-only when the wizard closes keeps the image. The next

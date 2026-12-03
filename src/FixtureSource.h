@@ -21,12 +21,13 @@ public:
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void discardCreateDraft() override;
+    QString unconfirmedNote() const override;
     bool editable(const QVariantMap &note) const override;
     // Reads the sample attachments compiled in under :/folio/attachments.
     void loadResource(QString id) override;
     // Keeps the resource in memory, with the edits, until the program ends.
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
-    void deleteUnlinkedResource(QString id) override;
+    void deleteUnlinkedResource(QString id, QString earlierNote) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;

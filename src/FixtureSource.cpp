@@ -217,9 +217,16 @@ void FixtureSource::createResource(QByteArray data, QVariantMap file, int reques
     });
 }
 
-void FixtureSource::deleteUnlinkedResource(QString id)
+QString FixtureSource::unconfirmedNote() const
 {
-    // Every new note is saved at once, so only the saved notes can link the resource.
+    return {};
+}
+
+void FixtureSource::deleteUnlinkedResource(QString id, QString earlierNote)
+{
+    // Every new note is saved at once, so only the saved notes can link the resource. An earlier
+    // note was saved too, if it exists, so its link is among them.
+    Q_UNUSED(earlierNote)
     const auto link = u":/"_s + id.toLower();
     const bool linked = std::any_of(notes.cbegin(), notes.cend(), [&link](const QVariant &row) {
         return row.toMap().value(u"body"_s).toString().contains(link, Qt::CaseInsensitive);

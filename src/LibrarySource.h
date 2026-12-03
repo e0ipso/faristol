@@ -26,6 +26,9 @@ public:
     Q_INVOKABLE virtual void saveNote(QString folder, QVariantMap original, QVariantMap edits) = 0;
     // Forgets a new note whose save was not confirmed, so the next save creates a new one.
     Q_INVOKABLE virtual void discardCreateDraft() = 0;
+    // The ID of the new note whose save was not confirmed, or an empty string. Joplin may have
+    // stored that note, so it may link the resources of its import (JOPL-0201).
+    virtual QString unconfirmedNote() const = 0;
     // Whether Folio may edit this note, as loaded by loadNote or returned by saved.
     Q_INVOKABLE virtual bool editable(const QVariantMap &note) const = 0;
     // Load resource: reads the metadata and bytes of the resource `id`, a 32-digit hex ID, and
@@ -37,9 +40,11 @@ public:
     // ID, never before control returns to the event loop.
     virtual void createResource(QByteArray data, QVariantMap file, int requestId) = 0;
     // Delete unlinked resource: deletes the resource `id` that createResource stored, unless a
-    // note links it or may link it: a saved note, or a new note whose save was not confirmed.
-    // Emits resourceDeleted with the same ID, never before control returns to the event loop.
-    virtual void deleteUnlinkedResource(QString id) = 0;
+    // note links it or may link it: a saved note, the new note whose save is not confirmed now, or
+    // `earlierNote`, an unconfirmed note of an earlier session or wizard that still exists
+    // (JOPL-0201). `earlierNote` is a valid item ID or empty. Emits resourceDeleted with the same
+    // ID, never before control returns to the event loop.
+    virtual void deleteUnlinkedResource(QString id, QString earlierNote) = 0;
 
     // Why Folio cannot edit a note, or an empty string when it can. Reader rows carry it as
     // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that

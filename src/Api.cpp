@@ -11,6 +11,7 @@
 #include <QUrlQuery>
 #include <QUuid>
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -290,12 +291,20 @@ void Api::createResource(QByteArray data, QVariantMap file, int requestId)
                                {{u"id"_s, id.toLower()}, {u"title"_s, resource[u"title"_s].toString()}, {u"mime"_s, resource[u"mime"_s].toString()}});
     });
 }
-void Api::deleteUnlinkedResource(QString id)
+QString Api::unconfirmedNote() const
+{
+    return submittedCreate.value(u"id"_s).toString();
+}
+
+void Api::deleteUnlinkedResource(QString id, QString earlierNote)
 {
     const auto revision = libraryRevision;
     const auto connection = credentials;
-    // The create that Folio could not confirm may have stored a note that links the resource.
-    const auto unconfirmedNote = submittedCreate.value(u"id"_s).toString();
+    // A create that Folio could not confirm may have stored a note that links the resource: the
+    // one unconfirmed now, or the one of the import that stored the resource (JOPL-0201).
+    QStringList unconfirmedNotes{earlierNote, unconfirmedNote()};
+    unconfirmedNotes.removeAll(QString());
+    unconfirmedNotes.removeDuplicates();
     // Every answer comes from a reply, so none arrives before control returns to the event loop.
     auto settle = [this, id, revision](bool deleted) {
         Q_EMIT resourceDeleted(id, deleted && libraryRevision == revision);
@@ -330,30 +339,36 @@ void Api::deleteUnlinkedResource(QString id)
                 settle(false);
             });
     };
-    if (!validResourceId(id)) {
+    // Only a 404 shows that an unconfirmed note does not exist. Each note is checked in turn, and
+    // the linked notes last.
+    std::function<void()> check = checkNotes;
+    for (auto note = unconfirmedNotes.crbegin(); note != unconfirmedNotes.crend(); ++note) {
+        check = [=, this, next = check, noteId = *note]() {
+            request(
+                connection,
+                u"notes/"_s + noteId,
+                u"id"_s,
+                0,
+                "GET",
+                {},
+                [settle](QJsonObject) {
+                    settle(false);
+                },
+                [settle, next](int status) {
+                    if (status == 404)
+                        next();
+                    else
+                        settle(false);
+                });
+        };
+    }
+    const bool valid = validResourceId(id) && std::all_of(unconfirmedNotes.cbegin(), unconfirmedNotes.cend(), validResourceId);
+    if (valid) {
+        check();
+    } else {
         QTimer::singleShot(0, this, [settle]() {
             settle(false);
         });
-    } else if (unconfirmedNote.isEmpty()) {
-        checkNotes();
-    } else {
-        // Only a 404 shows that the unconfirmed note does not exist.
-        request(
-            connection,
-            u"notes/"_s + unconfirmedNote,
-            u"id"_s,
-            0,
-            "GET",
-            {},
-            [settle](QJsonObject) {
-                settle(false);
-            },
-            [=](int status) {
-                if (status == 404)
-                    checkNotes();
-                else
-                    settle(false);
-            });
     }
 }
 QString Api::requestFailureMessage(int status)

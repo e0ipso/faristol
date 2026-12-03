@@ -21,6 +21,7 @@ public:
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void discardCreateDraft() override;
+    QString unconfirmedNote() const override;
     // Joplin's REST rows carry the `editable` flag that noteForReader sets.
     bool editable(const QVariantMap &note) const override;
     // Reads GET /resources/:id for the title and MIME type, then GET /resources/:id/file.
@@ -30,7 +31,7 @@ public:
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
     // Checks the note whose save was not confirmed and the resource's notes, then sends
     // DELETE /resources/:id.
-    void deleteUnlinkedResource(QString id) override;
+    void deleteUnlinkedResource(QString id, QString earlierNote) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;

@@ -688,21 +688,30 @@ QVariantMap SyncFolderSource::writeResource(const QByteArray &data, const QVaria
     return {{u"id"_s, id}, {u"title"_s, parsed->fields.value(u"title"_s)}, {u"mime"_s, mime}};
 }
 
-void SyncFolderSource::deleteUnlinkedResource(QString id)
+void SyncFolderSource::deleteUnlinkedResource(QString id, QString earlierNote)
 {
     // The note to check is the one unconfirmed now: a discardCreateDraft may follow this call.
-    QTimer::singleShot(0, this, [this, id, expected = generation, unconfirmed = unconfirmedCreate]() {
+    QStringList unconfirmed{earlierNote, unconfirmedCreate};
+    unconfirmed.removeAll(QString());
+    QTimer::singleShot(0, this, [this, id, expected = generation, unconfirmed]() {
         Q_EMIT resourceDeleted(id, expected == generation && removeResource(id, unconfirmed));
     });
 }
 
-bool SyncFolderSource::removeResource(const QString &id, const QString &unconfirmedNote) const
+QString SyncFolderSource::unconfirmedNote() const
+{
+    return unconfirmedCreate;
+}
+
+bool SyncFolderSource::removeResource(const QString &id, const QStringList &unconfirmedNotes) const
 {
     if (!writable || path.isEmpty() || !itemId().match(id).hasMatch())
         return false;
     const QDir root(path);
-    // The note whose save was not confirmed may be in the folder and link the resource.
-    if (!unconfirmedNote.isEmpty()) {
+    // A note whose save was not confirmed may be in the folder and link the resource.
+    for (const auto &unconfirmedNote : unconfirmedNotes) {
+        if (!itemId().match(unconfirmedNote).hasMatch())
+            return false;
         const QFileInfo note(root.filePath(unconfirmedNote + u".md"_s));
         if (note.exists() || note.isSymLink())
             return false;

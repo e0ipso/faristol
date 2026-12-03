@@ -347,18 +347,19 @@ void Library::attachFile(const QUrl &file, int requestId)
 
 void Library::deleteUnlinkedResource(const QString &id)
 {
-    deleteResource(id, active && storedResources.remove(resourceKey(active, id)));
+    deleteResource(id, {}, active && storedResources.remove(resourceKey(active, id)));
 }
 
-void Library::deletePendingResource(const QString &id)
+void Library::deletePendingResource(const QString &id, const QString &note)
 {
     // QML keeps the IDs of failed deletes per library, so they are not in storedResources.
     if (active)
         storedResources.remove(resourceKey(active, id));
-    deleteResource(id, active != nullptr);
+    // A note ID that is not an item ID cannot be checked, so the resource stays.
+    deleteResource(id, note, active && (note.isEmpty() || LibrarySource::validResourceId(note)));
 }
 
-void Library::deleteResource(const QString &id, bool allowed)
+void Library::deleteResource(const QString &id, const QString &earlierNote, bool allowed)
 {
     // The sync folder may have changed since it was opened, as before an attach.
     if (!allowed || syncFolderReadOnly() || (!syncFolder.isEmpty() && !SyncTarget::writeProblem(syncFolder).isEmpty())) {
@@ -367,7 +368,7 @@ void Library::deleteResource(const QString &id, bool allowed)
         });
         return;
     }
-    active->deleteUnlinkedResource(id);
+    active->deleteUnlinkedResource(id, earlierNote);
 }
 
 void Library::setSyncFolder(const QString &path, bool encrypted)
@@ -493,6 +494,11 @@ void Library::discardCreateDraft()
 {
     if (active)
         active->discardCreateDraft();
+}
+
+QString Library::unconfirmedNote() const
+{
+    return active ? active->unconfirmedNote() : QString();
 }
 
 bool Library::editable(const QVariantMap &note) const

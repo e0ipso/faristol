@@ -39,6 +39,7 @@ public:
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void discardCreateDraft() override;
+    QString unconfirmedNote() const override;
     bool editable(const QVariantMap &note) const override;
     // Reads the resource item <id>.md and its file .resource/<id>.
     void loadResource(QString id) override;
@@ -47,7 +48,7 @@ public:
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
     // Removes the resource item <id>.md, then its file .resource/<id>, as a Joplin delete does.
     // A folder that is not writable refuses.
-    void deleteUnlinkedResource(QString id) override;
+    void deleteUnlinkedResource(QString id, QString earlierNote) override;
 
     // Parses one item file. Returns nothing when the content is not a valid Joplin item or its
     // ID differs from `id`, the ID in the file name.
@@ -122,7 +123,7 @@ private:
     bool replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous) const;
     // Stores a new resource and returns {id, title, mime}, or {reason} when it fails.
     QVariantMap writeResource(const QByteArray &data, const QVariantMap &file) const;
-    // Deletes the resource `id` unless a note in the library links it or the unconfirmed note
-    // `unconfirmedNote` exists. Returns whether both of its files are gone.
-    bool removeResource(const QString &id, const QString &unconfirmedNote) const;
+    // Deletes the resource `id` unless a note in the library links it or one of the unconfirmed
+    // notes `unconfirmedNotes` exists. Returns whether both of its files are gone.
+    bool removeResource(const QString &id, const QStringList &unconfirmedNotes) const;
 };
