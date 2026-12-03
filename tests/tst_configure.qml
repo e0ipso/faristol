@@ -297,6 +297,32 @@ TestCase {
         compare(findChild(configureDialog().contentItem, "cardSizePreference").currentValue, "large")
     }
 
+    // A sample card next to the card size choice has the shelf card's dimensions for each size and
+    // draws the shelf's cover (JOPL-0173).
+    function test_cardSizeSampleFollowsTheChoice() {
+        openWindow()
+        const dialog = openWithShortcut()
+        const cardSize = findChild(dialog.contentItem, "cardSizePreference")
+        const sample = findChild(dialog.contentItem, "cardSizeSample")
+        verify(sample)
+        verify(sample.visible)
+        verify(findVisibleItem(sample, item => String(item).startsWith("Jacket")), "the sample draws the shelf's cover")
+        cardSize.forceActiveFocus(Qt.TabFocusReason)
+        const shown = {}
+        for (const [key, size] of [[Qt.Key_Home, "small"], [Qt.Key_Down, "medium"], [Qt.Key_Down, "large"]]) {
+            keyClick(key)
+            compare(win.cardSize, size)
+            const shelf = win.cardDimensions[size]
+            verify(shelf.width > 0 && shelf.height > 0, size + " has shelf dimensions")
+            compare(sample.width, shelf.width, size + " sample width")
+            compare(sample.height, shelf.height, size + " sample height")
+            compare(win.cardDimension.height, shelf.height, "the shelf uses the " + size + " card height")
+            shown[size] = sample.mapToItem(dialog.contentItem, sample.width, sample.height).x
+                - sample.mapToItem(dialog.contentItem, 0, 0).x
+        }
+        verify(shown.small < shown.medium && shown.medium < shown.large, JSON.stringify(shown))
+    }
+
     // The sort order controls offer every order, store the choice and keep it in a new window (JOPL-0135).
     function test_sortOrderChoicesAreStored() {
         openWindow()
@@ -337,6 +363,19 @@ TestCase {
             const corner = control.mapToItem(dialog.contentItem, 0, 0)
             verify(corner.y + control.height <= dialog.contentItem.height + 0.5, name + " is inside the dialog")
             verify(corner.x + control.width <= dialog.contentItem.width + 0.5, name + " fits the dialog width")
+        }
+        // The card size sample shows scaled, so its drawn corners must fit at every size (JOPL-0173).
+        const cardSize = findChild(dialog.contentItem, "cardSizePreference")
+        const sample = findChild(dialog.contentItem, "cardSizeSample")
+        cardSize.forceActiveFocus(Qt.TabFocusReason)
+        for (const key of [Qt.Key_Home, Qt.Key_Down, Qt.Key_Down]) {
+            keyClick(key)
+            verify(waitForPolish(win))
+            const topLeft = sample.mapToItem(dialog.contentItem, 0, 0)
+            const bottomRight = sample.mapToItem(dialog.contentItem, sample.width, sample.height)
+            verify(topLeft.x >= -0.5 && topLeft.y >= -0.5, win.cardSize + " sample starts inside the dialog")
+            verify(bottomRight.x <= dialog.contentItem.width + 0.5 && bottomRight.y <= dialog.contentItem.height + 0.5,
+                   win.cardSize + " sample is inside the dialog")
         }
     }
 

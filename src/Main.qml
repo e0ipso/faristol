@@ -177,6 +177,15 @@ C.ApplicationWindow {
     })
     property string cardSize: "medium"
     readonly property var cardSizing: cardSizes[cardSize] ?? cardSizes.medium
+    // The shelf card for each card size: its readable minimum width and its height. The desktop
+    // font can grow without the grid unit, so the width follows both. The shelf lays its cards out
+    // from these, and Configure Folio previews them (JOPL-0173).
+    readonly property var cardDimensions: Object.keys(cardSizes).reduce((dimensions, size) => {
+        const scale = cardSizes[size].scale
+        dimensions[size] = Qt.size(scale*Math.max(15*u, 17*textHeight), scale*Math.min(13*u, height*.279))
+        return dimensions
+    }, {})
+    readonly property size cardDimension: cardDimensions[cardSize] ?? cardDimensions.medium
     function validCardSize(size) {
         return typeof size === "string" && Object.keys(cardSizes).includes(size)
     }
@@ -2467,12 +2476,11 @@ C.ApplicationWindow {
                             id:coverGrid
                             Layout.fillWidth:true;Layout.preferredWidth:1
                             // Fit as many readable cards as the content width allows, up to the card size's cap
-                            // (the design's three for the default size, JOPL-0134). The desktop font can grow
-                            // without the grid unit, so the card's minimum follows both. A card never needs
-                            // more than the whole shelf width.
-                            readonly property real minimumCardWidth:Math.min(Math.max(width,1),win.cardSizing.scale*Math.max(15*win.u,17*win.textHeight))
+                            // (the design's three for the default size, JOPL-0134). A card never needs more
+                            // than the whole shelf width.
+                            readonly property real minimumCardWidth:Math.min(Math.max(width,1),win.cardDimension.width)
                             readonly property int cols:Math.max(1,Math.min(win.cardSizing.columns,Math.floor((width+columnSpacing)/(minimumCardWidth+columnSpacing))))
-                            readonly property real cardHeight:win.cardSizing.scale*Math.min(13*win.u,win.height*.279)
+                            readonly property real cardHeight:win.cardDimension.height
                             columns:cols
                             rowSpacing:K.Units.gridUnit+K.Units.smallSpacing;columnSpacing:rowSpacing
                             Repeater {
@@ -3270,6 +3278,7 @@ C.ApplicationWindow {
             id:configurePage
             port:win.connectedPort
             cardSize:win.cardSize
+            cardDimensions:win.cardDimensions
             notebookOrder:win.notebookOrder
             noteOrder:win.noteOrder
             syncFolder:configure.syncFolder

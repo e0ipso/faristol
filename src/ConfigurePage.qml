@@ -3,6 +3,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import org.kde.kirigami as K
 import org.kde.kirigamiaddons.formcard as FormCard
+import "NotebookArtwork.js" as NotebookArtwork
 
 // The Configure Folio page (JOPL-0065), as FormCard groups (JOPL-0168). It shows Folio's own
 // preferences and reports changes through signals, so Main stores them at once. The token, the
@@ -15,6 +16,8 @@ K.Page {
     required property string syncFolder
     // The notebook card size on the shelf: "small", "medium" or "large" (JOPL-0134).
     required property string cardSize
+    // The shelf card's width and height for each card size, as Main's cardDimensions (JOPL-0173).
+    property var cardDimensions: ({})
     // The notebook and note sort orders, as "<key>-<direction>" (JOPL-0135).
     required property string notebookOrder
     required property string noteOrder
@@ -250,6 +253,55 @@ K.Page {
                 id: cardSizeSetting
                 label: qsTr("Notebook card size")
                 description: qsTr("How large notebooks show on the shelf.")
+                // A sample notebook card with the shelf's cover and the shelf card's dimensions for
+                // the chosen size (JOPL-0173). It shows at one fixed scale, so the sizes keep their
+                // proportions and the largest fits the row without making it taller.
+                Item {
+                    id: cardSample
+                    readonly property size largest: Object.keys(page.cardDimensions).reduce((big, size) =>
+                        Qt.size(Math.max(big.width, page.cardDimensions[size].width),
+                                Math.max(big.height, page.cardDimensions[size].height)), Qt.size(0, 0))
+                    readonly property real previewScale: largest.width > 0 && largest.height > 0
+                        ? Math.min(8 * K.Units.gridUnit / largest.width, 3 * K.Units.gridUnit / largest.height) : 0
+                    visible: previewScale > 0
+                    Layout.preferredWidth: largest.width * previewScale
+                    Layout.preferredHeight: largest.height * previewScale
+                    Accessible.ignored: true
+                    Rectangle {
+                        id: sampleCard
+                        objectName: "cardSizeSample"
+                        readonly property size dimensions: page.cardDimensions[page.cardSize] ?? Qt.size(0, 0)
+                        // The default scheme argument reads the colour scheme, so the binding follows
+                        // it, as the shelf's artworkFor() does.
+                        readonly property var artwork: NotebookArtwork.forMotif(0)
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: dimensions.width
+                        height: dimensions.height
+                        scale: cardSample.previewScale
+                        transformOrigin: Item.Left
+                        color: artwork.paper
+                        // The shelf card's artwork and spine.
+                        Jacket {
+                            x: K.Units.smallSpacing + K.Units.mediumSpacing
+                            y: K.Units.smallSpacing
+                            width: parent.width - x - K.Units.smallSpacing
+                            height: Math.round(parent.height * .52)
+                            paper: sampleCard.artwork.paper
+                            ink: sampleCard.artwork.ink
+                            spot: sampleCard.artwork.spot
+                            motif: sampleCard.artwork.motif
+                        }
+                        Rectangle {
+                            x: 2 * K.Units.smallSpacing
+                            y: K.Units.smallSpacing
+                            width: 1
+                            height: parent.height - 2 * K.Units.smallSpacing
+                            color: sampleCard.artwork.ink
+                            opacity: .24
+                        }
+                    }
+                }
                 Choice {
                     objectName: "cardSizePreference"
                     model: [
