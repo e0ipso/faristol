@@ -238,6 +238,32 @@ TestCase {
         compareSpoken("Loading note contents…", ["polite"])
     }
 
+    // JOPL-0200 in the window: a search whose selected result and note contents both still load
+    // shows both messages in one turn. Orca 49.7 dropped the second of two separate announcements,
+    // so Folio speaks them as one.
+    function test_searchPreviewAndContentsLoadingAreSpokenAsOne() {
+        fixture.reset(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."), {}, [], false)
+        fixture.setSecondNote(connectedNote(secondNoteId, "Publishing checklist", "Check credits."))
+        fixture.paginate()
+        fixture.holdNoteDetails(secondNoteId)
+        openWindow()
+        connectFixture()
+        tryCompare(fixture, "heldDetailCount", 1)
+        fixture.recordAnnouncements(true)
+
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const field = control("searchField")
+        tryCompare(field, "activeFocus", true)
+        field.text = "publishing"
+        tryCompare(win, "query", "publishing")
+        compare(win.selectedSearchResult.id, secondNoteId)
+        verify(control("searchLoadMessage").visible)
+        verify(control("searchPreviewLoading").visible)
+        compareSpoken("Loading note contents…", ["polite"])
+        compare(fixture.announcements().map(entry => entry.message),
+                ["Loading note preview… Loading note contents…"])
+    }
+
     function test_previewLoadingAndErrorAreSpoken() {
         fixture.reset(connectedNote(firstNoteId, "Draft one", "The original draft."), {}, [], false)
         fixture.setSecondNote(connectedNote(secondNoteId, "Draft two", "The revised draft."))

@@ -953,6 +953,72 @@ TestCase {
         compare(fixture.lastWrite.body, link + linkedStart + link)
     }
 
+    // JOPL-0187, JOPL-0197 and JOPL-0199 in the window: link syntax typed in the draft and a link
+    // made in the link dialog both end at their label, each Undo after typing past the new link
+    // changes the text, and the note saves both links.
+    function test_typedAndDialogLinksSave() {
+        resetFixture("See docs")
+        connectFixture()
+        openFixtureNotebook()
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        const area = findChild(body, "markdownEditorArea")
+        const typed = "See docs [Folio](https://example.org)"
+
+        area.cursorPosition = area.length
+        for (const character of " [Folio](https://example.org)")
+            keyClick(character)
+        wait(0)
+        compare(body.text, typed)
+        compare(body.formatAt(area.text.indexOf("Folio")).link, "https://example.org")
+        for (const character of " now")
+            keyClick(character)
+        wait(0)
+        compare(body.text, typed + " now")
+        compare(body.formatAt(area.length - 1).link, "", "text typed after a typed link is plain")
+
+        // The link dialog, with the keyboard, links the word at the caret.
+        area.cursorPosition = area.text.indexOf("docs") + 1
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const bar = findChild(win.contentItem, "formatBar")
+        const dialog = findChild(bar, "linkDialog")
+        tryCompare(dialog, "opened", true)
+        const target = findChild(bar, "linkTarget")
+        tryCompare(target, "activeFocus", true)
+        for (const character of "https://example.test/docs")
+            keyClick(character)
+        keyClick(Qt.Key_Return)
+        tryCompare(dialog, "visible", false)
+        tryCompare(area, "activeFocus", true)
+        const linked = "See [docs](https://example.test/docs) [Folio](https://example.org) now"
+        compare(body.text, linked)
+        compare(body.formatAt(area.text.indexOf("docs")).link, "https://example.test/docs")
+        // The caret at the end of the label, where JOPL-0197 ends the link.
+        area.cursorPosition = area.text.indexOf("docs") + "docs".length
+        wait(0)
+        keyClick(Qt.Key_Exclam)
+        wait(0)
+        const extended = "See [docs](https://example.test/docs)! [Folio](https://example.org) now"
+        compare(body.text, extended, "text typed after the dialog's link is plain")
+
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        wait(0)
+        compare(body.text, linked, "the first Undo removes the typed text")
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        wait(0)
+        compare(body.text, typed + " now", "the second Undo removes the dialog's link")
+        keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        wait(0)
+        compare(body.text, extended, "two Redo steps bring back the link and the typed text")
+
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite.body, extended)
+        compare(fixture.storedNote().body, extended)
+    }
+
     // Shared with the search preview test: each key scrolls the focused reading area.
     function checkKeyboardScroll(scroll, description) {
         const ring = findChild(scroll, "readingFocus")
