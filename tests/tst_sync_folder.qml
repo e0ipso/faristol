@@ -657,7 +657,8 @@ TestCase {
     property var statusTexts: []
     Timer {
         id: windowTicker
-        property Item status
+        // The loading status is a Label, which is a Text.
+        property Text status
         interval: 5
         repeat: true
         onTriggered: {
