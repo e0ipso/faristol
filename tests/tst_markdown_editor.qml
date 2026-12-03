@@ -1269,7 +1269,7 @@ TestCase {
         compare(findChild(bar, "findStatus").text, "1 of 3")
         verify(waitForPolish(editor.textArea))
         compare(findMarks().length, 3)
-        const mark = findMarks().find(item => item.modelData.start === positionOf("ALPHA"))
+        const mark = findMarks().find(item => item.start === positionOf("ALPHA"))
         const rect = editor.textArea.positionToRectangle(positionOf("ALPHA"))
         compare(mark.x, rect.x)
         compare(mark.y, rect.y)
@@ -1321,6 +1321,49 @@ TestCase {
         for (let step = 0; step < 50 && editor.textArea.canUndo; ++step)
             editor.textArea.undo()
         compare(shown(), "Alpha beta\nGamma alpha", "undo still removes the typed text")
+    }
+
+    // JOPL-0227: scrolling with find open keeps the mark of each match that stays near the view, and
+    // makes marks only for the matches that come near it. New marks for all of them stalled each frame.
+    function test_findMarksFollowScrolling() {
+        const lines = []
+        for (let line = 0; line < 400; ++line)
+            lines.push("Line " + line + " has a term in it.")
+        editor.text = lines.join("\n\n")
+        const flickable = editor.textArea.parent.parent as Flickable
+        verify(waitForPolish(editor.textArea))
+        verify(flickable.contentHeight > 4 * flickable.height, "the body is several views tall")
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        const bar = editor.findBar
+        typeText("term")
+        compare(bar.total, 400)
+        const marked = () => findMarks().map(mark => mark.start).sort((a, b) => a - b)
+        const nearView = () => editor.textArea.nearView(bar.matches).map(match => match.start)
+        verify(waitForPolish(editor.textArea))
+        compare(marked(), nearView())
+        verify(marked().length < 400, "only the matches near the view are marked")
+
+        for (let step = 0; step < 10; ++step) {
+            const before = new Map(findMarks().map(mark => [mark.start, mark]))
+            flickable.contentY += flickable.height / 4
+            verify(waitForPolish(editor.textArea))
+            compare(marked(), nearView(), "the marks follow the view")
+            let stayed = 0
+            for (const mark of findMarks()) {
+                if (!before.has(mark.start))
+                    continue
+                compare(before.get(mark.start), mark, "a match that stays near the view keeps its mark")
+                ++stayed
+            }
+            verify(stayed > 0, "some matches stay near the view")
+            const rect = editor.textArea.positionToRectangle(findMarks()[0].start)
+            compare(findMarks()[0].x, rect.x)
+            compare(findMarks()[0].y, rect.y)
+        }
+        compare(bar.total, 400, "scrolling keeps the count")
+        keyClick(Qt.Key_Escape)
+        verify(!bar.opened)
+        compare(findMarks().length, 0)
     }
 
     function test_findReportsNoMatches() {

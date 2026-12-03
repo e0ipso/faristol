@@ -393,11 +393,50 @@ FocusScope {
             }
             // The find matches near the view, which the editor marks. A long note has many matches in
             // its window, and the marks of all of them made each window move stall (JOPL-0226).
-            property var shownMatches: []
+            // Scrolling changes only some of them, so the model changes in place: a mark stays while
+            // its match stays near the view, and a mark whose match left takes a new one before a new
+            // mark is made (JOPL-0227).
+            ListModel {
+                id: shownMatches
+                dynamicRoles: false
+            }
+            // One color for every mark, so a new mark makes no theme object of its own.
+            readonly property color matchColor: Qt.rgba(K.Theme.highlightColor.r, K.Theme.highlightColor.g, K.Theme.highlightColor.b, 0.35)
             function updateShownMatches() {
-                const shown = area.nearView(findBar.matches)
-                if (JSON.stringify(shown) !== JSON.stringify(area.shownMatches))
-                    area.shownMatches = shown
+                area.syncMarks(area.nearView(findBar.matches))
+            }
+            // Makes the rows of shownMatches the items, {start, end}, in document order. The rows of
+            // matches that stay keep their marks; between them, rows change to the new matches in place
+            // and are added or removed only for the difference in count.
+            function syncMarks(items: var) {
+                const kept = []
+                for (let row = 0, item = 0; row < shownMatches.count && item < items.length;) {
+                    const old = shownMatches.get(row)
+                    const order = old.start - items[item].start || old.end - items[item].end
+                    if (order < 0)
+                        ++row
+                    else if (order > 0)
+                        ++item
+                    else
+                        kept.push({row: row++, item: item++})
+                }
+                // The gaps around the kept rows, from the last, so the row numbers before each one stay.
+                kept.push({row: shownMatches.count, item: items.length})
+                for (let index = kept.length - 1; index >= 0; --index) {
+                    const row = index > 0 ? kept[index - 1].row + 1 : 0
+                    const item = index > 0 ? kept[index - 1].item + 1 : 0
+                    area.replaceMarks(row, kept[index].row - row, items.slice(item, kept[index].item))
+                }
+            }
+            // Replaces count rows of shownMatches from row with the items.
+            function replaceMarks(row: int, count: int, items: var) {
+                const common = Math.min(count, items.length)
+                for (let index = 0; index < common; ++index)
+                    shownMatches.set(row + index, items[index])
+                if (count > common)
+                    shownMatches.remove(row + common, count - common)
+                for (let index = common; index < items.length; ++index)
+                    shownMatches.insert(row + index, items[index])
             }
             function updateShown() {
                 area.updateShownCodeBlocks()
@@ -463,14 +502,15 @@ FocusScope {
             // The find matches near the view, in the theme's selection color, behind the text. The
             // current match is the selection. A match that wraps is marked on its first line.
             Repeater {
-                model: area.shownMatches
+                model: shownMatches
                 Rectangle {
                     id: matchMark
                     objectName: "findMatch"
-                    required property var modelData
-                    readonly property bool current: area.contentHeight + area.contentWidth >= 0 && matchMark.modelData.end <= area.length
-                    readonly property rect first: matchMark.current ? area.positionToRectangle(matchMark.modelData.start) : Qt.rect(0, 0, 0, 0)
-                    readonly property rect last: matchMark.current ? area.positionToRectangle(matchMark.modelData.end) : Qt.rect(0, 0, 0, 0)
+                    required property int start
+                    required property int end
+                    readonly property bool current: area.contentHeight + area.contentWidth >= 0 && matchMark.end <= area.length
+                    readonly property rect first: matchMark.current ? area.positionToRectangle(matchMark.start) : Qt.rect(0, 0, 0, 0)
+                    readonly property rect last: matchMark.current ? area.positionToRectangle(matchMark.end) : Qt.rect(0, 0, 0, 0)
                     visible: matchMark.current
                     z: -0.25
                     x: matchMark.first.x
@@ -478,7 +518,7 @@ FocusScope {
                     width: (matchMark.last.y === matchMark.first.y ? matchMark.last.x : area.width - area.rightPadding) - matchMark.first.x
                     height: matchMark.first.height
                     radius: K.Units.cornerRadius / 2
-                    color: Qt.rgba(K.Theme.highlightColor.r, K.Theme.highlightColor.g, K.Theme.highlightColor.b, 0.35)
+                    color: area.matchColor
                     Accessible.ignored: true
                 }
             }
