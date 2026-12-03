@@ -3585,12 +3585,15 @@ C.ApplicationWindow {
                             // A row waiting for reuse is only culled; it is hidden as in the sidebar.
                             ListView.onPooled:visible = false
                             ListView.onReused:visible = true
-                            x:K.Units.largeSpacing
-                            width:Math.max(0, resultsList.width - 2*x)
+                            // The list places its rows at x 0, so the inset is a margin inside the row (JOPL-0232).
+                            readonly property real inset:K.Units.largeSpacing
+                            width:resultsList.width
                             spacing:0
                             RowLayout {
                                 visible:hit.groupStart
                                 Layout.fillWidth:true
+                                Layout.leftMargin:hit.inset
+                                Layout.rightMargin:hit.inset
                                 Layout.topMargin:hit.index ? K.Units.smallSpacing : 0
                                 Heading {objectName:"searchGroupHeading";text:hit.modelData.kind === "note" ? qsTr("Notes") : qsTr("Notebooks");font.bold:true}
                                 Rule {}
@@ -3600,6 +3603,8 @@ C.ApplicationWindow {
                                 readonly property var modelData:hit.modelData
                                 objectName:"searchResultRow"
                                 Layout.fillWidth:true
+                                Layout.leftMargin:hit.inset
+                                Layout.rightMargin:hit.inset
                                 focusPolicy:Qt.NoFocus
                                 highlighted:win.isSearchSelected(modelData)
                                 Accessible.selected:highlighted

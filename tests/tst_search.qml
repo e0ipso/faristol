@@ -576,6 +576,24 @@ TestCase {
         compare(title.Accessible.name, title.text)
     }
 
+    // Group headings and result rows keep the pane inset on both sides inside the list (JOPL-0232).
+    function test_searchResultInset() {
+        openSample()
+        startSearch()
+        enterQuery("Procedures")
+        verify(waitForPolish(win))
+        const list = control("searchResultsList")
+        const inset = K.Units.largeSpacing
+        const heading = visibleItems(list, item => item.objectName === "searchGroupHeading"
+                                                         && item.text === "Notes")[0]
+        verify(heading, "The first group heading shows")
+        compare(heading.mapToItem(list, 0, 0).x, inset, "The heading starts at the inset")
+        const row = resultRows().find(item => item.modelData.id === win.searchHits[0].id)
+        verify(row, "The first result row shows")
+        compare(row.mapToItem(list, 0, 0).x, inset, "The row starts at the inset")
+        compare(row.mapToItem(list, row.width, 0).x, list.width - inset, "The row ends at the inset")
+    }
+
     function test_previewLinksStayInert() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: [
             sampleNote("linked", "Linked reference", "See [the guide](https://example.test/guide) and [gate](:/gate).")
