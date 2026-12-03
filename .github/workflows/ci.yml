@@ -1,0 +1,65 @@
+name: CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+# A pull request cancels only the earlier runs for the same pull request. Every main push gets
+# its own group, so it always finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The image changes only with its Dockerfile and the pinned tool lists.
+      - name: Identify the CI image
+        id: image
+        env:
+          INPUTS: ${{ hashFiles('packaging/ci/kubuntu.Dockerfile', 'tools/clang-format.txt', 'tools/shellcheck.txt') }}
+        run: echo "key=folio-ci-$INPUTS" >> "$GITHUB_OUTPUT"
+      - id: restore-image
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/folio-ci.tar
+          key: ${{ steps.image.outputs.key }}
+      - name: Load the CI image
+        if: steps.restore-image.outputs.cache-hit == 'true'
+        run: docker load --input "$RUNNER_TEMP/folio-ci.tar"
+      - name: Build the CI image
+        if: steps.restore-image.outputs.cache-hit != 'true'
+        run: |
+          docker build --file packaging/ci/kubuntu.Dockerfile --tag folio-ci tools
+          docker save --output "$RUNNER_TEMP/folio-ci.tar" folio-ci
+      - name: Save the CI image
+        if: steps.restore-image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/folio-ci.tar
+          key: ${{ steps.image.outputs.key }}
+
+      # Workflow pins, configure, build, QML lint, C++ format, tool checks and ctest --preset dev.
+      # As the runner user that owns the checkout: as root, the read-only and failed-write tests
+      # cannot fail the way they expect.
+      - name: Build and test
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:$PWD" --workdir "$PWD"
+          folio-ci packaging/ci/check.sh
+
+      # The build and the tests write only ignored paths.
+      - name: The checkout stays clean
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"

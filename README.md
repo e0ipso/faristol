@@ -37,6 +37,7 @@ To install the app, icon, launcher and AppStream metadata for your user, run `cm
 ## Contribute
 
 - **Tests.** `ctest --preset dev` runs every suite on the Qt offscreen platform with fixture data. The `folio.color-scheme` test also needs `dbus-run-session` and the KDE Plasma platform theme (plasma-integration).
+- **CI.** GitHub Actions runs `packaging/ci/check.sh` (build, QML lint, C++ format, tool checks and `ctest --preset dev`) on every pull request and main push, in the Kubuntu image from `packaging/ci/kubuntu.Dockerfile`, with the clang-format and shellcheck versions pinned in `tools/`. To run it locally: `docker build -f packaging/ci/kubuntu.Dockerfile -t folio-ci tools && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" folio-ci packaging/ci/check.sh`.
 - **Style.** `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The build writes a compilation database in `build/dev` for your IDE.
 - **Screenshots.** [docs/tools/design-capture](docs/tools/design-capture/README.md) captures every screen from a fixture library. The images above come from it.
 - **Workflow tools.** Tickets (Sift, `.ai/sift`), project knowledge (Kenkeep, `.ai/kenkeep`) and plans (Strikethroo, `.ai/strikethroo`) are npm tools. With Node 22.14+, run `npm ci`, `npm run tools:init` and `npm run tools:check`. The native build does not need them.
