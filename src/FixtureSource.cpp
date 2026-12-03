@@ -14,6 +14,7 @@ void FixtureSource::open(const QVariantList &folderRows, const QVariantList &not
 {
     folders = folderRows;
     notes = noteRows;
+    indexNotes();
     reopen();
 }
 
@@ -162,10 +163,12 @@ void FixtureSource::saveNote(QString folder, QVariantMap original, QVariantMap e
         }
         note.insert(change);
         note.insert(u"updated_time"_s, std::max(now, version + 1));
-        if (creating)
+        if (creating) {
             notes.prepend(note);
-        else
+            indexNotes();
+        } else {
             notes[noteIndex(id)] = note;
+        }
         Q_EMIT saved(forReader(note));
     });
 }
@@ -242,14 +245,19 @@ bool FixtureSource::editable(const QVariantMap &note) const
     return forReader(note).value(u"editable"_s).toBool();
 }
 
+void FixtureSource::indexNotes()
+{
+    noteRowById.clear();
+    noteRowById.reserve(notes.size());
+    for (qsizetype index = 0; index < notes.size(); ++index)
+        noteRowById.tryEmplace(notes.at(index).toMap().value(u"id"_s).toString(), index);
+}
+
 qsizetype FixtureSource::noteIndex(const QString &id) const
 {
     if (id.isEmpty())
         return -1;
-    const auto found = std::find_if(notes.cbegin(), notes.cend(), [&id](const QVariant &row) {
-        return row.toMap().value(u"id"_s).toString() == id;
-    });
-    return found == notes.cend() ? -1 : found - notes.cbegin();
+    return noteRowById.value(id, -1);
 }
 
 bool FixtureSource::hasFolder(const QString &id) const

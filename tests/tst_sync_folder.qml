@@ -641,6 +641,37 @@ TestCase {
         compare(lib.source, "fixture")
     }
 
+    // JOPL-0225: the sample library finds a note by its ID at once, so 20,000 notes open in a
+    // few seconds. A new note goes first and the lookups still find every note.
+    function test_largeSampleLibraryOpensQuickly() {
+        const count = 20000
+        const noteId = index => "f" + index.toString(16).padStart(31, "0")
+        const rows = []
+        for (let index = 0; index < count; ++index)
+            rows.push({id: noteId(index), parent_id: "f", title: "Note " + index, body: "Body " + index, updated_time: index + 1})
+        const started = Date.now()
+        lib.openFixture([{id: "f", title: "Sample"}], rows)
+        const elapsed = Date.now() - started
+        compare(ready.count, 1)
+        compare(searchDone.count, 1)
+        compare(Object.keys(searchBatches()).length, count)
+        verify(elapsed < 5000, "The sample library took " + elapsed + " ms to open 20,000 notes")
+
+        lib.saveNote("f", {}, {title: "New", body: "First"})
+        compare(saves.count, 1)
+        const created = saves.signalArguments[0][0].id
+        for (const [requestId, id] of [[1, created], [2, noteId(0)], [3, noteId(count - 1)]])
+            lib.loadNote(id, requestId)
+        tryCompare(opened, "count", 3)
+        compare([0, 1, 2].map(call => opened.signalArguments[call][1].body), ["First", "Body 0", "Body " + (count - 1)])
+        const original = opened.signalArguments[2][1]
+        lib.saveNote("f", original, {body: "Edited"})
+        compare(saves.count, 2)
+        lib.loadNote(noteId(count - 1), 4)
+        tryCompare(opened, "count", 4)
+        compare(opened.signalArguments[3][1].body, "Edited")
+    }
+
     // JOPL-0141: a large folder is read off the GUI thread. The folder is made when the test
     // runs, in the harness's temporary directory.
     readonly property int largeCount: 4000

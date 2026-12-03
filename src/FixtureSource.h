@@ -38,9 +38,13 @@ protected:
 private:
     QVariantList folders;
     QVariantList notes;
+    // The row of each note ID in notes, for the first row with that ID. indexNotes rebuilds it
+    // whenever rows move.
+    QHash<QString, qsizetype> noteRowById;
     // Resources that createResource made: metadata {id, title, mime, file_extension} and bytes.
     QHash<QString, std::pair<QVariantMap, QByteArray>> createdResources;
 
+    void indexNotes();
     qsizetype noteIndex(const QString &id) const;
     bool hasFolder(const QString &id) const;
     QVariantMap forReader(QVariantMap note) const;
