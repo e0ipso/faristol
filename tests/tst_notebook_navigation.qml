@@ -1238,6 +1238,38 @@ TestCase {
         }
     }
 
+    // Crossing the breakpoint updates the sidebar announcement when the sidebar shows or hides,
+    // so the next F9 always changes the spoken text (Wave 8 review).
+    function test_sidebarAnnouncementFollowsTheBreakpoint() {
+        openWindow(longNoteLibrary())
+        verify(!win.narrow)
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        findChild(win.contentItem, "readerScroll").forceActiveFocus()
+        const status = windowContent("sidebarStatus")
+        keyClick(Qt.Key_F9)
+        compare(status.Accessible.name, "Sidebar hidden")
+        keyClick(Qt.Key_F9)
+        compare(status.Accessible.name, "Sidebar shown")
+        const wide = win.width
+        win.width = 720
+        tryCompare(win, "narrow", true)
+        expectSidebar(false, "Hidden below the breakpoint")
+        compare(status.Accessible.name, "Sidebar hidden", "The crossing that hides the sidebar is announced")
+        keyClick(Qt.Key_F9)
+        expectSidebar(true, "F9 opens the sidebar over the note")
+        compare(status.Accessible.name, "Sidebar shown", "Opening it over the note changes the message")
+        mouseClick(sidebarEntry("gate", sidebarList()))
+        tryVerify(() => win.current?.id === "gate" && !win.pending)
+        compare(status.Accessible.name, "Sidebar hidden")
+        win.width = wide
+        tryCompare(win, "narrow", false)
+        expectSidebar(true, "The stored choice (shown) applies above the breakpoint")
+        compare(status.Accessible.name, "Sidebar shown", "The crossing that shows the sidebar is announced")
+        keyClick(Qt.Key_F9)
+        compare(status.Accessible.name, "Sidebar hidden", "Hiding it again changes the message")
+    }
+
     // A focused sidebar stays open over the note when the window becomes narrow.
     function test_focusedSidebarStaysOpenBelowTheBreakpoint() {
         openWindow(longNoteLibrary())

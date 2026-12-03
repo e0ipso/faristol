@@ -189,13 +189,21 @@ C.ApplicationWindow {
     // Crossing the breakpoint keeps the note's position and the keyboard focus. A focused sidebar
     // stays open over the note in a narrow window; a focused overlay that does not stay beside the
     // note hands the focus to the note.
+    // A crossing that shows or hides the sidebar is announced too, so the next toggle always
+    // speaks a changed message.
     onNarrowChanged: {
         const focusInSidebar = contains(sidebar, activeFocusItem)
+        // The value sidebarShown had on the other side of the breakpoint.
+        const wasShown = !!book && (onShelf || (!narrow ? sidebarOverlayOpen : sidebarPreferred))
         keepNotePosition(() => {
             sidebarOverlayOpen = narrow && noteView && focusInSidebar
             if (focusInSidebar && !sidebarShown)
                 focusNote()
         }, drawnNotePositions ?? currentNotePositions())
+        // Bindings that depend on narrow may not have updated yet, so compute the new value too.
+        const nowShown = !!book && (onShelf || (narrow ? sidebarOverlayOpen : sidebarPreferred))
+        if (noteView && nowShown !== wasShown)
+            sidebarAnnouncement = nowShown ? qsTr("Sidebar shown") : qsTr("Sidebar hidden")
     }
     function setSidebarShown(shown) {
         if (narrow)
