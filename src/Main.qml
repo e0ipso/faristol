@@ -50,6 +50,10 @@ C.ApplicationWindow {
     Binding { target: library.sidebarRows; property: "parentId"; value: win.book?.id ?? "" }
     Binding { target: library.sidebarRows; property: "folderHeading"; value: qsTr("Notebooks") }
     Binding { target: library.sidebarRows; property: "noteHeading"; value: qsTr("Notes") }
+    // The search preview lists the previewed notebook's child notebooks and notes (JOPL-0215).
+    Binding { target: library.previewLines; property: "parentId"; value: previewContents.folder?.id ?? "" }
+    Binding { target: library.previewLines.folderRows; property: "order"; value: win.notebookOrder }
+    Binding { target: library.previewLines.noteRows; property: "order"; value: win.noteOrder }
     // The shelf shows its covers in lines as wide as its columns (JOPL-0214).
     Binding { target: library.shelfLines; property: "columns"; value: shelfList.cols }
     // Rows that tests inject to open the in-memory fixture library (JOPL-0105). Folio itself
@@ -1242,6 +1246,42 @@ C.ApplicationWindow {
             if (!item || item === entry)
                 return false
             if (!item.shelfEntry && shown(item) && item.enabled) {
+                item.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+                return true
+            }
+        }
+        return false
+    }
+    // Scrolls the search preview so that its contents row `index` shows whole.
+    function revealPreviewRow(index) {
+        const outer = previewScroll.contentItem
+        const top = previewContentsArea.rowsTop + index*previewContentsArea.rowHeight
+        let target = outer.contentY
+        if (top + previewContentsArea.rowHeight > outer.contentY + outer.height)
+            target = top + previewContentsArea.rowHeight - outer.height
+        if (top < target)
+            target = top
+        outer.contentY = Math.max(outer.originY, Math.min(target, outer.originY + outer.contentHeight - outer.height))
+    }
+    function focusPreviewRow(index, reason = Qt.TabFocusReason) {
+        if (index < 0 || index >= previewContentsList.count)
+            return false
+        revealPreviewRow(index)
+        previewContentsList.forceLayout()
+        const row = previewContentsList.itemAtIndex(index)
+        if (!row?.enabled)
+            return false
+        row.forceActiveFocus(reason)
+        return true
+    }
+    // Moves the focus from a preview contents row to the next item outside the rows.
+    function leavePreviewRows(row, forward) {
+        let item = row
+        for (let step = 0; step < 1000; ++step) {
+            item = item.nextItemInFocusChain(forward)
+            if (!item || item === row)
+                return false
+            if (!item.previewEntry && shown(item) && item.enabled) {
                 item.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
                 return true
             }
@@ -3762,37 +3802,70 @@ C.ApplicationWindow {
                             ColumnLayout {
                                 id:previewContents
                                 readonly property var folder:win.selectedSearchResult?.kind === "notebook" ? win.previewBook : null
-                                readonly property var folders:folder ? win.subbooks(folder) : []
-                                readonly property var directNotes:win.children(folder)
+                                readonly property var lines:library.previewLines
                                 Layout.fillWidth:true
                                 visible:!!folder
                                 spacing:0
-                                Repeater {
-                                    model:previewContents.folders
-                                    C.ItemDelegate {
-                                        required property var modelData
-                                        Layout.fillWidth:true
-                                        objectName:"previewContentsRow"
-                                        text:win.label(modelData)
-                                        icon.name:win.themedIcon("folder")
-                                        Accessible.description:qsTr("Notebook")
-                                        onClicked:win.openSearchResult({kind:"notebook", id:modelData.id})
-                                    }
-                                }
-                                Repeater {
-                                    model:previewContents.directNotes
-                                    C.ItemDelegate {
-                                        required property var modelData
-                                        Layout.fillWidth:true
-                                        objectName:"previewContentsRow"
-                                        text:modelData.title
-                                        icon.name:win.themedIcon("document-open")
-                                        Accessible.description:qsTr("Note")
-                                        onClicked:win.openSearchResult({kind:"note", id:modelData.id})
+                                // The previewed notebook's child notebooks, then its notes, in a list
+                                // that makes rows near the preview's view only (JOPL-0215). The rows
+                                // scroll with the preview: the list is as tall as the part of them
+                                // that the preview shows and follows its scroll position.
+                                Item {
+                                    id:previewContentsArea
+                                    readonly property Flickable outer:previewScroll.contentItem as Flickable
+                                    // Every row is as tall as this one, so the list's height is exact.
+                                    readonly property real rowHeight:rowProbe.implicitHeight
+                                    // The top of the rows in the preview's content.
+                                    readonly property real rowsTop:previewColumn.y+previewContents.y
+                                    Layout.fillWidth:true
+                                    Layout.preferredHeight:previewContents.folder ? previewContents.lines.count*rowHeight : 0
+                                    C.ItemDelegate {id:rowProbe;visible:false;text:"X";icon.name:win.themedIcon("folder")}
+                                    ListView {
+                                        id:previewContentsList
+                                        objectName:"previewContentsList"
+                                        // The part of the rows inside the preview's view.
+                                        readonly property real shownTop:Math.max(0, Math.min(previewContentsArea.outer.contentY - previewContentsArea.rowsTop,
+                                                                                             previewContentsArea.height - height))
+                                        width:parent.width
+                                        y:shownTop
+                                        height:Math.min(previewContentsArea.height, previewContentsArea.outer.height)
+                                        contentY:shownTop
+                                        interactive:false
+                                        reuseItems:true
+                                        model:previewContents.folder ? previewContents.lines : null
+                                        delegate:C.ItemDelegate {
+                                            id:previewRow
+                                            // "folders" with one notebook, or "note"; see ShelfRows.
+                                            required property string kind
+                                            required property var entry
+                                            required property int index
+                                            readonly property var modelData:(kind === "folders" ? entry.folders?.[0] : entry.note) ?? null
+                                            readonly property bool previewEntry:true
+                                            readonly property bool notebook:kind === "folders"
+                                            width:ListView.view.width
+                                            height:previewContentsArea.rowHeight
+                                            objectName:"previewContentsRow"
+                                            ListView.onPooled:visible = false
+                                            ListView.onReused:visible = true
+                                            text:!modelData ? "" : notebook ? win.label(modelData) : modelData.title
+                                            icon.name:win.themedIcon(notebook ? "folder" : "document-open")
+                                            Accessible.description:notebook ? qsTr("Notebook") : qsTr("Note")
+                                            onClicked:win.openSearchResult({kind:notebook ? "notebook" : "note", id:modelData.id})
+                                            onActiveFocusChanged:if (activeFocus) win.revealPreviewRow(index)
+                                            // The list creates only the rows near the preview's view, so Tab and
+                                            // Shift+Tab step through the rows here and leave them after the last.
+                                            Keys.onTabPressed: event => {
+                                                event.accepted = win.focusPreviewRow(index+1) || win.leavePreviewRows(previewRow, true)
+                                            }
+                                            Keys.onBacktabPressed: event => {
+                                                event.accepted = win.focusPreviewRow(index-1, Qt.BacktabFocusReason)
+                                                    || win.leavePreviewRows(previewRow, false)
+                                            }
+                                        }
                                     }
                                 }
                                 Txt {
-                                    visible:!previewContents.folders.length && !previewContents.directNotes.length
+                                    visible:!previewContents.lines.count
                                     text:qsTr("Empty notebook")
                                 }
                             }

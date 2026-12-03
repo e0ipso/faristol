@@ -23,6 +23,7 @@ Library::Library(Api *service, QObject *parent)
     attach(service);
     attach(&fixture);
     attach(&folder);
+    previewLineRows.setNoteHeading(false);
 }
 
 template<typename... Args>
@@ -185,6 +186,11 @@ SidebarRows *Library::sidebarRows()
 ShelfRows *Library::shelfLines()
 {
     return &shelfLineRows;
+}
+
+ShelfRows *Library::previewLines()
+{
+    return &previewLineRows;
 }
 
 QString Library::resourceKey(const LibrarySource *source, const QString &id) const

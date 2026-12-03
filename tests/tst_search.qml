@@ -470,14 +470,85 @@ TestCase {
         verify(bravo, "The Bravo notebook is a result")
         click(bravo)
         tryCompare(win.selectedSearchResult, "id", "bravo")
-        const rows = visibleItems(control("searchPreviewScroll"), item => item.objectName === "previewContentsRow")
-        const notebook = rows.find(row => row.modelData.id === "proc")
-        const note = rows.find(row => row.modelData.id === "handoff")
-        verify(notebook && note, "The preview lists a child notebook and a note")
+        // A list makes the rows when it lays out (JOPL-0215).
+        let notebook, note
+        tryVerify(() => {
+            const rows = visibleItems(control("searchPreviewScroll"), item => item.objectName === "previewContentsRow")
+            notebook = rows.find(row => row.modelData?.id === "proc")
+            note = rows.find(row => row.modelData?.id === "handoff")
+            return !!notebook && !!note
+        }, 5000, "The preview lists a child notebook and a note")
         verify(notebook.icon.name.includes("folder"))
         compare(notebook.Accessible.description, "Notebook")
         verify(note.icon.name.includes("document"))
         compare(note.Accessible.description, "Note")
+    }
+
+    // JOPL-0215: the preview of a notebook with a child notebook and 20,000 notes makes rows near
+    // its view only, in the order and with the text it always showed. The folder is a disposable
+    // sync folder in the harness's temporary directory.
+    function test_previewContentsMakeRowsNearTheView() {
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        const item = (title, props) => [title, ""].concat(Object.keys(props).map(key => key + ": " + props[key])).join("\n")
+        const shelf = "a".repeat(32), child = "b".repeat(32)
+        const book = {created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z", encryption_applied: 0, deleted_time: 0, type_: 2}
+        fixture.writeSyncFile(path, shelf + ".md", item("Lighthouse shelf", Object.assign({id: shelf, parent_id: ""}, book)))
+        fixture.writeSyncFile(path, child + ".md", item("Child", Object.assign({id: child, parent_id: shelf}, book)))
+        const noteId = index => "e" + index.toString(16).padStart(31, "0")
+        for (let index = 0; index < 20000; ++index) {
+            fixture.writeSyncFile(path, noteId(index) + ".md", item("Nested note " + index, {
+                id: noteId(index), parent_id: shelf, created_time: "2026-11-01T09:00:00.000Z",
+                updated_time: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString(),
+                is_conflict: 0, markup_language: 1, encryption_applied: 0, deleted_time: 0, type_: 1
+            }))
+        }
+        fixture.setSetting("Connection/syncFolder", path)
+        openWindow({})
+        tryVerify(() => win.notes.count === 20000, 60000, "The folder library loaded")
+        startSearch()
+        enterQuery("Lighthouse shelf")
+        click(resultRow(shelf))
+        tryCompare(win.selectedSearchResult, "id", shelf)
+        const preview = control("searchPreviewScroll")
+        const rows = () => visibleItems(preview, row => row.objectName === "previewContentsRow")
+        const made = () => {
+            let count = 0
+            const visit = node => {
+                if (node.objectName === "previewContentsRow")
+                    ++count
+                for (const child of node.children)
+                    visit(child)
+            }
+            visit(preview)
+            return count
+        }
+        tryVerify(() => rows().length > 1)
+        verify(made() < 100, "The preview made " + made() + " rows for 20,001")
+        // The child notebook first, then the notes, newest first.
+        const shown = rows().sort((a, b) => a.mapToItem(null, 0, 0).y - b.mapToItem(null, 0, 0).y)
+        compare(shown[0].text, "Child")
+        compare(shown[0].Accessible.description, "Notebook")
+        compare(shown[0].modelData.id, child)
+        compare(shown[1].text, "Nested note 19999")
+        compare(shown[1].Accessible.description, "Note")
+        compare(shown[2].text, "Nested note 19998")
+        // Tab steps through the rows in order, scrolling the preview, and Shift+Tab goes back.
+        shown[1].forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        tryVerify(() => win.activeFocusItem?.modelData?.id === noteId(19998), 5000, "Tab reaches the next note")
+        keyClick(Qt.Key_Backtab)
+        keyClick(Qt.Key_Backtab)
+        tryVerify(() => win.activeFocusItem?.modelData?.id === child, 5000, "Shift+Tab reaches the child notebook")
+        // The end of the preview shows the oldest note and still few rows.
+        const flick = preview.contentItem
+        flick.contentY = flick.originY + flick.contentHeight - flick.height
+        tryVerify(() => rows().some(row => row.modelData?.id === noteId(0)), 5000, "The last note shows at the end")
+        verify(made() < 100, "The preview made " + made() + " rows after scrolling")
+        const last = rows().find(row => row.modelData.id === noteId(0))
+        compare(last.text, "Nested note 0")
+        // A click opens the note, as before.
+        click(last)
+        tryVerify(() => win.current?.id === noteId(0) && !win.searchActive, 10000)
     }
 
     function test_searchHeadings() {

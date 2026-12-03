@@ -51,6 +51,9 @@ class Library : public QObject
     Q_PROPERTY(SidebarRows *sidebarRows READ sidebarRows CONSTANT)
     // The shelf: shelfRows in lines of covers, then the "Notes" heading and contentRows (JOPL-0214).
     Q_PROPERTY(ShelfRows *shelfLines READ shelfLines CONSTANT)
+    // The search preview of a notebook: its child notebooks, one per line, then its notes, with
+    // no heading (JOPL-0215). Its parentId is the previewed notebook.
+    Q_PROPERTY(ShelfRows *previewLines READ previewLines CONSTANT)
 public:
     explicit Library(Api *service, QObject *parent = nullptr);
 
@@ -67,6 +70,7 @@ public:
     LibraryRows *contentRows();
     SidebarRows *sidebarRows();
     ShelfRows *shelfLines();
+    ShelfRows *previewLines();
 
     // Sets the title, parent and update time that a loaded note has, when its row differs.
     Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
@@ -161,6 +165,9 @@ private:
     LibraryRows contents{&noteModel, LibraryRows::Filter::Children, this};
     SidebarRows sidebar{&shelf, &contents, this};
     ShelfRows shelfLineRows{&shelf, &contents, this};
+    LibraryRows previewShelf{&notebookModel, LibraryRows::Filter::Shelf, this};
+    LibraryRows previewContents{&noteModel, LibraryRows::Filter::Children, this};
+    ShelfRows previewLineRows{&previewShelf, &previewContents, this};
     FixtureSource fixture;
     SyncFolderSource folder;
     LibrarySource *active = nullptr;
