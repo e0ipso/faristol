@@ -1,4 +1,5 @@
 #include "SyncFolderSource.h"
+#include "SearchIndex.h"
 #include <QCollator>
 #include <QDateTime>
 #include <QDir>
@@ -505,13 +506,18 @@ void SyncFolderSource::readSearchBodies(const QStringList &ids)
         Q_EMIT searchLoadFinished(searchFailed.isEmpty());
     });
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, batches, ids, folder = path, canWrite = writable]() {
-        readBodies(folder, canWrite, ids, *batches, *promise);
+    QThreadPool::globalInstance()->start([promise, batches, ids, folder = path, canWrite = writable, known = indexedStamps]() {
+        readBodies(folder, canWrite, ids, known, *batches, *promise);
         promise->finish();
     });
 }
 
-void SyncFolderSource::readBodies(const QString &folder, bool canWrite, const QStringList &ids, BodyBatches &batches, QPromise<void> &promise)
+void SyncFolderSource::readBodies(const QString &folder,
+                                  bool canWrite,
+                                  const QStringList &ids,
+                                  const std::shared_ptr<const IndexStamps> &known,
+                                  BodyBatches &batches,
+                                  QPromise<void> &promise)
 {
     promise.setProgressRange(0, int(std::min<qsizetype>(ids.size(), std::numeric_limits<int>::max())));
     const QDir root(folder);
@@ -520,6 +526,13 @@ void SyncFolderSource::readBodies(const QString &folder, bool canWrite, const QS
         if (promise.isCanceled())
             return;
         const QFileInfo info(root.filePath(id + u".md"_s));
+        // The stamp is taken before the read, so a file that changes during the read is read
+        // again next time (JOPL-0209). A note the search index holds at this stamp is not read.
+        const auto noteStamp = indexStamp(info);
+        if (known && info.isFile() && known->unchanged(id, noteStamp)) {
+            promise.setProgressValue(int(std::min<qsizetype>(++read, std::numeric_limits<int>::max())));
+            continue;
+        }
         const auto content = readItemFile(info);
         const auto item = content ? parseItem(*content, id) : std::nullopt;
         {
@@ -530,8 +543,11 @@ void SyncFolderSource::readBodies(const QString &folder, bool canWrite, const QS
                 (info.exists() || info.isSymLink() ? batches.failed : batches.removed).append(id);
             } else {
                 const auto note = forReader(item->fields, canWrite);
-                if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s))
-                    batches.bodies.insert(id, searchBodyEntry(note));
+                if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s)) {
+                    auto entry = searchBodyEntry(note);
+                    entry.insert(u"stamp"_s, noteStamp);
+                    batches.bodies.insert(id, entry);
+                }
             }
         }
         promise.setProgressValue(int(std::min<qsizetype>(++read, std::numeric_limits<int>::max())));
@@ -583,6 +599,12 @@ std::optional<NoteCache::Stamp> SyncFolderSource::noteFile(const QString &id, QF
 NoteCache::Stamp SyncFolderSource::stamp(const QFileInfo &info)
 {
     return {info.size(), info.lastModified().toMSecsSinceEpoch()};
+}
+
+QString SyncFolderSource::indexStamp(const QFileInfo &info)
+{
+    const auto file = stamp(info);
+    return u"file:%1:%2"_s.arg(file.size).arg(file.modified);
 }
 
 void SyncFolderSource::readNote(const QString &id, std::function<void(std::optional<QVariantMap>)> done)

@@ -1,4 +1,5 @@
 #include "LibrarySource.h"
+#include "SearchIndex.h"
 #include <QRegularExpression>
 
 using namespace Qt::StringLiterals;
@@ -21,6 +22,11 @@ QString LibrarySource::readOnlyReason(bool locked, qint64 markup, bool trashed, 
 QVariantMap LibrarySource::searchBodyEntry(const QVariantMap &note)
 {
     return {{u"body"_s, note.value(u"body"_s)}, {u"markup_language"_s, note.value(u"markup_language"_s, 1)}};
+}
+
+void LibrarySource::setIndexedStamps(std::shared_ptr<const IndexStamps> stamps)
+{
+    indexedStamps = std::move(stamps);
 }
 
 void LibrarySource::listLibrary(LibraryListed listed, Failure failure)

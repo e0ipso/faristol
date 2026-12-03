@@ -28,6 +28,7 @@ TestCase {
     Component { id: folio; Folio.Main {} }
     SignalSpy { id: previewReady; target: test.service; signalName: "notePreviewReady" }
     SignalSpy { id: createdSpy; target: test.lib; signalName: "resourceCreated" }
+    Component { id: signalSpy; SignalSpy {} }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
     // Counts the notes sampleNote() made in this test.
@@ -35,6 +36,7 @@ TestCase {
 
     function init() {
         fixture.clearSettings()
+        fixture.clearSearchIndexes()
         sampleNoteCount = 0
     }
 
@@ -44,6 +46,7 @@ TestCase {
             win = null
         }
         fixture.releaseNoteDetails(false)
+        fixture.lockSearchIndex(false)
     }
 
     // Each note is one second older than the one before, so the default newest-first note order
@@ -67,6 +70,9 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         verify(waitForPolish(win))
+        // The sample notes reach the search index on its worker thread (JOPL-0209).
+        if (properties.fixtureNotes)
+            tryCompare(win, "searchState", "complete")
     }
 
     function control(name) {
@@ -398,11 +404,14 @@ TestCase {
         ]})
         startSearch()
         enterQuery("lengthy")
-        compare(win.selectedSearchResult.id, "long-one")
+        // Both titles match; bm25() ranks the short note first (JOPL-0209).
+        compare(win.selectedSearchResult.id, "long-two")
         // Up and Down in the search field still move the selection.
         keyClick(Qt.Key_Down)
-        compare(win.selectedSearchResult.id, "long-two")
+        compare(win.selectedSearchResult.id, "long-one")
         keyClick(Qt.Key_Up)
+        compare(win.selectedSearchResult.id, "long-two")
+        keyClick(Qt.Key_Down)
         compare(win.selectedSearchResult.id, "long-one")
         verify(control("searchField").activeFocus)
         tryVerify(() => win.searchPreviewNote?.id === "long-one")
@@ -730,23 +739,71 @@ TestCase {
     }
 
     // A search that matches thousands of notes makes result rows near the view only, in the
-    // order of the results (JOPL-0210).
+    // order of the results (JOPL-0210). The results arrive a page at a time as the list scrolls
+    // (JOPL-0209).
     function test_broadSearchMakesRowsNearTheView() {
         const notes = Array.from({length: 3000}, (_, index) => sampleNote("bulk-" + index, "Bulk note " + index, "Body"))
         openWindow({fixtureBooks: [{id: "foss-procedures", title: "Procedures"}], fixtureNotes: notes})
         startSearch()
         enterQuery("bulk")
         const list = control("searchResultsList")
-        tryCompare(list, "count", 3000)
+        expectCountText("3000 results")
+        compare(list.count, win.searchPageSize, "The first page comes first")
         compare(win.searchHits[0].id, "bulk-0")
-        compare(win.searchHits[2999].id, "bulk-2999")
         const delegates = () => list.contentItem.children.filter(item => item.objectName !== undefined
                                                                  && item.modelData !== undefined).length
         verify(delegates() > 0 && delegates() < 100, "The results made " + delegates() + " rows for 3000")
+        tryVerify(() => {
+            list.positionViewAtEnd()
+            return list.count === 3000
+        }, 30000, "Scrolling loads every page")
+        compare(win.searchHits[2999].id, "bulk-2999")
         list.positionViewAtEnd()
         verify(waitForPolish(win))
         verify(delegates() < 100, "The results made " + delegates() + " rows after scrolling")
         verify(resultRows().some(row => row.modelData.id === "bulk-2999"), "The last result shows at the end")
+    }
+
+    // Until the search index is ready, and when it cannot open, a search finds note titles only
+    // and the status says so (JOPL-0209).
+    function test_titlesOnlyUntilTheIndexIsReady() {
+        verify(fixture.lockSearchIndex(true))
+        openSample()
+        compare(lib.searchIndex.ready, false)
+        startSearch()
+        enterQuery("premiere")
+        expectCountText(titleMatchCount + " results so far")
+        verify(win.searchTitlesOnly)
+        verify(!win.searchHits.some(hit => hit.id === "publishing"), "The body match needs the index")
+        const message = control("searchLoadMessage")
+        verify(message.visible)
+        compare(message.text, "Searching note titles only until the search index is ready.")
+    }
+
+    // Typing waits for a pause before it searches, and the search for older text stops: its
+    // results never show (JOPL-0209).
+    function test_typingStopsTheOlderSearch() {
+        openSample()
+        startSearch()
+        const terms = []
+        const results = signalSpy.createObject(test, {target: lib.searchIndex, signalName: "resultsReady"})
+        const shownQueries = []
+        const record = () => shownQueries.push(win.query)
+        win.queryChanged.connect(record)
+        const field = control("searchField")
+        // One event-loop turn types every prefix, so no result of an earlier one can arrive first.
+        const typed = "checklist"
+        for (let length = 1; length <= typed.length; ++length)
+            field.text = typed.slice(0, length)
+        tryCompare(win, "query", typed)
+        win.queryChanged.disconnect(record)
+        compare(shownQueries, [typed], "Only the last text shows its results")
+        for (let index = 0; index < results.count; ++index)
+            terms.push(results.signalArguments[index][1])
+        verify(terms.every(term => term === "c" || term === typed),
+               "Only the first and the last text were searched: " + JSON.stringify(terms))
+        compare(win.searchHits.map(hit => hit.id), ["publishing"])
+        results.destroy()
     }
 
     function test_workspaceProportions() {
@@ -1024,7 +1081,8 @@ TestCase {
         click(control("backToSearchResults"))
         tryCompare(control("searchField"), "activeFocus", true)
         compare(control("searchField").text, "signed off")
-        compare(count.text, "0 results")
+        // The saved note reaches the search index on its worker thread (JOPL-0209).
+        expectCountText("0 results")
         verifyVisibleText(control("searchResultsScroll"), "No matches.")
         enterQuery("final handover")
         compare(count.text, "1 result")
@@ -1197,7 +1255,7 @@ TestCase {
         keyClick(Qt.Key_Return)
         tryCompare(win, "searchActive", true)
         compare(control("searchField").text, "#work")
-        compare(win.query, "#work")
+        tryCompare(win, "query", "#work")
         tryCompare(win.searchResults.notes, "length", 2)
         compare(win.searchResults.notes.map(result => result.id).sort(), ["again", "tagged"])
         tryCompare(control("searchField"), "activeFocus", true)

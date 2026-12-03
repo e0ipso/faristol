@@ -114,8 +114,11 @@ public:
     {
         // The benchmark reads a local folder only. Any network request fails at this proxy.
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, u"127.0.0.1"_s, 9));
+        if (!indexDir.isValid())
+            qFatal("Could not create a disposable search index folder");
         service = std::make_unique<Api>();
-        library = std::make_unique<Library>(service.get());
+        // The search index stays in a temporary directory, never the user's cache (JOPL-0209).
+        library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
     }
 
 public Q_SLOTS:
@@ -131,6 +134,7 @@ public Q_SLOTS:
 
 private:
     QTemporaryDir settingsDir;
+    QTemporaryDir indexDir;
     BenchHarness bench;
     std::unique_ptr<Api> service;
     std::unique_ptr<Library> library;

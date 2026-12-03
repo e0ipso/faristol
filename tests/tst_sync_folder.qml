@@ -49,6 +49,7 @@ TestCase {
     SignalSpy { id: conflicts; target: test.lib; signalName: "saveConflict" }
     SignalSpy { id: createFailures; target: test.lib; signalName: "resourceCreateFailed" }
     SignalSpy { id: deletions; target: test.lib; signalName: "resourceDeleted" }
+    Component { id: searchResults; SignalSpy {} }
 
     function init() {
         for (const spy of [ready, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions])
@@ -653,7 +654,7 @@ TestCase {
         lib.openFixture([{id: "f", title: "Sample"}], rows)
         const elapsed = Date.now() - started
         compare(ready.count, 1)
-        compare(searchDone.count, 1)
+        // The load finishes once the search index holds the bodies (JOPL-0209).
         compare(Object.keys(searchBatches()).length, count)
         verify(elapsed < 5000, "The sample library took " + elapsed + " ms to open 20,000 notes")
 
@@ -892,18 +893,15 @@ TestCase {
         verify(counted.length > 1, "The status counts the items as they are read: " + statusTexts.join(" | "))
         verify(!lib.loading)
         verify(!status.visible, "The status clears when the library is ready")
-        // A search finds every body while the window may still build the search entries
-        // (JOPL-0205). The bodies arrive after the library, from a worker (JOPL-0208).
+        // A search finds every body once the load finishes. The bodies arrive after the library,
+        // from a worker (JOPL-0208), and go to the search index on its own thread (JOPL-0209).
         tryCompare(win, "searchState", "complete", 20000)
         const field = findChild(win.contentItem, "searchField")
         // Bodies "Body 99 lighthouse", "Body 199 lighthouse" and so on hold the phrase.
         const phrase = "99 lighthouse"
         field.text = phrase
         tryCompare(win, "query", phrase)
-        const early = JSON.stringify(win.searchResults)
         compare(win.searchResults.notes.length, largeCount / 100)
-        tryVerify(() => win.searchEntryQueue.length === 0, 20000, "The window builds every search entry")
-        compare(JSON.stringify(win.buildSearchResults(phrase)), early)
         field.text = ""
         // The window lists every note, and the newest one opens.
         compare(win.notes.count, largeCount)
@@ -1006,7 +1004,9 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
         verify(win)
-        tryVerify(() => (packing in win.searchBodies) && (htmlNote in win.searchBodies))
+        // The search index holds the bodies once the folder's load finishes (JOPL-0209).
+        tryVerify(() => win.books.count > 0)
+        tryCompare(win, "searchState", "complete")
         const field = findChild(win.contentItem, "searchField")
         verify(field)
         // "charger" appears only in the body of "Packing list"; "Ferry" only in the HTML note body.
@@ -1017,12 +1017,78 @@ TestCase {
         verify(!hit.titleMatch)
         compare(hit.matchRanges.excerpt.map(range => hit.excerpt.substr(range.start, range.length)), ["charger"])
         field.text = "ferry"
+        tryCompare(win, "query", "ferry")
         compare(win.searchResults.notes.map(result => result.id), [htmlNote])
         // Title search is unchanged.
         field.text = "route"
+        tryCompare(win, "query", "route")
         compare(win.searchResults.notes.map(result => result.id), [route])
         compare(win.searchResults.notes[0].titleMatch, true)
         fixture.clearSettings()
+    }
+
+    // The ids of the notes that the search index finds for `term`, in order (JOPL-0209).
+    function searchIds(term) {
+        const results = searchResults.createObject(test, {target: lib.searchIndex, signalName: "resultsReady"})
+        const generation = lib.searchIndex.search(term, 50)
+        tryVerify(() => {
+            for (let index = 0; index < results.count; ++index) {
+                if (results.signalArguments[index][0] === generation)
+                    return true
+            }
+            return false
+        }, 5000, "Results for " + term)
+        const args = results.signalArguments.find(args => args[0] === generation)
+        results.destroy()
+        verify(!args[5], "The index answers, not the title-only search")
+        return args[2].map(result => result.id)
+    }
+
+    // The search index survives a restart and reads only the notes whose files changed. Saves
+    // and new notes go into the index without a body read (JOPL-0209).
+    function test_searchIndexReadsOnlyChangedNotes() {
+        const path = libraryFolder()
+        load(path)
+        compare(Object.keys(searchBatches()).sort(), [packing, route, htmlNote].sort())
+        compare(searchIds("charger"), [packing])
+
+        // The same files after a restart: no body is read again.
+        lib.close()
+        init()
+        load(path)
+        tryVerify(() => lib.searchIndex.ready)
+        compare(Object.keys(searchBatches()), [])
+        compare(searchIds("charger"), [packing])
+        compare(searchIds("coastal"), [route])
+
+        // One changed note is read again, and a removed note leaves the index.
+        lib.close()
+        init()
+        const name = route + ".md"
+        const time = Number(fixture.syncFolderSnapshot(path)[name].split(":")[0])
+        fixture.writeSyncFile(path, name, note(route, archive, "Route", "Mountain pass", "2026-11-02T11:00:00.000Z", {}))
+        fixture.setSyncFileTime(path, name, time + 2000)
+        fixture.removeSyncFile(path, packing + ".md")
+        load(path)
+        compare(Object.keys(searchBatches()), [route])
+        compare(searchIds("coastal"), [])
+        compare(searchIds("mountain"), [route])
+        compare(searchIds("charger"), [])
+        compare(searchIds("ferry"), [htmlNote])
+
+        // A save and a new note update the index at once, with no body read.
+        lib.saveNote(archive, loaded(route), {body: "Harbour crossing"})
+        compare(failures.count, 0, failures.count ? failures.signalArguments[0][0] : "")
+        lib.saveNote(travel, {}, {title: "Fresh", body: "Lighthouse visit"})
+        compare(failures.count, 0, failures.count ? failures.signalArguments[0][0] : "")
+        compare(saves.count, 2)
+        const created = saves.signalArguments[1][0].id
+        tryVerify(() => searchIds("harbour").length === 1)
+        compare(searchIds("harbour"), [route])
+        compare(searchIds("mountain"), [])
+        compare(searchIds("lighthouse"), [created])
+        compare(bodies.count, 1, "Only the load read bodies")
+        compare(searchDone.count, 1)
     }
 
     function control(name) {
@@ -1071,7 +1137,7 @@ TestCase {
         files[gearbox + ".md"] = note(gearbox, travel, "Car", "Check the #gearbox oil.", "2026-11-01T10:00:00.000Z", {})
         fixture.handoff = ""
         openFolderWindow(makeFolder(files))
-        tryVerify(() => [tagged, pouch, gearbox].every(id => (id in win.searchBodies)))
+        tryCompare(win, "searchState", "complete")
 
         win.openNoteInNotebook(win.notes.rows().find(row => row.id === tagged))
         tryVerify(() => win.current?.id === tagged && !win.pending)
@@ -1096,7 +1162,7 @@ TestCase {
         compare(win.activeFocusItem.Accessible.name, "Search for tag #gear")
         keyClick(Qt.Key_Return)
         tryCompare(win, "searchActive", true)
-        compare(win.query, "#gear")
+        tryCompare(win, "query", "#gear")
         tryCompare(win.searchResults.notes, "length", 2)
         compare(win.searchResults.notes.map(result => result.id).sort(), [tagged, pouch])
         compare(win.searchResults.notebooks.length, 0, "A tag search lists no notebooks")

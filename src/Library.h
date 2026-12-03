@@ -2,6 +2,7 @@
 #include "FixtureSource.h"
 #include "LibraryModel.h"
 #include "LibraryRows.h"
+#include "SearchIndex.h"
 #include "ShelfRows.h"
 #include "SidebarRows.h"
 #include "SyncFolderSource.h"
@@ -54,8 +55,11 @@ class Library : public QObject
     // The search preview of a notebook: its child notebooks, one per line, then its notes, with
     // no heading (JOPL-0215). Its parentId is the previewed notebook.
     Q_PROPERTY(ShelfRows *previewLines READ previewLines CONSTANT)
+    // The full-text search of the open library's notes (JOPL-0209).
+    Q_PROPERTY(SearchIndex *searchIndex READ searchIndex CONSTANT)
 public:
-    explicit Library(Api *service, QObject *parent = nullptr);
+    // `indexDirectory` holds the search index of each library; empty means Folio's cache folder.
+    explicit Library(Api *service, QObject *parent = nullptr, const QString &indexDirectory = QString());
 
     QString source() const;
     bool syncFolderReadOnly() const;
@@ -71,11 +75,15 @@ public:
     SidebarRows *sidebarRows();
     ShelfRows *shelfLines();
     ShelfRows *previewLines();
+    SearchIndex *searchIndex();
 
     // Sets the title, parent and update time that a loaded note has, when its row differs.
     Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
     // Adds a notebook that a lookup found, after the others, unless the library has it.
     Q_INVOKABLE void addNotebook(const QVariantMap &notebook);
+    // Puts a note that the window read, imported or saved into the search index, so search finds
+    // what the reader shows. A note without a readable body, or in the trash, leaves the index.
+    Q_INVOKABLE void recordNote(const QVariantMap &note);
 
     // Closes the shown library: no source is active and no rows show. A window that opens calls
     // it, so it never shows the rows of a library that an earlier window opened.
@@ -138,6 +146,8 @@ Q_SIGNALS:
     void syncFolderChanged();
     void loadingChanged();
     void libraryReady(QVariantList folders, QVariantList notes);
+    // The bodies that the active source read for the search index (see LibrarySource). The
+    // window does not keep them (JOPL-0209); a source skips the notes the index holds unchanged.
     void searchBodiesReady(QVariantMap bodies);
     void searchNotesReconciled(QVariantList updated, QStringList removed);
     void searchLoadFinished(bool complete);
@@ -168,6 +178,7 @@ private:
     LibraryRows previewShelf{&notebookModel, LibraryRows::Filter::Shelf, this};
     LibraryRows previewContents{&noteModel, LibraryRows::Filter::Children, this};
     ShelfRows previewLineRows{&previewShelf, &previewContents, this};
+    SearchIndex index;
     FixtureSource fixture;
     SyncFolderSource folder;
     LibrarySource *active = nullptr;
@@ -217,6 +228,15 @@ private:
     static QVariantMap copyFailure(const QString &title);
     // Applies a reconcile of the search load to the note rows, as the window did before.
     void reconcileNotes(const QVariantList &updated, const QStringList &removed);
+    // Opens the search index of the library that `source` has just listed with `notes`.
+    void openIndex(LibrarySource *source, const QVariantList &notes);
+    // The name of the search index of `source`'s library.
+    QString indexName(const LibrarySource *source) const;
+    // Adds searchBodiesReady entries to the search index, with the titles of their rows.
+    void indexBodies(const QVariantMap &bodies);
+    // The search index entry of a note as the reader gets it, or an empty map when its body is not
+    // readable.
+    static QVariantMap indexEntry(const QVariantMap &note);
     template<typename... Args>
     void relay(LibrarySource *source, void (LibrarySource::*from)(Args...), void (Library::*to)(Args...));
 };

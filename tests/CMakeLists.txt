@@ -15,12 +15,13 @@ set_tests_properties(folio.markdown-editor PROPERTIES FAIL_REGULAR_EXPRESSION "B
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
     ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
     ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h
-    ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
+    ../src/SearchIndex.cpp ../src/SearchIndex.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
 folio_add_sample_attachments(folio-connected-tests)
+folio_add_search_scripts(folio-connected-tests)
 target_compile_definitions(folio-connected-tests PRIVATE FOLIO_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments"
     FOLIO_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word")
-target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Network Qt6::Widgets Qt6::DBus folio-markdownplugin)
+target_link_libraries(folio-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Network Qt6::Widgets Qt6::DBus Qt6::Sql folio-markdownplugin)
 # The runners link the Markdown editor's static QML module. Distribution Qt builds find their
 # shared QML plugins at run time, as the app does.
 get_target_property(qt_library_type Qt6::Core TYPE)
@@ -79,11 +80,12 @@ endif()
 qt_add_executable(folio-large-library-bench bench/largelibrarybench.cpp ../src/Api.cpp ../src/Api.h
     ../src/FixtureSource.cpp ../src/FixtureSource.h ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
     ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h
-    ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h
-    ../src/SyncTarget.cpp ../src/SyncTarget.h)
+    ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h ../src/SearchIndex.cpp ../src/SearchIndex.h
+    ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
+folio_add_search_scripts(folio-large-library-bench)
 target_include_directories(folio-large-library-bench PRIVATE ../src)
 target_link_libraries(folio-large-library-bench PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Network Qt6::Widgets
-    Qt6::DBus folio-markdownplugin)
+    Qt6::DBus Qt6::Sql folio-markdownplugin)
 if(qt_library_type STREQUAL "SHARED_LIBRARY")
     set_target_properties(folio-large-library-bench PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 endif()

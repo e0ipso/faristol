@@ -9,6 +9,7 @@ import org.kde.kirigami as K
 import com.canpicasoft.folio.markdown
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
+import "SearchText.js" as SearchText
 
 C.ApplicationWindow {
     id: win
@@ -80,8 +81,6 @@ C.ApplicationWindow {
     // With no library open, the first-run state asks for the sync folder (JOPL-0104).
     readonly property bool firstRun: librarySource === "none"
     onFirstRunChanged: if (firstRun) restoreFocus("view")
-    // Sources whose search index provides note bodies.
-    readonly property bool canSearchBodies: librarySource === "fixture" || librarySource === "folder" || serviceLibrary
     // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
     readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
     // Sources that accept edits and new notes. A sync folder saves notes (JOPL-0102, JOPL-0154)
@@ -111,11 +110,16 @@ C.ApplicationWindow {
     property string problem: ""
     // A brief confirmation, such as "Saved", that hides itself and never takes focus.
     property string confirmation: ""
-    readonly property string query: findBox.text.trim()
+    // The search field's text. `query` is the term whose results show: a search runs on the
+    // search index's worker thread (JOPL-0209), and its results and `query` change together.
+    readonly property string typedQuery: findBox.text.trim()
+    property string query: ""
     property bool searchActive: false
     property bool searchOpened: false
     property bool searchPreviewRequested: false
     property string searchSelectionQuery: ""
+    // The query of searchResults, which changes just before `query`.
+    property string resultsQuery: ""
     property var searchSelection: null
     // Where the results were when a result opened, from searchListPosition(), or null for the top.
     property var searchPosition: null
@@ -124,12 +128,22 @@ C.ApplicationWindow {
     property bool searchPreviewLoading: false
     property string searchPreviewError: ""
     property string searchState: "complete"
-    // The search entry of each note by ID. It is an object without a prototype, not a Map: the
-    // QML engine's Map gets slow with thousands of notes (JOPL-0205).
-    property var searchBodies: Object.create(null)
-    property int searchLoadGeneration: 0
-    // The IDs of the search bodies that arrived without their entry yet (JOPL-0205).
-    property var searchEntryQueue: []
+    // The note results arrive a page at a time: searchResults.notes holds the pages loaded so far,
+    // and searchNoteTotal counts them all. The matching notebooks show after the last note.
+    property var searchResults: ({notes: [], notebooks: []})
+    property int searchNoteTotal: 0
+    property var searchNotebooks: []
+    // The search index was not ready, so the results come from note titles only.
+    property bool searchTitlesOnly: false
+    property int searchGeneration: 0
+    property bool searchLoadingMore: false
+    // Return was pressed before the typed text's results arrived (see acceptSearch).
+    property bool openWhenShown: false
+    readonly property int searchPageSize: 50
+    // The editor's link picker searches on its own channel of the index, so the two never cancel
+    // each other. It shows the first page of results.
+    property var linkMatches: []
+    property int linkSearchGeneration: 0
     // Notebook lookups for search rows that moved into a notebook missing from the library list.
     // Their request IDs are negative so they never match a note-open request.
     property var searchNotebookRequests: new Map()
@@ -619,14 +633,13 @@ C.ApplicationWindow {
     readonly property var sidebarRows: library.sidebarRows
     readonly property bool emptyNotebook: !!book && !contents.count && !shelfRows.count
     readonly property bool onShelf: !editing && !readerNote && (!book || shelfRows.count > 0)
-    readonly property var searchResults: buildSearchResults(query)
     // The search preview marks the query in its title, prose and code. The reader marks nothing.
     readonly property var previewHighlighter: {
-        const search = searchMatcher(query)
-        return search ? text => matchRanges(text, search.matcher) : null
+        const search = SearchText.searchMatcher(query)
+        return search ? text => SearchText.matchRanges(text, search.matcher) : null
     }
     readonly property var searchHits: searchResults.notes.concat(searchResults.notebooks)
-    readonly property int searchCount: searchHits.length
+    readonly property int searchCount: searchNoteTotal + searchNotebooks.length
     readonly property var selectedSearchResult: searchHits.find(isSearchSelected) ?? null
     readonly property var previewBook: {
         const result = selectedSearchResult
@@ -649,154 +662,148 @@ C.ApplicationWindow {
             updateSearchSelection()
     }
 
-    // Search ignores accents: compare each character without its combining marks.
-    function foldCharacter(character) {
-        return character.normalize("NFD").replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/g, "")
-    }
-
-    // Only characters outside ASCII can fold, so the rest of a long note is copied as it is: a
-    // fold per character took seconds and gigabytes for a 5 MB note (JOPL-0208).
-    function foldSearchText(text) {
-        return text.replace(/[^\x00-\x7f]/gu, foldCharacter)
-    }
-
-    // The original offset where each folded code unit starts, followed by the text length.
-    function foldedStarts(text) {
-        const starts = []
-        let index = 0
-        for (const character of text) {
-            const length = character.charCodeAt(0) < 0x80 ? 1 : foldCharacter(character).length
-            for (let unit = 0; unit < length; ++unit)
-                starts.push(index)
-            index += character.length
+    // Typing runs the first change at once, then waits until the typing pauses (JOPL-0209).
+    onTypedQueryChanged: {
+        // Text typed after Return is a new search, so nothing opens by itself.
+        openWhenShown = false
+        if (!typedQuery) {
+            // An empty field searches nothing, so the next text runs at once.
+            runSearch(searchPageSize)
+            searchDebounce.waiting = false
+            searchDebounce.stop()
+        } else if (!searchDebounce.running) {
+            runSearch(searchPageSize)
+            searchDebounce.waiting = false
+            searchDebounce.restart()
+        } else {
+            // The search that runs now is for older text, so it stops and its results never show.
+            searchGeneration = library.searchIndex.cancel(0)
+            searchDebounce.waiting = true
+            searchDebounce.restart()
         }
-        starts.push(text.length)
-        return starts
     }
-
-    // Ranges in the original text, so highlights cover the accented characters as written.
-    function matchRanges(text, matcher, folded = foldSearchText(text), limit = Infinity) {
-        matcher.lastIndex = 0
-        const ranges = []
-        let starts = null
-        let hit
-        // A text that folds to itself has the same offsets, so a long note maps no offsets.
-        const same = folded === text
-        while (ranges.length < limit && (hit = matcher.exec(folded)) !== null) {
-            if (same) {
-                ranges.push({start: hit.index, length: hit[0].length})
-                continue
+    Timer {
+        id: searchDebounce
+        property bool waiting: false
+        interval: 150
+        onTriggered: {
+            if (waiting) {
+                waiting = false
+                win.runSearch(win.searchPageSize)
+                restart()
             }
-            starts = starts ?? foldedStarts(text)
-            let end = hit.index + hit[0].length
-            // A match that ends inside one character's expansion covers the whole character.
-            while (end < starts.length - 1 && starts[end] === starts[end - 1])
-                ++end
-            ranges.push({start: starts[hit.index], length: starts[end] - starts[hit.index]})
-        }
-        return ranges
-    }
-
-    // Start an excerpt at a word boundary shortly before the hit, so two lines show the passage.
-    function excerptStart(passage, hit) {
-        if (hit <= 40)
-            return 0
-        const space = passage.lastIndexOf(" ", hit - 30)
-        return space > hit - 50 ? space + 1 : hit - 30
-    }
-
-    // The folded matcher for a search term, or null for an empty term. A term that is one #tag
-    // matches the whole tag only, so #work does not match #workshop.
-    function searchMatcher(term) {
-        const foldedTerm = foldSearchText(term)
-        if (!foldedTerm)
-            return null
-        const tag = MarkdownSections.searchedTag(term)
-        const tail = tag ? "(?!" + MarkdownSections.tagCharacter + ")" : ""
-        return {
-            tag: tag ? foldSearchText(tag).toLowerCase() : "",
-            matcher: new RegExp(foldedTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + tail, "giu")
         }
     }
-
-    // The readable text without its fenced code, or the whole text when it holds no prose.
-    function proseText(passage, code) {
-        if (!code?.length)
-            return passage
-        const prose = []
-        let cursor = 0
-        for (const range of code) {
-            prose.push(passage.slice(cursor, range.start).trim())
-            cursor = range.end
+    // The index or the notes changed, so the shown results run again, as many as are loaded.
+    Timer {
+        id: searchRefresh
+        interval: 100
+        onTriggered: {
+            if (win.typedQuery && !searchDebounce.waiting)
+                win.runSearch(Math.max(win.searchPageSize, win.searchResults.notes.length))
         }
-        prose.push(passage.slice(cursor).trim())
-        return prose.filter(part => !!part).join(" ") || passage
     }
-
-    // Start a prose hit's excerpt no earlier than its prose, so code before it stays out of view.
-    function passageStart(passage, hit, code) {
-        let floor = 0
-        for (const range of code ?? []) {
-            if (range.end <= hit)
-                floor = Math.max(floor, range.end + 1)
-            else if (range.start <= hit)
-                return excerptStart(passage, hit)
+    Connections {
+        target: library.searchIndex
+        function onChanged() {
+            if (win.typedQuery)
+                searchRefresh.restart()
+            if (formatBar.noteQuery)
+                win.runLinkSearch()
         }
-        return Math.max(floor, excerptStart(passage, hit))
-    }
-
-    // The first hit in prose, or the first hit in fenced code when no prose hit exists.
-    function firstSearchHit(passage, matcher, entry) {
-        if (!entry.code?.length)
-            return matchRanges(passage, matcher, entry.folded, 1)[0]
-        const hits = matchRanges(passage, matcher, entry.folded)
-        const inCode = hit => entry.code.some(range => hit.start >= range.start && hit.start < range.end)
-        return hits.find(hit => !inCode(hit)) ?? hits[0]
-    }
-
-    function buildSearchResults(term) {
-        const results = {notes: [], notebooks: []}
-        if (!term)
-            return results
-
-        const search = searchMatcher(term)
-        if (!search)
-            return results
-        const matcher = search.matcher
-        const bodyOnly = []
-        // The search reads each note's ID, notebook and title in the note order, not whole rows.
-        const columns = noteColumns
-        for (let index = 0; index < columns.ids.length; ++index) {
-            const id = columns.ids[index]
-            const notebookId = columns.parentIds[index]
-            const title = columns.titles[index]
-            // A tag search lists the notes whose prose holds the whole tag; titles hold no tags.
-            const titleRanges = search.tag ? [] : matchRanges(title, matcher)
-            const entry = canSearchBodies ? searchBodyAt(id) : undefined
-            const passage = typeof entry?.text === "string" ? entry.text : ""
-            const tagged = !search.tag || !!entry?.tags?.includes(search.tag)
-            const firstHit = passage && tagged ? firstSearchHit(passage, matcher, entry) : undefined
-            if (!titleRanges.length && !(firstHit && tagged))
-                continue
-            const result = {
-                kind: "note", id: id, notebookId: notebookId, title: title,
-                path: path(bookById(notebookId)), titleMatch: !!titleRanges.length,
-                matchRanges: {title: titleRanges}
-            }
-            // The excerpt is made when a row or a test first reads it, so a broad search makes only
-            // the excerpts it shows (JOPL-0210).
-            defineExcerpt(result, () => searchExcerpt(passage, entry, matcher, titleRanges.length, firstHit))
-            if (result.titleMatch)
-                results.notes.push(result)
+        function onResultsReady(generation, term, notes, offset, total, titlesOnly) {
+            if (generation === win.linkSearchGeneration)
+                win.showLinkMatches(notes)
             else
-                bodyOnly.push(result)
+                win.showSearchResults(generation, term, notes, offset, total, titlesOnly)
         }
-        results.notes = results.notes.concat(bodyOnly)
+    }
 
-        for (const notebook of search.tag ? [] : books.rows()) {
-            const titleRanges = matchRanges(notebook.title, matcher)
+    function runLinkSearch() {
+        const term = formatBar.noteQuery
+        linkSearchGeneration = library.searchIndex.search(term, searchPageSize, 1)
+        if (!term)
+            linkMatches = []
+    }
+
+    function showLinkMatches(notes) {
+        linkMatches = notes.map(searchResult)
+    }
+
+    // Starts a search for the field's text; a newer search makes the older ones stop.
+    function runSearch(count) {
+        searchLoadingMore = false
+        searchGeneration = library.searchIndex.search(typedQuery, count)
+        if (!typedQuery)
+            showSearchResults(searchGeneration, "", [], 0, 0, false)
+    }
+
+    function showSearchResults(generation, term, notes, offset, total, titlesOnly) {
+        if (generation !== searchGeneration || offset !== (offset ? searchResults.notes.length : 0))
+            return
+        const page = notes.map(searchResult)
+        const loaded = offset ? searchResults.notes.concat(page) : page
+        const position = offset ? searchListPosition() : null
+        if (!offset)
+            searchNotebooks = notebookResults(term)
+        searchLoadingMore = false
+        searchNoteTotal = total
+        searchTitlesOnly = titlesOnly
+        // The selection reads the results' query, then `query` follows, so the preview's loading
+        // status is spoken before the search's own.
+        resultsQuery = term
+        searchResults = {notes: loaded, notebooks: loaded.length >= total ? searchNotebooks : []}
+        query = term
+        // A new page replaces the list's model, so the list goes back to where it was.
+        if (offset)
+            setSearchPosition(position)
+        if (openWhenShown && !offset && term === typedQuery) {
+            openWhenShown = false
+            if (term)
+                openSearchResult(selectedSearchResult)
+        }
+    }
+
+    // A note result from the index as a plain object with its path. The list and the selection
+    // compare results by identity, so each one is made once.
+    function searchResult(note) {
+        return {
+            kind: "note", id: note.id, notebookId: note.notebookId, title: note.title, titleMatch: note.titleMatch,
+            path: path(bookById(note.notebookId)), excerpt: note.excerpt,
+            matchRanges: {title: Array.from(note.matchRanges.title), excerpt: Array.from(note.matchRanges.excerpt)}
+        }
+    }
+
+    // Return opens the selected result. Typed text whose results have not arrived runs now, and
+    // its first result opens when they do.
+    function acceptSearch() {
+        if (typedQuery && (typedQuery !== query || searchDebounce.waiting)) {
+            searchDebounce.waiting = false
+            runSearch(searchPageSize)
+            openWhenShown = true
+        } else if (query) {
+            openSearchResult(selectedSearchResult)
+        }
+    }
+
+    // Asks for the next page of note results, when the list or the selection reaches the end.
+    function loadMoreSearchResults() {
+        if (searchLoadingMore || !query || searchResults.notes.length >= searchNoteTotal)
+            return
+        searchLoadingMore = true
+        library.searchIndex.more(searchGeneration, searchResults.notes.length, searchPageSize)
+    }
+
+    // The notebooks whose titles hold the term. A tag search lists no notebooks.
+    function notebookResults(term) {
+        const search = SearchText.searchMatcher(term)
+        if (!search || search.tag)
+            return []
+        const results = []
+        for (const notebook of books.rows()) {
+            const titleRanges = SearchText.matchRanges(notebook.title, search.matcher)
             if (titleRanges.length) {
-                results.notebooks.push({
+                results.push({
                     kind: "notebook", id: notebook.id, notebookId: notebook.id, title: notebook.title,
                     path: path(bookById(notebook.parent_id)), emoji: emoji(notebook), titleMatch: true, excerpt: "",
                     matchRanges: {title: titleRanges, excerpt: []}, directNoteCount: noteCount(notebook)
@@ -806,113 +813,8 @@ C.ApplicationWindow {
         return results
     }
 
-    // The ID, notebook and title of every note in the note order, for the search.
-    readonly property var noteColumns: library.noteRows.revision >= 0 ? library.noteRows.columns() : null
-
-    // A title match shows the opening prose. A body match shows the passage around its hit.
-    function searchExcerpt(passage, entry, matcher, titleMatch, firstHit) {
-        const shown = titleMatch ? proseText(passage, entry?.code) : passage
-        const start = titleMatch ? 0 : passageStart(passage, firstHit.start, entry.code)
-        const end = Math.min(shown.length, start + 160)
-        const excerptBody = shown.slice(start, end)
-        const prefix = start ? "…" : ""
-        const ranges = matchRanges(excerptBody, matcher)
-        for (const range of ranges)
-            range.start += prefix.length
-        return {text: prefix + excerptBody + (end < shown.length ? "…" : ""), ranges: ranges}
-    }
-
-    // Gives a note result `excerpt` and `matchRanges.excerpt`, made by `make` on first read.
-    function defineExcerpt(result, make) {
-        let made = null
-        const excerpt = () => made ?? (made = make())
-        Object.defineProperty(result, "excerpt", {enumerable: true, get: () => excerpt().text})
-        Object.defineProperty(result.matchRanges, "excerpt", {enumerable: true, get: () => excerpt().ranges})
-    }
-
-    // Search matches and excerpts use the note's readable text, without Markdown syntax.
-    // HTML notes (markup language 2) are read as HTML, everything else as Markdown.
-    // The entry keeps the ranges of fenced code in the text. It keeps no raw body, and a folded
-    // text equal to the text is the same string, so the window holds each note's text once
-    // (JOPL-0208). JOPL-0209 replaces these entries with a full-text index in C++.
-    function searchBodyEntry(body, markup, generation) {
-        if (typeof body !== "string")
-            return {text: undefined, folded: undefined, tags: [], code: [], generation: generation}
-        const code = []
-        let text = ""
-        for (const part of MarkdownSections.readableParts(body, markup)) {
-            if (text)
-                text += " "
-            if (part.kind === "code")
-                code.push({start: text.length, end: text.length + part.text.length})
-            text += part.text
-        }
-        const tags = MarkdownSections.tags(body, markup).map(tag => foldSearchText(tag).toLowerCase())
-        const folded = foldSearchText(text)
-        return {text: text, folded: folded === text ? text : folded, tags: tags, code: code, generation: generation}
-    }
-
-    // A copy of searchBodies to change and assign back, so the search results update.
-    function copiedSearchBodies() {
-        return Object.assign(Object.create(null), searchBodies)
-    }
-
-    // A large library sends thousands of search bodies at once, and building all their entries
-    // blocks the window for a long time (JOPL-0205). So a body is stored as it arrives, and its
-    // entry is built when a search reads it, or a few at a time between frames until none is left.
-    function queueSearchBodies(batch) {
-        const bodies = copiedSearchBodies()
-        const queued = []
-        for (const id of Object.keys(batch)) {
-            if (bodies[id]?.generation !== searchLoadGeneration) {
-                bodies[id] = {queued: batch}
-                queued.push(id)
-            }
-        }
-        searchBodies = bodies
-        searchEntryQueue = searchEntryQueue.concat(queued)
-        if (queued.length)
-            searchEntryTimer.start()
-    }
-
-    // The search entry of a note, built now if its body is still queued. The built entry replaces
-    // the queued body in place: a search gets the same entry either way, so nothing has to update.
-    function searchBodyAt(id) {
-        const entry = searchBodies[id]
-        if (!entry?.queued)
-            return entry
-        const body = entry.queued[id]
-        const built = searchBodyEntry(body.body, Number(body.markup_language))
-        searchBodies[id] = built
-        return built
-    }
-
-    // Builds queued entries for one short slice of time, so the window keeps drawing.
-    function buildQueuedSearchEntries() {
-        const started = Date.now()
-        const queue = searchEntryQueue
-        while (queue.length && Date.now() - started < 8)
-            searchBodyAt(queue.pop())
-        if (!queue.length)
-            searchEntryTimer.stop()
-    }
-    Timer { id: searchEntryTimer; interval: 1; repeat: true; onTriggered: win.buildQueuedSearchEntries() }
-
-    function recordSearchBody(note) {
-        const bodies = copiedSearchBodies()
-        bodies[note.id] = searchBodyEntry(note.deleted_time ? undefined : note.body, note.markup_language, searchLoadGeneration)
-        searchBodies = bodies
-    }
-
-    // Library has updated the note rows; the search entries of removed notes go too.
-    function reconcileSearchNotes(updated, removed) {
-        const gone = new Set(removed)
-        if (gone.size) {
-            const bodies = copiedSearchBodies()
-            for (const id of gone)
-                delete bodies[id]
-            searchBodies = bodies
-        }
+    // Library has updated the note rows and the search index; a moved row may need its notebook.
+    function reconcileSearchNotes(updated) {
         for (const row of updated)
             resolveSearchNotebook(row.parent_id)
     }
@@ -930,7 +832,6 @@ C.ApplicationWindow {
     }
 
     function retrySearch() {
-        ++searchLoadGeneration
         searchState = "loading"
         library.retrySearchLoad()
     }
@@ -1020,9 +921,9 @@ C.ApplicationWindow {
     }
 
     function updateSearchSelection() {
-        const newQuery = searchSelectionQuery !== query
+        const newQuery = searchSelectionQuery !== resultsQuery
         if (newQuery) {
-            searchSelectionQuery = query
+            searchSelectionQuery = resultsQuery
             searchPreviewRequested = false
             setSearchPosition(null)
         }
@@ -1043,11 +944,14 @@ C.ApplicationWindow {
     }
 
     function moveSearchSelection(step) {
-        if (!searchCount)
+        if (!searchHits.length)
             return
         const index = searchHits.findIndex(isSearchSelected)
-        const next = Math.max(0, Math.min(index + step, searchCount - 1))
+        const next = Math.max(0, Math.min(index + step, searchHits.length - 1))
         selectSearchResult(searchHits[next])
+        // The selection loads the next page before it reaches the last loaded result.
+        if (next >= searchResults.notes.length - 5)
+            loadMoreSearchResults()
         // The list makes the row if it has none yet, and scrolls only as far as it must.
         resultsList.positionViewAtIndex(next, ListView.Contain)
     }
@@ -1356,7 +1260,7 @@ C.ApplicationWindow {
             openNote(openingNote.summary)
     }
     function finishNoteOpen(note, reason) {
-        recordSearchBody(note)
+        library.recordNote(note)
         library.updateNoteSummary(note)
         const notebook = bookById(note.parent_id)
         if (book?.id !== notebook?.id)
@@ -1503,7 +1407,7 @@ C.ApplicationWindow {
         pending = false
         problem = ""
         library.updateNoteSummary(note)
-        recordSearchBody(note)
+        library.recordNote(note)
         current = note
         titleInput.text = note.title
         bodyInput.text = typeof note.body === "string" ? note.body : ""
@@ -1558,9 +1462,8 @@ C.ApplicationWindow {
         pending=true
         library.saveNote(book.id,original,changes)
     }
-    // Library has already put the saved note in the note rows.
+    // Library has already put the saved note in the note rows and the search index.
     function applySave(n){
-        recordSearchBody(n)
         if(creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
             current=n;creating=false
             draftTitleBaseline=n.title
@@ -1741,8 +1644,7 @@ C.ApplicationWindow {
         importRequest = null
         importing = false
         pending = false
-        // Library has already put the imported note in the note rows.
-        recordSearchBody(n)
+        // Library has already put the imported note in the note rows and the search index.
         importer.close()
         showBook(bookById(n.parent_id) ?? null)
         readNote(n)
@@ -1779,8 +1681,6 @@ C.ApplicationWindow {
             discardDraft()
         library.disconnectService()
         closeSearch()
-        searchBodies = Object.create(null)
-        searchEntryQueue = []
         searchNotebookRequests = new Map()
         searchState = "complete"
         openingNote = null
@@ -1818,8 +1718,6 @@ C.ApplicationWindow {
         function onLibraryReady(){
             const connected = library.source === "service"
             win.closeSearch()
-            win.searchBodies=Object.create(null)
-            win.searchEntryQueue=[]
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
@@ -1840,11 +1738,8 @@ C.ApplicationWindow {
             win.pending=false
             if(connected)connection.close()
         }
-        function onSearchBodiesReady(batch){
-            win.queueSearchBodies(batch)
-        }
-        function onSearchNotesReconciled(updated, removed) {
-            win.reconcileSearchNotes(updated, removed)
+        function onSearchNotesReconciled(updated) {
+            win.reconcileSearchNotes(updated)
         }
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
         function onResourceDeleted(id, deleted) {
@@ -2750,10 +2645,7 @@ C.ApplicationWindow {
                         if (text.length && visible && !win.searchActive)
                             win.startSearch()
                     }
-                    onAccepted: {
-                        if (win.query)
-                            win.openSearchResult(win.selectedSearchResult)
-                    }
+                    onAccepted: win.acceptSearch()
                     Keys.onUpPressed:win.moveSearchSelection(-1)
                     Keys.onDownPressed:win.moveSearchSelection(1)
                     Accessible.description:win.searchActive ? win.searchSelectionText : ""
@@ -3512,7 +3404,8 @@ C.ApplicationWindow {
                             editor:bodyInput;enabled:!win.pending;hideIcons:win.refreshingIcons
                             // The link picker finds notes as the main search does (JOPL-0189).
                             searchesNotes:true
-                            noteMatches:formatBar.noteQuery ? win.buildSearchResults(formatBar.noteQuery).notes : []
+                            noteMatches:win.linkMatches
+                            onNoteQueryChanged:win.runLinkSearch()
                         }
                     }
                     // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).
@@ -3590,7 +3483,7 @@ C.ApplicationWindow {
                         objectName:"searchResultCount"
                         visible:!!win.query
                         font.bold:true
-                        text:win.resultCountText(win.searchCount, win.searchState === "complete")
+                        text:win.resultCountText(win.searchCount, win.searchState === "complete" && !win.searchTitlesOnly)
                     }
                     Caption {
                         Layout.fillWidth:true
@@ -3614,6 +3507,9 @@ C.ApplicationWindow {
                         objectName:"searchResultsList"
                         model:win.searchHits
                         reuseItems:true
+                        // The next page of results loads as the list reaches its end (JOPL-0209).
+                        onAtYEndChanged: if (atYEnd) win.loadMoreSearchResults()
+                        onContentHeightChanged: if (atYEnd) win.loadMoreSearchResults()
                         boundsBehavior:Flickable.StopAtBounds
                         header:Item {
                             width:resultsList.width
@@ -3630,16 +3526,17 @@ C.ApplicationWindow {
                                     visible:!win.query || !win.searchCount
                                     wrapMode:Text.Wrap
                                     text:!win.query ? qsTr("Enter a note title, notebook name, or phrase.")
-                                         : win.searchState === "complete" ? qsTr("No matches.") : qsTr("No matches so far.")
+                                         : win.searchState === "complete" && !win.searchTitlesOnly ? qsTr("No matches.") : qsTr("No matches so far.")
                                 }
                                 K.InlineMessage {
                                     id:searchLoadMessage
                                     objectName:"searchLoadMessage"
                                     Layout.fillWidth:true
-                                    visible:!!win.query && win.searchState !== "complete"
+                                    visible:!!win.query && (win.searchState !== "complete" || win.searchTitlesOnly)
                                     type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
                                     text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
-                                                                       : qsTr("Loading note contents…")
+                                         : win.searchTitlesOnly ? qsTr("Searching note titles only until the search index is ready.")
+                                         : qsTr("Loading note contents…")
                                     Accessible.role:win.searchState === "failed" ? Accessible.AlertMessage : Accessible.StatusBar
                                     Accessible.name:text
                                     Announcer {target:searchLoadMessage}

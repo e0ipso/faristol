@@ -226,9 +226,9 @@ TestCase {
             return false
         }
         const deadline = Date.now() + stepLimit
-        // The index is warm when the source has sent every body and the window has built every
-        // search entry.
-        const indexed = () => win.searchState === "complete" && win.searchEntryQueue.length === 0
+        // The index is warm when the source has sent every body and the search index holds them
+        // (JOPL-0209).
+        const indexed = () => win.searchState === "complete"
         while (!indexed() && Date.now() < deadline)
             wait(5)
         record("Search index ready after start", indexed() ? Date.now() - started : null, "ms", null)

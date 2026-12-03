@@ -1,6 +1,7 @@
 #include "Library.h"
 #include "Api.h"
 #include "SyncTarget.h"
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -16,9 +17,10 @@
 
 using namespace Qt::StringLiterals;
 
-Library::Library(Api *service, QObject *parent)
+Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     : QObject(parent)
     , service(service)
+    , index(&allNotes, indexDirectory, this)
 {
     attach(service);
     attach(&fixture);
@@ -47,6 +49,9 @@ void Library::attach(LibrarySource *source)
         });
         notebookModel.reset(folders);
         noteModel.reset(notes);
+        // The index opens before the source reads its bodies, so the source can skip the
+        // unchanged ones.
+        openIndex(source, notes);
         Q_EMIT libraryReady(folders, notes);
     });
     connect(source, &LibrarySource::failed, this, &Library::failed);
@@ -57,14 +62,36 @@ void Library::attach(LibrarySource *source)
         load = next;
         Q_EMIT loadingChanged();
     });
-    relay(source, &LibrarySource::searchBodiesReady, &Library::searchBodiesReady);
+    // The bodies go to the search index; the window never holds them (JOPL-0209).
+    connect(source, &LibrarySource::searchBodiesReady, this, [this, source](const QVariantMap &bodies) {
+        if (source != active)
+            return;
+        indexBodies(bodies);
+        Q_EMIT searchBodiesReady(bodies);
+    });
     connect(source, &LibrarySource::searchNotesReconciled, this, [this, source](const QVariantList &updated, const QStringList &removed) {
         if (source != active)
             return;
         reconcileNotes(updated, removed);
+        index.remove(removed);
+        for (const auto &value : updated) {
+            const auto row = value.toMap();
+            if (row.contains(u"title"_s))
+                index.retitle(row.value(u"id"_s).toString(), row.value(u"title"_s).toString());
+        }
         Q_EMIT searchNotesReconciled(updated, removed);
     });
-    relay(source, &LibrarySource::searchLoadFinished, &Library::searchLoadFinished);
+    // A finished load is reported once the index holds every body that the load read.
+    connect(source, &LibrarySource::searchLoadFinished, this, [this, source](bool complete) {
+        if (source != active)
+            return;
+        index.flush([this, source, complete]() {
+            if (source != active)
+                return;
+            index.optimize();
+            Q_EMIT searchLoadFinished(complete);
+        });
+    });
     relay(source, &LibrarySource::noteReady, &Library::noteReady);
     relay(source, &LibrarySource::noteOpenFailed, &Library::noteOpenFailed);
     relay(source, &LibrarySource::notePreviewReady, &Library::notePreviewReady);
@@ -75,6 +102,7 @@ void Library::attach(LibrarySource *source)
         if (source != active)
             return;
         noteModel.upsert(note);
+        recordNote(note);
         Q_EMIT saved(note);
     });
     relay(source, &LibrarySource::saveConflict, &Library::saveConflict);
@@ -125,6 +153,71 @@ void Library::reconcileNotes(const QVariantList &updated, const QStringList &rem
     }
 }
 
+void Library::openIndex(LibrarySource *source, const QVariantList &notes)
+{
+    // Only notes with a readable body stay in the index: one that is now encrypted, locked or in
+    // the trash leaves it.
+    QStringList ids;
+    ids.reserve(notes.size());
+    for (const auto &value : notes) {
+        const auto row = value.toMap();
+        const auto flag = [&row](const QString &key) {
+            return row.value(key).toLongLong() != 0;
+        };
+        if (!flag(u"encryption_applied"_s) && !flag(u"is_locked"_s) && !flag(u"deleted_time"_s))
+            ids.append(row.value(u"id"_s).toString());
+    }
+    source->setIndexedStamps(index.open(indexName(source), ids));
+}
+
+QString Library::indexName(const LibrarySource *source) const
+{
+    if (source == service)
+        return u"service-"_s + QString::number(service->connectedPort());
+    if (source == &folder) {
+        const auto path = QFileInfo(syncFolder).canonicalFilePath();
+        return u"folder-"_s + QString::fromLatin1(QCryptographicHash::hash((path.isEmpty() ? syncFolder : path).toUtf8(), QCryptographicHash::Sha1).toHex());
+    }
+    return u"fixture"_s;
+}
+
+QVariantMap Library::indexEntry(const QVariantMap &note)
+{
+    const auto body = note.value(u"body"_s);
+    if (body.typeId() != QMetaType::QString || note.value(u"deleted_time"_s).toLongLong())
+        return {};
+    return {{u"id"_s, note.value(u"id"_s)},
+            {u"title"_s, note.value(u"title"_s)},
+            {u"body"_s, body},
+            {u"markup_language"_s, note.value(u"markup_language"_s, 1)}};
+}
+
+void Library::indexBodies(const QVariantMap &bodies)
+{
+    QVariantList entries;
+    entries.reserve(bodies.size());
+    for (auto body = bodies.cbegin(); body != bodies.cend(); ++body) {
+        auto entry = body->toMap();
+        const auto row = noteModel.get(body.key()).toMap();
+        entry.insert(u"id"_s, body.key());
+        entry.insert(u"title"_s, row.value(u"title"_s));
+        entries.append(entry);
+    }
+    index.write(entries);
+}
+
+void Library::recordNote(const QVariantMap &note)
+{
+    const auto id = note.value(u"id"_s).toString();
+    if (id.isEmpty())
+        return;
+    const auto entry = indexEntry(note);
+    if (entry.isEmpty())
+        index.remove({id});
+    else
+        index.write({entry});
+}
+
 void Library::updateNoteSummary(const QVariantMap &note)
 {
     const auto id = note.value(u"id"_s).toString();
@@ -137,6 +230,7 @@ void Library::updateNoteSummary(const QVariantMap &note)
     for (auto field = summary.cbegin(); field != summary.cend(); ++field) {
         if (row.value(field.key()) != field.value()) {
             noteModel.update(id, summary);
+            index.retitle(id, note.value(u"title"_s).toString());
             return;
         }
     }
@@ -191,6 +285,11 @@ ShelfRows *Library::shelfLines()
 ShelfRows *Library::previewLines()
 {
     return &previewLineRows;
+}
+
+SearchIndex *Library::searchIndex()
+{
+    return &index;
 }
 
 QString Library::resourceKey(const LibrarySource *source, const QString &id) const
@@ -391,6 +490,7 @@ void Library::activate(LibrarySource *source)
     active = source;
     // With no library open, no rows show. A library that becomes active sets its rows next.
     if (!source) {
+        index.close();
         notebookModel.reset({});
         noteModel.reset({});
     }

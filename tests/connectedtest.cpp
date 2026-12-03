@@ -454,6 +454,25 @@ public:
         QSettings().clear();
     }
 
+    // The temporary folder of the search indexes (JOPL-0209); tests never use the user's cache.
+    QString searchIndexFolder;
+
+    // Removes every search index, so a test never finds the notes that an earlier test indexed
+    // under the same IDs. An index that is open keeps its removed file until it closes.
+    Q_INVOKABLE void clearSearchIndexes()
+    {
+        QDir(searchIndexFolder).removeRecursively();
+        QDir().mkpath(searchIndexFolder);
+    }
+
+    // Locks the search index folder, so an index that opens next cannot, as when the cache folder
+    // is not writable, or unlocks it.
+    Q_INVOKABLE bool lockSearchIndex(bool locked)
+    {
+        const auto owner = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+        return QFile::setPermissions(searchIndexFolder, locked ? QFileDevice::Permissions() : owner);
+    }
+
     // The Word import fixtures (JOPL-0139), such as report.docx.
     QString wordFolder() const
     {
@@ -1229,8 +1248,11 @@ public:
     ConnectedSetup()
     {
         QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, u"127.0.0.1"_s, fixture.unexpectedPort()));
+        if (!indexDir.isValid())
+            qFatal("Could not create a disposable search index folder");
+        fixture.searchIndexFolder = indexDir.path();
         service = std::make_unique<Api>();
-        library = std::make_unique<Library>(service.get());
+        library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
     }
 
     ~ConnectedSetup() override
@@ -1275,6 +1297,7 @@ public Q_SLOTS:
 
 private:
     QTemporaryDir settingsDir;
+    QTemporaryDir indexDir;
     ConnectedFixture fixture;
     QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
     std::unique_ptr<Api> service;

@@ -4,6 +4,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
+#include <memory>
+
+class IndexStamps;
 
 // One source of notebooks and notes: the Web Clipper service, the in-memory sample library or,
 // later, a sync folder. Every operation answers through the signals below.
@@ -57,7 +60,8 @@ Q_SIGNALS:
     // just before libraryReady or until the read is dropped. `total` is the number of items, or
     // 0 while it is not known; `loaded` is the number read so far.
     void loadProgress(bool loading, int loaded, int total);
-    // Maps each note ID to {body, markup_language}, so excerpts read HTML notes as HTML.
+    // Maps each note ID to {body, markup_language, stamp}, so excerpts read HTML notes as HTML.
+    // `stamp` changes when the note's file does; a source without files leaves it out.
     void searchBodiesReady(QVariantMap bodies);
     // Notes whose details no longer match the library list: moved or renamed rows, and IDs the source no longer has.
     void searchNotesReconciled(QVariantList updated, QStringList removed);
@@ -82,6 +86,10 @@ Q_SIGNALS:
     void resourceDeleted(QString id, bool deleted);
 
 public:
+    // The stamps of the notes in the search index of this library (JOPL-0209). Library sets them
+    // before the source reads the search bodies; a source may skip the notes whose stamp matches.
+    void setIndexedStamps(std::shared_ptr<const IndexStamps> stamps);
+
     // Folio reads an image into memory and shows it as a data URL, so it refuses a larger one.
     static constexpr qint64 maxResourceSize = 32 * 1024 * 1024;
     // A video or another file never goes into memory: its bytes go to a read-only session copy in
@@ -94,6 +102,9 @@ public:
     static bool validResourceId(const QString &id);
 
 protected:
+    // The stamps that setIndexedStamps gave, or null.
+    std::shared_ptr<const IndexStamps> indexedStamps;
+
     using RowsReady = std::function<void(QVariantList)>;
     using Failure = std::function<void(QString)>;
     using LibraryListed = std::function<void(QVariantList, QVariantList)>;
@@ -112,7 +123,7 @@ protected:
 
     // Lists the folders, then the notes, and gives both lists to `listed`.
     void listLibrary(LibraryListed listed, Failure failure);
-    // One searchBodiesReady entry for a note as the reader gets it.
+    // One searchBodiesReady entry for a note as the reader gets it, without a stamp.
     static QVariantMap searchBodyEntry(const QVariantMap &note);
     // One resourceLoaded entry: {id, title, mime, data}. `title` falls back to `filename`.
     static QVariantMap resourceEntry(const QString &id, const QVariantMap &metadata, const QByteArray &data);

@@ -1,4 +1,4 @@
-qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibraryModel.cpp LibraryModel.h LibraryRows.cpp LibraryRows.h LibrarySource.cpp LibrarySource.h NoteCache.cpp NoteCache.h ShelfRows.cpp ShelfRows.h SidebarRows.cpp SidebarRows.h SyncFolderSource.cpp SyncFolderSource.h SyncTarget.cpp SyncTarget.h)
+qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibraryModel.cpp LibraryModel.h LibraryRows.cpp LibraryRows.h LibrarySource.cpp LibrarySource.h NoteCache.cpp NoteCache.h SearchIndex.cpp SearchIndex.h ShelfRows.cpp ShelfRows.h SidebarRows.cpp SidebarRows.h SyncFolderSource.cpp SyncFolderSource.h SyncTarget.cpp SyncTarget.h)
 # Markdown for the editor, the reader and the import wizard, shared with the QML tests. WordFile
 # runs pandoc as a separate program, so no conversion library is linked (JOPL-0139).
 qt_add_library(folio-markdown STATIC)
@@ -34,8 +34,20 @@ function(folio_add_sample_attachments target)
     )
 endfunction()
 
+# The scripts that SearchIndex runs on its worker threads (JOPL-0209), at :/folio/search.
+function(folio_add_search_scripts target)
+    qt_add_resources(${target} "folio_search_scripts"
+        PREFIX "/folio/search"
+        BASE "${PROJECT_SOURCE_DIR}/src"
+        FILES
+            "${PROJECT_SOURCE_DIR}/src/MarkdownSections.js"
+            "${PROJECT_SOURCE_DIR}/src/SearchText.js"
+    )
+endfunction()
+folio_add_search_scripts(joplin-folio)
+
 target_link_libraries(joplin-folio PRIVATE
-    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus KF6::Kirigami folio-markdownplugin
+    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus Qt6::Sql KF6::Kirigami folio-markdownplugin
 )
 set_target_properties(joplin-folio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
@@ -71,5 +83,6 @@ qt_add_qml_module(joplin-folio
         AnnouncementQueue.js
         MarkdownSections.js
         NoteLink.js
+        SearchText.js
         NotebookArtwork.js
 )

@@ -36,6 +36,7 @@ TestCase {
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
     function init() {
         fixture.clearSettings()
+        fixture.clearSearchIndexes()
     }
 
     function cleanup() {
@@ -2333,6 +2334,7 @@ TestCase {
         tryVerify(() => win.byId.get(data.id)?.title === data.title)
         compare(win.books.rows().filter(book => book.id === data.id).length, 1)
         findChild(win.contentItem, "searchField").text = "okapi"
+        tryCompare(win, "query", "okapi")
         const results = win.searchResults.notes
         compare(results.map(result => result.id), [noteId])
         compare(results[0].notebookId, data.id)
@@ -2352,8 +2354,8 @@ TestCase {
         tryCompare(win, "searchState", "complete")
 
         verify(!win.notes.rows().some(note => note.id === deletedId))
-        verify(!(deletedId in win.searchBodies))
         findChild(win.contentItem, "searchField").text = "okapi"
+        tryCompare(win, "query", "okapi")
         compare(win.searchResults.notes.map(result => result.id), [noteId])
         compare(findChild(win.contentItem, "searchLoadMessage").visible, false)
     }
@@ -2373,6 +2375,7 @@ TestCase {
         verify(win.notes.rows().some(note => note.id === noteId))
 
         findChild(win.contentItem, "searchField").text = "okapi"
+        tryCompare(win, "query", "okapi")
         tryCompare(findChild(win.contentItem, "searchLoadMessage"), "visible", true)
         compare(win.searchResults.notes.length, 0)
         win.retrySearch()
@@ -2381,7 +2384,8 @@ TestCase {
         fixture.clearDetailReplies()
         win.retrySearch()
         tryCompare(win, "searchState", "complete")
-        compare(win.searchResults.notes.map(result => result.id), [noteId])
+        // The results run again once the index holds the body (JOPL-0209).
+        tryVerify(() => win.searchResults.notes.map(result => result.id).join() === noteId)
     }
 
     function test_bodySearchAfterOpen_data() {
@@ -2399,6 +2403,7 @@ TestCase {
 
         const searchField = findChild(win.contentItem, "searchField")
         searchField.text = "zebrafish"
+        tryCompare(win, "query", "zebrafish")
         compare(win.searchResults.notes.map(result => result.id), [noteId])
         win.closeSearch()
 
@@ -2410,8 +2415,10 @@ TestCase {
 
         win.home()
         searchField.text = "zebrafish"
+        tryCompare(win, "query", "zebrafish")
         compare(win.searchState, "complete")
-        compare(win.searchResults.notes.map(result => result.id), data.matches)
+        // The opened note reaches the search index on its worker thread (JOPL-0209).
+        tryVerify(() => win.searchResults.notes.map(result => result.id).join() === data.matches.join())
     }
 
     function test_invalid_data() {

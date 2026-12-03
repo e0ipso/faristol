@@ -9,13 +9,13 @@ include(CTest)
 include(KDEClangFormat)
 include(ECMFindQmlModule)
 include(FeatureSummary)
-kde_clang_format(src/Api.h src/Api.cpp src/FixtureSource.h src/FixtureSource.cpp src/Library.h src/Library.cpp src/LibraryModel.h src/LibraryModel.cpp src/LibraryRows.h src/LibraryRows.cpp src/LibrarySource.h src/LibrarySource.cpp src/NoteCache.h src/NoteCache.cpp src/ShelfRows.h src/ShelfRows.cpp src/SidebarRows.h src/SidebarRows.cpp src/MarkdownDocument.h src/MarkdownDocument.cpp src/MarkdownSource.h src/MarkdownSource.cpp src/MarkdownWriter.h src/MarkdownWriter.cpp src/SyncFolderSource.h src/SyncFolderSource.cpp src/SyncTarget.h src/SyncTarget.cpp src/main.cpp tests/quicktest.cpp tests/bench/largelibrarybench.cpp)
+kde_clang_format(src/Api.h src/Api.cpp src/FixtureSource.h src/FixtureSource.cpp src/Library.h src/Library.cpp src/LibraryModel.h src/LibraryModel.cpp src/LibraryRows.h src/LibraryRows.cpp src/LibrarySource.h src/LibrarySource.cpp src/NoteCache.h src/NoteCache.cpp src/SearchIndex.h src/SearchIndex.cpp src/ShelfRows.h src/ShelfRows.cpp src/SidebarRows.h src/SidebarRows.cpp src/MarkdownDocument.h src/MarkdownDocument.cpp src/MarkdownSource.h src/MarkdownSource.cpp src/MarkdownWriter.h src/MarkdownWriter.cpp src/SyncFolderSource.h src/SyncFolderSource.cpp src/SyncTarget.h src/SyncTarget.cpp src/main.cpp tests/quicktest.cpp tests/bench/largelibrarybench.cpp)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network DBus)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network DBus Sql)
 find_package(KF6Kirigami 6.0 REQUIRED)
 # The settings and form dialogs use the kirigami-addons FormCard QML module. Only its run-time
 # QML module is needed, not the KF6KirigamiAddons development package.

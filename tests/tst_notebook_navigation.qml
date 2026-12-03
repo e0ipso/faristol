@@ -272,12 +272,15 @@ TestCase {
         tryCompare(field, "activeFocus", true)
         for (const letter of "depth")
             keyClick(letter)
-        compare(win.query, "depth")
+        tryCompare(win, "query", "depth")
         const results = visibleItem(item => item.objectName === "searchResultsScroll", "Search results")
         const preview = visibleItem(item => item.objectName === "searchPreviewScroll", "Search preview")
         verify(results.x < preview.mapToItem(results.parent, 0, 0).x)
-        compare(win.selectedSearchResult.id, matchingNote.id)
+        // Both titles match; bm25() ranks the note with the shorter body first (JOPL-0209).
+        compare(win.selectedSearchResult.id, deepestNote.id)
         keyClick(Qt.Key_Down)
+        compare(win.selectedSearchResult.id, matchingNote.id)
+        keyClick(Qt.Key_Up)
         const selected = visibleItem(item => item.objectName === "searchResultRow"
             && item.modelData.id === deepestNote.id, "Deepest note result", results)
         verify(selected.highlighted)
@@ -1642,7 +1645,12 @@ TestCase {
         compare(win.current.title, "Created note")
         compare(win.notes.at(0).id, win.current.id)
         verify(!win.notes.rows().some(note => String(note.id).startsWith("local-")))
-        compare(win.buildSearchResults("Created body").notes.length, 1)
+        // The search index finds the new note's body (JOPL-0209).
+        win.startSearch()
+        findChild(win.contentItem, "searchField").text = "Created body"
+        tryCompare(win, "query", "Created body")
+        tryVerify(() => win.searchResults.notes.length === 1)
+        win.closeSearch()
         const keys = fixture.settingsKeys()
         verify(!keys.some(key => /sample|stored/i.test(key)), "No sample edits in settings: " + JSON.stringify(keys))
 

@@ -136,12 +136,20 @@ private:
     // file is gone, and searchLoadFinished last.
     void readSearchBodies(const QStringList &ids);
     // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
-    static void readBodies(const QString &folder, bool canWrite, const QStringList &ids, BodyBatches &batches, QPromise<void> &promise);
+    // Skips the notes that `known`, the search index's stamps, holds unchanged.
+    static void readBodies(const QString &folder,
+                           bool canWrite,
+                           const QStringList &ids,
+                           const std::shared_ptr<const IndexStamps> &known,
+                           BodyBatches &batches,
+                           QPromise<void> &promise);
     void emitSearchBatch(BodyBatches &batches);
     // The file of the note `id` and its stamp, or nothing when `id` is not an item ID or the file
     // is not a regular file.
     std::optional<NoteCache::Stamp> noteFile(const QString &id, QFileInfo &info) const;
     static NoteCache::Stamp stamp(const QFileInfo &info);
+    // The search index stamp of a note file: its size and modification time.
+    static QString indexStamp(const QFileInfo &info);
     // Reads the item file `id` again, so an opened note shows its current content, and calls
     // `done` with the note for the reader, or nothing, after control returns to the event loop.
     void readNote(const QString &id, std::function<void(std::optional<QVariantMap>)> done);
