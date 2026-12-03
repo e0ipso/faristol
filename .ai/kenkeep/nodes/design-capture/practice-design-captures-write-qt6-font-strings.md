@@ -24,5 +24,5 @@ Before each launch, the font probe `docs/tools/design-capture/font-weight.qml` r
 <!-- kk:related:start -->
 # Related
 
-- Related: [map-qml-tests-load-product-qml-from-src](map-qml-tests-load-product-qml-from-src.md)
+- Related: [map-qml-tests-load-product-qml-from-src](../qml-testing/map-qml-tests-load-product-qml-from-src.md)
 <!-- kk:related:end -->

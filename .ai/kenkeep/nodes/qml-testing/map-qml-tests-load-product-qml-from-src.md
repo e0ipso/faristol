@@ -25,5 +25,5 @@ The app is different from the tests. `qt_add_qml_module` in `src/CMakeLists.txt`
 <!-- kk:related:start -->
 # Related
 
-- Related: [practice-design-captures-write-qt6-font-strings](practice-design-captures-write-qt6-font-strings.md)
+- Related: [practice-design-captures-write-qt6-font-strings](../design-capture/practice-design-captures-write-qt6-font-strings.md)
 <!-- kk:related:end -->

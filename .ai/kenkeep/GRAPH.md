@@ -1,17 +1,17 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:22d54e9f453646ebd511b05bfa18e16ab360ee10e42f1b0f8a98cef782e3892a'
-node_count: 32
+nodes_hash: 'sha256:4884c2726719a2d71e082e1f3e601cd5a5bb32e7eee8447d99761e6db99dc634'
+node_count: 35
 ---
 # kenkeep Graph
 
-Total nodes: 32
+Total nodes: 35
 
 ## map-announcer-speaks-status-text-that-stays-shown
 
 - **kind:** map
 - **title:** Announcer speaks status text that stays shown past one event-loop turn
-- **path:** map-announcer-speaks-status-text-that-stays-shown.md
+- **path:** accessibility/map-announcer-speaks-status-text-that-stays-shown.md
 - **tags:** accessibility, orca, qml
 - **relates_to:** practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop
 
@@ -19,7 +19,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** Design captures press controls by AT-SPI accessible name
-- **path:** map-design-captures-press-controls-by-atspi-name.md
+- **path:** design-capture/map-design-captures-press-controls-by-atspi-name.md
 - **tags:** design-capture, accessibility, atspi
 - **relates_to:** practice-design-captures-write-qt6-font-strings, practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop
 
@@ -27,7 +27,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** Design captures serve src/Sample.js through fixture.py
-- **path:** map-design-captures-serve-the-sample-library-through-fixture-py.md
+- **path:** design-capture/map-design-captures-serve-the-sample-library-through-fixture-py.md
 - **tags:** design-capture, fixtures, testing
 - **relates_to:** map-design-captures-press-controls-by-atspi-name
 
@@ -35,7 +35,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** MarkdownDocument registers each note image under two resource names
-- **path:** map-markdowndocument-registers-images-under-two-resource-names.md
+- **path:** editor-rendering/map-markdowndocument-registers-images-under-two-resource-names.md
 - **tags:** cpp, qt6, qtextdocument, images, editor
 - **relates_to:** map-notestyle-is-the-single-note-content-stylesheet
 
@@ -43,7 +43,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** MarkdownWriter keeps emphasis valid with numeric character references
-- **path:** map-markdownwriter-keeps-emphasis-flanking-with-character-references.md
+- **path:** editor-rendering/map-markdownwriter-keeps-emphasis-flanking-with-character-references.md
 - **tags:** markdown, editor, commonmark
 - **relates_to:** map-notesections-are-the-single-note-body-render-path
 
@@ -51,7 +51,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** NoteSections is the one render path for note bodies
-- **path:** map-notesections-are-the-single-note-body-render-path.md
+- **path:** editor-rendering/map-notesections-are-the-single-note-body-render-path.md
 - **tags:** qml, reader, search, rendering
 - **relates_to:** practice-qml-javascript-engine-limits
 
@@ -59,7 +59,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** NoteStyle is the one stylesheet for note content
-- **path:** map-notestyle-is-the-single-note-content-stylesheet.md
+- **path:** editor-rendering/map-notestyle-is-the-single-note-content-stylesheet.md
 - **tags:** qml, cpp, rendering, editor, reader, kde
 - **relates_to:** map-notesections-are-the-single-note-body-render-path
 
@@ -67,7 +67,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** QML tests load product QML from src at run time
-- **path:** map-qml-tests-load-product-qml-from-src.md
+- **path:** qml-testing/map-qml-tests-load-product-qml-from-src.md
 - **tags:** testing, qml, build
 - **relates_to:** practice-design-captures-write-qt6-font-strings
 
@@ -75,7 +75,7 @@ Total nodes: 32
 
 - **kind:** map
 - **title:** QML tests run on Qt's offscreen platform
-- **path:** map-qml-tests-run-on-the-offscreen-platform.md
+- **path:** qml-testing/map-qml-tests-run-on-the-offscreen-platform.md
 - **tags:** testing, qml, offscreen, window, shortcuts
 - **relates_to:** practice-seed-window-size-in-settings-before-opening-main
 
@@ -83,7 +83,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Bind ComboBox currentIndex to an index read from the model
-- **path:** practice-bind-combobox-currentindex-to-an-index-read-from-the-model.md
+- **path:** qml-ui/practice-bind-combobox-currentindex-to-an-index-read-from-the-model.md
 - **tags:** qml, combobox, settings, bindings
 - **relates_to:** practice-read-and-write-folio-settings-explicitly
 
@@ -91,7 +91,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Bind harness objects to TestCase properties in QML tests
-- **path:** practice-bind-harness-objects-to-testcase-properties.md
+- **path:** qml-testing/practice-bind-harness-objects-to-testcase-properties.md
 - **tags:** testing, qml, qmllint
 - **relates_to:** map-qml-tests-load-product-qml-from-src
 
@@ -99,7 +99,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Build FormCard settings rows from AbstractFormDelegate with real controls
-- **path:** practice-build-formcard-settings-rows-from-abstractformdelegate.md
+- **path:** qml-ui/practice-build-formcard-settings-rows-from-abstractformdelegate.md
 - **tags:** qml, kde, formcard, accessibility, settings
 - **relates_to:** practice-store-typed-spinbox-values-when-editing-finishes
 
@@ -107,7 +107,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Delete a library resource only when no note can link it
-- **path:** practice-delete-library-resources-only-when-no-note-can-link-them.md
+- **path:** joplin-sync/practice-delete-library-resources-only-when-no-note-can-link-them.md
 - **tags:** joplin, sync, filesystem, resources, attachments
 - **relates_to:** practice-learn-sync-folder-note-ids-with-watchsynccreations
 
@@ -115,7 +115,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Design captures write Qt 6 font strings and check font weights
-- **path:** practice-design-captures-write-qt6-font-strings.md
+- **path:** design-capture/practice-design-captures-write-qt6-font-strings.md
 - **tags:** design-capture, fonts, qt6, kde
 - **relates_to:** map-qml-tests-load-product-qml-from-src
 
@@ -123,7 +123,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Fail QML suites on binding-loop warnings with ctest FAIL_REGULAR_EXPRESSION
-- **path:** practice-fail-ctest-on-qml-binding-loop-warnings.md
+- **path:** qml-testing/practice-fail-ctest-on-qml-binding-loop-warnings.md
 - **tags:** testing, qml, ctest, bindings
 - **relates_to:** map-notestyle-is-the-single-note-content-stylesheet
 
@@ -131,14 +131,14 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Joplin file sync applies a file only when its updated_time is newer
-- **path:** practice-joplin-file-sync-applies-only-newer-updated-time.md
+- **path:** joplin-sync/practice-joplin-file-sync-applies-only-newer-updated-time.md
 - **tags:** joplin, sync, filesystem
 
 ## practice-keep-text-positions-not-qtextblock-handles-across-edits
 
 - **kind:** practice
 - **title:** Keep text positions, not QTextBlock handles, across document edits
-- **path:** practice-keep-text-positions-not-qtextblock-handles-across-edits.md
+- **path:** editor-rendering/practice-keep-text-positions-not-qtextblock-handles-across-edits.md
 - **tags:** cpp, qt6, editor, qtextdocument, tables
 - **relates_to:** map-markdowndocument-registers-images-under-two-resource-names
 
@@ -146,7 +146,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Keep the import wizard a Qt Quick Controls Dialog
-- **path:** practice-keep-the-import-wizard-a-qt-quick-controls-dialog.md
+- **path:** qml-ui/practice-keep-the-import-wizard-a-qt-quick-controls-dialog.md
 - **tags:** qml, kde, dialog, import
 - **relates_to:** practice-name-accelerator-buttons-for-accessibility
 
@@ -154,30 +154,46 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Learn random sync-folder note IDs with fixture.watchSyncCreations
-- **path:** practice-learn-sync-folder-note-ids-with-watchsynccreations.md
+- **path:** qml-testing/practice-learn-sync-folder-note-ids-with-watchsynccreations.md
 - **tags:** testing, qml, harness, sync, linux
+
+## practice-make-each-undo-step-change-the-editor-text
+
+- **kind:** practice
+- **title:** Make each editor Undo change the text; test it with the event loop running
+- **path:** editor-rendering/practice-make-each-undo-step-change-the-editor-text.md
+- **tags:** cpp, qt6, qtextdocument, editor, undo, testing
+- **relates_to:** practice-keep-text-positions-not-qtextblock-handles-across-edits
 
 ## practice-measure-streaming-memory-with-peak-resident-reset
 
 - **kind:** practice
 - **title:** Measure streaming memory with a peak-resident reset and sparse files
-- **path:** practice-measure-streaming-memory-with-peak-resident-reset.md
+- **path:** qml-testing/practice-measure-streaming-memory-with-peak-resident-reset.md
 - **tags:** testing, memory, linux, attachments
 - **relates_to:** practice-simulate-file-drops-with-the-harness-dragfiles
 
 ## practice-name-accelerator-buttons-for-accessibility
 
 - **kind:** practice
-- **title:** Give buttons with & accelerators an explicit accessible name
-- **path:** practice-name-accelerator-buttons-for-accessibility.md
+- **title:** Give & accelerator buttons an accessible name; mark them only while enabled
+- **path:** accessibility/practice-name-accelerator-buttons-for-accessibility.md
 - **tags:** qml, accessibility, orca, shortcuts
 - **relates_to:** practice-keep-the-import-wizard-a-qt-quick-controls-dialog
+
+## practice-put-note-drag-sources-under-the-row
+
+- **kind:** practice
+- **title:** Put a note drag source under its row, not over it
+- **path:** qml-ui/practice-put-note-drag-sources-under-the-row.md
+- **tags:** qml, drag-and-drop, testing, offscreen
+- **relates_to:** practice-simulate-file-drops-with-the-harness-dragfiles, map-qml-tests-run-on-the-offscreen-platform
 
 ## practice-qml-javascript-engine-limits
 
 - **kind:** practice
 - **title:** Qt's QML JavaScript engine lacks some modern JS features
-- **path:** practice-qml-javascript-engine-limits.md
+- **path:** qml-ui/practice-qml-javascript-engine-limits.md
 - **tags:** qml, javascript, qt6, regex, testing
 - **relates_to:** map-notesections-are-the-single-note-body-render-path
 
@@ -185,14 +201,14 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Read and write stored Folio settings with value() and setValue()
-- **path:** practice-read-and-write-folio-settings-explicitly.md
+- **path:** qml-ui/practice-read-and-write-folio-settings-explicitly.md
 - **tags:** settings, qml, persistence
 
 ## practice-replace-sync-files-atomically-with-std-filesystem-rename
 
 - **kind:** practice
 - **title:** Replace files atomically with std::filesystem::rename
-- **path:** practice-replace-sync-files-atomically-with-std-filesystem-rename.md
+- **path:** joplin-sync/practice-replace-sync-files-atomically-with-std-filesystem-rename.md
 - **tags:** cpp, qt6, filesystem, sync
 - **relates_to:** practice-joplin-file-sync-applies-only-newer-updated-time
 
@@ -200,7 +216,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Run Joplin Desktop offline in Bubblewrap for sync round-trip checks
-- **path:** practice-run-joplin-desktop-offline-in-bubblewrap.md
+- **path:** joplin-sync/practice-run-joplin-desktop-offline-in-bubblewrap.md
 - **tags:** joplin, sync, testing, sandbox
 - **relates_to:** practice-joplin-file-sync-applies-only-newer-updated-time, practice-write-joplin-sync-item-files-without-a-final-newline
 
@@ -208,14 +224,14 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Run Orca checks with a null audio sink and a forced stop
-- **path:** practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop.md
+- **path:** accessibility/practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop.md
 - **tags:** accessibility, orca, testing, headless
 
 ## practice-seed-window-size-in-settings-before-opening-main
 
 - **kind:** practice
 - **title:** Seed the window size in settings before a test opens Main
-- **path:** practice-seed-window-size-in-settings-before-opening-main.md
+- **path:** qml-testing/practice-seed-window-size-in-settings-before-opening-main.md
 - **tags:** testing, qml, window, settings
 - **relates_to:** practice-read-and-write-folio-settings-explicitly, map-qml-tests-run-on-the-offscreen-platform
 
@@ -223,7 +239,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Show help text in a focusable Label, not a TextEdit
-- **path:** practice-show-help-text-in-a-focusable-label.md
+- **path:** accessibility/practice-show-help-text-in-a-focusable-label.md
 - **tags:** qml, accessibility, fonts, kde
 - **relates_to:** map-announcer-speaks-status-text-that-stays-shown
 
@@ -231,7 +247,7 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Simulate file drops in QML tests with fixture.dragFiles
-- **path:** practice-simulate-file-drops-with-the-harness-dragfiles.md
+- **path:** qml-testing/practice-simulate-file-drops-with-the-harness-dragfiles.md
 - **tags:** testing, qml, drag-and-drop, harness
 - **relates_to:** practice-bind-harness-objects-to-testcase-properties
 
@@ -239,15 +255,23 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Store a typed SpinBox value when editing finishes
-- **path:** practice-store-typed-spinbox-values-when-editing-finishes.md
+- **path:** qml-ui/practice-store-typed-spinbox-values-when-editing-finishes.md
 - **tags:** qml, kde, spinbox, settings
 - **relates_to:** practice-read-and-write-folio-settings-explicitly
+
+## practice-wait-a-frame-before-focusing-an-inlinemessage-action
+
+- **kind:** practice
+- **title:** Wait one frame before focusing an InlineMessage action button
+- **path:** qml-ui/practice-wait-a-frame-before-focusing-an-inlinemessage-action.md
+- **tags:** qml, kde, kirigami, focus, accessibility
+- **relates_to:** practice-keep-the-import-wizard-a-qt-quick-controls-dialog
 
 ## practice-wait-for-layout-and-fresh-values-in-qml-tests
 
 - **kind:** practice
 - **title:** Wait for layout and read fresh values in QML tests
-- **path:** practice-wait-for-layout-and-fresh-values-in-qml-tests.md
+- **path:** qml-testing/practice-wait-for-layout-and-fresh-values-in-qml-tests.md
 - **tags:** testing, qml, qttest, flaky-tests
 - **relates_to:** practice-seed-window-size-in-settings-before-opening-main
 
@@ -255,6 +279,6 @@ Total nodes: 32
 
 - **kind:** practice
 - **title:** Write Joplin sync item files without a final newline
-- **path:** practice-write-joplin-sync-item-files-without-a-final-newline.md
+- **path:** joplin-sync/practice-write-joplin-sync-item-files-without-a-final-newline.md
 - **tags:** joplin, sync, filesystem
 - **relates_to:** practice-joplin-file-sync-applies-only-newer-updated-time

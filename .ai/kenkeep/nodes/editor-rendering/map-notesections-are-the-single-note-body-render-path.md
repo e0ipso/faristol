@@ -24,5 +24,5 @@ When note bodies must show something new, such as tags, images or attachments, a
 <!-- kk:related:start -->
 # Related
 
-- Related: [practice-qml-javascript-engine-limits](practice-qml-javascript-engine-limits.md)
+- Related: [practice-qml-javascript-engine-limits](../qml-ui/practice-qml-javascript-engine-limits.md)
 <!-- kk:related:end -->

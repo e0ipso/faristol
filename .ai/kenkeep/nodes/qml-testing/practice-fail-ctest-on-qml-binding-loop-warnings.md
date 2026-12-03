@@ -24,5 +24,5 @@ When you add a QML suite that opens `Main.qml` or a note view, add it to that `s
 <!-- kk:related:start -->
 # Related
 
-- Related: [map-notestyle-is-the-single-note-content-stylesheet](map-notestyle-is-the-single-note-content-stylesheet.md)
+- Related: [map-notestyle-is-the-single-note-content-stylesheet](../editor-rendering/map-notestyle-is-the-single-note-content-stylesheet.md)
 <!-- kk:related:end -->

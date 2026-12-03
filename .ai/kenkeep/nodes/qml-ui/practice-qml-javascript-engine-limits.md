@@ -31,5 +31,5 @@ A `.pragma library` script, for example `src/NotebookArtwork.js`, cannot see QML
 <!-- kk:related:start -->
 # Related
 
-- Related: [map-notesections-are-the-single-note-body-render-path](map-notesections-are-the-single-note-body-render-path.md)
+- Related: [map-notesections-are-the-single-note-body-render-path](../editor-rendering/map-notesections-are-the-single-note-body-render-path.md)
 <!-- kk:related:end -->

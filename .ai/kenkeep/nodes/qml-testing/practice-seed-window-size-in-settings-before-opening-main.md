@@ -25,6 +25,6 @@ A test that needs a specific width writes both `Window/width` and `Window/height
 <!-- kk:related:start -->
 # Related
 
-- Related: [practice-read-and-write-folio-settings-explicitly](practice-read-and-write-folio-settings-explicitly.md)
+- Related: [practice-read-and-write-folio-settings-explicitly](../qml-ui/practice-read-and-write-folio-settings-explicitly.md)
 - Related: [map-qml-tests-run-on-the-offscreen-platform](map-qml-tests-run-on-the-offscreen-platform.md)
 <!-- kk:related:end -->

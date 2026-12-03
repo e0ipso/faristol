@@ -25,8 +25,10 @@ Folio deletes a resource that it stored, such as the images of a failed Word imp
 
 Add the same guards to any new source or delete path.
 
+A delete that fails or never answers (for example when Folio quits) is retried once. `src/Main.qml` puts each entry in the `PendingDeletes` settings category before the request, keyed like Resume (`resumeKey`), as `<resource>` or `<resource>:<note>` where `<note>` is the import's unconfirmed note (JOPL-0196, JOPL-0201). On the next load of that library, `Library::deletePendingResource` checks the note again (a 404 from the service, or no `<note>.md` in the sync folder) before the linked-notes check. After that one retry the entry is dropped, whether the delete succeeded or not.
+
 <!-- kk:related:start -->
 # Related
 
-- Related: [practice-learn-sync-folder-note-ids-with-watchsynccreations](practice-learn-sync-folder-note-ids-with-watchsynccreations.md)
+- Related: [practice-learn-sync-folder-note-ids-with-watchsynccreations](../qml-testing/practice-learn-sync-folder-note-ids-with-watchsynccreations.md)
 <!-- kk:related:end -->

@@ -25,5 +25,5 @@ Do not click toolbar actions at fixed screen positions or read values with OCR o
 # Related
 
 - Related: [practice-design-captures-write-qt6-font-strings](practice-design-captures-write-qt6-font-strings.md)
-- Related: [practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop](practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop.md)
+- Related: [practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop](../accessibility/practice-run-orca-checks-with-a-null-audio-sink-and-forced-stop.md)
 <!-- kk:related:end -->
