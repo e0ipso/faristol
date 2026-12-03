@@ -204,8 +204,9 @@ TestCase {
     readonly property var chunks: Qt.createQmlObject("import com.canpicasoft.folio.markdown; NoteChunks { size: 64 }", this)
 
     // The parts that NoteChunks makes of `body`, once they are ready.
-    function partsOf(body) {
+    function partsOf(body, markup = 1) {
         chunks.body = ""
+        chunks.markup = markup
         chunks.body = body
         tryVerify(() => chunks.parts.length > 0, 5000)
         return chunks.parts
@@ -255,5 +256,71 @@ TestCase {
         verify(parts.length > 1)
         for (const part of parts)
             verify(part.endsWith("\n\n[site]: https://example.com"), JSON.stringify(part))
+    }
+
+    // JOPL-0217: a long HTML body splits between its top-level elements, never inside one, and each
+    // part after the first carries the body's style sheets.
+    function test_chunksCutHtmlBetweenElements() {
+        const filler = "A paragraph that is long enough to pass the part size of this test, more or less."
+        const blocks = [
+            "<style>p { color: red; }</style>", "<h1>Title</h1>", "<p>" + filler + "</p>",
+            "<div><p>" + filler + "</p><p>" + filler + "</p></div>",
+            "<!-- a <p> in a comment -->", "<p>" + filler + "<br>" + filler + "</p>",
+            "<table><tr><td>" + filler + "</td></tr></table>", "<p>Last " + filler + "</p>"
+        ]
+        const body = "<html><body>" + blocks.join("\n") + "</body></html>"
+        const parts = partsOf(body, 2)
+        verify(parts.length > 3, "the body splits: " + parts.length)
+        const style = "<style>p { color: red; }</style>"
+        compare(parts[0] + parts.slice(1).map(part => part.slice(style.length)).join(""), body)
+        for (let index = 1; index < parts.length; ++index) {
+            verify(parts[index].startsWith(style), "part " + index + " starts with the style sheets")
+            const start = parts[index].slice(style.length)
+            verify(/^\s*(<p>|<div>|<table>|<!--|<\/body>)/.test(start), "part " + index + " starts an element: " + JSON.stringify(start.slice(0, 30)))
+        }
+        verify(parts.find(part => part.includes("<div>")).includes("</div>"), "a top-level element stays in one part")
+        chunks.markup = 1
+    }
+
+    // JOPL-0217: NoteChunks places the parts in a column, with estimated heights until the reader
+    // reports the laid-out ones, and lists only the parts that the reader shows.
+    function test_chunksPlaceParts() {
+        const filler = "A paragraph that is long enough to pass the part size of this test, more or less."
+        const parts = partsOf(Array.from({length: 10}, () => filler).join("\n\n"))
+        verify(parts.length > 3)
+        chunks.columnWidth = 100
+        chunks.lineHeight = 10
+        chunks.characterWidth = 5
+        chunks.paragraphSpacing = 2
+        chunks.spacing = 4
+        compare(chunks.count, parts.length)
+        compare(chunks.partY(0), 0)
+        // Each part's estimate is its wrapped lines plus one line and the spacing per paragraph.
+        const estimate = Math.ceil(parts[0].length * 5 / 100) * 10 + (parts[0].split(/\n[ \t]*\n/).length) * 12
+        compare(chunks.partHeight(0), estimate)
+        compare(chunks.partY(1), estimate + 4)
+        compare(chunks.partAt(estimate + 5), 1)
+        compare(chunks.partAt(-10), 0)
+        compare(chunks.partAt(1e9), parts.length - 1)
+
+        const before = chunks.partY(2)
+        verify(!chunks.partMeasured(1))
+        chunks.setPartHeight(1, chunks.partHeight(1) + 30)
+        verify(chunks.partMeasured(1))
+        compare(chunks.partY(2), before + 30, "the parts after a resized part move")
+        compare(chunks.contentHeight, chunks.partY(parts.length - 1) + chunks.partHeight(parts.length - 1))
+
+        chunks.showParts(1, 2, parts.length - 1)
+        compare(chunks.window.rowCount(), 3)
+        chunks.showParts(2, 3, -1)
+        compare(chunks.window.rowCount(), 2)
+        // A new width drops the heights of the parts that are not shown, but keeps the shown ones
+        // until they report again.
+        chunks.setPartHeight(2, 80)
+        chunks.setPartHeight(1, 500)
+        chunks.columnWidth = 200
+        verify(chunks.partHeight(1) < 500, "a hidden part takes its estimate again")
+        compare(chunks.partHeight(2), 80)
+        chunks.showParts(0, -1, -1)
     }
 }

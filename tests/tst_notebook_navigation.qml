@@ -1138,16 +1138,22 @@ TestCase {
         return {fixtureBooks: Sample.books, fixtureNotes: notes}
     }
 
-    // JOPL-0212: a note long enough that the reader lays it out in parts.
-    function partsNoteLibrary() {
+    // JOPL-0212: a note long enough that the reader lays it out in parts. JOPL-0217: with `html`,
+    // the same note as HTML.
+    function partsNoteLibrary(html = false) {
         const notes = Sample.notes()
         const blocks = []
         for (let index = 0; index < 1500; ++index) {
-            blocks.push(index % 100 === 50 ? "```sh\necho step " + index + "\n```"
-                : "Paragraph " + index + " of the very long note, with [a link](https://example.com/" + index + ") to follow.")
+            if (html) {
+                blocks.push(index % 100 === 50 ? "<pre>echo step " + index + "</pre>"
+                    : "<p>Paragraph " + index + " of the very long note, with <a href=\"https://example.com/" + index + "\">a link</a> to follow.</p>")
+            } else {
+                blocks.push(index % 100 === 50 ? "```sh\necho step " + index + "\n```"
+                    : "Paragraph " + index + " of the very long note, with [a link](https://example.com/" + index + ") to follow.")
+            }
         }
-        notes.unshift({id: "long", parent_id: "proc", title: "Very long procedure", body: blocks.join("\n\n"),
-                       markup_language: 1, updated_time: notes[0].updated_time + 1000})
+        notes.unshift({id: "long", parent_id: "proc", title: "Very long procedure", body: blocks.join(html ? "\n" : "\n\n"),
+                       markup_language: html ? 2 : 1, updated_time: notes[0].updated_time + 1000})
         return {fixtureBooks: Sample.books, fixtureNotes: notes}
     }
 
@@ -1165,20 +1171,28 @@ TestCase {
                         && item.getText(0, item.length).includes(text)).length > 0
     }
 
+    function partItems() {
+        return allItems(win.contentItem, item => item.objectName === "noteSectionPart")
+    }
+
     // JOPL-0212: the reader lays out a long note in parts, only near the view. Scrolling lays out the
     // parts that come into view, links in them take the focus, and the view keeps its place when
-    // the note column changes width.
-    function test_longNoteLaysOutPartsNearTheView() {
-        openWindow(partsNoteLibrary())
+    // the note column changes width. JOPL-0217: only the parts near the view have items, and the
+    // same holds for a long HTML note.
+    function test_longNoteLaysOutPartsNearTheView_data() {
+        return [{tag: "Markdown", html: false}, {tag: "HTML", html: true}]
+    }
+    function test_longNoteLaysOutPartsNearTheView(data) {
+        openWindow(partsNoteLibrary(data.html))
         win.openBook(win.byId.get("proc"))
         tryVerify(() => win.current?.id === "long" && !win.pending)
         const view = visibleItem(item => item.objectName === "readerScroll", "Reader").contentItem
-        let parts = []
-        tryVerify(() => (parts = allItems(win.contentItem, item => item.objectName === "noteSectionPart")).length > 10,
-                  5000, "The long note is in parts")
+        tryVerify(() => partItems().length > 0, 5000, "The long note is in parts")
         tryVerify(() => shownBody("Paragraph 0 of"), 5000, "The first part is laid out")
-        const laidOut = parts.filter(part => allItems(part, item => item.objectName === "noteBody").length > 0).length
-        verify(laidOut > 0 && laidOut < parts.length / 2, "Only the parts near the view are laid out: " + laidOut + " of " + parts.length)
+        // The column holds every part, so the view can scroll far beyond the parts that have items.
+        tryVerify(() => view.contentHeight > 20 * view.height, 5000, "The column is as tall as the whole note: " + view.contentHeight)
+        const near = partItems().length
+        verify(near < 20, "Only the parts near the view have items: " + near)
         verify(!shownBody("Paragraph 1499 of"), "The last part is not laid out yet")
 
         let height = -1
@@ -1198,22 +1212,58 @@ TestCase {
         verify(/^https:\/\/example\.com\/\d+$/.test(win.activeFocusItem.href))
 
         // The reader keeps its place in the note when the sidebar hides (JOPL-0202).
+        const focusedHref = win.activeFocusItem.href
         view.contentY = view.originY + (view.contentHeight - view.height) / 2
-        // The part with the focused link stays laid out far below, so look only inside the view.
-        // The parts in view lay out over a few frames.
+        verify(waitForRendering(win.contentItem))
+        compare(win.activeFocusItem?.href, focusedHref, "The part with the focused link keeps its item")
+        // The parts around the view finish laying out first, as when a person reads there.
+        tryVerify(() => partItems().every(part => part.laidOut), 5000, "The parts around the view are laid out")
+        // The part with the focused link stays laid out far below, so look only inside the view. A
+        // section can be taller than the view, as an HTML part is, so take the paragraph at the
+        // view's top. The line at the view's top can be cut by the view's top edge, so its paragraph
+        // starts above the view; then take the next paragraph.
+        const markerTop = body => {
+            const text = body.getText(0, body.length)
+            const markers = /Paragraph \d+ of/g
+            markers.lastIndex = body.positionAt(0, Math.max(0, body.mapFromItem(view, 0, 0).y))
+            for (let marker = markers.exec(text); marker; marker = markers.exec(text)) {
+                const rectangle = body.positionToRectangle(marker.index)
+                const top = body.mapToItem(view, rectangle.x, rectangle.y).y
+                if (top >= 0)
+                    return {marker: marker[0], top: top, lineHeight: rectangle.height}
+            }
+            return null
+        }
+        // Where the scroll stops depends on the part heights, which vary with timing. Move the view
+        // so its top edge cuts the first line of a paragraph, so that case is always tested.
+        const shownMarker = () => {
+            for (const body of allItems(win.contentItem, item => item.objectName === "noteBody" && item.visible)) {
+                const top = body.mapToItem(view, 0, 0).y
+                const found = top < view.height && top + body.height > 0 ? markerTop(body) : null
+                if (found && found.top < view.height)
+                    return found
+            }
+            return null
+        }
+        let cut = null
+        tryVerify(() => !!(cut = shownMarker()), 10000, "A paragraph starts in the view")
+        view.contentY += cut.top + cut.lineHeight / 2
+        verify(waitForRendering(win.contentItem))
+        tryVerify(() => partItems().every(part => part.laidOut), 5000, "The parts around the view are laid out")
         let first = null
-        tryVerify(() => first = allItems(win.contentItem, item => item.objectName === "noteBody" && item.visible
-            && item.mapToItem(view, 0, 0).y >= 0 && item.mapToItem(view, 0, 0).y < view.height
-            && /Paragraph \d+ of/.test(item.getText(0, item.length)))[0], 5000, "A section shows in the view")
-        const marker = /Paragraph \d+ of/.exec(first.getText(0, first.length))[0]
+        tryVerify(() => !!(first = shownMarker()), 10000, "A paragraph shows in the view")
+        verify(first.marker !== cut.marker, "The paragraph cut by the view's top is not taken")
+        const marker = first.marker
         keyClick(Qt.Key_F9)
         tryCompare(sidebarList(), "visible", false)
-        verify(waitForRendering(win.contentItem))
+        tryVerify(() => partItems().every(part => part.laidOut), 5000, "The parts lay out at the new width")
         tryVerify(() => shownBody(marker), 5000, "The section that was in view is still laid out")
         const again = allItems(win.contentItem, item => item.objectName === "noteBody" && item.visible
             && item.getText(0, item.length).includes(marker))[0]
-        const top = again.mapToItem(view, 0, 0).y
-        verify(top > -view.height && top < view.height, "The section stays in view: " + top)
+        const text = again.getText(0, again.length)
+        const rectangle = again.positionToRectangle(text.indexOf(marker))
+        const top = again.mapToItem(view, rectangle.x, rectangle.y).y
+        verify(top > -view.height && top < view.height, "The paragraph stays in view: " + top)
     }
 
     function windowContent(name) {

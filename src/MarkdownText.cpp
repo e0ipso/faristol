@@ -6,6 +6,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QTextImageFormat>
 #include <QVariantMap>
 
@@ -17,6 +18,39 @@ namespace
 // the image's natural size.
 constexpr int OriginalWidthProperty = QTextFormat::UserProperty + 0x160;
 constexpr int OriginalHeightProperty = QTextFormat::UserProperty + 0x161;
+
+// Replaces the content of `target` with that of `source`, keeping the formats of the first block.
+void replaceContent(QTextDocument *target, QTextDocument *source)
+{
+    // An empty placeholder paragraph goes first in the source, so the copy starts at the line break
+    // before the first block and that block keeps its format, as in MarkdownDocument's staged load.
+    const QTextBlock first = source->firstBlock();
+    QTextCursor head(source);
+    head.insertBlock(first.blockFormat(), first.charFormat());
+    head.setPosition(0);
+    head.setBlockFormat(QTextBlockFormat());
+    head.setBlockCharFormat(QTextCharFormat());
+    QTextCursor selection(source);
+    selection.setPosition(source->firstBlock().next().position() - 1);
+    selection.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+    const QTextDocumentFragment fragment(selection);
+
+    const bool undo = target->isUndoRedoEnabled();
+    target->setUndoRedoEnabled(false);
+    target->clear();
+    QTextCursor cursor(target);
+    cursor.beginEditBlock();
+    cursor.insertFragment(fragment);
+    // Remove the empty block that a cleared document starts with, unless a table follows it.
+    const QTextBlock leading = target->firstBlock();
+    if (leading.text().isEmpty() && leading.next().isValid() && !QTextCursor(leading.next()).currentTable()) {
+        QTextCursor remover(target);
+        remover.setPosition(leading.length(), QTextCursor::KeepAnchor);
+        remover.removeSelectedText();
+    }
+    cursor.endEditBlock();
+    target->setUndoRedoEnabled(undo);
+}
 
 QSizeF naturalSize(QTextDocument *document, const QString &name)
 {
@@ -64,10 +98,18 @@ void MarkdownText::setStyle(MarkdownStyle *style)
 
 void MarkdownText::load(const QString &markdown)
 {
-    if (QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr) {
-        document->setMarkdown(markdown, MarkdownImport::features);
-        restyle();
-    }
+    QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr;
+    if (!document)
+        return;
+    // The text is imported and styled in a document that lays nothing out, then copied in, so the
+    // TextEdit shapes and lays it out once, not after the import and again after the style. A part
+    // of a long note then takes less of a frame (JOPL-0217).
+    QTextDocument staging;
+    staging.setMarkdown(markdown, MarkdownImport::features);
+    if (m_style)
+        m_style->apply(&staging);
+    replaceContent(document, &staging);
+    restyle();
 }
 
 void MarkdownText::restyle()

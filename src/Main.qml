@@ -2161,27 +2161,56 @@ C.ApplicationWindow {
 
         readonly property string body:typeof note?.body === "string" ? note.body : ""
         readonly property int markup:note?.markup_language ?? 1
-        // A Markdown body of at least this many characters lays out in parts of about partSize.
+        // A Markdown or HTML body of at least this many characters lays out in parts of about partSize.
         readonly property int longBody:64 * 1024
         readonly property int partSize:3 * 1024
         readonly property bool inParts:laysOutInParts(note)
         // Each binding that chooses between the whole body and its parts reads the note itself, so
         // none of them sees the new body with the old choice when the note changes.
         function laysOutInParts(shown: var): bool {
-            return typeof shown?.body === "string" && shown.body.length >= longBody && (shown.markup_language ?? 1) !== 2
+            return typeof shown?.body === "string" && shown.body.length >= longBody
         }
         // The view's top and bottom in the column of parts, and how far beyond them parts stay laid out.
         property real viewTop:0
         property real viewBottom:Number.MAX_VALUE
         readonly property real viewMargin:view ? view.height : 0
+        // The part that holds the focus, such as a focused link, stays laid out; -1 for none.
+        property int heldPart:-1
+        // The window tells each focus change, so the part with the focus is held before the view
+        // moves away from it.
+        Connections {
+            target:noteSections.inParts ? win : null
+            function onActiveFocusItemChanged() { noteSections.holdFocusedPart() }
+        }
+        function holdFocusedPart() {
+            let held = -1
+            for (let node = win.activeFocusItem; node; node = node.parent) {
+                if (node instanceof NoteSectionPart && node.owner === noteSections) {
+                    held = node.partIndex
+                    break
+                }
+            }
+            heldPart = held
+        }
         function updateViewport() {
             if (!view) {
                 viewTop = 0
                 viewBottom = Number.MAX_VALUE
+            } else {
+                viewTop = partColumn.mapFromItem(view.contentItem, 0, view.contentY).y
+                viewBottom = viewTop + view.height
+            }
+            showNearParts()
+        }
+        // NoteChunks places the parts, and the reader has items only for the parts near the view
+        // and the part that holds the focus (JOPL-0217).
+        function showNearParts() {
+            if (!inParts || !chunks.count) {
+                chunks.showParts(0, -1, -1)
                 return
             }
-            viewTop = partColumn.mapFromItem(view.contentItem, 0, view.contentY).y
-            viewBottom = viewTop + view.height
+            const bottom = viewBottom === Number.MAX_VALUE ? chunks.contentHeight : viewBottom + viewMargin
+            chunks.showParts(chunks.partAt(viewTop - viewMargin), chunks.partAt(bottom), heldPart)
         }
         Connections {
             target:noteSections.inParts ? noteSections.view : null
@@ -2193,16 +2222,16 @@ C.ApplicationWindow {
             function onHeightChanged() { noteSections.updateViewport() }
         }
         // Scroll anchoring: the part at the top of the view and how far into it the view starts.
-        // Parts above the view lay out over several frames and change height, so whenever a part
-        // moves or changes height the view moves with the anchor part, and the text in view stays.
-        // A view that starts above the parts, such as at the title, has no anchor.
+        // Parts lay out over several frames and change height, and parts that are not shown take
+        // estimates again at a new width, so whenever the parts move the view moves with the anchor
+        // part, and the text in view stays. A view that starts above the parts, such as at the
+        // title, has no anchor.
         property var scrollAnchor:null
         property bool anchoring:false
         function keepScrollAnchor() {
-            const part = scrollAnchor && view ? partRepeater.itemAt(scrollAnchor.part) : null
-            if (!part)
+            if (!scrollAnchor || !view || scrollAnchor.part >= chunks.count)
                 return
-            const target = view.contentItem.mapFromItem(partColumn, 0, part.y + scrollAnchor.offset).y
+            const target = view.contentItem.mapFromItem(partColumn, 0, chunks.partY(scrollAnchor.part) + scrollAnchor.offset).y
             if (Math.abs(target - view.contentY) < .5)
                 return
             anchoring = true
@@ -2213,38 +2242,32 @@ C.ApplicationWindow {
         // Where the view is in the note: the part at its top and how far down that part, as a fraction.
         // A fraction of the whole scroll range moves when parts below the view change height, so a
         // change of the column width keeps this instead (JOPL-0202).
-        // With `fraction`, the offset is a fraction of the part's height, which suits a part that
-        // lays out again at another width; else it is in pixels.
+        // With `fraction`, the offset of a laid-out part is a fraction of its height, which suits a
+        // part that lays out again at another width, and `fraction` is set; else it is in pixels.
         function viewAnchor(fraction = true) {
-            if (viewTop < 0 || !partRepeater.count)
+            if (viewTop < 0 || !chunks.count)
                 return null
-            // The parts are in order down the column: find the first that ends below the view's top.
-            let low = 0
-            let high = partRepeater.count - 1
-            while (low < high) {
-                const middle = (low + high) >> 1
-                const part = partRepeater.itemAt(middle)
-                if (part.y + part.height > viewTop)
-                    high = middle
-                else
-                    low = middle + 1
-            }
-            const part = partRepeater.itemAt(low)
-            const offset = viewTop - part.y
-            return {part: low, offset: !fraction ? offset : part.height > 0 ? offset / part.height : 0}
+            const part = chunks.partAt(viewTop)
+            const offset = viewTop - chunks.partY(part)
+            const height = chunks.partHeight(part)
+            // An estimate says nothing about where the text in the part is, so a part that is not
+            // laid out yet keeps the offset in pixels.
+            const proportional = fraction && chunks.partMeasured(part) && height > 0
+            return {part: part, offset: proportional ? offset / height : offset, fraction: proportional}
         }
         function showAnchor(anchor) {
-            const part = anchor && view ? partRepeater.itemAt(anchor.part) : null
-            if (!part)
+            if (!anchor || !view || anchor.part >= chunks.count)
                 return
-            view.contentY = view.contentItem.mapFromItem(partColumn, 0, part.y + anchor.offset * part.height).y
+            const offset = anchor.fraction ? anchor.offset * chunks.partHeight(anchor.part) : anchor.offset
+            view.contentY = view.contentItem.mapFromItem(partColumn, 0, chunks.partY(anchor.part) + offset).y
+            updateViewport()
             scrollAnchor = viewAnchor(false)
         }
         onYChanged:if (inParts) updateViewport()
         onInPartsChanged:updateViewport()
         onViewChanged:updateViewport()
 
-        visible:inParts ? chunks.parts.length > 0 : whole.sections.length > 0
+        visible:inParts ? chunks.count > 0 : whole.sections.length > 0
         Layout.fillWidth:true
         spacing:noteStyle.sectionSpacing
         NoteStyle {id:noteStyle}
@@ -2252,8 +2275,22 @@ C.ApplicationWindow {
         NoteChunks {
             id:chunks
             body:noteSections.laysOutInParts(noteSections.note) ? noteSections.note.body : ""
+            markup:noteSections.note?.markup_language ?? 1
             size:noteSections.partSize
-            onPartsChanged:noteSections.scrollAnchor = null
+            columnWidth:partColumn.width
+            lineHeight:bodyMetrics.lineSpacing
+            characterWidth:bodyMetrics.averageCharacterWidth
+            paragraphSpacing:noteSections.noteStyle.paragraphSpacing
+            spacing:noteSections.noteStyle.sectionSpacing
+            onPartsChanged: {
+                noteSections.heldPart = -1
+                noteSections.scrollAnchor = null
+                noteSections.updateViewport()
+            }
+            onLayoutChanged: {
+                noteSections.keepScrollAnchor()
+                Qt.callLater(noteSections.updateViewport)
+            }
         }
         NoteSectionList {
             id:whole
@@ -2268,71 +2305,65 @@ C.ApplicationWindow {
             onLinkActivated: link => noteSections.linkActivated(link)
             onLinkFocused: (text, area) => noteSections.linkFocused(text, area)
         }
-        // A Column, not a layout: a part that changes height moves the parts after it without the
-        // layout measuring every part again.
-        Column {
+        // The column of parts. Only the shown parts have items, each at the place NoteChunks gives it.
+        Item {
             id:partColumn
             visible:noteSections.inParts
             Layout.fillWidth:true
-            spacing:noteSections.noteStyle.sectionSpacing
+            implicitHeight:noteSections.inParts ? chunks.contentHeight : 0
             Repeater {
-                id:partRepeater
-                model:noteSections.inParts ? chunks.parts : []
+                model:chunks.window
                 NoteSectionPart {
                     owner:noteSections
+                    chunks:chunks
                     width:partColumn.width
-                    lineHeight:bodyMetrics.lineSpacing
-                    characterWidth:bodyMetrics.averageCharacterWidth
                 }
             }
         }
     }
-    // One part of a long note body (NoteChunks). Near the view it lays out its sections. Elsewhere it
-    // is an empty space as tall as it was when laid out, or as its estimated height, and a part above
-    // the view that changes height moves the view with it, so the text in view stays (JOPL-0212).
+    // One part of a long note body (NoteChunks), laid out because it is near the view or holds the
+    // focus. Its sections build over several frames, and it reports its height to NoteChunks when
+    // they are all laid out, so the parts after it move (JOPL-0212, JOPL-0217).
     component NoteSectionPart: Item {
         id:part
-        required property string modelData
-        required property int index
+        required property int partIndex
+        required property string partText
         required property NoteSections owner
-        property real lineHeight:0
-        property real characterWidth:1
-        // Stays laid out while it holds the focus, such as a focused link.
-        readonly property bool holdsFocus:!!loader.item && win.contains(loader.item, Window.activeFocusItem)
-        // Every part but the first is below the one before it once the layout has placed it.
-        readonly property bool placed:index === 0 || y > 0
-        // The estimated height, not the height: laying the part out changes its height.
-        readonly property bool near:placed && y + estimate >= owner.viewTop - owner.viewMargin && y <= owner.viewBottom + owner.viewMargin
-        // Follows near one event later. Unloading a part changes its height, which moves the scroll
-        // anchor and the view bounds that near reads, so a direct binding could loop.
-        property bool laidOut:false
-        onNearChanged:Qt.callLater(followNear)
-        Component.onCompleted:laidOut = near
-        function followNear() { laidOut = near }
-        readonly property int paragraphs:(modelData.match(/\n[ \t]*\n/g) ?? []).length + 1
-        readonly property real estimate:Math.ceil(modelData.length * characterWidth / Math.max(characterWidth, width || owner.width)) * lineHeight
-            + paragraphs * (lineHeight + owner.noteStyle.paragraphSpacing)
-        property real laidOutHeight:0
+        required property NoteChunks chunks
+        // Reading layoutChanged's count makes the place follow the parts above.
+        property int layoutRevision:0
+        Connections {
+            target:part.chunks
+            function onLayoutChanged() { ++part.layoutRevision }
+        }
         objectName:"noteSectionPart"
-        implicitHeight:loader.item ? loader.item.implicitHeight : laidOutHeight || estimate
-        // A part that is not laid out was measured at its old width.
-        onWidthChanged:if (!loader.item) laidOutHeight = 0
-        onYChanged:owner.keepScrollAnchor()
-        onHeightChanged:owner.keepScrollAnchor()
+        // All its sections are built, and NoteChunks has the height they take.
+        readonly property bool laidOut:!!loader.item?.complete && layoutRevision >= 0 && chunks.partMeasured(partIndex)
+            && Math.abs(chunks.partHeight(partIndex) - loader.item.implicitHeight) < .5
+        y:layoutRevision >= 0 ? chunks.partY(partIndex) : 0
+        height:layoutRevision >= 0 ? chunks.partHeight(partIndex) : 0
+        // A part with sections reports its height once they are built and laid out.
+        function reportHeight() {
+            const list = loader.item
+            if (list?.complete && (list.implicitHeight > 0 || !list.sections.length))
+                chunks.setPartHeight(partIndex, list.implicitHeight)
+        }
         Loader {
             id:loader
             width:part.width
-            active:part.laidOut || part.holdsFocus
             // Its sections build over several frames, so scrolling keeps drawing.
             asynchronous:true
             sourceComponent:NoteSectionList {
-                body:part.modelData
+                body:part.partText
+                markup:part.owner.markup
+                incremental:true
                 noteStyle:part.owner.noteStyle
                 keyboardLinks:part.owner.keyboardLinks
                 copyable:part.owner.copyable
                 bodyName:part.owner.bodyName
                 highlighter:part.owner.highlighter
-                onImplicitHeightChanged:part.laidOutHeight = implicitHeight
+                onImplicitHeightChanged:part.reportHeight()
+                onCompleteChanged:part.reportHeight()
                 onLinkActivated: link => part.owner.linkActivated(link)
                 onLinkFocused: (text, area) => part.owner.linkFocused(text, area)
             }
@@ -2343,6 +2374,11 @@ C.ApplicationWindow {
         id:sectionList
         property string body
         property int markup:1
+        // Build the sections one at a time over several frames, as a part of a long note does
+        // (JOPL-0217). `complete` is set when all of them are built.
+        property bool incremental:false
+        property int builtSections:0
+        readonly property bool complete:!incremental || builtSections >= sections.length
         property bool keyboardLinks:false
         property bool copyable:true
         property string bodyName:"noteBody"
@@ -2381,8 +2417,9 @@ C.ApplicationWindow {
 
         Layout.fillWidth:true
         spacing:noteStyle.sectionSpacing
+        onSectionsChanged:builtSections = 0
         Repeater {
-            model:sectionList.sections
+            model:sectionList.incremental ? [] : sectionList.sections
             NoteSection {
                 noteStyle:sectionList.noteStyle
                 keyboardLinks:sectionList.keyboardLinks
@@ -2391,6 +2428,28 @@ C.ApplicationWindow {
                 highlighter:sectionList.highlighter
                 onLinkActivated: link => sectionList.linkActivated(link)
                 onLinkFocused: (text, area) => sectionList.linkFocused(text, area)
+            }
+        }
+        // Each section incubates in its own frames, so a part with many sections does not stall
+        // the window. A section takes no space until it is built.
+        Repeater {
+            model:sectionList.incremental ? sectionList.sections : []
+            Loader {
+                id:sectionLoader
+                required property var modelData
+                Layout.fillWidth:true
+                asynchronous:true
+                onLoaded:++sectionList.builtSections
+                sourceComponent:NoteSection {
+                    modelData:sectionLoader.modelData
+                    noteStyle:sectionList.noteStyle
+                    keyboardLinks:sectionList.keyboardLinks
+                    copyable:sectionList.copyable
+                    bodyName:sectionList.bodyName
+                    highlighter:sectionList.highlighter
+                    onLinkActivated: link => sectionList.linkActivated(link)
+                    onLinkFocused: (text, area) => sectionList.linkFocused(text, area)
+                }
             }
         }
     }
@@ -2418,7 +2477,7 @@ C.ApplicationWindow {
         // when Folio cannot decode it (JOPL-0190). Any other ready file is a card.
         readonly property bool showsVideo:resourceKind==="video"
         readonly property bool linkedImage:kind==="attachment"&&resourceKind==="image"
-        readonly property bool showsCard:resourceKind==="file"||(linkedImage&&sectionImage.undecodable)
+        readonly property bool showsCard:resourceKind==="file"||(linkedImage&&!!sectionImage.item?.undecodable)
         readonly property bool showsText:kind==="markdown"||kind==="html"
         function refreshResource() {
             resource = resourceId ? library.resource(resourceId) : {state: "loading"}
@@ -2449,13 +2508,19 @@ C.ApplicationWindow {
             onLinkActivated: link=>section.linkActivated(link)
             onLinkFocused: area=>section.linkFocused(bodyText, area)
         }
-        NoteImage {
+        // The image, code frame, player and card exist only in the sections that show them, so a
+        // long note's prose sections build quickly (JOPL-0217).
+        Loader {
             id:sectionImage
-            visible:(section.embed||section.linkedImage)&&!section.showsVideo&&!section.showsCard
-            resourceId:section.embed||section.linkedImage ? section.resourceId : ""
-            resource:section.resource
-            alt:section.modelData.alt ?? ""
-            video:section.kind==="video"
+            Layout.fillWidth:true
+            active:section.embed||section.kind==="attachment"
+            visible:active&&(section.embed||section.linkedImage)&&!section.showsVideo&&!section.showsCard
+            sourceComponent:NoteImage {
+                resourceId:section.embed||section.linkedImage ? section.resourceId : ""
+                resource:section.resource
+                alt:section.modelData.alt ?? ""
+                video:section.kind==="video"
+            }
         }
         Loader {
             Layout.fillWidth:true
@@ -2478,21 +2543,25 @@ C.ApplicationWindow {
                 onOpenRequested:win.openAttachment(section.resourceId)
             }
         }
-        NoteCodeFrame {
-            visible:section.modelData.kind==="code";Layout.fillWidth:true
-            noteStyle:section.noteStyle
-            language:section.modelData.lang ?? ""
-            copyable:section.copyable
-            copyIcon:win.themedIcon("edit-copy")
-            onCopyRequested: {
-                codeText.copyAll()
-                win.confirm(qsTr("Copied"))
-            }
-            ReadOnlyText {
-                id:codeText;Layout.fillWidth:true
-                textFormat:TextEdit.PlainText;font:section.noteStyle.fixedFont;text:section.modelData.text
-                highlighter:section.modelData.kind==="code" ? section.highlighter : null
-                function copyAll(){selectAll();copy();deselect()}
+        Loader {
+            Layout.fillWidth:true
+            active:section.kind==="code"
+            visible:active
+            sourceComponent:NoteCodeFrame {
+                noteStyle:section.noteStyle
+                language:section.modelData.lang ?? ""
+                copyable:section.copyable
+                copyIcon:win.themedIcon("edit-copy")
+                onCopyRequested: {
+                    codeText.copyAll()
+                    win.confirm(qsTr("Copied"))
+                }
+                ReadOnlyText {
+                    id:codeText;Layout.fillWidth:true
+                    textFormat:TextEdit.PlainText;font:section.noteStyle.fixedFont;text:section.modelData.text
+                    highlighter:section.highlighter
+                    function copyAll(){selectAll();copy();deselect()}
+                }
             }
         }
     }
