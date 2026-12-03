@@ -1244,7 +1244,8 @@ C.ApplicationWindow {
     // lists the images the library has not stored yet as {requestId, link, url} (JOPL-0179).
     property var importRequest: null
     // The resource IDs of images that this wizard session stored, by image file URL. A retry after
-    // a failed save uses them again instead of storing the images twice.
+    // a failed save uses them again instead of storing the images twice. Closing the wizard deletes
+    // the ones that no imported note links (JOPL-0194).
     property var importedImages: ({})
     // Creates the imported note through the same create path as New note, in the chosen notebook.
     // A Word document's images become resources of the library first, and the note links them.
@@ -1290,6 +1291,12 @@ C.ApplicationWindow {
     }
     function finishImport(n) {
         const skipped = importRequest ? importRequest.total - Object.keys(importRequest.links).length : 0
+        // The saved note links these images, so closing the wizard keeps them.
+        const linked = Object.values(importRequest?.links ?? {}).map(link => link.slice(2))
+        for (const url of Object.keys(importedImages)) {
+            if (linked.includes(importedImages[url]))
+                delete importedImages[url]
+        }
         importRequest = null
         importing = false
         pending = false
@@ -3211,6 +3218,10 @@ C.ApplicationWindow {
         }
         onImportRequested:(notebookId, title, body, images) => win.importNote(notebookId, title, body, images)
         onClosed: {
+            // Images stored for an import that ended without a note. Each source checks the
+            // unconfirmed note before discardCreateDraft forgets it.
+            for (const id of Object.values(win.importedImages))
+                library.deleteUnlinkedResource(id)
             win.importedImages = {}
             // A create that Folio could not confirm must not become the next import or new note.
             if (importer.problem)

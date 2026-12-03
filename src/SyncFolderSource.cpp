@@ -688,6 +688,43 @@ QVariantMap SyncFolderSource::writeResource(const QByteArray &data, const QVaria
     return {{u"id"_s, id}, {u"title"_s, parsed->fields.value(u"title"_s)}, {u"mime"_s, mime}};
 }
 
+void SyncFolderSource::deleteUnlinkedResource(QString id)
+{
+    // The note to check is the one unconfirmed now: a discardCreateDraft may follow this call.
+    QTimer::singleShot(0, this, [this, id, expected = generation, unconfirmed = unconfirmedCreate]() {
+        Q_EMIT resourceDeleted(id, expected == generation && removeResource(id, unconfirmed));
+    });
+}
+
+bool SyncFolderSource::removeResource(const QString &id, const QString &unconfirmedNote) const
+{
+    if (!writable || path.isEmpty() || !itemId().match(id).hasMatch())
+        return false;
+    const QDir root(path);
+    // The note whose save was not confirmed may be in the folder and link the resource.
+    if (!unconfirmedNote.isEmpty()) {
+        const QFileInfo note(root.filePath(unconfirmedNote + u".md"_s));
+        if (note.exists() || note.isSymLink())
+            return false;
+    }
+    const auto link = u":/"_s + id;
+    for (const auto &note : std::as_const(notes)) {
+        if (note.value(u"body"_s).toString().contains(link, Qt::CaseInsensitive))
+            return false;
+    }
+    // Only a resource item is deleted, never a note or a notebook.
+    const QFileInfo item(root.filePath(id + u".md"_s));
+    const auto content = readItemFile(item);
+    const auto parsed = content ? parseItem(*content, id) : std::nullopt;
+    if (!parsed || parsed->type != resourceType || !QFile::remove(item.filePath()))
+        return false;
+    // Joplin reads the missing item file as a deleted resource on every client
+    // (docs/research/joplin-filesystem-sync.md). The item goes first, so no client reads an item
+    // whose file is already gone.
+    const QFileInfo blob(root.filePath(resourceDirName + u'/' + id));
+    return !(blob.exists() || blob.isSymLink()) || QFile::remove(blob.filePath());
+}
+
 void SyncFolderSource::discardCreateDraft()
 {
     unconfirmedCreate.clear();

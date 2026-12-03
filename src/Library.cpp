@@ -81,6 +81,7 @@ void Library::attach(LibrarySource *source)
         if (attaching.value(requestId) != source)
             return;
         attaching.remove(requestId);
+        storedResources.insert(resourceKey(source, resource.value(u"id"_s).toString()));
         Q_EMIT resourceCreated(requestId, resource);
     });
     connect(source, &LibrarySource::resourceCreateFailed, this, [this, source](int requestId, const QString &reason) {
@@ -89,6 +90,7 @@ void Library::attach(LibrarySource *source)
         attaching.remove(requestId);
         Q_EMIT resourceCreateFailed(requestId, reason);
     });
+    relay(source, &LibrarySource::resourceDeleted, &Library::resourceDeleted);
     connect(source, &LibrarySource::resourceFailed, this, [this, source](const QString &id, const QString &title, const QString &reason) {
         settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, reason}});
     });
@@ -341,6 +343,19 @@ void Library::attachFile(const QUrl &file, int requestId)
     const auto mime = QMimeDatabase().mimeTypeForFileNameAndData(name, data);
     attaching.insert(requestId, active);
     active->createResource(data, {{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}}, requestId);
+}
+
+void Library::deleteUnlinkedResource(const QString &id)
+{
+    // The sync folder may have changed since it was opened, as before an attach.
+    const bool stored = active && storedResources.remove(resourceKey(active, id));
+    if (!stored || syncFolderReadOnly() || (!syncFolder.isEmpty() && !SyncTarget::writeProblem(syncFolder).isEmpty())) {
+        QTimer::singleShot(0, this, [this, id]() {
+            Q_EMIT resourceDeleted(id, false);
+        });
+        return;
+    }
+    active->deleteUnlinkedResource(id);
 }
 
 void Library::setSyncFolder(const QString &path, bool encrypted)

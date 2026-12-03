@@ -358,7 +358,11 @@ never reads `temp/` as items, because it lists only the folder root.
 - Keep every property that Folio does not change, including keys Folio does
   not know, and keep `:/<id>` resource references in the body.
 - Never delete or rename an item file. Joplin reads a missing file as a
-  deletion on every client.
+  deletion on every client. The one exception is a resource that Folio
+  stored in this session for a Word import that ended without a note, when
+  no note links it (JOPL-0194). Folio then removes `<id>.md` first and
+  `.resource/<id>` second, so no client reads a resource item whose file is
+  already gone, and Joplin deletes the resource on its next sync.
 - Refuse to write when `info.json` has `e2ee` on, when `version` is not 3, or
   when `appMinVersion` is newer than the Joplin version that Folio is
   validated against.

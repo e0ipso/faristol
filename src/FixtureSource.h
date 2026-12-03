@@ -26,6 +26,7 @@ public:
     void loadResource(QString id) override;
     // Keeps the resource in memory, with the edits, until the program ends.
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
+    void deleteUnlinkedResource(QString id) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;

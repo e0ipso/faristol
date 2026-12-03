@@ -20,6 +20,9 @@ TestCase {
 
     property var win
     Component { id: folio; Folio.Main {} }
+    SignalSpy { id: deletions; target: test.folioLibrary; signalName: "resourceDeleted" }
+    SignalSpy { id: created; target: test.folioLibrary; signalName: "resourceCreated" }
+    SignalSpy { id: saves; target: test.folioLibrary; signalName: "saved" }
 
     readonly property string serviceNote: "11111111111111111111111111111111"
     readonly property string serviceFolder: "22222222222222222222222222222222"
@@ -30,6 +33,9 @@ TestCase {
 
     function init() {
         fixture.clearSettings()
+        deletions.clear()
+        created.clear()
+        saves.clear()
     }
 
     function cleanup() {
@@ -159,6 +165,12 @@ TestCase {
             + "## Goals\n\n- Ship the importer\n- Fix the sync\n\n1.  Draft\n2.  Review\n\n"
             + "| Team  | Score |\n|-------|-------|\n| North | 12    |\n| South | 9     |\n\n"
             + "<img src=\"" + target + "\" style=\"width:0.0209in;height:0.0209in\" alt=\"Red dot\" />\n"
+    }
+
+    // The arguments of the resourceDeleted signal number `index`: [id, deleted].
+    function deletion(index) {
+        const args = deletions.signalArguments[index]
+        return [args[0], args[1]]
     }
 
     // The resource ID that `body` links as the image source, or "".
@@ -324,6 +336,153 @@ TestCase {
         compare(fixture.createdNoteCount, 1)
         compare(fixture.createdResourceIds(), [linkedImage(win.current.body)])
         verify(!fixture.pathExists(media))
+        // JOPL-0194: the imported note links the image, so closing the wizard keeps it.
+        wait(200)
+        compare(deletions.count, 0)
+        verify(!fixture.requests.some(request => request.method === "DELETE"))
+    }
+
+    // JOPL-0194: closing the wizard after a failed save deletes the image that the import stored.
+    function test_closingAfterAFailedSaveDeletesTheImages() {
+        fixture.usePandoc(true)
+        openServiceLibrary()
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        win.importWizard.next()
+        chooseNotebook(serviceFolder)
+        win.importWizard.next()
+        fixture.setWriteReply("malformed", false)
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        verify(!!win.importWizard.problem)
+        compare(fixture.createdResourceIds().length, 1)
+
+        const id = fixture.createdResourceIds()[0]
+
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, true])
+        compare(fixture.createdResourceIds(), [])
+        compare(fixture.createdNoteCount, 0)
+        // Folio checked the unconfirmed note and the resource's notes before the delete.
+        const paths = fixture.requests.map(request => request.method + " " + request.path)
+        verify(paths.some(path => /^GET \/notes\/[0-9a-f]{32}$/.test(path)), paths.join(", "))
+        compare(paths.slice(-2), ["GET /resources/" + id + "/notes", "DELETE /resources/" + id])
+    }
+
+    // JOPL-0194: a note that Joplin stored without confirming it may link the image, so it stays.
+    function test_closingKeepsImagesAnUnconfirmedNoteMayLink() {
+        fixture.usePandoc(true)
+        openServiceLibrary()
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        win.importWizard.next()
+        chooseNotebook(serviceFolder)
+        win.importWizard.next()
+        fixture.setWriteReply("malformed", false)
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        verify(!!win.importWizard.problem)
+        const id = fixture.createdResourceIds()[0]
+        const post = fixture.requests.find(request => request.method === "POST" && request.path === "/notes")
+        verify(post)
+        // Joplin now answers that the note exists, as when it stored the note after the failure.
+        fixture.setDetailReply(post.body.id, 200, JSON.stringify({id: post.body.id}))
+
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, false])
+        compare(fixture.createdResourceIds(), [id])
+        verify(!fixture.requests.some(request => request.method === "DELETE"))
+    }
+
+    // JOPL-0194: through a sync folder, closing after a failed save removes the resource item and
+    // its file. A retry before closing links the same resource, and closing keeps it.
+    function test_syncFolderImportImagesAfterAFailedSave_data() {
+        return [{tag: "close", retry: false}, {tag: "retry", retry: true}]
+    }
+
+    function test_syncFolderImportImagesAfterAFailedSave(data) {
+        fixture.usePandoc(true)
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        const notebook = itemFile("Travel", {
+            id: travel, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            encryption_applied: 0, parent_id: "", deleted_time: 0, type_: 2
+        })
+        fixture.writeSyncFile(path, travel + ".md", notebook)
+        fixture.setSetting("Connection/syncFolder", path)
+        win = folio.createObject(test)
+        tryVerify(() => win.books.length === 1)
+        const before = fixture.syncFolderSnapshot(path)
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        win.importWizard.next()
+        chooseNotebook(travel)
+        win.importWizard.next()
+        // The notebook file becomes unreadable, so the save preflight fails after the image is stored.
+        fixture.writeSyncFile(path, travel + ".md", "Not a Joplin item")
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        verify(!!win.importWizard.problem)
+        compare(created.count, 1)
+        const id = created.signalArguments[0][1].id
+        verify(fixture.pathExists(path + "/" + id + ".md"))
+        verify(fixture.pathExists(path + "/.resource/" + id))
+
+        fixture.writeSyncFile(path, travel + ".md", notebook)
+        if (data.retry) {
+            win.importWizard.next()
+            tryCompare(win.importWizard, "visible", false)
+            tryCompare(win, "pending", false)
+            compare(created.count, 1)
+            compare(linkedImage(win.current.body), id)
+            wait(200)
+            compare(deletions.count, 0)
+            verify(fixture.pathExists(path + "/" + id + ".md"))
+            verify(fixture.pathExists(path + "/.resource/" + id))
+            // The saved note links the resource, so the library refuses to delete it.
+            folioLibrary.deleteUnlinkedResource(id)
+            tryCompare(deletions, "count", 1)
+            compare(deletion(0), [id, false])
+            verify(fixture.pathExists(path + "/" + id + ".md"))
+            verify(fixture.pathExists(path + "/.resource/" + id))
+            return
+        }
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, true])
+        verify(!fixture.pathExists(path + "/" + id + ".md"))
+        verify(!fixture.pathExists(path + "/.resource/" + id))
+        // No other file is left: only the folders that Folio writes through.
+        const added = Object.keys(fixture.syncFolderSnapshot(path)).filter(name => !(name in before))
+        verify(added.every(name => name === ".resource" || name === "temp"), added.join(", "))
+    }
+
+    // JOPL-0194: the sample library deletes a stored image that no note links, and keeps a linked
+    // one and any resource that Folio did not store.
+    function test_sampleLibraryDeletesOnlyUnlinkedStoredImages() {
+        openSample()
+        folioLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 901)
+        folioLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 902)
+        tryCompare(created, "count", 2)
+        const unlinked = created.signalArguments[0][1].id
+        const linked = created.signalArguments[1][1].id
+        folioLibrary.saveNote(win.books[0].id, {}, {title: "Linked", body: "![board](:/" + linked + ")"})
+        tryCompare(saves, "count", 1)
+
+        folioLibrary.deleteUnlinkedResource(unlinked)
+        folioLibrary.deleteUnlinkedResource(linked)
+        folioLibrary.deleteUnlinkedResource(missingResource)
+        compare(deletions.count, 0, "No answer before control returns to the event loop")
+        tryCompare(deletions, "count", 3)
+        compare([deletion(0), deletion(1), deletion(2)], [[unlinked, true], [linked, false], [missingResource, false]])
+        folioLibrary.deleteUnlinkedResource(unlinked)
+        tryCompare(deletions, "count", 4)
+        compare(deletion(3), [unlinked, false])
+        tryVerify(() => folioLibrary.resource(linked).state === "ready")
     }
 
     // JOPL-0179: a document chosen after a Word document drops the first one's images.

@@ -74,6 +74,11 @@ public:
     // with the same request ID, never before control returns to the event loop. A library that
     // Folio does not write to, a folder, and a file larger than maxResourceSize are refused.
     Q_INVOKABLE void attachFile(const QUrl &file, int requestId);
+    // Delete unlinked resource: deletes the resource `id` that attachFile stored in the open library
+    // since it opened, unless a note links it (see LibrarySource::deleteUnlinkedResource). Emits
+    // resourceDeleted(id, deleted), never before control returns to the event loop. Any other
+    // resource stays.
+    Q_INVOKABLE void deleteUnlinkedResource(const QString &id);
 
 Q_SIGNALS:
     void sourceChanged();
@@ -94,6 +99,7 @@ Q_SIGNALS:
     void resourceChanged(QString id);
     void resourceCreated(int requestId, QVariantMap resource);
     void resourceCreateFailed(int requestId, QString reason);
+    void resourceDeleted(QString id, bool deleted);
 
 private:
     Api *service;
@@ -116,6 +122,8 @@ private:
     int attachmentCount = 0;
     // Attach requests that the active source has not answered, by request ID.
     QHash<int, LibrarySource *> attaching;
+    // The resources that attachFile stored, by resourceKey. Only these may be deleted.
+    QSet<QString> storedResources;
 
     void attach(LibrarySource *source);
     void activate(LibrarySource *source);

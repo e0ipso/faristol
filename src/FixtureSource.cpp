@@ -217,6 +217,19 @@ void FixtureSource::createResource(QByteArray data, QVariantMap file, int reques
     });
 }
 
+void FixtureSource::deleteUnlinkedResource(QString id)
+{
+    // Every new note is saved at once, so only the saved notes can link the resource.
+    const auto link = u":/"_s + id.toLower();
+    const bool linked = std::any_of(notes.cbegin(), notes.cend(), [&link](const QVariant &row) {
+        return row.toMap().value(u"body"_s).toString().contains(link, Qt::CaseInsensitive);
+    });
+    const bool deleted = !linked && createdResources.remove(id.toLower());
+    QTimer::singleShot(0, this, [this, id, deleted]() {
+        Q_EMIT resourceDeleted(id, deleted);
+    });
+}
+
 bool FixtureSource::editable(const QVariantMap &note) const
 {
     return forReader(note).value(u"editable"_s).toBool();

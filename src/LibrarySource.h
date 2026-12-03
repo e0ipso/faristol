@@ -36,6 +36,10 @@ public:
     // {title, mime, extension}. Emits resourceCreated or resourceCreateFailed with the same request
     // ID, never before control returns to the event loop.
     virtual void createResource(QByteArray data, QVariantMap file, int requestId) = 0;
+    // Delete unlinked resource: deletes the resource `id` that createResource stored, unless a
+    // note links it or may link it: a saved note, or a new note whose save was not confirmed.
+    // Emits resourceDeleted with the same ID, never before control returns to the event loop.
+    virtual void deleteUnlinkedResource(QString id) = 0;
 
     // Why Folio cannot edit a note, or an empty string when it can. Reader rows carry it as
     // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that
@@ -69,6 +73,8 @@ Q_SIGNALS:
     // A resource that createResource stored: {id, title, mime}.
     void resourceCreated(int requestId, QVariantMap resource);
     void resourceCreateFailed(int requestId, QString reason);
+    // `deleted` is false when the resource stays: a note links it, or the delete failed.
+    void resourceDeleted(QString id, bool deleted);
 
 public:
     // Folio reads an image into memory and shows it as a data URL, so it refuses a larger one.

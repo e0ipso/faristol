@@ -28,6 +28,9 @@ public:
     // Sends POST /resources with the file and its title as multipart form data, as the Data API
     // expects, and checks that the reply describes a new resource.
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
+    // Checks the note whose save was not confirmed and the resource's notes, then sends
+    // DELETE /resources/:id.
+    void deleteUnlinkedResource(QString id) override;
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;

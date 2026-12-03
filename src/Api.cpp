@@ -7,6 +7,7 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QTemporaryFile>
+#include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
 #include <algorithm>
@@ -288,6 +289,72 @@ void Api::createResource(QByteArray data, QVariantMap file, int requestId)
         Q_EMIT resourceCreated(requestId,
                                {{u"id"_s, id.toLower()}, {u"title"_s, resource[u"title"_s].toString()}, {u"mime"_s, resource[u"mime"_s].toString()}});
     });
+}
+void Api::deleteUnlinkedResource(QString id)
+{
+    const auto revision = libraryRevision;
+    const auto connection = credentials;
+    // The create that Folio could not confirm may have stored a note that links the resource.
+    const auto unconfirmedNote = submittedCreate.value(u"id"_s).toString();
+    // Every answer comes from a reply, so none arrives before control returns to the event loop.
+    auto settle = [this, id, revision](bool deleted) {
+        Q_EMIT resourceDeleted(id, deleted && libraryRevision == revision);
+    };
+    auto remove = [=, this]() {
+        auto *reply = network.sendCustomRequest(serviceRequest(connection, u"resources/"_s + id, {}, 0), "DELETE");
+        connect(reply, &QNetworkReply::finished, this, [reply, settle]() {
+            reply->deleteLater();
+            // Joplin answers a delete with an empty body, so only the status counts.
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            settle(!reply->error() && status / 100 == 2);
+        });
+    };
+    // GET /resources/:id/notes lists the notes that Joplin has indexed as linking the resource.
+    auto checkNotes = [=, this]() {
+        if (libraryRevision != revision)
+            return settle(false);
+        request(
+            connection,
+            u"resources/"_s + id + u"/notes"_s,
+            u"id"_s,
+            0,
+            "GET",
+            {},
+            [=, this](QJsonObject page) {
+                if (libraryRevision == revision && page[u"items"_s].isArray() && page[u"items"_s].toArray().isEmpty() && !page[u"has_more"_s].toBool())
+                    remove();
+                else
+                    settle(false);
+            },
+            [settle](int) {
+                settle(false);
+            });
+    };
+    if (!validResourceId(id)) {
+        QTimer::singleShot(0, this, [settle]() {
+            settle(false);
+        });
+    } else if (unconfirmedNote.isEmpty()) {
+        checkNotes();
+    } else {
+        // Only a 404 shows that the unconfirmed note does not exist.
+        request(
+            connection,
+            u"notes/"_s + unconfirmedNote,
+            u"id"_s,
+            0,
+            "GET",
+            {},
+            [settle](QJsonObject) {
+                settle(false);
+            },
+            [=](int status) {
+                if (status == 404)
+                    checkNotes();
+                else
+                    settle(false);
+            });
+    }
 }
 QString Api::requestFailureMessage(int status)
 {

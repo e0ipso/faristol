@@ -139,6 +139,10 @@ public:
                         sendResponse(socket, created->status, created->body, created->contentType);
                         return;
                     }
+                    if (const auto change = respondResourceLinks(method, url)) {
+                        sendResponse(socket, change->status, change->body, change->contentType);
+                        return;
+                    }
                     if (const auto attachment = respondAttachment(method, url)) {
                         if (!attachment->stream.isEmpty())
                             streamFile(socket, attachment->stream, attachment->contentType);
@@ -959,6 +963,40 @@ private:
             from = next;
         }
         return parts;
+    }
+
+    // Serves GET /resources/:id/notes (the notes whose body links the resource) and DELETE
+    // /resources/:id of a resource that POST /resources stored, like the Joplin Data API (JOPL-0194).
+    std::optional<AttachmentReply> respondResourceLinks(const QByteArray &method, const QUrl &url)
+    {
+        const auto parts = url.path().split(u'/', Qt::SkipEmptyParts);
+        const bool listing = method == "GET" && parts.size() == 3 && parts.at(2) == u"notes";
+        const bool deleting = method == "DELETE" && parts.size() == 2;
+        if (parts.value(0) != u"resources" || (!listing && !deleting))
+            return std::nullopt;
+        if (QUrlQuery(url).queryItemValue(u"token"_s) != token)
+            return AttachmentReply{403, R"({"error":"Invalid token"})", "application/json"};
+        const auto id = parts.at(1);
+        if (!attachments.contains(id))
+            return AttachmentReply{404, R"({"error":"Resource not found"})", "application/json"};
+        if (deleting) {
+            if (!createdResourceData.contains(id))
+                return AttachmentReply{403, R"({"error":"Only resources that the fixture stored can be deleted"})", "application/json"};
+            attachments.remove(id);
+            createdResourceData.remove(id);
+            // Joplin answers a delete with an empty body.
+            return AttachmentReply{200, {}, "text/plain"};
+        }
+        QJsonArray items;
+        auto add = [&items, link = u":/"_s + id](const QJsonObject &note) {
+            if (!note.isEmpty() && note.value(u"body"_s).toString().contains(link))
+                items.append(QJsonObject{{u"id"_s, note.value(u"id"_s)}});
+        };
+        add(stored);
+        add(secondNote);
+        for (const auto &note : std::as_const(createdNotes))
+            add(note);
+        return AttachmentReply{200, QJsonDocument(QJsonObject{{u"items"_s, items}, {u"has_more"_s, false}}).toJson(QJsonDocument::Compact), "application/json"};
     }
 
     // Serves GET /resources/:id (metadata) and GET /resources/:id/file (bytes) like the Joplin Data API.
