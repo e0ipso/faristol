@@ -1216,7 +1216,8 @@ C.ApplicationWindow {
         confirmation=text
         confirmationTimer.restart()
     }
-    // Import (JOPL-0138): every notebook of the library tree in order, {id, label, depth}.
+    // Import (JOPL-0138): every notebook of the library tree in order, {id, label, depth, path}.
+    // `path` is the notebook's full path from lineage() (JOPL-0172).
     function notebookTree() {
         const rows = [], seen = new Set()
         const add = (parent, depth) => {
@@ -1224,7 +1225,7 @@ C.ApplicationWindow {
                 if (seen.has(notebook.id))
                     continue
                 seen.add(notebook.id)
-                rows.push({id: notebook.id, label: label(notebook), depth: depth})
+                rows.push({id: notebook.id, label: label(notebook), depth: depth, path: path(notebook)})
                 add(notebook, depth + 1)
             }
         }

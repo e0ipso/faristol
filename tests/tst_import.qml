@@ -811,6 +811,37 @@ TestCase {
         verify(!wizardControl("importNext").enabled, "Next stays disabled without a notebook")
     }
 
+    // JOPL-0172: the review step puts the title and the destination in labelled form rows, shows a
+    // nested destination's full path, and frames the preview under a visible heading.
+    function test_reviewForm() {
+        openSample()
+        openWizardWithKeyboard()
+        reviewImport(importFile("Review.md", body), "proc")
+        const title = wizardControl("importTitle")
+        compare(title.K.FormData.label, "Title:")
+        compare(title.Accessible.name, "Title")
+        const destination = wizardControl("importDestination")
+        compare(destination.parent.K.FormData.label, "Destination:")
+        compare(destination.text, win.path(win.byId.get("proc")))
+        compare(destination.text, "🦐 Work  ›  Bravo  ›  Procedures", "A nested notebook shows its full path")
+        compare(destination.Accessible.name, "Destination: " + destination.text)
+        const heading = wizardControl("importPreviewHeading")
+        verify(heading.visible)
+        compare(heading.text, "Preview")
+        const preview = wizardControl("importPreview")
+        compare(preview.Accessible.name, "Preview")
+        verify(preview.background && preview.background.visible, "The preview has a frame")
+        verify(preview.K.StyleHints.showFramedBackground)
+        verify(waitForPolish(win))
+        verify(heading.mapToItem(preview, 0, heading.height).y <= 0, "The heading is above the frame")
+        tryVerify(() => !!findChild(win.importWizard.contentItem, "importPreviewBody"))
+        verify(findChild(preview, "importPreviewBody"), "The preview renders inside the frame")
+        win.importWizard.back()
+        chooseNotebook("digital")
+        win.importWizard.next()
+        compare(destination.text, "Digital Setup")
+    }
+
     function test_titleFallsBackToTheFileName() {
         openSample()
         openWizardWithKeyboard()

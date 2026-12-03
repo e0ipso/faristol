@@ -21,7 +21,8 @@ C.Dialog {
     modal: true
     title: qsTr("Import a document")
 
-    // The notebooks to choose from, in library tree order: {id, label, depth}.
+    // The notebooks to choose from, in library tree order: {id, label, depth, path}. `path` is the
+    // full path that the review step shows.
     property var notebooks: []
     // The notebook chosen when the wizard opens, such as the open notebook, or "".
     property string defaultNotebookId: ""
@@ -609,24 +610,40 @@ C.Dialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: K.Units.mediumSpacing
-            C.Label {
-                id: titleLabel
-                text: qsTr("Title")
-            }
-            C.TextField {
-                id: titleField
-                objectName: "importTitle"
+            // The new note's title and its notebook, as labelled form rows.
+            K.FormLayout {
+                objectName: "importReviewForm"
                 Layout.fillWidth: true
-                enabled: !wizard.busy
-                placeholderText: qsTr("Add a title to import")
-                Accessible.name: titleLabel.text
-                onAccepted: wizard.next()
-            }
-            C.Label {
-                objectName: "importDestination"
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: qsTr("New note in %1").arg(wizard.notebooks.find(notebook => notebook.id === wizard.notebookId)?.label ?? "")
+                C.TextField {
+                    id: titleField
+                    objectName: "importTitle"
+                    Layout.fillWidth: true
+                    K.FormData.label: qsTr("Title:")
+                    enabled: !wizard.busy
+                    placeholderText: qsTr("Add a title to import")
+                    Accessible.name: qsTr("Title")
+                    onAccepted: wizard.next()
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    K.FormData.label: qsTr("Destination:")
+                    spacing: K.Units.smallSpacing
+                    K.Icon {
+                        Layout.alignment: Qt.AlignTop
+                        implicitWidth: K.Units.iconSizes.small
+                        implicitHeight: K.Units.iconSizes.small
+                        source: wizard.themedIcon("folder")
+                    }
+                    // The notebook's full path, so a nested notebook is not ambiguous.
+                    C.Label {
+                        objectName: "importDestination"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: wizard.notebooks.find(notebook => notebook.id === wizard.notebookId)?.path ?? ""
+                        Accessible.name: qsTr("Destination: %1").arg(text)
+                    }
+                }
             }
             K.InlineMessage {
                 objectName: "importResourceWarning"
@@ -642,17 +659,35 @@ C.Dialog {
                 type: K.MessageType.Warning
                 text: qsTr("Folio skipped %n image(s) in this Word document because they are not image files that it can attach.", "", wizard.skippedImages)
             }
+            K.Heading {
+                objectName: "importPreviewHeading"
+                Layout.fillWidth: true
+                level: 4
+                text: qsTr("Preview")
+                Accessible.role: Accessible.Heading
+            }
+            // A framed View surface, so the note's own headings read as the note and not as the
+            // dialog's.
             C.ScrollView {
                 objectName: "importPreview"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 6 * K.Units.gridUnit
                 contentWidth: availableWidth
+                K.StyleHints.showFramedBackground: true
                 Accessible.name: qsTr("Preview")
-                Loader {
+                // Keeps the note's text off the frame.
+                Item {
                     width: parent.width
-                    active: wizard.step === 2 && !!wizard.previewNote
-                    sourceComponent: wizard.previewComponent
+                    implicitHeight: previewLoader.implicitHeight + 2 * K.Units.largeSpacing
+                    Loader {
+                        id: previewLoader
+                        x: K.Units.largeSpacing
+                        y: K.Units.largeSpacing
+                        width: parent.width - 2 * K.Units.largeSpacing
+                        active: wizard.step === 2 && !!wizard.previewNote
+                        sourceComponent: wizard.previewComponent
+                    }
                 }
             }
             K.InlineMessage {

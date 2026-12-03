@@ -193,18 +193,20 @@ capture_session() {
     }
 
     # The import wizard (JOPL-0169): open it with Ctrl+I, choose gate-a-video.md by typing its
-    # path in the file dialog, and capture each step. Escape closes it without importing.
+    # path in the file dialog, and capture each step. Escape closes it without importing. $1 is
+    # added to each image name, such as -dark for the dark colour scheme.
     capture_import_wizard() {
+        local suffix=${1:-}
         type_keys 'keydown Control_L' 'key i' 'keyup Control_L'
         if ! atspi wait-name 'Step 1 of 3: Choose the file' 10 > /dev/null; then
             printf 'The import wizard did not open with Ctrl+I.\n' >&2
             import -window "$window" "$capture_dir/import-diagnostic.png"
             return 1
         fi
-        screenshot import-file 1240x812 'Library fixture · Import wizard · step 1, no file chosen'
+        screenshot "import-file$suffix" 1240x812 'Library fixture · Import wizard · step 1, placeholder with Choose File…'
         atspi press 'Choose File…'
         if ! atspi wait-name 'Choose a Markdown file to import' 10 > /dev/null; then
-            printf 'The file dialog did not open from Choose file.\n' >&2
+            printf 'The file dialog did not open from Choose File.\n' >&2
             import -window "$window" "$capture_dir/import-diagnostic.png"
             return 1
         fi
@@ -215,13 +217,13 @@ capture_session() {
             import -window "$window" "$capture_dir/import-diagnostic.png"
             return 1
         fi
-        screenshot import-file-chosen 1240x812 'Library fixture · Import wizard · step 1, gate-a-video.md detected as Markdown'
+        screenshot "import-file-chosen$suffix" 1240x812 'Library fixture · Import wizard · step 1, gate-a-video.md summary, detected as Markdown'
         atspi press 'Next'
         atspi wait-name 'Step 2 of 3: Choose the notebook' 10 > /dev/null
-        screenshot import-notebook 1240x812 'Library fixture · Import wizard · step 2, notebook tree'
+        screenshot "import-notebook$suffix" 1240x812 'Library fixture · Import wizard · step 2, framed notebook tree with a filter'
         atspi press 'Next'
         atspi wait-name 'Step 3 of 3: Review the note' 10 > /dev/null
-        screenshot import-review 1240x812 'Library fixture · Import wizard · step 3, title and preview'
+        screenshot "import-review$suffix" 1240x812 'Library fixture · Import wizard · step 3, title and destination form, framed preview'
         type_keys 'key Escape'
         atspi wait-gone 'Step 3 of 3: Review the note' 10
     }
@@ -288,6 +290,7 @@ capture_session() {
     type_keys 'key Escape'
     screenshot shelf-dark 1240x812 'Library fixture · six covers · Resume Gate a video'
     capture_configure configure-dark 'Configure Folio · dark Library and Display groups'
+    capture_import_wizard -dark
     find_text 'planning session'
     type_keys 'key Return' 'key Escape'
     click_client 1085 128
