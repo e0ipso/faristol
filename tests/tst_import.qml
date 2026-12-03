@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import org.kde.kirigami as K
 import "../src" as Folio
 import "../src/Sample.js" as Sample
 
@@ -719,6 +720,91 @@ TestCase {
         compare(win.current, null, "No note opened")
     }
 
+    // JOPL-0170: before a file is chosen the step shows a placeholder whose button opens the file
+    // dialog. A chosen file shows its icon, name, path and size with a Positive message.
+    function test_fileStepPlaceholderAndSummary() {
+        openSample()
+        openWizardWithKeyboard()
+        const wizard = win.importWizard
+        const dialog = findChild(wizard, "importFileDialog")
+        verify(dialog)
+        const placeholder = wizardControl("importFilePlaceholder")
+        const choose = wizardControl("importChooseFile")
+        const summary = wizardControl("importFileSummary")
+        verify(placeholder.visible)
+        compare(placeholder.text, "No file chosen")
+        verify(choose.visible)
+        tryVerify(() => choose.activeFocus, 5000, "The placeholder's button has the focus")
+        verify(!summary.visible)
+        verify(!wizardControl("importDetectedType").visible)
+
+        const text = "# Summary\n\nÀ body.\n"
+        const url = importFile("Summary notes.md", text)
+        wizard.chooseFile(url)
+        verify(wizard.fileReady)
+        verify(!placeholder.visible)
+        verify(summary.visible)
+        compare(wizardControl("importFileName").text, "Summary notes.md")
+        compare(wizardControl("importFilePath").text, decodeURIComponent(url.slice("file://".length)))
+        compare(wizard.file.size, 20, "The size counts bytes, not characters")
+        compare(wizardControl("importFileSize").text, Qt.locale().formattedDataSize(20))
+        compare(wizardControl("importFileIcon").source, "text-markdown")
+        const detected = wizardControl("importDetectedType")
+        verify(detected.visible)
+        compare(detected.type, K.MessageType.Positive)
+        const change = wizardControl("importChangeFile")
+        compare(change.Accessible.name, "Choose Another File…")
+        tryVerify(() => change.activeFocus, 5000, "Focus moves to the chosen file's button")
+        // Each button opens the file dialog. The offscreen dialog takes the window's focus, so
+        // this is the last part of the test.
+        verify(waitForPolish(win))
+        mouseClick(change)
+        tryCompare(dialog, "visible", true)
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+        wizard.chooseFile("https://example.test/remote.md")
+        wizard.file = null
+        verify(placeholder.visible)
+        verify(waitForPolish(win))
+        mouseClick(choose)
+        tryCompare(dialog, "visible", true)
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+    }
+
+    // JOPL-0170: a file Folio cannot import shows an error whose action opens the file dialog.
+    function test_fileProblemOffersAnotherFile() {
+        openSample()
+        openWizardWithKeyboard()
+        const wizard = win.importWizard
+        const dialog = findChild(wizard, "importFileDialog")
+        wizard.chooseFile(importFile("page.html", "<p>Hello</p>"))
+        verify(!wizard.fileReady)
+        const problem = wizardControl("importFileProblem")
+        verify(problem.visible)
+        compare(problem.type, K.MessageType.Error)
+        compare(problem.Accessible.role, Accessible.AlertMessage)
+        verify(!wizardControl("importFilePlaceholder").visible)
+        verify(!wizardControl("importFileSummary").visible)
+        compare(problem.actions.length, 1)
+        const action = problem.actions[0]
+        compare(action.text, "Choose Another File…")
+        verify(action.enabled)
+        // Focus moves to the action, so Return opens the file dialog.
+        tryVerify(() => {
+            for (let item = win.activeFocusItem; item; item = item.parent) {
+                if (item === problem)
+                    return true
+            }
+            return false
+        }, 5000, "The error's action has the focus")
+        keyClick(Qt.Key_Space)
+        tryCompare(dialog, "visible", true)
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+        compare(wizard.step, 0)
+    }
+
     function test_refusesFilesThatAreNotMarkdown() {
         openSample()
         openWizardWithKeyboard()
@@ -896,7 +982,7 @@ TestCase {
             if (step < 2) {
                 // Enter goes on from a control that does not use Enter itself.
                 tryVerify(() => wizard.contentItem.activeFocus || findChild(wizard.contentItem, "importNotebookList").activeFocus
-                    || findChild(wizard.contentItem, "importChooseFile").activeFocus)
+                    || findChild(wizard.contentItem, "importChangeFile").activeFocus)
                 wizard.contentItem.forceActiveFocus()
                 keyClick(Qt.Key_Return)
                 tryCompare(wizard, "step", step + 1)
@@ -904,7 +990,7 @@ TestCase {
         }
         compare(back.icon.name, "go-previous")
         // Screen readers get the button names without the accelerator marks.
-        compare([back, cancel, next, wizardControl("importChooseFile")].map(button => button.Accessible.name), ["Back", "Cancel", "Import", "Choose file…"])
+        compare([back, cancel, next, wizardControl("importChooseFile")].map(button => button.Accessible.name), ["Back", "Cancel", "Import", "Choose File…"])
         const names = fixture.accessibleChildren(wizard.footer.parent).map(child => child.name)
         for (const name of ["Back", "Cancel", "Import", "Step 3 of 3"])
             verify(names.includes(name), name + " in " + JSON.stringify(names))

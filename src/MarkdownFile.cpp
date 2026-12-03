@@ -25,6 +25,15 @@ QVariantMap MarkdownFile::read(const QUrl &url) const
     if (!url.isLocalFile())
         return refused(QString(), tr("Choose a file on this computer."));
     const QFileInfo info(url.toLocalFile());
+    // The import wizard shows the file's full path and its size in bytes (JOPL-0170).
+    auto result = readFile(info);
+    result.insert(u"path"_s, info.absoluteFilePath());
+    result.insert(u"size"_s, info.isFile() ? info.size() : qint64(-1));
+    return result;
+}
+
+QVariantMap MarkdownFile::readFile(const QFileInfo &info) const
+{
     const auto fileName = info.fileName();
     if (!info.isFile())
         return refused(fileName, tr("Folio cannot find this file."));

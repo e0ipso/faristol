@@ -5,6 +5,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import QtQuick.Dialogs as D
 import org.kde.kirigami as K
+import org.kde.kirigamiaddons.formcard as FormCard
 import com.canpicasoft.folio.markdown
 import "MarkdownSections.js" as MarkdownSections
 
@@ -104,6 +105,9 @@ C.Dialog {
     function showFile(result) {
         file = result
         titleField.text = fileReady ? MarkdownSections.importTitle(file.text, file.fileName) : ""
+        // The control that had focus may now be hidden.
+        if (step === 0 && opened)
+            Qt.callLater(focusStep)
     }
 
     function next() {
@@ -130,9 +134,46 @@ C.Dialog {
     }
 
     // Moves focus into the step that is showing.
+    // The file step focuses the button of the placeholder or of the chosen file, or the action of
+    // the file's problem.
     function focusStep() {
-        const target = step === 0 ? chooseButton : step === 1 ? notebookList : titleField
+        if (step === 0 && file && !fileReady) {
+            focusFileProblem()
+            return
+        }
+        const target = step === 0 ? (fileReady ? changeButton : chooseButton) : step === 1 ? notebookList : titleField
         target.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    // Moves focus to the action of the file's problem. Its tool bar places the button when the
+    // window draws the next frame, so this waits for that frame when the button does not show yet.
+    function focusFileProblem() {
+        const button = actionButton(fileProblem, chooseAnotherFile)
+        if (button) {
+            button.forceActiveFocus(Qt.TabFocusReason)
+            return
+        }
+        const window = fileProblem.hostWindow
+        if (!window || !fileProblem.visible)
+            return
+        const retry = () => {
+            window.frameSwapped.disconnect(retry)
+            if (step === 0 && file && !fileReady)
+                actionButton(fileProblem, chooseAnotherFile)?.forceActiveFocus(Qt.TabFocusReason)
+        }
+        window.frameSwapped.connect(retry)
+    }
+
+    // The visible button that shows `action` inside `item`, or null.
+    function actionButton(item: Item, action: K.Action): Item {
+        for (const child of item.children) {
+            if (child.visible && child.action === action)
+                return child
+            const found = actionButton(child, action)
+            if (found)
+                return found
+        }
+        return null
     }
 
     onStepChanged: Qt.callLater(focusStep)
@@ -181,11 +222,6 @@ C.Dialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: K.Units.mediumSpacing
-            C.Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: wordFile.available ? qsTr("Folio imports a Markdown file or a Word document as a new note. The file stays as it is.") : qsTr("Folio imports a Markdown file as a new note. The file stays as it is.")
-            }
             K.InlineMessage {
                 objectName: "importPandocHint"
                 Layout.fillWidth: true
@@ -193,12 +229,26 @@ C.Dialog {
                 type: K.MessageType.Information
                 text: qsTr("To import Word documents, install pandoc with Discover or your distribution's package manager. The package is usually named “pandoc”. Then open this dialog again.")
             }
-            RowLayout {
+            // Before a file is chosen, the step explains what to do and offers the file dialog
+            // (KDE HIG: simple by default).
+            K.PlaceholderMessage {
+                objectName: "importFilePlaceholder"
                 Layout.fillWidth: true
+                Layout.topMargin: K.Units.largeSpacing
+                Layout.bottomMargin: K.Units.largeSpacing
+                visible: !wizard.file && !wordFile.converting
+                type: K.PlaceholderMessage.Type.Actionable
+                icon.name: wizard.themedIcon("document-import")
+                text: qsTr("No file chosen")
+                explanation: wordFile.available ? qsTr("Folio imports a Markdown file or a Word document as a new note. The file stays as it is.") : qsTr("Folio imports a Markdown file as a new note. The file stays as it is.")
+                // The step's own button rather than helpfulAction, so it keeps its name and takes
+                // the step's focus.
                 C.Button {
                     id: chooseButton
                     objectName: "importChooseFile"
-                    text: qsTr("Choose &file…")
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: K.Units.largeSpacing
+                    text: qsTr("Choose &File…")
                     Accessible.name: wizard.withoutMnemonic(text)
                     icon.name: wizard.themedIcon("document-open")
                     Keys.onReturnPressed: clicked()
@@ -206,11 +256,77 @@ C.Dialog {
                     enabled: !wizard.busy
                     onClicked: fileDialog.open()
                 }
-                C.Label {
-                    objectName: "importFileName"
-                    Layout.fillWidth: true
-                    elide: Text.ElideMiddle
-                    text: wizard.file?.fileName ?? qsTr("No file chosen")
+            }
+            // The chosen file: its type icon, name, full path and size.
+            FormCard.FormCard {
+                objectName: "importFileSummary"
+                Layout.fillWidth: true
+                Layout.leftMargin: 0
+                Layout.rightMargin: 0
+                maximumWidth: width
+                visible: wizard.fileReady
+                FormCard.AbstractFormDelegate {
+                    focusPolicy: Qt.NoFocus
+                    hoverEnabled: false
+                    background: null
+                    Accessible.ignored: true
+                    contentItem: RowLayout {
+                        spacing: K.Units.largeSpacing
+                        K.Icon {
+                            objectName: "importFileIcon"
+                            Layout.alignment: Qt.AlignTop
+                            implicitWidth: K.Units.iconSizes.medium
+                            implicitHeight: K.Units.iconSizes.medium
+                            source: wizard.themedIcon(wizard.file?.type === "word" ? "application-vnd.openxmlformats-officedocument.wordprocessingml.document" : "text-markdown")
+                            fallback: wizard.themedIcon("text-x-generic")
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            C.Label {
+                                objectName: "importFileName"
+                                Layout.fillWidth: true
+                                elide: Text.ElideMiddle
+                                textFormat: Text.PlainText
+                                font.bold: true
+                                text: wizard.file?.fileName ?? ""
+                            }
+                            C.Label {
+                                id: filePath
+                                objectName: "importFilePath"
+                                Layout.fillWidth: true
+                                elide: Text.ElideMiddle
+                                textFormat: Text.PlainText
+                                color: K.Theme.disabledTextColor
+                                text: wizard.file?.path ?? ""
+                                // The path is shortened in the middle, so hovering shows all of it.
+                                HoverHandler { id: pathHover }
+                                C.ToolTip.visible: pathHover.hovered && filePath.truncated
+                                C.ToolTip.text: filePath.text
+                                C.ToolTip.delay: K.Units.toolTipDelay
+                            }
+                            C.Label {
+                                objectName: "importFileSize"
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                color: K.Theme.disabledTextColor
+                                text: (wizard.file?.size ?? -1) >= 0 ? Qt.locale().formattedDataSize(wizard.file.size) : ""
+                                visible: !!text
+                            }
+                        }
+                        C.Button {
+                            id: changeButton
+                            objectName: "importChangeFile"
+                            Layout.alignment: Qt.AlignVCenter
+                            text: qsTr("Choose &Another File…")
+                            Accessible.name: wizard.withoutMnemonic(text)
+                            icon.name: wizard.themedIcon("document-open")
+                            Keys.onReturnPressed: clicked()
+                            Keys.onEnterPressed: clicked()
+                            enabled: !wizard.busy
+                            onClicked: fileDialog.open()
+                        }
+                    }
                 }
             }
             K.InlineMessage {
@@ -224,17 +340,32 @@ C.Dialog {
                 objectName: "importDetectedType"
                 Layout.fillWidth: true
                 visible: wizard.fileReady
-                type: K.MessageType.Information
+                type: K.MessageType.Positive
                 text: wizard.file?.type === "word" ? qsTr("Folio converted the Word document to Markdown. Choose Next to import it.") : qsTr("Folio detected a Markdown document. Choose Next to import it as Markdown.")
             }
+            // A file Folio cannot import says why, and offers the file dialog again (KDE HIG:
+            // actionable errors).
             K.InlineMessage {
+                id: fileProblem
                 objectName: "importFileProblem"
+                // The window, whose next frame places the action's button.
+                readonly property var hostWindow: Window.window
                 Layout.fillWidth: true
                 visible: !!wizard.file && !wizard.fileReady
                 type: K.MessageType.Error
                 text: wizard.file?.reason ?? ""
                 Accessible.role: Accessible.AlertMessage
                 Accessible.name: text
+                actions: [
+                    K.Action {
+                        id: chooseAnotherFile
+                        objectName: "importChooseAnotherFile"
+                        text: qsTr("Choose Another File…")
+                        icon.name: wizard.themedIcon("document-open")
+                        enabled: !wizard.busy
+                        onTriggered: fileDialog.open()
+                    }
+                ]
             }
         }
 

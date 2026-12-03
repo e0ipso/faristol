@@ -202,7 +202,7 @@ capture_session() {
             return 1
         fi
         screenshot import-file 1240x812 'Library fixture · Import wizard · step 1, no file chosen'
-        atspi press 'Choose file…'
+        atspi press 'Choose File…'
         if ! atspi wait-name 'Choose a Markdown file to import' 10 > /dev/null; then
             printf 'The file dialog did not open from Choose file.\n' >&2
             import -window "$window" "$capture_dir/import-diagnostic.png"

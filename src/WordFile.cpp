@@ -136,6 +136,8 @@ void WordFile::convert(const QUrl &url)
     }
     const QFileInfo info(url.toLocalFile());
     fileName = info.fileName();
+    filePath = info.absoluteFilePath();
+    fileSize = info.isFile() ? info.size() : -1;
     if (!info.isFile()) {
         finish(refused(fileName, tr("Folio cannot find this file.")));
         return;
@@ -212,7 +214,13 @@ void WordFile::finish(const QVariantMap &result)
     // Only a converted document keeps its images, until the import ends.
     if (result.value(u"type"_s).toString().isEmpty())
         removeMedia();
-    Q_EMIT finished(result);
+    // The import wizard shows the file's full path and its size in bytes (JOPL-0170).
+    auto described = result;
+    if (!result.value(u"fileName"_s).toString().isEmpty()) {
+        described.insert(u"path"_s, filePath);
+        described.insert(u"size"_s, fileSize);
+    }
+    Q_EMIT finished(described);
 }
 
 QVariantList WordFile::collectImages(QString &text, int &skipped) const

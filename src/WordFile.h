@@ -46,11 +46,13 @@ public:
     // Looks for pandoc on the search path again, for example after the user installed it.
     Q_INVOKABLE void refresh();
     // Starts to convert the local file `url` and stops a conversion that is running. finished()
-    // gives {fileName, type, text, reason, images, skippedImages}: `type` is "word" with the
-    // Markdown in `text`, or "" with the reason Folio cannot import the file. `images` lists the
-    // extracted images as {link, url}: `text` links each one as `link` ("media/<name>"), and `url`
-    // is the image file in mediaFolder. `skippedImages` counts the image links that Folio removed
-    // because they name no usable image file.
+    // gives {fileName, path, size, type, text, reason, images, skippedImages}: `path` is the full
+    // path and `size` the size in bytes, or -1 when there is no such file; a URL that is not a
+    // local file gives neither. `type` is "word" with the Markdown in `text`, or "" with the
+    // reason Folio cannot import the file. `images` lists the extracted images as {link, url}:
+    // `text` links each one as `link` ("media/<name>"), and `url` is the image file in
+    // mediaFolder. `skippedImages` counts the image links that Folio removed because they name
+    // no usable image file.
     Q_INVOKABLE void convert(const QUrl &url);
     // Stops a conversion that is running, and removes the images of the last conversion.
     // finished() is not sent for a stopped conversion.
@@ -84,6 +86,8 @@ private:
     std::unique_ptr<QTemporaryDir> media;
     QTimer timer;
     QString fileName;
+    QString filePath;
+    qint64 fileSize = -1;
     QByteArray output;
     int timeoutMs = 60000;
 };
