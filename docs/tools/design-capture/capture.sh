@@ -54,9 +54,12 @@ capture_session() {
         local name=$1 i candidate
         "$folio_binary" > "$capture_dir/$name-app.log" 2>&1 &
         app_pid=$!
+        # Folio first shows a startup progress window and then replaces it with the main
+        # window (JOPL-0229). Only the main window's title ends in " — Joplin Folio".
         for ((i=0; i<100; i++)); do
             for candidate in $(xprop -root _NET_CLIENT_LIST | awk -F '[ ,]+' '{for (i=1; i<=NF; i++) if ($i ~ /^0x[0-9a-f]+$/) print $i}'); do
-                if [[ $(xprop -id "$candidate" _NET_WM_PID) == "_NET_WM_PID(CARDINAL) = $app_pid" ]]; then
+                if [[ $(xprop -id "$candidate" _NET_WM_PID 2>/dev/null) == "_NET_WM_PID(CARDINAL) = $app_pid" &&
+                      $(xprop -id "$candidate" _NET_WM_NAME 2>/dev/null) == *' — Joplin Folio"' ]]; then
                     window=$candidate
                     return
                 fi
