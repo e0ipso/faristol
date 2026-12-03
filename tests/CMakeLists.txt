@@ -13,7 +13,8 @@ set_tests_properties(folio.fixture folio.markdown-sections folio.artwork-catalog
 set_tests_properties(folio.markdown-editor PROPERTIES FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
-    ../src/Library.cpp ../src/Library.h ../src/LibrarySource.cpp ../src/LibrarySource.h
+    ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
+    ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h ../src/LibrarySource.cpp ../src/LibrarySource.h
     ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
 folio_add_sample_attachments(folio-connected-tests)
@@ -76,7 +77,8 @@ endif()
 # `ctest --test-dir build/dev -L benchmark`, or a smaller library with
 # `FOLIO_BENCH_SCALE=0.2 ctest --test-dir build/dev -L benchmark`.
 qt_add_executable(folio-large-library-bench bench/largelibrarybench.cpp ../src/Api.cpp ../src/Api.h
-    ../src/FixtureSource.cpp ../src/FixtureSource.h ../src/Library.cpp ../src/Library.h
+    ../src/FixtureSource.cpp ../src/FixtureSource.h ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
+    ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h
     ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h
     ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-large-library-bench PRIVATE ../src)

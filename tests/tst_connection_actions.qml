@@ -114,7 +114,7 @@ TestCase {
     }
 
     function readSampleNote() {
-        const book = win.books.find(b => b.id === "proc")
+        const book = win.books.rows().find(b => b.id === "proc")
         win.openBook(book)
         verify(win.current)
         const id = win.current.id
@@ -124,7 +124,7 @@ TestCase {
     }
 
     function editFixtureNote(body) {
-        win.openBook(win.books.find(book => book.id === folderId))
+        win.openBook(win.books.rows().find(book => book.id === folderId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
         win.edit(false)
         verify(win.editing)
@@ -142,8 +142,8 @@ TestCase {
         verify(win.firstRun)
         compare(win.sourceName, "")
         verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
-        compare(win.books.length, 0)
-        compare(win.notes.length, 0)
+        compare(win.books.count, 0)
+        compare(win.notes.count, 0)
         verify(!win.book)
         verify(!win.current)
         compare(win.resumeNote, null)
@@ -157,7 +157,7 @@ TestCase {
         compare(win.sourceName, "Local Joplin")
         verify(disconnectAction().visible)
 
-        win.openBook(win.books.find(book => book.id === folderId))
+        win.openBook(win.books.rows().find(book => book.id === folderId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
         mouseClick(disconnectAction())
         verifyNoLibraryAfterDisconnect()
@@ -455,7 +455,7 @@ TestCase {
     // JOPL-0105 replaces JOPL-0119: edits made in the fixture library before Connect never come
     // back after Disconnect, because Disconnect never reloads that library.
     function test_disconnectNeverReloadsFixtureEdits() {
-        win.openBook(win.books.find(book => book.id === "proc"))
+        win.openBook(win.books.rows().find(book => book.id === "proc"))
         verify(win.current)
         win.edit(false)
         verify(win.editing)
@@ -471,7 +471,7 @@ TestCase {
         verifyNoLibraryAfterDisconnect()
         wait(50)
         compare(win.librarySource, "none", "No fixture libraryReady arrives later")
-        compare(win.books.length, 0)
+        compare(win.books.count, 0)
     }
 
     // JOPL-0111: with a configured sync folder, Disconnect switches back to that folder's
@@ -518,21 +518,21 @@ TestCase {
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
-        tryVerify(() => win.books.length > 0)
+        tryVerify(() => win.books.count > 0)
         compare(win.librarySource, "folder")
         return path
     }
 
     function verifyFolderLibraryAfterDisconnect(noteIds) {
-        tryVerify(() => win.librarySource === "folder" && win.notes.length === noteIds.length, 5000,
+        tryVerify(() => win.librarySource === "folder" && win.notes.count === noteIds.length, 5000,
                   "The sync folder library loads again")
         verify(!win.serviceLibrary)
         verify(!win.firstRun)
         compare(win.problem, "")
-        compare(win.books.map(row => row.id), [folderBook])
-        compare(win.notes.map(row => row.id).sort(), noteIds.slice().sort())
-        verify(!win.books.some(row => Sample.books.some(sample => sample.id === row.id)), "No sample notebook")
-        verify(!win.books.some(row => row.id === folderId), "No service notebook")
+        compare(win.books.rows().map(row => row.id), [folderBook])
+        compare(win.notes.rows().map(row => row.id).sort(), noteIds.slice().sort())
+        verify(!win.books.rows().some(row => Sample.books.some(sample => sample.id === row.id)), "No sample notebook")
+        verify(!win.books.rows().some(row => row.id === folderId), "No service notebook")
         compare(win.sourceName, "Sync folder")
         verify(findVisibleItem(win.contentItem, item => item.text === "Sync folder"), "The status bar names the folder")
         verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
@@ -553,7 +553,7 @@ TestCase {
     function verifyConnectedActions() {
         connectThroughDialog()
         verifyActions("connected shelf", "Joplin connection", true, true)
-        win.openBook(win.books.find(book => book.id === folderId))
+        win.openBook(win.books.rows().find(book => book.id === folderId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
         verifyActions("connected notebook", "Joplin connection", true, true)
     }
@@ -564,7 +564,7 @@ TestCase {
         openFolderWindow()
         verifyActions("folder shelf", "Connect Joplin", true, false)
 
-        win.openBook(win.books.find(book => book.id === folderBook))
+        win.openBook(win.books.rows().find(book => book.id === folderBook))
         tryVerify(() => !win.pending && win.book?.id === folderBook && win.current?.id === folderNote)
         verifyActions("folder notebook", "", false, false)
         win.home()
@@ -597,7 +597,7 @@ TestCase {
         compare(win.sourceName, "Sync folder")
         connectThroughDialog()
         compare(win.sourceName, "Local Joplin")
-        win.openBook(win.books.find(book => book.id === folderId))
+        win.openBook(win.books.rows().find(book => book.id === folderId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
 
         // A note Joplin synced into the folder while Folio showed the service.
@@ -670,8 +670,8 @@ TestCase {
         compare(win.librarySource, "none")
         verify(win.firstRun)
         verify(win.problem !== "", "The first-run state gives the reason")
-        compare(win.books.length, 0)
-        compare(win.notes.length, 0)
+        compare(win.books.count, 0)
+        compare(win.notes.count, 0)
         verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
     }
 }

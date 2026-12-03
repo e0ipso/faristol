@@ -9,7 +9,7 @@ include(CTest)
 include(KDEClangFormat)
 include(ECMFindQmlModule)
 include(FeatureSummary)
-kde_clang_format(src/Api.h src/Api.cpp src/FixtureSource.h src/FixtureSource.cpp src/Library.h src/Library.cpp src/LibrarySource.h src/LibrarySource.cpp src/MarkdownDocument.h src/MarkdownDocument.cpp src/MarkdownSource.h src/MarkdownSource.cpp src/MarkdownWriter.h src/MarkdownWriter.cpp src/SyncFolderSource.h src/SyncFolderSource.cpp src/SyncTarget.h src/SyncTarget.cpp src/main.cpp tests/quicktest.cpp tests/bench/largelibrarybench.cpp)
+kde_clang_format(src/Api.h src/Api.cpp src/FixtureSource.h src/FixtureSource.cpp src/Library.h src/Library.cpp src/LibraryModel.h src/LibraryModel.cpp src/LibraryRows.h src/LibraryRows.cpp src/LibrarySource.h src/LibrarySource.cpp src/SidebarRows.h src/SidebarRows.cpp src/MarkdownDocument.h src/MarkdownDocument.cpp src/MarkdownSource.h src/MarkdownSource.cpp src/MarkdownWriter.h src/MarkdownWriter.cpp src/SyncFolderSource.h src/SyncFolderSource.cpp src/SyncTarget.h src/SyncTarget.cpp src/main.cpp tests/quicktest.cpp tests/bench/largelibrarybench.cpp)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

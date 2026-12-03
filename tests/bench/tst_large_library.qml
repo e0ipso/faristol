@@ -137,6 +137,20 @@ TestCase {
                stall, "ms", stallBudget)
     }
 
+    // The number of items under `root` that `predicate` accepts, shown or not: a list creates a
+    // delegate for each of them, so this counts the delegates it holds (JOPL-0210).
+    function countItems(root, predicate) {
+        let count = 0
+        const visit = item => {
+            if (predicate(item))
+                ++count
+            for (const child of item?.children ?? [])
+                visit(child)
+        }
+        visit(root)
+        return count
+    }
+
     property real readyAt: 0
     Connections {
         target: test.lib
@@ -199,8 +213,8 @@ TestCase {
         win = folio.createObject(test)
         verify(win)
         const status = findChild(win.contentItem, "libraryLoading")
-        watch("progress", () => win.books.length > 0 || !!status?.visible)
-        watch("shelf", () => win.books.length > 0 && win.onShelf)
+        watch("progress", () => win.books.count > 0 || !!status?.visible)
+        watch("shelf", () => win.books.count > 0 && win.onShelf)
         record("Progress or shelf shown after start", since(started, waitFor("progress")), "ms", progressBudget)
         const shelf = waitFor("shelf")
         bench.print("Window: " + win.width + " x " + win.height + (win.narrow ? " (narrow)" : ""))
@@ -247,13 +261,16 @@ TestCase {
                    since(started, shown), "ms", searchBudget)
         }
         record("Longest GUI stall during search", longest, "ms", stallBudget)
-        scroll(findChild(win.contentItem, "searchResultsScroll").contentItem, "Longest GUI stall scrolling search results")
+        const results = findChild(win.contentItem, "searchResultsScroll")
+        scroll(results.contentItem, "Longest GUI stall scrolling search results")
+        record("Search result delegates after scrolling", countItems(results, item => item.objectName === "searchResultRow"),
+               "items", null)
         win.closeSearch()
         wait(100)
     }
 
     function measureNotebook(id) {
-        const book = win.books.find(row => row.id === id)
+        const book = win.books.get(id)
         verify(book, "The largest notebook is on the shelf")
         watch("notebook", () => win.book?.id === id && !win.pending && !!win.current)
         beginStalls()
@@ -261,16 +278,18 @@ TestCase {
         win.openBook(book)
         const shown = waitFor("notebook")
         const stall = endStalls()
-        record("Open the largest notebook (" + win.children(book).length + " notes)", since(started, shown), "ms", null)
+        record("Open the largest notebook (" + win.contents.count + " notes)", since(started, shown), "ms", null)
         record("Longest GUI stall switching notebooks", stall, "ms", stallBudget)
         if (shown === null)
             return false
-        scroll(findChild(win.contentItem, "sidebarList"), "Longest GUI stall scrolling the largest notebook")
+        const sidebar = findChild(win.contentItem, "sidebarList")
+        scroll(sidebar, "Longest GUI stall scrolling the largest notebook")
+        record("Sidebar row delegates after scrolling", countItems(sidebar, item => !!item?.row), "items", null)
         return true
     }
 
     function measureLargeNote(id) {
-        const note = win.notes.find(row => row.id === id)
+        const note = win.notes.get(id)
         verify(note, "The 5 MB note is in the library")
         watch("open", () => win.current?.id === id && !win.pending)
         beginStalls()

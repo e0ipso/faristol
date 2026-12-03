@@ -688,7 +688,7 @@ TestCase {
         statusTexts = []
         windowTicker.status = status
         windowTicker.start()
-        tryVerify(() => win.books.length > 0, 120000)
+        tryVerify(() => win.books.count > 0, 120000)
         windowTicker.stop()
         const shownAt = Date.now()
         const times = [started].concat(windowTicks, [shownAt])
@@ -715,8 +715,8 @@ TestCase {
         compare(JSON.stringify(win.buildSearchResults(phrase)), early)
         field.text = ""
         // The window lists every note, and the newest one opens.
-        compare(win.notes.length, largeCount)
-        const newest = win.notes.find(row => row.id === largeId("e", largeCount - 1))
+        compare(win.notes.count, largeCount)
+        const newest = win.notes.rows().find(row => row.id === largeId("e", largeCount - 1))
         verify(newest, "The window lists the newest note")
         win.openNoteInNotebook(newest)
         tryVerify(() => win.current?.id === newest.id && !win.pending, 20000, "The newest note opens")
@@ -760,11 +760,11 @@ TestCase {
         verify(win)
         compare(win.librarySource, "folder")
         // The folder is read after Main finishes opening it.
-        tryVerify(() => win.books.length > 0)
+        tryVerify(() => win.books.count > 0)
         compare(win.librarySource, "folder")
         compare(win.problem, "")
-        compare(win.books.map(book => book.id), [archive, lockedBook, travel])
-        compare(win.notes.map(row => row.id), [packing, route, htmlNote, lockedNote])
+        compare(win.books.rows().map(book => book.id), [archive, lockedBook, travel])
+        compare(win.notes.rows().map(row => row.id), [packing, route, htmlNote, lockedNote])
         fixture.clearSettings()
     }
 
@@ -799,9 +799,9 @@ TestCase {
             win = null
             fixture.setSetting("Connection/syncFolder", path)
             win = folio.createObject(test)
-            tryVerify(() => win.books.length > 0)
-            compare(win.books.map(book => book.id), expected[order].books, order + " stored notebooks")
-            compare(win.notes.map(row => row.id), expected[order].notes, order + " stored notes")
+            tryVerify(() => win.books.count > 0)
+            compare(win.books.rows().map(book => book.id), expected[order].books, order + " stored notebooks")
+            compare(win.notes.rows().map(row => row.id), expected[order].notes, order + " stored notes")
             win.destroy()
             win = null
         }
@@ -860,7 +860,7 @@ TestCase {
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
-        tryVerify(() => win.books.length > 0)
+        tryVerify(() => win.books.count > 0)
         compare(win.librarySource, "folder")
     }
 
@@ -882,7 +882,7 @@ TestCase {
         openFolderWindow(makeFolder(files))
         tryVerify(() => [tagged, pouch, gearbox].every(id => (id in win.searchBodies)))
 
-        win.openNoteInNotebook(win.notes.find(row => row.id === tagged))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === tagged))
         tryVerify(() => win.current?.id === tagged && !win.pending)
         compare(win.current.read_only_reason, "")
         verify(win.canSaveNotes)
@@ -931,7 +931,7 @@ TestCase {
         const name = packing + ".md"
         openFolderWindow(path)
         verify(win.canSaveNotes)
-        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
         tryVerify(() => win.current?.id === packing && !win.pending)
         verify(win.canEdit)
 
@@ -963,10 +963,10 @@ TestCase {
         const createdText = fixture.readSyncFile(path, created.id + ".md")
         verify(createdText.startsWith("Ferry times\n\nMorning boat at 09:15.\n\nid: " + created.id + "\n"), createdText)
         compare(property(createdText, "parent_id"), travel)
-        verify(win.notes.some(row => row.id === created.id))
+        verify(win.notes.rows().some(row => row.id === created.id))
 
         // Another writer changes the note while Folio edits it: Reload shows the current version.
-        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
         tryVerify(() => win.current?.id === packing && !win.pending)
         mouseClick(visibleControl("editNoteAction"))
         tryCompare(body, "activeFocus", true)
@@ -1013,7 +1013,7 @@ TestCase {
         openFolderWindow(path)
         verify(lib.syncFolderReadOnly)
         verify(!win.canSaveNotes)
-        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
         tryVerify(() => win.current?.id === packing && !win.pending)
         verify(!win.canEdit)
         const text = "Folio does not edit notes in this library."
@@ -1074,7 +1074,7 @@ TestCase {
         const before = fixture.syncFolderSnapshot(path)
         openFolderWindow(path)
 
-        win.openNoteInNotebook(win.notes.find(row => row.id === imaged))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === imaged))
         tryVerify(() => win.current?.id === imaged && !win.pending)
         const reader = control("readerScroll")
         const images = () => findVisibleItems(reader, child => child.objectName === "noteImage")
@@ -1140,7 +1140,7 @@ TestCase {
         verify(entry.source.indexOf(path) < 0, "The player gets a copy, never the sync folder's file")
         compare(fixture.attachmentFile("file://" + path + "/.resource/" + video), original, "The sync folder's file stays as it is")
 
-        win.openNoteInNotebook(win.notes.find(row => row.id === recorded))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === recorded))
         tryVerify(() => win.current?.id === recorded && !win.pending)
         const reader = control("readerScroll")
         let player
@@ -1184,7 +1184,7 @@ TestCase {
     function test_dropAttachesFilesToTheFolder() {
         const path = richFolder()
         openFolderWindow(path)
-        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
         tryVerify(() => win.current?.id === packing && !win.pending)
         mouseClick(visibleControl("editNoteAction"))
         const body = control("draftBody")
@@ -1262,7 +1262,7 @@ TestCase {
     function test_failedDropKeepsTheDraft() {
         const path = richFolder()
         openFolderWindow(path)
-        win.openNoteInNotebook(win.notes.find(row => row.id === packing))
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
         tryVerify(() => win.current?.id === packing && !win.pending)
         mouseClick(visibleControl("editNoteAction"))
         const body = control("draftBody")

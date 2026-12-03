@@ -64,7 +64,7 @@ TestCase {
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
-        win.openBook(win.books.find(book => book.id === folderId))
+        win.openBook(win.books.rows().find(book => book.id === folderId))
         tryCompare(win, "pending", false)
         compare(win.current.id, noteId)
     }
@@ -122,7 +122,7 @@ TestCase {
                       updated_time: 1716897780000, markup_language: 2}
         win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: [html].concat(Sample.notes())})
         verify(win)
-        win.openNoteInNotebook(win.notes.find(note => note.id === "html-sample"))
+        win.openNoteInNotebook(win.notes.rows().find(note => note.id === "html-sample"))
         tryVerify(() => win.current?.id === "html-sample")
         compare(win.current.read_only_reason, "html")
         const notice = control("readOnlyNotice")

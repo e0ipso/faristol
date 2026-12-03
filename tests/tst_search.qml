@@ -88,6 +88,16 @@ TestCase {
         return visibleItems(control("searchResultsScroll"), item => item.objectName === "searchResultRow")
     }
 
+    // The row of a result. The list makes rows near its view only (JOPL-0210), so it shows the
+    // result first.
+    function resultRow(id) {
+        control("searchResultsList").positionViewAtIndex(win.searchHits.findIndex(hit => hit.id === id), ListView.Contain)
+        verify(waitForPolish(win))
+        const row = resultRows().find(item => item.modelData.id === id)
+        verify(row, "Result row " + id)
+        return row
+    }
+
     function verifyVisibleText(root, text) {
         verify(visibleItems(root, item => item.text === text).length > 0, "Missing visible text: " + text)
     }
@@ -606,23 +616,24 @@ TestCase {
         startSearch()
         enterQuery("premiere")
         expectCountText((titleMatchCount + 1) + " results")
-        const rows = resultRows()
-        compare(rows.length, titleMatchCount + 1)
-        compare(rows.slice(0, titleMatchCount).map(row => row.modelData.id).sort(),
+        // The list makes rows near its view only (JOPL-0210), so the order comes from the results.
+        const hits = win.searchHits
+        compare(hits.length, titleMatchCount + 1)
+        compare(hits.slice(0, titleMatchCount).map(hit => hit.id).sort(),
                 Array.from({length: titleMatchCount}, (_, index) => "run-sheet-" + index).sort())
-        const publishing = rows[titleMatchCount]
-        compare(publishing.modelData.id, "publishing")
+        const firstTitle = hits[0].title
+        const publishing = resultRow("publishing")
         const excerpt = visibleItems(publishing, item => typeof item.text === "string" && item.text.includes("Schedule the")).pop()
         verify(excerpt, "Publishing checklist needs a result excerpt")
         verify(excerpt.text.startsWith("…"))
         verify(/Schedule the <b><u><font color='[^']+'>premiere<\/font><\/u><\/b> before announcing the release\./.test(excerpt.text),
                "Expected a highlighted premiere in the late passage: " + excerpt.text)
 
-        tryCompare(control("searchPreviewTitle"), "text", rows[0].modelData.title)
+        tryCompare(control("searchPreviewTitle"), "text", firstTitle)
         for (let row = 0; row < titleMatchCount; ++row)
             keyClick(Qt.Key_Down)
         tryCompare(control("searchPreviewTitle"), "text", "Publishing checklist")
-        verify(publishing.highlighted)
+        verify(resultRow("publishing").highlighted)
         expectSearchSelection("publishing")
         compare(win.searchPreviewNote.id, "publishing")
         verify(previewText().includes(latePassage))
@@ -647,6 +658,26 @@ TestCase {
         tryCompare(resultsView, "contentY", position)
     }
 
+    // A search that matches thousands of notes makes result rows near the view only, in the
+    // order of the results (JOPL-0210).
+    function test_broadSearchMakesRowsNearTheView() {
+        const notes = Array.from({length: 3000}, (_, index) => sampleNote("bulk-" + index, "Bulk note " + index, "Body"))
+        openWindow({fixtureBooks: [{id: "foss-procedures", title: "Procedures"}], fixtureNotes: notes})
+        startSearch()
+        enterQuery("bulk")
+        const list = control("searchResultsList")
+        tryCompare(list, "count", 3000)
+        compare(win.searchHits[0].id, "bulk-0")
+        compare(win.searchHits[2999].id, "bulk-2999")
+        const delegates = () => list.contentItem.children.filter(item => item.objectName !== undefined
+                                                                 && item.modelData !== undefined).length
+        verify(delegates() > 0 && delegates() < 100, "The results made " + delegates() + " rows for 3000")
+        list.positionViewAtEnd()
+        verify(waitForPolish(win))
+        verify(delegates() < 100, "The results made " + delegates() + " rows after scrolling")
+        verify(resultRows().some(row => row.modelData.id === "bulk-2999"), "The last result shows at the end")
+    }
+
     function test_workspaceProportions() {
         openSample()
         win.width = 1240
@@ -669,7 +700,7 @@ TestCase {
         verify(visibleItems(results.parent, item => item.text === "Search results").length === 0)
 
         // Each row separates the title, the path and the excerpt.
-        const row = resultRows().find(result => result.modelData.id === "publishing")
+        const row = resultRow("publishing")
         const texts = visibleItems(row.contentItem, item => typeof item.text === "string" && !!item.text)
         compare(texts.length, 3)
         verify(texts[0].font.bold)

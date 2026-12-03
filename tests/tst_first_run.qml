@@ -98,8 +98,8 @@ TestCase {
         compare(win.librarySource, "none")
         verify(win.firstRun)
         verify(control("firstRun").visible)
-        compare(win.books.length, 0)
-        compare(win.notes.length, 0)
+        compare(win.books.count, 0)
+        compare(win.notes.count, 0)
         compare(win.sourceName, "")
         verify(!findVisibleText(win.contentItem, "Sample library"), "No sample library label shows")
     }
@@ -132,8 +132,8 @@ TestCase {
         verify(control("firstRun").visible)
         verify(!control("shelf").visible, "The shelf is hidden")
         verify(!control("readerPage").visible, "The reader is hidden")
-        compare(win.books.length, 0)
-        compare(win.notes.length, 0)
+        compare(win.books.count, 0)
+        compare(win.notes.count, 0)
         // The validation error shows in the first-run state, not in a second banner.
         const problem = control("firstRunProblem")
         verify(problem.visible)
@@ -198,8 +198,8 @@ TestCase {
         dialog.accept()
         compare(win.librarySource, "folder")
         verify(!win.firstRun)
-        tryVerify(() => win.books.length === 1)
-        compare(win.books[0].id, travel)
+        tryVerify(() => win.books.count === 1)
+        compare(win.books.at(0).id, travel)
         verify(control("shelf").visible)
         verify(!control("firstRun").visible)
         compare(storedFolder(), path)
@@ -211,7 +211,7 @@ TestCase {
         win = folio.createObject(test)
         verify(win)
         compare(win.librarySource, "folder")
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
     }
 
     function test_invalidChosenFolderShowsItsError() {

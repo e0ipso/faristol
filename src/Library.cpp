@@ -44,6 +44,8 @@ void Library::attach(LibrarySource *source)
         resources.removeIf([](const auto &entry) {
             return entry.value().value(u"state"_s) == u"failed"_s;
         });
+        notebookModel.reset(folders);
+        noteModel.reset(notes);
         Q_EMIT libraryReady(folders, notes);
     });
     connect(source, &LibrarySource::failed, this, &Library::failed);
@@ -55,14 +57,25 @@ void Library::attach(LibrarySource *source)
         Q_EMIT loadingChanged();
     });
     relay(source, &LibrarySource::searchBodiesReady, &Library::searchBodiesReady);
-    relay(source, &LibrarySource::searchNotesReconciled, &Library::searchNotesReconciled);
+    connect(source, &LibrarySource::searchNotesReconciled, this, [this, source](const QVariantList &updated, const QStringList &removed) {
+        if (source != active)
+            return;
+        reconcileNotes(updated, removed);
+        Q_EMIT searchNotesReconciled(updated, removed);
+    });
     relay(source, &LibrarySource::searchLoadFinished, &Library::searchLoadFinished);
     relay(source, &LibrarySource::noteReady, &Library::noteReady);
     relay(source, &LibrarySource::noteOpenFailed, &Library::noteOpenFailed);
     relay(source, &LibrarySource::notePreviewReady, &Library::notePreviewReady);
     relay(source, &LibrarySource::notePreviewFailed, &Library::notePreviewFailed);
     relay(source, &LibrarySource::notebookResolved, &Library::notebookResolved);
-    relay(source, &LibrarySource::saved, &Library::saved);
+    // A saved note's row changes, or a new note's row comes first, before the window hears of it.
+    connect(source, &LibrarySource::saved, this, [this, source](const QVariantMap &note) {
+        if (source != active)
+            return;
+        noteModel.upsert(note);
+        Q_EMIT saved(note);
+    });
     relay(source, &LibrarySource::saveConflict, &Library::saveConflict);
     connect(source, &LibrarySource::resourceLoaded, this, [this, source](const QString &id, const QVariantMap &resource) {
         // A load for a library that has closed since then writes no copy.
@@ -94,6 +107,79 @@ void Library::attach(LibrarySource *source)
     connect(source, &LibrarySource::resourceFailed, this, [this, source](const QString &id, const QString &title, const QString &reason) {
         settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, reason}});
     });
+}
+
+void Library::reconcileNotes(const QVariantList &updated, const QStringList &removed)
+{
+    noteModel.remove(removed);
+    for (const auto &value : updated) {
+        const auto row = value.toMap();
+        const auto current = noteModel.get(row.value(u"id"_s).toString()).toMap();
+        bool newer = false, older = false;
+        const double time = row.value(u"updated_time"_s).toDouble(&newer);
+        const double shown = current.value(u"updated_time"_s).toDouble(&older);
+        // A note open may already have recorded a newer version of the same note.
+        if (!current.isEmpty() && newer && older && time >= shown)
+            noteModel.update(current.value(u"id"_s).toString(), row);
+    }
+}
+
+void Library::updateNoteSummary(const QVariantMap &note)
+{
+    const auto id = note.value(u"id"_s).toString();
+    const auto row = noteModel.get(id).toMap();
+    if (row.isEmpty())
+        return;
+    const QVariantMap summary{{u"parent_id"_s, note.value(u"parent_id"_s)},
+                              {u"title"_s, note.value(u"title"_s)},
+                              {u"updated_time"_s, note.value(u"updated_time"_s)}};
+    for (auto field = summary.cbegin(); field != summary.cend(); ++field) {
+        if (row.value(field.key()) != field.value()) {
+            noteModel.update(id, summary);
+            return;
+        }
+    }
+}
+
+void Library::addNotebook(const QVariantMap &notebook)
+{
+    if (!notebookModel.has(notebook.value(u"id"_s).toString()))
+        notebookModel.upsert(notebook, LibraryModel::Place::Last);
+}
+
+LibraryModel *Library::notes()
+{
+    return &noteModel;
+}
+
+LibraryModel *Library::notebooks()
+{
+    return &notebookModel;
+}
+
+LibraryRows *Library::noteRows()
+{
+    return &allNotes;
+}
+
+LibraryRows *Library::notebookRows()
+{
+    return &allNotebooks;
+}
+
+LibraryRows *Library::shelfRows()
+{
+    return &shelf;
+}
+
+LibraryRows *Library::contentRows()
+{
+    return &contents;
+}
+
+SidebarRows *Library::sidebarRows()
+{
+    return &sidebar;
 }
 
 QString Library::resourceKey(const LibrarySource *source, const QString &id) const
@@ -292,6 +378,11 @@ void Library::activate(LibrarySource *source)
     if (active == source)
         return;
     active = source;
+    // With no library open, no rows show. A library that becomes active sets its rows next.
+    if (!source) {
+        notebookModel.reset({});
+        noteModel.reset({});
+    }
     // A file stored in the previous library has no place in a note of this one.
     const auto unanswered = attaching.keys();
     attaching.clear();
@@ -409,6 +500,13 @@ QString Library::source() const
     if (active == &folder)
         return u"folder"_s;
     return active == service ? u"service"_s : u"fixture"_s;
+}
+
+void Library::close()
+{
+    activate(nullptr);
+    folder.close();
+    setSyncFolder({}, false);
 }
 
 void Library::connectService(QString secret, int port, QString draftFolder, QString draftNote)

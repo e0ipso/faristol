@@ -1,5 +1,8 @@
 #pragma once
 #include "FixtureSource.h"
+#include "LibraryModel.h"
+#include "LibraryRows.h"
+#include "SidebarRows.h"
 #include "SyncFolderSource.h"
 #include <QHash>
 #include <QObject>
@@ -15,6 +18,11 @@ class Api;
 // libraryReady. Failures from any source are passed on, so a failed connection is reported
 // while the previous library stays open. The sync folder source also reports through failed
 // how many files it skipped.
+//
+// Library also holds the open library's rows (JOPL-0210). The notes and notebooks models are the
+// single source of rows for every view: Library fills them when a library is ready and updates
+// single rows after a save, a reconcile or a notebook lookup. The row views sort and filter them
+// for the window, which sets their `order` and `parentId`.
 class Library : public QObject
 {
     Q_OBJECT
@@ -28,6 +36,18 @@ class Library : public QObject
     // How many items the read has done, and of how many; itemCount is 0 while it is not known.
     Q_PROPERTY(int loadedItems READ loadedItems NOTIFY loadingChanged)
     Q_PROPERTY(int itemCount READ itemCount NOTIFY loadingChanged)
+    // The open library's rows, in the source's order.
+    Q_PROPERTY(LibraryModel *notes READ notes CONSTANT)
+    Q_PROPERTY(LibraryModel *notebooks READ notebooks CONSTANT)
+    // Every note and every notebook, sorted.
+    Q_PROPERTY(LibraryRows *noteRows READ noteRows CONSTANT)
+    Q_PROPERTY(LibraryRows *notebookRows READ notebookRows CONSTANT)
+    // The notebooks on the shelf of the shown notebook (`parentId`, or "" for the top shelf).
+    Q_PROPERTY(LibraryRows *shelfRows READ shelfRows CONSTANT)
+    // The notes of the shown notebook (`parentId`; none for "").
+    Q_PROPERTY(LibraryRows *contentRows READ contentRows CONSTANT)
+    // The sidebar: shelfRows and contentRows under their headings.
+    Q_PROPERTY(SidebarRows *sidebarRows READ sidebarRows CONSTANT)
 public:
     explicit Library(Api *service, QObject *parent = nullptr);
 
@@ -36,7 +56,22 @@ public:
     bool loading() const;
     int loadedItems() const;
     int itemCount() const;
+    LibraryModel *notes();
+    LibraryModel *notebooks();
+    LibraryRows *noteRows();
+    LibraryRows *notebookRows();
+    LibraryRows *shelfRows();
+    LibraryRows *contentRows();
+    SidebarRows *sidebarRows();
 
+    // Sets the title, parent and update time that a loaded note has, when its row differs.
+    Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
+    // Adds a notebook that a lookup found, after the others, unless the library has it.
+    Q_INVOKABLE void addNotebook(const QVariantMap &notebook);
+
+    // Closes the shown library: no source is active and no rows show. A window that opens calls
+    // it, so it never shows the rows of a library that an earlier window opened.
+    Q_INVOKABLE void close();
     Q_INVOKABLE void connectService(QString secret, int port, QString draftFolder = QString(), QString draftNote = QString());
     Q_INVOKABLE void disconnectService();
     // The port the service answered on when it last became ready.
@@ -113,6 +148,14 @@ Q_SIGNALS:
 
 private:
     Api *service;
+    // Declared before the sources, so the views outlive the sources' signals.
+    LibraryModel noteModel{LibraryModel::Kind::Notes, this};
+    LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};
+    LibraryRows allNotes{&noteModel, LibraryRows::Filter::None, this};
+    LibraryRows allNotebooks{&notebookModel, LibraryRows::Filter::None, this};
+    LibraryRows shelf{&notebookModel, LibraryRows::Filter::Shelf, this};
+    LibraryRows contents{&noteModel, LibraryRows::Filter::Children, this};
+    SidebarRows sidebar{&shelf, &contents, this};
     FixtureSource fixture;
     SyncFolderSource folder;
     LibrarySource *active = nullptr;
@@ -160,6 +203,8 @@ private:
     // Makes the session copy at `path` read-only and returns its ready entry.
     static QVariantMap attachmentEntry(const QString &path, const QString &title, const QString &mime);
     static QVariantMap copyFailure(const QString &title);
+    // Applies a reconcile of the search load to the note rows, as the window did before.
+    void reconcileNotes(const QVariantList &updated, const QStringList &removed);
     template<typename... Args>
     void relay(LibrarySource *source, void (LibrarySource::*from)(Args...), void (Library::*to)(Args...));
 };

@@ -34,8 +34,22 @@ C.ApplicationWindow {
         refreshingIcons = false
     }
 
-    property var books: []
-    property var notes: []
+    // The open library's rows live in C++ models that Library keeps up to date (JOPL-0210). `books`
+    // and `notes` are every notebook and every note in the chosen sort orders; get(id), has(id),
+    // at(index), count and rows() read them. Bindings that read rows by ID depend on the revisions.
+    readonly property var books: library.notebookRows
+    readonly property var notes: library.noteRows
+    readonly property int bookRevision: library.notebooks.revision
+    readonly property int noteRevision: library.notes.revision
+    Binding { target: library.notebookRows; property: "order"; value: win.notebookOrder }
+    Binding { target: library.shelfRows; property: "order"; value: win.notebookOrder }
+    Binding { target: library.noteRows; property: "order"; value: win.noteOrder }
+    Binding { target: library.contentRows; property: "order"; value: win.noteOrder }
+    // The shelf and the notes of the shown notebook, or the top shelf and no notes. The sidebar
+    // rows set the parentId of both views.
+    Binding { target: library.sidebarRows; property: "parentId"; value: win.book?.id ?? "" }
+    Binding { target: library.sidebarRows; property: "folderHeading"; value: qsTr("Notebooks") }
+    Binding { target: library.sidebarRows; property: "noteHeading"; value: qsTr("Notes") }
     // Rows that tests inject to open the in-memory fixture library (JOPL-0105). Folio itself
     // leaves them empty, so it never opens that library.
     property var fixtureBooks: []
@@ -97,7 +111,8 @@ C.ApplicationWindow {
     property bool searchPreviewRequested: false
     property string searchSelectionQuery: ""
     property var searchSelection: null
-    property real searchPosition: 0
+    // Where the results were when a result opened, from searchListPosition(), or null for the top.
+    property var searchPosition: null
     property int searchPreviewRequest: 0
     property var searchPreviewNote: null
     property bool searchPreviewLoading: false
@@ -151,7 +166,7 @@ C.ApplicationWindow {
     function restoreLastRead() {
         resumeKey = resumeKeyFor(librarySource)
         const id = resumeKey ? String(resumePrefs.value(resumeKey, "")) : ""
-        lastReadId = id && notes.some(note => note.id === id) ? id : ""
+        lastReadId = id && notes.has(id) ? id : ""
     }
     // App-wide preferences that Restore defaults on the Configure Folio page resets (JOPL-0065).
     // Each entry names its Settings object, key and default, and applies the default to the window.
@@ -244,7 +259,7 @@ C.ApplicationWindow {
     // Focuses the open note's row, else the first row, else the parent action.
     function focusSidebar() {
         const row = sidebarIndex(current?.id)
-        if (!focusSidebarRow(row >= 0 ? row : sidebarRows.findIndex(r => !r.heading), Qt.OtherFocusReason))
+        if (!focusSidebarRow(row >= 0 ? row : sidebarRows.step(-1, 1), Qt.OtherFocusReason))
             focusFirstOf([parentAction])
     }
     // The last sidebar change, for assistive technology.
@@ -373,45 +388,11 @@ C.ApplicationWindow {
         const parts = typeof order === "string" ? order.split("-") : []
         return parts.length === 2 && Object.keys(sortKeys).includes(parts[0]) && ["asc", "desc"].includes(parts[1])
     }
-    // Rows in the given order. A row without the sort key's time comes after rows that have one,
-    // equal keys fall back to the title, and the source's order breaks any remaining tie.
-    function sortedRows(rows, order) {
-        const [key, direction] = (validSortOrder(order) ? order : "title-asc").split("-")
-        const sign = direction === "desc" ? -1 : 1
-        const field = sortKeys[key]
-        const time = row => {
-            const value = Number(row[field])
-            return Number.isFinite(value) && value > 0 ? value : null
-        }
-        const byTitle = (a, b) => a.title.localeCompare(b.title)
-        // Each row's keys are read once: a large library sorts thousands of rows (JOPL-0205).
-        const entries = rows.map((row, index) => ({
-            row: row, index: index, title: String(row.title ?? ""), time: key === "title" ? null : time(row)
-        }))
-        return entries.sort((a, b) => {
-            let order = 0
-            if (key === "title") {
-                order = sign * byTitle(a, b)
-            } else {
-                const left = a.time, right = b.time
-                if (left === null || right === null)
-                    order = left === right ? 0 : left === null ? 1 : -1
-                else
-                    order = sign * (left - right)
-                if (!order)
-                    order = byTitle(a, b)
-            }
-            return order || a.index - b.index
-        }).map(entry => entry.row)
-    }
     function setSortOrder(name, order) {
         if (!validSortOrder(order))
             return
+        // The row views follow the order through their bindings.
         win[name] = order
-        if (name === "notebookOrder")
-            books = sortedRows(books, order)
-        else
-            notes = sortedRows(notes, order)
     }
     function setSortPreference(name, order) {
         if (!validSortOrder(order))
@@ -508,6 +489,8 @@ C.ApplicationWindow {
     }
     Component.onCompleted: {
         restoreWindowState()
+        // The window starts with no library open, as its librarySource says.
+        library.close()
         if (fixtureBooks.length || fixtureNotes.length)
             library.openFixture(fixtureBooks, fixtureNotes)
         const port = connectionPrefs.value("port")
@@ -535,8 +518,6 @@ C.ApplicationWindow {
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
         librarySource = reason ? "none" : "folder"
-        books = []
-        notes = []
         lastReadId = ""
         resumeKey = ""
         book = null
@@ -587,19 +568,18 @@ C.ApplicationWindow {
         if (b.emoji) return b.emoji
         try { const icon=typeof b.icon==="string"?JSON.parse(b.icon):b.icon; return icon?.emoji||"" } catch(e){ return "" }
     }
-    readonly property var byId: new Map(books.map(b=>[b.id,b]))
-    readonly property var resumeNote: {
-        const note = lastReadId && notes.find(n => n.id === lastReadId)
-        return note && (serviceLibrary || byId.has(note.parent_id)) ? note : null
+    // Every notebook by ID, with get(id) and has(id). Bindings use bookById() and hasBook(),
+    // which also depend on the notebook rows.
+    readonly property var byId: library.notebooks
+    function bookById(id) {
+        return bookRevision >= 0 && id ? byId.get(id) : undefined
     }
-    readonly property var byParent: {
-        const groups=new Map()
-        for (const b of sortedRows(books, notebookOrder)) {
-            const parent=byId.has(b.parent_id) ? b.parent_id : ""
-            if (!groups.has(parent)) groups.set(parent,[])
-            groups.get(parent).push(b)
-        }
-        return groups
+    function hasBook(id) {
+        return bookRevision >= 0 && !!id && byId.has(id)
+    }
+    readonly property var resumeNote: {
+        const note = noteRevision >= 0 && lastReadId ? notes.get(lastReadId) : undefined
+        return note && (serviceLibrary || hasBook(note.parent_id)) ? note : null
     }
     function label(b){ const mark=emoji(b); return (mark?mark+" ":"")+b.title }
     function lineage(b){
@@ -607,31 +587,27 @@ C.ApplicationWindow {
         while(b&&!seen.has(b.id)){
             trail.push({id:b.id,label:label(b)})
             seen.add(b.id)
-            b=byId.get(b.parent_id)
+            b=bookById(b.parent_id)
         }
         return trail.reverse()
     }
     function path(b){return lineage(b).map(p=>p.label).join("  ›  ")}
-    function subbooks(b){return byParent.get(b?b.id:"")||[]}
-    function children(b){return b ? sortedRows(notes.filter(n=>n.parent_id===b.id), noteOrder) : []}
-    readonly property var contents: children(book)
-    readonly property bool emptyNotebook: !!book && !contents.length && !subbooks(book).length
-    readonly property var sidebarRows: {
-        const folders = book ? subbooks(book) : []
-        const rows = []
-        if (folders.length) {
-            rows.push({heading: qsTr("Notebooks")})
-            for (const folder of folders)
-                rows.push({folder: folder})
-        }
-        if (contents.length) {
-            rows.push({heading: qsTr("Notes")})
-            for (const note of contents)
-                rows.push({note: note})
-        }
-        return rows
+    // The child notebooks of a notebook in order, or the top shelf for null, as an array.
+    function subbooks(b){
+        return library.notebookRows.revision >= 0 ? library.notebookRows.childrenOf(b ? b.id : "") : []
     }
-    readonly property bool onShelf: !editing && !readerNote && (!book || subbooks(book).length > 0)
+    // The notes of a notebook in order, as an array. The views read contents instead.
+    function children(b){
+        return b && library.noteRows.revision >= 0 ? library.noteRows.childrenOf(b.id) : []
+    }
+    function subbookCount(b){return b && bookRevision >= 0 ? library.notebooks.childCount(b.id) : 0}
+    function noteCount(b){return b && noteRevision >= 0 ? library.notes.childCount(b.id) : 0}
+    // The shown notebook's child notebooks and notes, sorted, and the sidebar rows made of them.
+    readonly property var shelfRows: library.shelfRows
+    readonly property var contents: library.contentRows
+    readonly property var sidebarRows: library.sidebarRows
+    readonly property bool emptyNotebook: !!book && !contents.count && !shelfRows.count
+    readonly property bool onShelf: !editing && !readerNote && (!book || shelfRows.count > 0)
     readonly property var searchResults: buildSearchResults(query)
     // The search preview marks the query in its title, prose and code. The reader marks nothing.
     readonly property var previewHighlighter: {
@@ -644,8 +620,8 @@ C.ApplicationWindow {
     readonly property var previewBook: {
         const result = selectedSearchResult
         if (result?.kind === "note" && searchPreviewNote)
-            return byId.get(searchPreviewNote.parent_id)
-        return byId.get(result?.notebookId)
+            return bookById(searchPreviewNote.parent_id)
+        return bookById(result?.notebookId)
     }
     // Focus stays in the search field while Up and Down move the selection,
     // so the field describes the selected result to assistive technology.
@@ -772,35 +748,28 @@ C.ApplicationWindow {
             return results
         const matcher = search.matcher
         const bodyOnly = []
-        const noteCounts = new Map()
-        for (const note of notes) {
-            const notebookId = note.parent_id
-            noteCounts.set(notebookId, (noteCounts.get(notebookId) || 0) + 1)
-            const title = note.title || ""
+        // The search reads each note's ID, notebook and title in the note order, not whole rows.
+        const columns = noteColumns
+        for (let index = 0; index < columns.ids.length; ++index) {
+            const id = columns.ids[index]
+            const notebookId = columns.parentIds[index]
+            const title = columns.titles[index]
             // A tag search lists the notes whose prose holds the whole tag; titles hold no tags.
             const titleRanges = search.tag ? [] : matchRanges(title, matcher)
-            const entry = canSearchBodies ? searchBodyAt(note.id) : undefined
+            const entry = canSearchBodies ? searchBodyAt(id) : undefined
             const passage = typeof entry?.text === "string" ? entry.text : ""
             const tagged = !search.tag || !!entry?.tags?.includes(search.tag)
             const firstHit = passage && tagged ? firstSearchHit(passage, matcher, entry) : undefined
             if (!titleRanges.length && !(firstHit && tagged))
                 continue
-
-            // A title match shows the opening prose. A body match shows the passage around its hit.
-            const shown = titleRanges.length ? proseText(passage, entry?.code) : passage
-            const start = titleRanges.length ? 0 : passageStart(passage, firstHit.start, entry.code)
-            const end = Math.min(shown.length, start + 160)
-            const excerptBody = shown.slice(start, end)
-            const prefix = start ? "…" : ""
-            const excerpt = prefix + excerptBody + (end < shown.length ? "…" : "")
-            const excerptRanges = matchRanges(excerptBody, matcher)
-            for (const range of excerptRanges)
-                range.start += prefix.length
             const result = {
-                kind: "note", id: note.id, notebookId: notebookId, title: title,
-                path: path(byId.get(notebookId)), titleMatch: !!titleRanges.length, excerpt: excerpt,
-                matchRanges: {title: titleRanges, excerpt: excerptRanges}
+                kind: "note", id: id, notebookId: notebookId, title: title,
+                path: path(bookById(notebookId)), titleMatch: !!titleRanges.length,
+                matchRanges: {title: titleRanges}
             }
+            // The excerpt is made when a row or a test first reads it, so a broad search makes only
+            // the excerpts it shows (JOPL-0210).
+            defineExcerpt(result, () => searchExcerpt(passage, entry, matcher, titleRanges.length, firstHit))
             if (result.titleMatch)
                 results.notes.push(result)
             else
@@ -808,17 +777,41 @@ C.ApplicationWindow {
         }
         results.notes = results.notes.concat(bodyOnly)
 
-        for (const notebook of search.tag ? [] : books) {
+        for (const notebook of search.tag ? [] : books.rows()) {
             const titleRanges = matchRanges(notebook.title, matcher)
             if (titleRanges.length) {
                 results.notebooks.push({
                     kind: "notebook", id: notebook.id, notebookId: notebook.id, title: notebook.title,
-                    path: path(byId.get(notebook.parent_id)), emoji: emoji(notebook), titleMatch: true, excerpt: "",
-                    matchRanges: {title: titleRanges, excerpt: []}, directNoteCount: noteCounts.get(notebook.id) || 0
+                    path: path(bookById(notebook.parent_id)), emoji: emoji(notebook), titleMatch: true, excerpt: "",
+                    matchRanges: {title: titleRanges, excerpt: []}, directNoteCount: noteCount(notebook)
                 })
             }
         }
         return results
+    }
+
+    // The ID, notebook and title of every note in the note order, for the search.
+    readonly property var noteColumns: library.noteRows.revision >= 0 ? library.noteRows.columns() : null
+
+    // A title match shows the opening prose. A body match shows the passage around its hit.
+    function searchExcerpt(passage, entry, matcher, titleMatch, firstHit) {
+        const shown = titleMatch ? proseText(passage, entry?.code) : passage
+        const start = titleMatch ? 0 : passageStart(passage, firstHit.start, entry.code)
+        const end = Math.min(shown.length, start + 160)
+        const excerptBody = shown.slice(start, end)
+        const prefix = start ? "…" : ""
+        const ranges = matchRanges(excerptBody, matcher)
+        for (const range of ranges)
+            range.start += prefix.length
+        return {text: prefix + excerptBody + (end < shown.length ? "…" : ""), ranges: ranges}
+    }
+
+    // Gives a note result `excerpt` and `matchRanges.excerpt`, made by `make` on first read.
+    function defineExcerpt(result, make) {
+        let made = null
+        const excerpt = () => made ?? (made = make())
+        Object.defineProperty(result, "excerpt", {enumerable: true, get: () => excerpt().text})
+        Object.defineProperty(result.matchRanges, "excerpt", {enumerable: true, get: () => excerpt().ranges})
     }
 
     // Search matches and excerpts use the note's readable text, without Markdown syntax.
@@ -892,14 +885,9 @@ C.ApplicationWindow {
         searchBodies = bodies
     }
 
+    // Library has updated the note rows; the search entries of removed notes go too.
     function reconcileSearchNotes(updated, removed) {
         const gone = new Set(removed)
-        const current = new Map(updated.map(row => [row.id, row]))
-        notes = notes.filter(note => !gone.has(note.id)).map(note => {
-            const row = current.get(note.id)
-            // A note open may already have recorded a newer version of the same note.
-            return row && row.updated_time >= note.updated_time ? Object.assign({}, note, row) : note
-        })
         if (gone.size) {
             const bodies = copiedSearchBodies()
             for (const id of gone)
@@ -911,7 +899,7 @@ C.ApplicationWindow {
     }
 
     function resolveSearchNotebook(id) {
-        if (!id || byId.has(id) || Array.from(searchNotebookRequests.values()).includes(id))
+        if (!id || hasBook(id) || Array.from(searchNotebookRequests.values()).includes(id))
             return
         const requestId = -(++searchNotebookRequestId)
         searchNotebookRequests = new Map(searchNotebookRequests).set(requestId, id)
@@ -919,8 +907,7 @@ C.ApplicationWindow {
     }
 
     function addNotebook(notebook) {
-        if (!byId.has(notebook.id))
-            books = sortedRows(books.concat([notebook]), notebookOrder)
+        library.addNotebook(notebook)
     }
 
     function retrySearch() {
@@ -931,7 +918,7 @@ C.ApplicationWindow {
 
     // A cover's child notebook and note counts, shared by its caption and its accessible text.
     function bookCounts(book) {
-        const nested = subbooks(book).length, count = children(book).length
+        const nested = subbookCount(book), count = noteCount(book)
         const notes = count + (count === 1 ? qsTr(" note") : qsTr(" notes"))
         return nested ? [nested + (nested === 1 ? qsTr(" notebook") : qsTr(" notebooks")), notes] : [notes]
     }
@@ -977,15 +964,36 @@ C.ApplicationWindow {
         searchPreviewRequested = false
         searchSelection = null
         searchSelectionQuery = ""
-        searchPosition = 0
+        searchPosition = null
         findBox.clear()
-        setSearchPosition(0)
+        setSearchPosition(null)
         loadSearchPreview(null)
     }
 
+    // The results list makes only the rows near its view and estimates the height of the others,
+    // so its contentY changes meaning as it makes rows. A position is the top row and the distance
+    // from that row's top, or the distance from the list's start (its originY, where the header
+    // sits) while the header is at the top.
+    function searchListPosition() {
+        const view = resultsList
+        const row = view.indexAt(view.width / 2, view.contentY)
+        const item = row >= 0 ? view.itemAtIndex(row) : null
+        return item ? {row, offset: view.contentY - item.y} : {row: -1, offset: view.contentY - view.originY}
+    }
+    // Scrolls the results to a position from searchListPosition(), or to the top for null. The
+    // list makes the top row first, so its size estimate holds the rows of that view.
     function setSearchPosition(position) {
-        const view = resultsScroll.contentItem
-        view.contentY = Math.max(0, Math.min(position, view.contentHeight - view.height))
+        const view = resultsList
+        if (position && position.row >= 0 && position.row < view.count) {
+            view.positionViewAtIndex(position.row, ListView.Beginning)
+            view.forceLayout()
+            const item = view.itemAtIndex(position.row)
+            if (item) {
+                view.contentY = item.y + position.offset
+                return
+            }
+        }
+        view.contentY = view.originY + (position?.row < 0 ? position.offset : 0)
     }
 
     function isSearchSelected(result) {
@@ -997,7 +1005,7 @@ C.ApplicationWindow {
         if (newQuery) {
             searchSelectionQuery = query
             searchPreviewRequested = false
-            setSearchPosition(0)
+            setSearchPosition(null)
         }
         const selected = newQuery ? null : selectedSearchResult
         selectSearchResult(selected ?? searchHits[0] ?? null)
@@ -1020,18 +1028,9 @@ C.ApplicationWindow {
             return
         const index = searchHits.findIndex(isSearchSelected)
         const next = Math.max(0, Math.min(index + step, searchCount - 1))
-        const result = searchHits[next]
-        selectSearchResult(result)
-        const note = result.kind === "note"
-        const row = searchGroups.itemAt(note ? 0 : 1)?.rows.itemAt(note ? next : next - searchResults.notes.length)
-        if (!row)
-            return
-        const y = row.mapToItem(resultsColumn, 0, 0).y
-        const view = resultsScroll.contentItem
-        if (y < view.contentY)
-            setSearchPosition(y)
-        else if (y + row.height > view.contentY + view.height)
-            setSearchPosition(Math.min(y, y + row.height - view.height))
+        selectSearchResult(searchHits[next])
+        // The list makes the row if it has none yet, and scrolls only as far as it must.
+        resultsList.positionViewAtIndex(next, ListView.Contain)
     }
 
     function loadSearchPreview(result) {
@@ -1049,11 +1048,11 @@ C.ApplicationWindow {
     function openSearchResult(result) {
         if (!searchActive || editing || pending || !result)
             return
-        const note = result.kind === "note" ? notes.find(n => n.id === result.id) : null
-        const notebook = result.kind === "notebook" ? byId.get(result.id) : null
+        const note = result.kind === "note" ? notes.get(result.id) : null
+        const notebook = result.kind === "notebook" ? bookById(result.id) : null
         if (!note && !notebook)
             return
-        searchPosition = resultsScroll.contentItem.contentY
+        searchPosition = searchListPosition()
         searchOpened = true
         searchPreviewRequested = false
         searchActive = false
@@ -1121,10 +1120,17 @@ C.ApplicationWindow {
         if (target === "reader" && current && focusSidebarRow(sidebarIndex(current.id)))
             return
         const row = sidebarIndex(current?.id)
-        if (focusSidebarRow(row >= 0 ? row : sidebarRows.findIndex(r => !r.heading)))
+        if (focusSidebarRow(row >= 0 ? row : sidebarRows.step(-1, 1)))
             return
         // With the sidebar hidden (JOPL-0202), the note takes the focus.
         focusFirstOf([coverRepeater.itemAt(0), writeFirstNote, parentAction, readerScroll, findBox, libraryAction])
+    }
+    function within(item, ancestor) {
+        for (let node = item; node; node = node.parent) {
+            if (node === ancestor)
+                return true
+        }
+        return false
     }
     function shown(item) {
         for (let node = item; node; node = node.parent) {
@@ -1148,11 +1154,7 @@ C.ApplicationWindow {
     }
     // The next entry row from a sidebar row, skipping section headings.
     function stepSidebarRow(index, step) {
-        for (let next = index + step; next >= 0 && next < sidebarRows.length; next += step) {
-            if (!sidebarRows[next].heading)
-                return next
-        }
-        return -1
+        return sidebarRows.step(index, step)
     }
     // Scrolls a flickable only as far as needed to show part of an item, by default all of it.
     function reveal(flickable, item, top = 0, height = item.height) {
@@ -1165,8 +1167,23 @@ C.ApplicationWindow {
         flickable.contentY = Math.max(flickable.originY, Math.min(target,
             flickable.originY + flickable.contentHeight - flickable.height))
     }
+    // Moves the focus from a sidebar row to the next item outside the list, in the Tab order.
+    // The list reuses its rows, so the item after a row in the focus chain can be another row.
+    function leaveSidebar(row, forward) {
+        let item = row
+        for (let step = 0; step < 1000; ++step) {
+            item = item.nextItemInFocusChain(forward)
+            if (!item || item === row)
+                return false
+            if (!within(item, toc) && shown(item) && item.enabled) {
+                item.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+                return true
+            }
+        }
+        return false
+    }
     function sidebarIndex(id) {
-        return id ? sidebarRows.findIndex(r => (r.note ?? r.folder)?.id === id) : -1
+        return id ? sidebarRows.indexOf(id) : -1
     }
     function focusSidebarRow(index, reason = Qt.TabFocusReason) {
         if (index < 0 || !shown(toc))
@@ -1180,16 +1197,21 @@ C.ApplicationWindow {
         toc.currentIndex = index
         return true
     }
+    function containSidebarRow(index) {
+        if (toc.currentIndex === index && toc.itemAtIndex(index)?.item?.activeFocus)
+            toc.positionViewAtIndex(index, ListView.Contain)
+    }
     function openBook(b,n){
         if(editing||pending||!b)return
         showBook(b)
-        const first=n || (!subbooks(b).length && children(b)[0])
+        // The notebook is shown, so contents holds its notes in order.
+        const first=n || (!subbookCount(b) && contents.count && contents.at(0))
         if(first) openNote(first)
     }
     function openNoteInNotebook(note) {
         if (editing || pending || !note)
             return
-        const notebook = byId.get(note.parent_id)
+        const notebook = bookById(note.parent_id)
         if (notebook)
             openBook(notebook, note)
         else if (serviceLibrary) {
@@ -1202,7 +1224,7 @@ C.ApplicationWindow {
     }
     function up(){
         if(!book||pending||editing)return
-        const parent=byId.get(book.parent_id)
+        const parent=bookById(book.parent_id)
         if(parent)openBook(parent);else home()
     }
     function openNote(n){
@@ -1229,13 +1251,8 @@ C.ApplicationWindow {
     }
     function finishNoteOpen(note, reason) {
         recordSearchBody(note)
-        const summary = openingNote.summary
-        if (summary.parent_id !== note.parent_id || summary.title !== note.title || summary.updated_time !== note.updated_time) {
-            notes = notes.map(row => row.id === note.id
-                ? Object.assign({}, row, {parent_id: note.parent_id, title: note.title, updated_time: note.updated_time})
-                : row)
-        }
-        const notebook = byId.get(note.parent_id)
+        library.updateNoteSummary(note)
+        const notebook = bookById(note.parent_id)
         if (book?.id !== notebook?.id)
             showBook(notebook ?? null)
         openingNote = null
@@ -1282,7 +1299,7 @@ C.ApplicationWindow {
         const match=String(href).match(/(?:^:|^qrc:)\/([0-9a-f]{32})(?:#.*)?$/i)
         if(match){
             const targetId=match[1]
-            const note=notes.find(row=>row.id===targetId)
+            const note=notes.get(targetId)
             if(note)openNoteInNotebook(note)
             else followResourceLink(targetId)
         }else if(/^https?:\/\//i.test(href))Qt.openUrlExternally(href)
@@ -1378,9 +1395,7 @@ C.ApplicationWindow {
         saveConflicted = false
         pending = false
         problem = ""
-        notes = notes.map(row => row.id === note.id
-            ? Object.assign({}, row, {parent_id: note.parent_id, title: note.title, updated_time: note.updated_time})
-            : row)
+        library.updateNoteSummary(note)
         recordSearchBody(note)
         current = note
         titleInput.text = note.title
@@ -1436,10 +1451,8 @@ C.ApplicationWindow {
         pending=true
         library.saveNote(book.id,original,changes)
     }
+    // Library has already put the saved note in the note rows.
     function applySave(n){
-        const rows=notes.slice(), i=rows.findIndex(r=>r.id===n.id)
-        if(i<0)rows.unshift(n);else rows[i]=n
-        notes=rows
         recordSearchBody(n)
         if(creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
             current=n;creating=false
@@ -1464,9 +1477,16 @@ C.ApplicationWindow {
     // Import (JOPL-0138): every notebook of the library tree in order, {id, label, depth, path}.
     // `path` is the notebook's full path from lineage() (JOPL-0172).
     function notebookTree() {
-        const rows = [], seen = new Set()
+        const rows = [], seen = new Set(), shelves = new Map()
+        // One pass groups the sorted notebooks by shelf, as subbooks() would one shelf at a time.
+        for (const notebook of books.rows()) {
+            const shelf = hasBook(notebook.parent_id) ? notebook.parent_id : ""
+            if (!shelves.has(shelf))
+                shelves.set(shelf, [])
+            shelves.get(shelf).push(notebook)
+        }
         const add = (parent, depth) => {
-            for (const notebook of subbooks(parent)) {
+            for (const notebook of shelves.get(parent ? parent.id : "") ?? []) {
                 if (seen.has(notebook.id))
                     continue
                 seen.add(notebook.id)
@@ -1477,7 +1497,7 @@ C.ApplicationWindow {
         add(null, 0)
         return rows
     }
-    readonly property bool canImport: canSaveNotes && books.length > 0 && !editing && !pending && !searchActive
+    readonly property bool canImport: canSaveNotes && books.count > 0 && !editing && !pending && !searchActive
     function startImport() {
         if (!canImport)
             return
@@ -1564,7 +1584,7 @@ C.ApplicationWindow {
     // Creates the imported note through the same create path as New note, in the chosen notebook.
     // A Word document's images become resources of the library first, and the note links them.
     function importNote(notebookId, title, body, images) {
-        if (pending || !canSaveNotes || !byId.has(notebookId))
+        if (pending || !canSaveNotes || !hasBook(notebookId))
             return
         importing = true
         pending = true
@@ -1614,10 +1634,10 @@ C.ApplicationWindow {
         importRequest = null
         importing = false
         pending = false
-        notes = sortedRows([n].concat(notes.filter(row => row.id !== n.id)), noteOrder)
+        // Library has already put the imported note in the note rows.
         recordSearchBody(n)
         importer.close()
-        showBook(byId.get(n.parent_id) ?? null)
+        showBook(bookById(n.parent_id) ?? null)
         readNote(n)
         confirm(skipped ? qsTr("Imported “%1” without %n image(s)", "", skipped).arg(n.title) : qsTr("Imported “%1”").arg(n.title))
     }
@@ -1669,9 +1689,8 @@ C.ApplicationWindow {
             openSyncFolder(folder)
             return
         }
+        // Library emptied its rows when the service closed.
         librarySource = library.source
-        books = []
-        notes = []
         home()
     }
     onClosing: event=>{
@@ -1688,7 +1707,8 @@ C.ApplicationWindow {
     }
     Connections {
         target: library
-        function onLibraryReady(f,n){
+        // Library has set its rows; the arguments are not read, so they are not converted.
+        function onLibraryReady(){
             const connected = library.source === "service"
             win.closeSearch()
             win.searchBodies=Object.create(null)
@@ -1701,14 +1721,12 @@ C.ApplicationWindow {
                 win.connectedPort=library.servicePort()
                 if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
             }
-            // Every source uses the chosen sort orders (JOPL-0135).
-            win.books=win.sortedRows(f,win.notebookOrder)
-            win.notes=win.sortedRows(n,win.noteOrder)
+            // Every source uses the chosen sort orders (JOPL-0135) through the row views.
             win.restoreLastRead()
             // Deletes that failed earlier get one retry when their library loads (JOPL-0196).
             if(win.resumeKey)win.deleteStoredResources(win.pendingDeletes(win.resumeKey).filter(entry => !(entry.id in win.deleteRequests)), true)
             if(win.editing) {
-                win.book=win.byId.get(win.book.id)
+                win.book=win.bookById(win.book.id)
             } else {
                 win.book=null;win.current=null
             }
@@ -1744,7 +1762,7 @@ C.ApplicationWindow {
             }
             if (!win.isOpeningNote(requestId))
                 return
-            if (win.byId.has(note.parent_id)) {
+            if (win.hasBook(note.parent_id)) {
                 win.finishNoteOpen(note, "")
             } else {
                 win.openingNote = Object.assign({}, win.openingNote, {details: note})
@@ -2046,7 +2064,7 @@ C.ApplicationWindow {
         // JOPL-0129: links alone on a line that may name attachments. Links to known notes stay
         // links; the library loads the others, and each loaded one becomes a card or a player.
         readonly property var linkIds:typeof note?.body === "string"
-            ? MarkdownSections.attachmentLinkIds(note.body, note.markup_language).filter(id => !win.notes.some(row => row.id === id)) : []
+            ? MarkdownSections.attachmentLinkIds(note.body, note.markup_language).filter(id => !win.notes.has(id)) : []
         // The linkIds whose loads ended ready. Library.resource() starts a load, and a source that
         // answers at once emits resourceChanged before it returns, so the loads start here and not
         // in the sections binding, which would then depend on itself (JOPL-0186).
@@ -2360,7 +2378,7 @@ C.ApplicationWindow {
                     Layout.fillWidth:true;Layout.minimumWidth:0
                     enabled:!win.pending&&!win.editing
                     trail:win.lineage(win.book)
-                    onNavigate: b=>win.openBook(win.byId.get(b.id))
+                    onNavigate: b=>win.openBook(win.bookById(b.id))
                 }
                 K.SearchField {
                     id:findBox
@@ -2466,7 +2484,7 @@ C.ApplicationWindow {
                 }
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
-                Action {objectName:"importAction";shortcut:importShortcut;visible:win.canSaveNotes&&win.books.length>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
+                Action {objectName:"importAction";shortcut:importShortcut;visible:win.canSaveNotes&&win.books.count>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
                 Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
                     // A disabled button gets no hover, but its handler does, so the reason still shows.
                     HoverHandler {id:editHover}
@@ -2549,7 +2567,7 @@ C.ApplicationWindow {
                 Rectangle {
                     id:sidebar
                     readonly property var artwork:win.book ? win.artworkFor(win.book) : null
-                    readonly property var parentBook:win.byId.get(win.book?.parent_id)
+                    readonly property var parentBook:win.bookById(win.book?.parent_id)
                     // Match the list rows' text inset for the parent action, title and section headings.
                     readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
                     // Depend only on the window width, so mixed and leaf notebooks keep one sidebar width,
@@ -2608,111 +2626,132 @@ C.ApplicationWindow {
                             objectName:"sidebarList"
                             Layout.fillHeight:true;Layout.fillWidth:true;clip:true
                             bottomMargin:sidebar.inset
+                            // Library's sidebar rows: the list makes and reuses rows near the view only, so a
+                            // notebook with many notes opens and scrolls without a delegate for each (JOPL-0210).
                             model:win.sidebarRows
+                            reuseItems:true
                             // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
                             acceptedButtons:Qt.NoButton
                             C.ScrollBar.vertical:C.ScrollBar {}
-                            delegate:Loader {
-                                required property var modelData
+                            // Each row holds a heading and an entry and shows one of them, so a reused row
+                            // changes its text, never its items.
+                            delegate:FocusScope {
+                                // {heading}, {folder} or {note}; see SidebarRows.
+                                required property var entry
                                 required property int index
                                 id:sidebarRow
+                                // The row's notebook or note control, or null for a heading.
+                                readonly property var item:entry.heading ? null : rowEntry
                                 width:ListView.view.width
-                                sourceComponent:modelData.heading ? sidebarHeading : sidebarEntry
+                                // A row waiting for reuse is only culled, so it is hidden from focus and
+                                // assistive technology until the list shows it again.
+                                ListView.onPooled:visible = false
+                                ListView.onReused:visible = true
+                                // A reused row takes its new height after the list placed it, and the list
+                                // places the rows after it again, so the focused row scrolls into view again.
+                                onYChanged:keepInView()
+                                onHeightChanged:keepInView()
+                                function keepInView() {
+                                    if (ListView.isCurrentItem && rowEntry.activeFocus)
+                                        Qt.callLater(win.containSidebarRow, index)
+                                }
+                                implicitHeight:entry.heading ? headingRow.implicitHeight : rowEntry.implicitHeight
                                 // Drag a note row into the editor to link the note (JOPL-0189), also while
                                 // the row is disabled because a draft is open. It sits under the row, so
                                 // the row takes presses and clicks first.
                                 NoteDragSource {
                                     objectName:"sidebarNoteDrag"
                                     anchors.fill:parent;z:-1
-                                    noteId:sidebarRow.modelData.note?.id ?? ""
-                                    noteTitle:sidebarRow.modelData.note?.title ?? ""
+                                    noteId:sidebarRow.entry.note?.id ?? ""
+                                    noteTitle:sidebarRow.entry.note?.title ?? ""
                                 }
-                                Component {
-                                    id:sidebarHeading
-                                    RowLayout {
-                                        spacing:K.Units.largeSpacing
-                                        Heading {
-                                            objectName:"sidebarHeading"
-                                            Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
-                                            Layout.bottomMargin:K.Units.smallSpacing
-                                            text:sidebarRow.modelData.heading;font.bold:true
-                                        }
-                                        Rule {
-                                            Layout.rightMargin:sidebar.inset
-                                            Layout.topMargin:2*K.Units.largeSpacing;Layout.bottomMargin:K.Units.smallSpacing
-                                        }
+                                RowLayout {
+                                    id:headingRow
+                                    visible:!!sidebarRow.entry.heading
+                                    width:parent.width
+                                    spacing:K.Units.largeSpacing
+                                    Heading {
+                                        objectName:"sidebarHeading"
+                                        Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
+                                        Layout.bottomMargin:K.Units.smallSpacing
+                                        text:sidebarRow.entry.heading ?? "";font.bold:true
+                                    }
+                                    Rule {
+                                        Layout.rightMargin:sidebar.inset
+                                        Layout.topMargin:2*K.Units.largeSpacing;Layout.bottomMargin:K.Units.smallSpacing
                                     }
                                 }
-                                Component {
-                                    id:sidebarEntry
-                                    C.ItemDelegate {
-                                        id:entry
-                                        readonly property var row:sidebarRow.modelData
-                                        text:row.folder ? win.label(row.folder) : row.note.title
-                                        icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
-                                        // The icon shows the kind, so assistive technology gets it as text.
-                                        Accessible.description:row.folder ? qsTr("Notebook") : qsTr("Note")
-                                        // The note being edited keeps its selection, so the writer sees which note changes.
-                                        readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
-                                        enabled:selected || (!win.editing&&!win.pending)
-                                        highlighted:selected
-                                        Accessible.selected:highlighted
-                                        focusPolicy:Qt.StrongFocus
-                                        // The list gives focus to its current row through this row's loader.
-                                        focus:true
-                                        // Leave room for the child notebook's forward cue.
-                                        rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
-                                        function activate() {
-                                            win.pickFromSidebar(() => {
-                                                if (row.folder)
-                                                    win.openBook(row.folder)
-                                                else
-                                                    win.openNote(row.note)
-                                            })
-                                        }
-                                        onClicked:activate()
-                                        // The focused row is the list's current row, scrolled fully into view.
-                                        onActiveFocusChanged: {
-                                            if (!activeFocus)
-                                                return
-                                            toc.currentIndex = sidebarRow.index
-                                            toc.positionViewAtIndex(sidebarRow.index, ListView.Contain)
-                                        }
-                                        Keys.onUpPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1))
-                                        Keys.onDownPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
-                                        // The list creates only the rows near its view, so Tab and Shift+Tab
-                                        // step through rows here and leave the list after the first or last row.
-                                        Keys.onTabPressed: event => {
-                                            event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
-                                        }
-                                        Keys.onBacktabPressed: event => {
-                                            event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1),
-                                                                                 Qt.BacktabFocusReason)
-                                        }
-                                        Keys.onReturnPressed:activate()
-                                        Keys.onEnterPressed:activate()
-                                        // The style draws a selected row in the highlight color, which hides its
-                                        // own focus tint, so keyboard focus gets a ring in the focus color.
-                                        Rectangle {
-                                            objectName:"sidebarFocus"
-                                            anchors.fill:parent
-                                            visible:entry.visualFocus || (entry.activeFocus && entry.focusReason === Qt.OtherFocusReason)
-                                            color:"transparent"
-                                            radius:K.Units.cornerRadius
-                                            border.width:Math.max(1, K.Units.smallSpacing/2)
-                                            border.color:K.Theme.focusColor
-                                        }
-                                        K.Icon {
-                                            id:forward
-                                            objectName:"sidebarForward"
-                                            visible:!!entry.row.folder
-                                            anchors.right:parent.right;anchors.rightMargin:K.Units.largeSpacing
-                                            anchors.verticalCenter:entry.contentItem.verticalCenter
-                                            width:K.Units.iconSizes.sizeForLabels;height:width
-                                            source:win.themedIcon("go-next")
-                                            isMask:true
-                                            color:K.Theme.disabledTextColor
-                                        }
+                                C.ItemDelegate {
+                                    id:rowEntry
+                                    readonly property var row:sidebarRow.entry
+                                    visible:!row.heading
+                                    width:parent.width
+                                    text:row.folder ? win.label(row.folder) : row.note?.title ?? ""
+                                    icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
+                                    // The icon shows the kind, so assistive technology gets it as text.
+                                    Accessible.description:row.folder ? qsTr("Notebook") : qsTr("Note")
+                                    // The note being edited keeps its selection, so the writer sees which note changes.
+                                    readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
+                                    enabled:selected || (!win.editing&&!win.pending)
+                                    highlighted:selected
+                                    Accessible.selected:highlighted
+                                    focusPolicy:Qt.StrongFocus
+                                    // The list gives focus to its current row through the row's focus scope.
+                                    focus:true
+                                    // Leave room for the child notebook's forward cue.
+                                    rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
+                                    function activate() {
+                                        win.pickFromSidebar(() => {
+                                            if (row.folder)
+                                                win.openBook(row.folder)
+                                            else
+                                                win.openNote(row.note)
+                                        })
+                                    }
+                                    onClicked:activate()
+                                    // The focused row is the list's current row, scrolled fully into view.
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus)
+                                            return
+                                        toc.currentIndex = sidebarRow.index
+                                        toc.positionViewAtIndex(sidebarRow.index, ListView.Contain)
+                                    }
+                                    Keys.onUpPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1))
+                                    Keys.onDownPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
+                                    // The list creates only the rows near its view, so Tab and Shift+Tab
+                                    // step through rows here and leave the list after the first or last row.
+                                    Keys.onTabPressed: event => {
+                                        event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
+                                            || win.leaveSidebar(rowEntry, true)
+                                    }
+                                    Keys.onBacktabPressed: event => {
+                                        event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1),
+                                                                             Qt.BacktabFocusReason)
+                                            || win.leaveSidebar(rowEntry, false)
+                                    }
+                                    Keys.onReturnPressed:activate()
+                                    Keys.onEnterPressed:activate()
+                                    // The style draws a selected row in the highlight color, which hides its
+                                    // own focus tint, so keyboard focus gets a ring in the focus color.
+                                    Rectangle {
+                                        objectName:"sidebarFocus"
+                                        anchors.fill:parent
+                                        visible:rowEntry.visualFocus || (rowEntry.activeFocus && rowEntry.focusReason === Qt.OtherFocusReason)
+                                        color:"transparent"
+                                        radius:K.Units.cornerRadius
+                                        border.width:Math.max(1, K.Units.smallSpacing/2)
+                                        border.color:K.Theme.focusColor
+                                    }
+                                    K.Icon {
+                                        id:forward
+                                        objectName:"sidebarForward"
+                                        visible:!!rowEntry.row.folder
+                                        anchors.right:parent.right;anchors.rightMargin:K.Units.largeSpacing
+                                        anchors.verticalCenter:rowEntry.contentItem.verticalCenter
+                                        width:K.Units.iconSizes.sizeForLabels;height:width
+                                        source:win.themedIcon("go-next")
+                                        isMask:true
+                                        color:K.Theme.disabledTextColor
                                     }
                                 }
                             }
@@ -2752,7 +2791,7 @@ C.ApplicationWindow {
                         }
                         RowLayout {
                             Layout.fillWidth:true
-                            Heading {objectName:"notebooksHeading";text:win.subbooks(win.book).length+" "+(win.subbooks(win.book).length===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
+                            Heading {objectName:"notebooksHeading";text:win.shelfRows.count+" "+(win.shelfRows.count===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
                             Rule {Layout.leftMargin:K.Units.smallSpacing}
                         }
                         Grid {
@@ -2768,10 +2807,11 @@ C.ApplicationWindow {
                             rowSpacing:K.Units.gridUnit+K.Units.smallSpacing;columnSpacing:rowSpacing
                             Repeater {
                                 id:coverRepeater
-                                model:win.subbooks(win.book)
+                                model:win.shelfRows
                                 C.AbstractButton {
                                     id:cover
-                                    required property var modelData
+                                    required property var record
+                                    readonly property var modelData:record
                                     readonly property var artwork:win.artworkFor(modelData)
                                     width:(coverGrid.width-(coverGrid.cols-1)*coverGrid.columnSpacing)/coverGrid.cols
                                     height:Math.max(coverGrid.cardHeight,
@@ -2830,14 +2870,14 @@ C.ApplicationWindow {
                                 }
                             }
                         }
-                        RowLayout {visible:win.contents.length>0;Layout.fillWidth:true;Layout.topMargin:2*K.Units.largeSpacing
-                            Heading {objectName:"notesHeading";text:qsTr("Notes")+" · "+win.contents.length;font.bold:true}
+                        RowLayout {visible:win.contents.count>0;Layout.fillWidth:true;Layout.topMargin:2*K.Units.largeSpacing
+                            Heading {objectName:"notesHeading";text:qsTr("Notes")+" · "+win.contents.count;font.bold:true}
                             Rule {}
                         }
                         Repeater {model:win.contents
-                            C.ItemDelegate {required property var modelData;Layout.fillWidth:true;text:modelData.title;icon.name:win.themedIcon("document-open");onClicked:win.openBook(win.byId.get(modelData.parent_id),modelData)}
+                            C.ItemDelegate {required property var record;Layout.fillWidth:true;text:record.title;icon.name:win.themedIcon("document-open");onClicked:win.openBook(win.bookById(record.parent_id),record)}
                         }
-                        Txt {visible:!win.subbooks(win.book).length;text:qsTr("This library has no notebooks.")}
+                        Txt {visible:!win.shelfRows.count;text:qsTr("This library has no notebooks.")}
                     }
                 }
             }
@@ -3107,122 +3147,130 @@ C.ApplicationWindow {
                     Layout.fillWidth:true
                     Layout.fillHeight:true
                     clip:true
-                    contentWidth:availableWidth
                     C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
-                    ColumnLayout {
-                        id:resultsColumn
-                        x:K.Units.largeSpacing
-                        width:Math.max(0, resultsScroll.availableWidth - 2*x)
-                        spacing:K.Units.smallSpacing
-
-                        Item {Layout.preferredHeight:K.Units.smallSpacing}
-                        Txt {
-                            Layout.fillWidth:true
-                            visible:!win.query || !win.searchCount
-                            wrapMode:Text.Wrap
-                            text:!win.query ? qsTr("Enter a note title, notebook name, or phrase.")
-                                 : win.searchState === "complete" ? qsTr("No matches.") : qsTr("No matches so far.")
-                        }
-                        K.InlineMessage {
-                            id:searchLoadMessage
-                            objectName:"searchLoadMessage"
-                            Layout.fillWidth:true
-                            visible:!!win.query && win.searchState !== "complete"
-                            type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
-                            text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
-                                                               : qsTr("Loading note contents…")
-                            Accessible.role:win.searchState === "failed" ? Accessible.AlertMessage : Accessible.StatusBar
-                            Accessible.name:text
-                            Announcer {target:searchLoadMessage}
-                            actions: [
-                                K.Action {
-                                    text:qsTr("Retry")
-                                    icon.name:win.themedIcon("view-refresh")
-                                    visible:win.searchState === "failed"
-                                    onTriggered:win.retrySearch()
-                                }
-                            ]
-                        }
-                        Repeater {
-                            id:searchGroups
-                            model:[
-                                {title:qsTr("Notes"), results:win.searchResults.notes},
-                                {title:qsTr("Notebooks"), results:win.searchResults.notebooks}
-                            ]
+                    // The list makes and reuses rows near the view only, so a broad search shows its
+                    // first page at once and scrolls without a delegate for each result (JOPL-0210).
+                    ListView {
+                        id:resultsList
+                        objectName:"searchResultsList"
+                        model:win.searchHits
+                        reuseItems:true
+                        boundsBehavior:Flickable.StopAtBounds
+                        header:Item {
+                            width:resultsList.width
+                            implicitHeight:resultsHeader.implicitHeight+K.Units.smallSpacing
                             ColumnLayout {
-                                required property var modelData
-                                id:group
-                                property alias rows:resultRows
-                                Layout.fillWidth:true
-                                spacing:0
-                                visible:modelData.results.length>0
-                                RowLayout {
+                                id:resultsHeader
+                                x:K.Units.largeSpacing
+                                width:Math.max(0, parent.width - 2*x)
+                                spacing:K.Units.smallSpacing
+
+                                Item {Layout.preferredHeight:K.Units.smallSpacing}
+                                Txt {
                                     Layout.fillWidth:true
-                                    Heading {objectName:"searchGroupHeading";text:group.modelData.title;font.bold:true}
-                                    Rule {}
+                                    visible:!win.query || !win.searchCount
+                                    wrapMode:Text.Wrap
+                                    text:!win.query ? qsTr("Enter a note title, notebook name, or phrase.")
+                                         : win.searchState === "complete" ? qsTr("No matches.") : qsTr("No matches so far.")
                                 }
-                                Repeater {
-                                    id:resultRows
-                                    model:group.modelData.results
-                                    C.ItemDelegate {
-                                        required property var modelData
-                                        id:result
-                                        objectName:"searchResultRow"
+                                K.InlineMessage {
+                                    id:searchLoadMessage
+                                    objectName:"searchLoadMessage"
+                                    Layout.fillWidth:true
+                                    visible:!!win.query && win.searchState !== "complete"
+                                    type:win.searchState === "failed" ? K.MessageType.Warning : K.MessageType.Information
+                                    text:win.searchState === "failed" ? qsTr("Some note contents could not be loaded.")
+                                                                       : qsTr("Loading note contents…")
+                                    Accessible.role:win.searchState === "failed" ? Accessible.AlertMessage : Accessible.StatusBar
+                                    Accessible.name:text
+                                    Announcer {target:searchLoadMessage}
+                                    actions: [
+                                        K.Action {
+                                            text:qsTr("Retry")
+                                            icon.name:win.themedIcon("view-refresh")
+                                            visible:win.searchState === "failed"
+                                            onTriggered:win.retrySearch()
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                        delegate:ColumnLayout {
+                            id:hit
+                            required property var modelData
+                            required property int index
+                            // The first note and the first notebook start their group under a heading.
+                            readonly property bool groupStart:index === 0 || index === win.searchResults.notes.length
+                            // A row waiting for reuse is only culled; it is hidden as in the sidebar.
+                            ListView.onPooled:visible = false
+                            ListView.onReused:visible = true
+                            x:K.Units.largeSpacing
+                            width:Math.max(0, resultsList.width - 2*x)
+                            spacing:0
+                            RowLayout {
+                                visible:hit.groupStart
+                                Layout.fillWidth:true
+                                Layout.topMargin:hit.index ? K.Units.smallSpacing : 0
+                                Heading {objectName:"searchGroupHeading";text:hit.modelData.kind === "note" ? qsTr("Notes") : qsTr("Notebooks");font.bold:true}
+                                Rule {}
+                            }
+                            C.ItemDelegate {
+                                id:result
+                                readonly property var modelData:hit.modelData
+                                objectName:"searchResultRow"
+                                Layout.fillWidth:true
+                                focusPolicy:Qt.NoFocus
+                                highlighted:win.isSearchSelected(modelData)
+                                Accessible.selected:highlighted
+                                readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
+                                readonly property bool selectedColors: highlighted || down
+                                readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
+                                // Matches keep the row's text colour, which always contrasts with the row
+                                // background; bold and underline mark them (JOPL-0144).
+                                readonly property color matchColor: foreground
+                                text:win.searchResultTitle(modelData)
+                                Accessible.description:modelData.path
+                                C.ToolTip.visible:hovered && resultPath.truncated
+                                C.ToolTip.text:modelData.path
+                                onClicked: {
+                                    win.selectSearchResult(modelData)
+                                    if (win.narrow)
+                                        win.showSearchPreview(Qt.OtherFocusReason)
+                                    else
+                                        findBox.forceActiveFocus(Qt.MouseFocusReason)
+                                }
+                                contentItem:ColumnLayout {
+                                    spacing:K.Units.smallSpacing/2
+                                    Txt {
                                         Layout.fillWidth:true
-                                        focusPolicy:Qt.NoFocus
-                                        highlighted:win.isSearchSelected(modelData)
-                                        Accessible.selected:highlighted
-                                        readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
-                                        readonly property bool selectedColors: highlighted || down
-                                        readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
-                                        // Matches keep the row's text colour, which always contrasts with the row
-                                        // background; bold and underline mark them (JOPL-0144).
-                                        readonly property color matchColor: foreground
-                                        text:win.searchResultTitle(modelData)
-                                        Accessible.description:modelData.path
-                                        C.ToolTip.visible:hovered && resultPath.truncated
-                                        C.ToolTip.text:modelData.path
-                                        onClicked: {
-                                            win.selectSearchResult(modelData)
-                                            if (win.narrow)
-                                                win.showSearchPreview(Qt.OtherFocusReason)
-                                            else
-                                                findBox.forceActiveFocus(Qt.MouseFocusReason)
-                                        }
-                                        contentItem:ColumnLayout {
-                                            spacing:K.Units.smallSpacing/2
-                                            Txt {
-                                                Layout.fillWidth:true
-                                                font.bold:true
-                                                textFormat:Text.StyledText
-                                                elide:Text.ElideRight
-                                                color:result.foreground
-                                                text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
-                                                                               result.matchColor, result.titlePrefix)
-                                            }
-                                            Caption {
-                                                Layout.fillWidth:true
-                                                visible:!!text
-                                                id:resultPath
-                                                elide:Text.ElideMiddle
-                                                color:result.selectedColors ? result.foreground : K.Theme.disabledTextColor
-                                                text:result.modelData.path
-                                            }
-                                            Txt {
-                                                Layout.fillWidth:true
-                                                visible:!!text
-                                                wrapMode:Text.Wrap
-                                                // Excerpts show at most two lines.
-                                                maximumLineCount:2
-                                                elide:Text.ElideRight
-                                                color:result.foreground
-                                                textFormat:Text.StyledText
-                                                text:result.modelData.kind === "notebook"
-                                                     ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
-                                                        : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
-                                                     : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
-                                            }
-                                        }
+                                        font.bold:true
+                                        textFormat:Text.StyledText
+                                        elide:Text.ElideRight
+                                        color:result.foreground
+                                        text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
+                                                                       result.matchColor, result.titlePrefix)
+                                    }
+                                    Caption {
+                                        Layout.fillWidth:true
+                                        visible:!!text
+                                        id:resultPath
+                                        elide:Text.ElideMiddle
+                                        color:result.selectedColors ? result.foreground : K.Theme.disabledTextColor
+                                        text:result.modelData.path
+                                    }
+                                    Txt {
+                                        Layout.fillWidth:true
+                                        visible:!!text
+                                        wrapMode:Text.Wrap
+                                        // Excerpts show at most two lines.
+                                        maximumLineCount:2
+                                        elide:Text.ElideRight
+                                        color:result.foreground
+                                        textFormat:Text.StyledText
+                                        text:result.modelData.kind === "notebook"
+                                             ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
+                                                : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
+                                             : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
                                     }
                                 }
                             }

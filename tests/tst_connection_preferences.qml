@@ -59,8 +59,8 @@ TestCase {
         compare(win.librarySource, "folder")
         compare(win.problem, "")
         compare(win.sourceName, "Sync folder")
-        compare(win.books.length, 0)
-        compare(win.notes.length, 0)
+        compare(win.books.count, 0)
+        compare(win.notes.count, 0)
     }
 
     function test_missingStoredFolderShowsProblem() {
@@ -70,8 +70,8 @@ TestCase {
         compare(win.librarySource, "none")
         verify(win.problem.includes(missingFolder), win.problem)
         compare(win.sourceName, "")
-        compare(win.books.length, 0)
-        compare(win.notes.length, 0)
+        compare(win.books.count, 0)
+        compare(win.notes.count, 0)
         // A drive that comes back later must still open, so the path stays stored.
         compare(storedFolder(), missingFolder)
     }
@@ -82,7 +82,7 @@ TestCase {
         verify(win)
         compare(win.librarySource, "none")
         verify(!!win.problem)
-        compare(win.books.length, 0)
+        compare(win.books.count, 0)
     }
 
     function storedFolder() {

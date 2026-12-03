@@ -101,7 +101,7 @@ TestCase {
     function openSample() {
         win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
-        tryVerify(() => win.books.length > 0)
+        tryVerify(() => win.books.count > 0)
         compare(win.librarySource, "fixture")
     }
 
@@ -196,7 +196,7 @@ TestCase {
     function test_importsAWordDocument() {
         fixture.usePandoc(true)
         openSample()
-        const before = win.notes.length
+        const before = win.notes.count
         openWizardWithKeyboard()
         verify(win.importWizard.wordFile.available)
         verify(!wizardControl("importPandocHint").visible)
@@ -220,7 +220,7 @@ TestCase {
 
         tryCompare(win.importWizard, "visible", false)
         tryCompare(win, "pending", false)
-        compare(win.notes.length, before + 1)
+        compare(win.notes.count, before + 1)
         // pandoc's headings, lists, table and link stay, and the image links the new resource.
         const id = linkedImage(win.current.body)
         verify(id, win.current.body)
@@ -561,7 +561,7 @@ TestCase {
         fixture.writeSyncFile(path, travel + ".md", notebook)
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
         const before = fixture.syncFolderSnapshot(path)
         openWizardWithKeyboard()
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
@@ -625,7 +625,7 @@ TestCase {
         fixture.makeSyncDirectory(path, "temp")
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
         win.importWizard.next()
@@ -682,7 +682,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         const key = "folder-" + encodeURIComponent(path)
         win = folio.createObject(test)
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
         win.importWizard.next()
@@ -717,7 +717,7 @@ TestCase {
         lockAfterImage = ""
         // The next load reads the note file, which does not link the image.
         restartFolio()
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
         tryCompare(deletions, "count", 1)
         compare(deletion(0), [id, !data.landed])
         compare(fixture.pathExists(path + "/" + id + ".md"), data.landed)
@@ -738,7 +738,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         const key = "folder-" + encodeURIComponent(path)
         win = folio.createObject(test)
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
         win.importWizard.next()
@@ -769,7 +769,7 @@ TestCase {
         wait(0)
         deletions.clear()
         win = folio.createObject(test)
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
         tryCompare(deletions, "count", 1)
         compare(deletion(0), [id, true])
         verify(!fixture.pathExists(path + "/" + id + ".md"))
@@ -786,7 +786,7 @@ TestCase {
         tryCompare(created, "count", 2)
         const unlinked = created.signalArguments[0][1].id
         const linked = created.signalArguments[1][1].id
-        folioLibrary.saveNote(win.books[0].id, {}, {title: "Linked", body: "![board](:/" + linked + ")"})
+        folioLibrary.saveNote(win.books.at(0).id, {}, {title: "Linked", body: "![board](:/" + linked + ")"})
         tryCompare(saves, "count", 1)
 
         folioLibrary.deleteUnlinkedResource(unlinked)
@@ -818,7 +818,7 @@ TestCase {
     function test_withoutPandocExplainsHowToInstallIt() {
         fixture.usePandoc(false)
         openSample()
-        const before = JSON.stringify(win.notes)
+        const before = JSON.stringify(win.notes.rows())
         openWizardWithKeyboard()
         verify(!win.importWizard.wordFile.available)
         const hint = wizardControl("importPandocHint")
@@ -833,14 +833,14 @@ TestCase {
         compare(win.importWizard.step, 0)
         clickWizard("importCancel")
         tryCompare(win.importWizard, "visible", false)
-        compare(JSON.stringify(win.notes), before)
+        compare(JSON.stringify(win.notes.rows()), before)
         compare(win.current, null)
     }
 
     function test_reportsConversionErrorsAndTimeouts() {
         fixture.usePandoc(true)
         openSample()
-        const before = JSON.stringify(win.notes)
+        const before = JSON.stringify(win.notes.rows())
         openWizardWithKeyboard()
         win.importWizard.chooseFile(importFile("broken.docx", "not a zip file"))
         let media = win.importWizard.wordFile.mediaFolder
@@ -861,13 +861,13 @@ TestCase {
         verify(!wizardControl("importNext").enabled)
         clickWizard("importCancel")
         tryCompare(win.importWizard, "visible", false)
-        compare(JSON.stringify(win.notes), before)
+        compare(JSON.stringify(win.notes.rows()), before)
     }
 
     function test_closingTheWizardStopsTheConversion() {
         fixture.usePandoc(true)
         openSample()
-        const before = JSON.stringify(win.notes)
+        const before = JSON.stringify(win.notes.rows())
         openWizardWithKeyboard()
         win.importWizard.chooseFile(importFile("slow.docx", "never ends"))
         verify(win.importWizard.wordFile.converting)
@@ -878,7 +878,7 @@ TestCase {
         verify(!win.importWizard.wordFile.converting)
         verify(!fixture.pathExists(media), "Closing the wizard removes the temporary folder")
         compare(win.importWizard.file, null)
-        compare(JSON.stringify(win.notes), before)
+        compare(JSON.stringify(win.notes.rows()), before)
     }
 
     function test_toolbarActionAndShortcut() {
@@ -905,7 +905,7 @@ TestCase {
         const other = Sample.books.find(book => book.id !== nested.id)
         win.openBook(win.byId.get(other.id))
         tryCompare(win, "pending", false)
-        const before = win.notes.length
+        const before = win.notes.count
 
         openWizardWithKeyboard()
         compare(win.importWizard.notebookId, other.id, "The open notebook is chosen first")
@@ -925,8 +925,8 @@ TestCase {
 
         tryCompare(win.importWizard, "visible", false)
         tryCompare(win, "pending", false)
-        compare(win.notes.length, before + 1)
-        const created = win.notes.find(note => note.title === "Edited trip plan")
+        compare(win.notes.count, before + 1)
+        const created = win.notes.rows().find(note => note.title === "Edited trip plan")
         verify(created)
         compare(created.parent_id, nested.id)
         compare(win.current.id, created.id)
@@ -1102,7 +1102,7 @@ TestCase {
 
     function test_cancelAtEveryStepCreatesNothing(data) {
         openSample()
-        const before = JSON.stringify(win.notes)
+        const before = JSON.stringify(win.notes.rows())
         openWizardWithKeyboard()
         const url = importFile("Cancelled.md", body)
         win.importWizard.chooseFile(url)
@@ -1115,7 +1115,7 @@ TestCase {
             clickWizard("importCancel")
         tryCompare(win.importWizard, "visible", false)
         verify(!win.importing)
-        compare(JSON.stringify(win.notes), before)
+        compare(JSON.stringify(win.notes.rows()), before)
         compare(win.current, null, "No note opened")
     }
 
@@ -1310,7 +1310,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
         verify(win)
-        tryVerify(() => win.books.length === 2)
+        tryVerify(() => win.books.count === 2)
         compare(win.librarySource, "folder")
         openWizardWithKeyboard()
         reviewImport(importFile("Folder.md", body), archive)
@@ -1330,7 +1330,7 @@ TestCase {
         }))
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
-        tryVerify(() => win.books.length === 1)
+        tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         reviewImport(importFile("Fails.md", body), travel)
         const before = fixture.syncFolderSnapshot(path)
@@ -1344,7 +1344,7 @@ TestCase {
         compare(fixture.syncFolderSnapshot(path), before)
         clickWizard("importCancel")
         tryCompare(win.importWizard, "visible", false)
-        compare(win.notes.length, 0)
+        compare(win.notes.count, 0)
     }
 
     // JOPL-0169: the KDE assistant frame. Each step has a heading and a step indicator, Back keeps
@@ -1407,14 +1407,14 @@ TestCase {
 
     function test_cancelAccelerator(data) {
         openSample()
-        const before = JSON.stringify(win.notes)
+        const before = JSON.stringify(win.notes.rows())
         openWizardWithKeyboard()
         const wizard = win.importWizard
         wizard.chooseFile(importFile("Keys.md", body))
         verify(wizard.fileReady)
         if (data.step > 0) {
             wizard.next()
-            chooseNotebook(win.books[0].id)
+            chooseNotebook(win.books.at(0).id)
         }
         if (data.step > 1)
             wizard.next()
@@ -1423,14 +1423,14 @@ TestCase {
         keyClick(Qt.Key_C, Qt.AltModifier)
         tryCompare(wizard, "visible", false)
         compare(saves.count, 0)
-        compare(JSON.stringify(win.notes), before)
+        compare(JSON.stringify(win.notes.rows()), before)
     }
 
     // JOPL-0198: Alt with the marked letter of Next, Back and Import moves through the steps and
     // imports the note. Each step can go back and on again, so every footer button keeps its key.
     function test_stepAccelerators() {
         openSample()
-        const before = win.notes.length
+        const before = win.notes.count
         openWizardWithKeyboard()
         const wizard = win.importWizard
         const press = key => {
@@ -1449,7 +1449,7 @@ TestCase {
         tryCompare(wizard, "step", 0)
         press(Qt.Key_N)
         tryCompare(wizard, "step", 1)
-        chooseNotebook(win.books[0].id)
+        chooseNotebook(win.books.at(0).id)
         press(Qt.Key_N)
         tryCompare(wizard, "step", 2)
         press(Qt.Key_B)
@@ -1460,7 +1460,7 @@ TestCase {
         press(Qt.Key_I)
         tryCompare(wizard, "visible", false)
         tryCompare(win, "pending", false)
-        compare(win.notes.length, before + 1)
+        compare(win.notes.count, before + 1)
         compare(win.current.title, "Trip plan")
     }
 

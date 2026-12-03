@@ -83,7 +83,7 @@ TestCase {
     function open(body, overrides = {}, omitted = [], forbidden = false) {
         resetFixture(body, overrides, omitted, forbidden)
         connectFixture()
-        win.openBook(win.books.find(book => book.id === folderId))
+        win.openBook(win.books.rows().find(book => book.id === folderId))
         tryCompare(win, "pending", false)
         compare(win.current.id, noteId)
     }
@@ -533,7 +533,7 @@ TestCase {
         connectFixture({width: 720, height: narrowHeight})
         const defaultFont = win.font
         win.font = Qt.font({family: win.font.family, pointSize: 16})
-        win.openBook(win.books.find(book => book.id === folderId))
+        win.openBook(win.books.rows().find(book => book.id === folderId))
         tryCompare(win, "pending", false)
         compare(win.current.id, noteId)
         expectWidth(720, "720 px with a larger font")
@@ -720,7 +720,7 @@ TestCase {
             // The sample source serves the rows for both cases until the folder source reads
             // notes (JOPL-0101). Only the source label decides whether the handoff shows.
             win.librarySource = data.source
-            win.openBook(win.books[0])
+            win.openBook(win.books.at(0))
             compare(win.current?.id, noteId)
         }
         compare(win.librarySource, data.source)
@@ -771,7 +771,7 @@ TestCase {
         clickVisibleText("Fixture notebook")
         tryVerify(() => !win.pending && !!win.current)
         if (win.current.id !== noteId)
-            win.openNote(win.notes.find(note => note.id === noteId))
+            win.openNote(win.notes.rows().find(note => note.id === noteId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
         win.edit(false)
         verify(win.editing)
@@ -1793,7 +1793,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
         verify(win)
-        tryVerify(() => win.librarySource === "folder" && win.notes.length === 1, 5000, "The sync folder library loads")
+        tryVerify(() => win.librarySource === "folder" && win.notes.count === 1, 5000, "The sync folder library loads")
         return path
     }
 
@@ -1806,13 +1806,13 @@ TestCase {
         compare(findChild(win.contentItem, "firstRun").visible, source === "none", "First-run state visibility")
         verify(!findVisibleText(win.contentItem, "Sample library"), "No sample library")
         if (source === "none") {
-            compare(win.books.length, 0)
-            compare(win.notes.length, 0)
+            compare(win.books.count, 0)
+            compare(win.notes.count, 0)
         } else {
             compare(win.sourceName, "Sync folder")
-            compare(win.books.map(row => row.id), [folderBook])
-            compare(win.notes.map(row => row.id), [folderNote])
-            verify(!win.books.some(row => row.id === folderId), "No service notebook")
+            compare(win.books.rows().map(row => row.id), [folderBook])
+            compare(win.notes.rows().map(row => row.id), [folderNote])
+            verify(!win.books.rows().some(row => row.id === folderId), "No service notebook")
         }
     }
 
@@ -1856,7 +1856,7 @@ TestCase {
         compare(win.connectedPort, fixture.port)
         compare(win.problem, "")
         tryCompare(win, "searchState", "complete")
-        verify(!!win.books.find(book => book.id === folderId))
+        verify(!!win.books.rows().find(book => book.id === folderId))
     }
 
     function test_closingConnectDialogClearsTokenAndProblem_data() {
@@ -1995,7 +1995,7 @@ TestCase {
         resetFixture("Notebook content")
         connectFixture()
 
-        compare(win.books[0].id, folderId)
+        compare(win.books.at(0).id, folderId)
         const artwork = visibleArtwork(title)
         verify(artwork[0] !== visibleArtwork("Unused notebook")[0])
         clickVisibleText(title)
@@ -2006,8 +2006,8 @@ TestCase {
 
         fixture.renameNotebook(renamed)
         service.connectLibrary("fixture", fixture.port)
-        tryVerify(() => win.onShelf && win.books[1]?.title === renamed)
-        compare(win.books[1].id, folderId)
+        tryVerify(() => win.onShelf && win.books.at(1)?.title === renamed)
+        compare(win.books.at(1).id, folderId)
         compare(visibleArtwork(renamed), artwork)
         clickVisibleText(renamed)
         tryCompare(win, "pending", false)
@@ -2137,7 +2137,7 @@ TestCase {
         })
         connectFixture()
 
-        compare(win.notes.map(note => note.id), [newerId, noteId])
+        compare(win.notes.rows().map(note => note.id), [newerId, noteId])
         compare(win.resumeNote, null)
         verify(!findVisibleItem(win.contentItem, item => item.resumeLabel !== undefined))
 
@@ -2184,14 +2184,14 @@ TestCase {
             }
             win = folio.createObject(test)
             verify(win)
-            tryVerify(() => win.librarySource === "folder" && win.notes.length === 2, 5000, "The sync folder library loads")
+            tryVerify(() => win.librarySource === "folder" && win.notes.count === 2, 5000, "The sync folder library loads")
         }
         const connect = () => {
             service.connectLibrary("fixture", fixture.port)
             tryVerify(() => win.serviceLibrary && !win.pending, 5000, "The service library loads")
         }
         const read = id => {
-            win.openNoteInNotebook(win.notes.find(note => note.id === id))
+            win.openNoteInNotebook(win.notes.rows().find(note => note.id === id))
             tryVerify(() => !win.pending && win.current?.id === id, 5000, "Reads " + id)
         }
         const storedResume = () => {
@@ -2280,7 +2280,7 @@ TestCase {
         connectFixture()
         tryCompare(win, "searchState", "complete")
         compare(win.byId.has(data.id), data.cached)
-        compare(win.notes.find(note => note.id === noteId).parent_id, folderId)
+        compare(win.notes.rows().find(note => note.id === noteId).parent_id, folderId)
 
         resetFixture(body, {parent_id: data.id})
         if (!data.cached && data.title)
@@ -2291,7 +2291,7 @@ TestCase {
         tryCompare(win, "pending", false)
 
         compare(win.current.id, noteId)
-        compare(win.notes.find(note => note.id === noteId).parent_id, data.id)
+        compare(win.notes.rows().find(note => note.id === noteId).parent_id, data.id)
         const lookedUp = fixture.requests.some(request =>
             request.method === "GET" && request.path === "/folders/" + data.id)
         compare(lookedUp, !data.cached)
@@ -2323,15 +2323,15 @@ TestCase {
         connectFixture()
         if (data.retry) {
             tryCompare(win, "searchState", "failed")
-            compare(win.notes.find(note => note.id === noteId).parent_id, folderId)
+            compare(win.notes.rows().find(note => note.id === noteId).parent_id, folderId)
             fixture.clearDetailReplies()
             win.retrySearch()
         }
         tryCompare(win, "searchState", "complete")
 
-        compare(win.notes.find(note => note.id === noteId).parent_id, data.id)
+        compare(win.notes.rows().find(note => note.id === noteId).parent_id, data.id)
         tryVerify(() => win.byId.get(data.id)?.title === data.title)
-        compare(win.books.filter(book => book.id === data.id).length, 1)
+        compare(win.books.rows().filter(book => book.id === data.id).length, 1)
         findChild(win.contentItem, "searchField").text = "okapi"
         const results = win.searchResults.notes
         compare(results.map(result => result.id), [noteId])
@@ -2351,7 +2351,7 @@ TestCase {
         connectFixture()
         tryCompare(win, "searchState", "complete")
 
-        verify(!win.notes.some(note => note.id === deletedId))
+        verify(!win.notes.rows().some(note => note.id === deletedId))
         verify(!(deletedId in win.searchBodies))
         findChild(win.contentItem, "searchField").text = "okapi"
         compare(win.searchResults.notes.map(result => result.id), [noteId])
@@ -2370,7 +2370,7 @@ TestCase {
         fixture.setDetailReply(noteId, data.status, data.body)
         connectFixture()
         tryCompare(win, "searchState", "failed")
-        verify(win.notes.some(note => note.id === noteId))
+        verify(win.notes.rows().some(note => note.id === noteId))
 
         findChild(win.contentItem, "searchField").text = "okapi"
         tryCompare(findChild(win.contentItem, "searchLoadMessage"), "visible", true)

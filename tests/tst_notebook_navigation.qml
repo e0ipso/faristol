@@ -265,7 +265,7 @@ TestCase {
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
         tryCompare(win, "searchState", "complete")
-        compare(win.books.length, 120)
+        compare(win.books.count, 120)
 
         keyClick(Qt.Key_K, Qt.ControlModifier)
         const field = visibleItem(item => item.objectName === "searchField", "Search field")
@@ -439,7 +439,7 @@ TestCase {
         verify(expectSidebarFocus(list, "gate", "Opened note").highlighted)
 
         // Another note opened elsewhere moves the current row with it.
-        win.openNoteInNotebook(win.notes.find(note => note.id === "cache"))
+        win.openNoteInNotebook(win.notes.rows().find(note => note.id === "cache"))
         tryVerify(() => win.current?.id === "cache")
         // Let the navigation's deferred focus move run before typing.
         wait(0)
@@ -481,6 +481,29 @@ TestCase {
     function fullyInside(item, view) {
         const top = item.mapToItem(view, 0, 0).y
         return top >= -1 && top + item.height <= view.height + 1
+    }
+
+    // A notebook with thousands of notes makes sidebar rows near the view only, and its notes keep
+    // the default newest-first order (JOPL-0210).
+    function test_largeNotebookMakesRowsNearTheView() {
+        const notes = Array.from({length: 3000}, (_, index) => ({
+            id: "bulk-" + index, parent_id: "bulk", title: "Bulk note " + index, body: "Body",
+            updated_time: 1000 + index, markup_language: 1
+        }))
+        openSizedWindow({height: 510, fixtureBooks: [{id: "bulk", title: "Bulk"}], fixtureNotes: notes})
+        win.openBook(win.byId.get("bulk"))
+        tryVerify(() => win.book?.id === "bulk")
+        const list = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar")
+        tryCompare(list, "count", 3001)
+        compare(win.sidebarRows.entry(0).heading, "Notes")
+        compare(win.sidebarRows.entry(1).note.id, "bulk-2999")
+        compare(win.sidebarRows.entry(3000).note.id, "bulk-0")
+        const delegates = () => list.contentItem.children.filter(item => item.entry !== undefined).length
+        verify(delegates() > 0 && delegates() < 100, "The sidebar made " + delegates() + " rows for 3001")
+        list.positionViewAtEnd()
+        verify(waitForPolish(win))
+        verify(delegates() < 100, "The sidebar made " + delegates() + " rows after scrolling")
+        verify(findVisibleItem(list, item => item.row?.note?.id === "bulk-0"), "The last note shows at the end")
     }
 
     function test_tabScrollsIntoView_data() {
@@ -915,7 +938,12 @@ TestCase {
                    data.shelf[i] + " is after " + data.shelf[i - 1] + " on the shelf")
         win.showBook(win.byId.get("b1"))
         tryVerify(() => win.book?.id === "b1")
-        const rows = win.sidebarRows.filter(row => row.folder || row.note).map(row => (row.folder ?? row.note).id)
+        const rows = []
+        for (let row = 0; row < win.sidebarRows.count; ++row) {
+            const entry = win.sidebarRows.entry(row)
+            if (entry.folder || entry.note)
+                rows.push((entry.folder ?? entry.note).id)
+        }
         compare(rows, data.inner.concat(data.notes))
     }
 
@@ -927,7 +955,7 @@ TestCase {
         compare(win.subbooks(null).map(book => book.id), ["b2", "b1", "b3"])
         win.setSortPreference("notebookOrder", "updated-desc")
         compare(win.subbooks(null).map(book => book.id), ["b3", "b2", "b1"])
-        compare(win.books.filter(book => !book.parent_id).map(book => book.id), ["b3", "b2", "b1"])
+        compare(win.books.rows().filter(book => !book.parent_id).map(book => book.id), ["b3", "b2", "b1"])
         win.setSortPreference("noteOrder", "created-asc")
         compare(win.children(win.byId.get("b1")).map(note => note.id), ["n2", "n1", "n3"])
         const stored = fixture.settingsValues()
@@ -935,10 +963,18 @@ TestCase {
         compare(stored["Shelf/noteOrder"], "created-asc")
         win.setSortPreference("noteOrder", "size-asc")
         compare(win.noteOrder, "created-asc")
-        // Rows without the key's time follow the rows with one, then sort by title.
-        compare(win.sortedRows([{title: "b"}, {title: "a"}, {title: "c", created_time: 5}], "created-desc")
-                .map(row => row.title), ["c", "a", "b"])
-        compare(win.sortedRows([{id: 1, title: "Same"}, {id: 2, title: "Same"}], "title-desc").map(row => row.id), [1, 2])
+        // Rows without the key's time follow the rows with one, then sort by title, and the source's
+        // order breaks a remaining tie. Library's row views sort since JOPL-0210, so the rows go
+        // through a library.
+        win.destroy()
+        openWindow({fixtureBooks: [{id: "same-1", title: "Same"}, {id: "same-2", title: "Same"}, {id: "x", title: "X"}],
+                    fixtureNotes: [{id: "b", parent_id: "x", title: "b"}, {id: "a", parent_id: "x", title: "a"},
+                                   {id: "c", parent_id: "x", title: "c", created_time: 5}]})
+        tryVerify(() => win.books.count === 3 && win.notes.count === 3)
+        win.setSortOrder("noteOrder", "created-desc")
+        compare(win.children(win.byId.get("x")).map(row => row.title), ["c", "a", "b"])
+        win.setSortOrder("notebookOrder", "title-desc")
+        compare(win.subbooks(null).map(row => row.id), ["x", "same-1", "same-2"])
     }
 
     TextMetrics { id: promptMetrics }
@@ -1206,7 +1242,7 @@ TestCase {
             const scrim = findChild(win.contentItem, "sidebarScrim")
             mouseClick(scrim, scrim.width / 2, scrim.height / 2)
             expectSidebar(false, "A press beside the sidebar closes it")
-            win.openNote(win.byId.get("long") ?? win.notes.find(note => note.id === "long"))
+            win.openNote(win.byId.get("long") ?? win.notes.rows().find(note => note.id === "long"))
             tryVerify(() => win.current?.id === "long" && !win.pending)
             findChild(win.contentItem, "readerScroll").forceActiveFocus()
         }
@@ -1356,8 +1392,8 @@ TestCase {
         verify(/^[0-9a-f]{32}$/.test(win.current.id), "Created note ID " + win.current.id)
         compare(win.current.parent_id, "proc")
         compare(win.current.title, "Created note")
-        compare(win.notes[0].id, win.current.id)
-        verify(!win.notes.some(note => String(note.id).startsWith("local-")))
+        compare(win.notes.at(0).id, win.current.id)
+        verify(!win.notes.rows().some(note => String(note.id).startsWith("local-")))
         compare(win.buildSearchResults("Created body").notes.length, 1)
         const keys = fixture.settingsKeys()
         verify(!keys.some(key => /sample|stored/i.test(key)), "No sample edits in settings: " + JSON.stringify(keys))
@@ -1369,6 +1405,6 @@ TestCase {
         win.openBook(win.byId.get("proc"))
         tryVerify(() => win.current?.id === "gate")
         verify(win.current.body.indexOf("Edited in memory") < 0)
-        verify(!win.notes.some(note => note.title === "Created note"))
+        verify(!win.notes.rows().some(note => note.title === "Created note"))
     }
 }
