@@ -1,5 +1,6 @@
 #include "Api.h"
 #include "Library.h"
+#include "WindowStartup.h"
 
 #include <QAccessible>
 #include <QApplication>
@@ -1595,6 +1596,8 @@ public Q_SLOTS:
         engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
         engine->rootContext()->setContextProperty(u"harnessFixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"mono"_s, u"monospace"_s);
+        // The app's own startup path, which shows progress and builds Main in slices (JOPL-0229).
+        engine->rootContext()->setContextProperty(u"harnessStartup"_s, new WindowStartup(engine, engine));
     }
 
     void cleanupTestCase()

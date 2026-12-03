@@ -15,10 +15,21 @@ TestCase {
     // qmllint disable unqualified
     readonly property var lib: library
     readonly property var bench: harnessBench
+    readonly property var startup: harnessStartup
     // qmllint enable unqualified
 
     property var win
     Component { id: folio; Folio.Main {} }
+    Component { id: progressWindow; Folio.StartupProgress {} }
+
+    // The app opens Main through WindowStartup (JOPL-0229): a progress window shows at once and
+    // Main builds in slices. A start ends with Main, or with the reason it failed.
+    property string startupError
+    Connections {
+        target: test.startup
+        function onReady(window) { test.win = window }
+        function onFailed(errors) { test.startupError = errors }
+    }
 
     // The budgets, in ms and KiB.
     readonly property int progressBudget: 200
@@ -90,6 +101,11 @@ TestCase {
         ignoreUnknownSignals: true
         function onFrameSwapped() { test.frame() }
     }
+    Connections {
+        target: test.startup.progressWindow
+        ignoreUnknownSignals: true
+        function onFrameSwapped() { test.frame() }
+    }
 
     function frame() {
         ++frames
@@ -111,7 +127,7 @@ TestCase {
         while (!(name in reached) && Date.now() < deadline) {
             // A state change that draws nothing new still gets one frame.
             if (!nudged && watched[name]()) {
-                win.requestUpdate()
+                (win ?? startup.progressWindow)?.requestUpdate()
                 nudged = true
             }
             wait(1)
@@ -194,8 +210,11 @@ TestCase {
         bench.clearSettings()
         const warmUp = folio.createObject(test)
         verify(warmUp)
+        const warmProgress = progressWindow.createObject(test)
+        verify(warmProgress)
         wait(100)
         warmUp.destroy()
+        warmProgress.destroy()
         wait(100)
         bench.setSetting("Connection/syncFolder", manifest.syncFolder)
         // The first start reads every file (a cold start); the metadata cache does not exist yet.
@@ -219,15 +238,22 @@ TestCase {
         // Each start reaches its own milestones.
         watched = {}
         reached = {}
+        win = null
+        startupError = ""
         beginStalls()
         const started = Date.now()
-        win = folio.createObject(test)
-        verify(win)
-        const status = findChild(win.contentItem, "libraryLoading")
-        watch("progress", () => win.books.count > 0 || !!status?.visible)
-        watch("shelf", () => win.books.count > 0 && win.onShelf)
+        verify(startup.start(progressWindow, folio, test), "The startup begins")
+        let status = null
+        const loading = () => {
+            status = status ?? findChild(win.contentItem, "libraryLoading")
+            return !!status?.visible
+        }
+        watch("progress", () => !!startup.progressWindow?.visible || (!!win && (win.books.count > 0 || loading())))
+        watch("shelf", () => !!win && win.books.count > 0 && win.onShelf)
         record("Progress or shelf shown after start" + phase, since(started, waitFor("progress")), "ms", progressBudget)
         const shelf = waitFor("shelf")
+        verify(!startupError, startupError)
+        verify(win, "Main is built")
         bench.print("Window: " + win.width + " x " + win.height + (win.narrow ? " (narrow)" : ""))
         record("First shelf paint after start" + phase, since(started, shelf), "ms", shelfBudget)
         if (shelf === null) {

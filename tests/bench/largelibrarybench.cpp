@@ -3,6 +3,7 @@
 // folder's manifest, disposable settings and the process memory. run-large-library.sh runs it.
 #include "Api.h"
 #include "Library.h"
+#include "WindowStartup.h"
 
 #include <QApplication>
 #include <QDir>
@@ -130,6 +131,8 @@ public Q_SLOTS:
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
         engine->rootContext()->setContextProperty(u"library"_s, library.get());
         engine->rootContext()->setContextProperty(u"harnessBench"_s, &bench);
+        // The benchmark opens Main as the app does: progress first, then Main in slices (JOPL-0229).
+        engine->rootContext()->setContextProperty(u"harnessStartup"_s, new WindowStartup(engine, engine));
     }
 
 private:

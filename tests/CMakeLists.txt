@@ -15,7 +15,8 @@ set_tests_properties(folio.markdown-editor PROPERTIES FAIL_REGULAR_EXPRESSION "B
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
     ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
     ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h
-    ../src/RemoteSearch.h ../src/SearchIndex.cpp ../src/SearchIndex.h ../src/SyncFolderCache.cpp ../src/SyncFolderCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
+    ../src/RemoteSearch.h ../src/SearchIndex.cpp ../src/SearchIndex.h ../src/SyncFolderCache.cpp ../src/SyncFolderCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h
+    ../src/WindowStartup.cpp ../src/WindowStartup.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
 folio_add_sample_attachments(folio-connected-tests)
 folio_add_search_scripts(folio-connected-tests)
@@ -45,13 +46,14 @@ add_test(NAME folio.cover-override COMMAND folio-connected-tests -input "${CMAKE
 add_test(NAME folio.first-run COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_first_run.qml")
 add_test(NAME folio.import COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_import.qml")
 add_test(NAME folio.formcard COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_formcard.qml")
-set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements folio.read-only folio.configure folio.cover-override folio.first-run folio.import folio.formcard PROPERTIES
+add_test(NAME folio.startup COMMAND folio-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_startup.qml")
+set_tests_properties(folio.connected-reader folio.loopback-api folio.notebook-navigation folio.search folio.connection-actions folio.connection-preferences folio.window-state folio.sync-target folio.fixture-attachments folio.sync-folder folio.announcements folio.read-only folio.configure folio.cover-override folio.first-run folio.import folio.formcard folio.startup PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
 # These suites open Main.qml. A binding loop there may show while a test file loads, before
 # QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
 set_tests_properties(folio.connected-reader folio.notebook-navigation folio.search folio.connection-actions
     folio.connection-preferences folio.window-state folio.sync-folder folio.announcements folio.read-only
-    folio.configure folio.cover-override folio.first-run folio.import PROPERTIES
+    folio.configure folio.cover-override folio.first-run folio.import folio.startup PROPERTIES
     FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 # Live colour scheme switching needs the KDE platform theme, a private session bus and a
@@ -86,7 +88,8 @@ qt_add_executable(folio-large-library-bench bench/largelibrarybench.cpp ../src/A
     ../src/FixtureSource.cpp ../src/FixtureSource.h ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
     ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h
     ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h ../src/RemoteSearch.h ../src/SearchIndex.cpp ../src/SearchIndex.h
-    ../src/SyncFolderCache.cpp ../src/SyncFolderCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
+    ../src/SyncFolderCache.cpp ../src/SyncFolderCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h
+    ../src/WindowStartup.cpp ../src/WindowStartup.h)
 folio_add_search_scripts(folio-large-library-bench)
 target_include_directories(folio-large-library-bench PRIVATE ../src)
 target_link_libraries(folio-large-library-bench PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Network Qt6::Widgets

@@ -42,12 +42,16 @@ harness (`tests/bench/largelibrarybench.cpp`). The harness keeps Folio's setting
 temporary directory and sends every network request to a closed local port.
 
 The benchmark opens Folio's main window offscreen on a 1920 x 1080 screen, with the software
-renderer and the basic render loop, so every frame is drawn on the GUI thread. It then measures:
+renderer and the basic render loop, so every frame is drawn on the GUI thread. It opens the
+window as the app does, through `WindowStartup` (JOPL-0229): a small progress window shows at
+once, and after its first frame the main window builds between event loop turns. Creating the
+main window's objects is one step of about 0.13 s; its bindings and completion follow in
+slices of about 10 ms. It then measures:
 
-1. Load: the first frame with the loading status or the shelf, the first shelf frame, the
-   library ready signal, and the time until the window has built every search entry. It also
-   measures the longest GUI-thread stall in that time, the growth of the peak resident memory,
-   and the resident memory after 3 s idle.
+1. Load: the first frame with the progress window, the loading status or the shelf, the first
+   shelf frame, the library ready signal, and the time until the window has built every search
+   entry. It also measures the longest GUI-thread stall in that time, the growth of the peak
+   resident memory, and the resident memory after 3 s idle.
 2. Search: the first frame of results for each of the queries `meeting`, `invoice`, `recipe`,
    `travel` and `lighthouse`, the longest stall, and the longest stall while it scrolls the
    results to the end.
@@ -66,9 +70,9 @@ Limits of the method:
 - The benchmark cannot empty the file cache, because that needs root. It checks the 200 ms
   progress budget with a warm cache, so a pass there does not prove the cold-cache budget.
 - The app compiles its QML ahead of time. The harness compiles `src/Main.qml` at run time, so it
-  opens and closes one window before it measures. The first measured window still takes about
-  0.6 s to build, which the progress time includes.
-- Times count from the creation of the main window, not from the start of the process.
+  opens and closes one main window and one progress window before it measures. The first
+  measured main window still takes about 0.6 s of GUI-thread work to build, spread over slices.
+- Times count from the start of `WindowStartup`, not from the start of the process.
 
 ## Running it
 

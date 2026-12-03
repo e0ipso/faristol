@@ -1,13 +1,16 @@
 #include "Api.h"
 #include "Library.h"
+#include "WindowStartup.h"
 #include <QApplication>
 #include <QDBusConnection>
 #include <QIcon>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
+#include <memory>
 
 Q_IMPORT_QML_PLUGIN(com_canpicasoft_folio_markdownPlugin)
 
@@ -56,10 +59,21 @@ int main(int argc, char **argv)
     Library library(&service);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"library"_s, &library);
-    engine.loadFromModule("com.canpicasoft.folio", "Main");
-    if (engine.rootObjects().isEmpty())
+    // A small progress window shows at once while Main builds in slices (JOPL-0229).
+    QQmlComponent progress(&engine, u"com.canpicasoft.folio"_s, u"StartupProgress"_s);
+    QQmlComponent main(&engine, u"com.canpicasoft.folio"_s, u"Main"_s, QQmlComponent::Asynchronous);
+    WindowStartup startup(&engine);
+    std::unique_ptr<QObject> window;
+    std::unique_ptr<IconThemeUpdates> iconThemeUpdates;
+    QObject::connect(&startup, &WindowStartup::ready, &app, [&window, &iconThemeUpdates](QObject *built) {
+        window.reset(built);
+        iconThemeUpdates = std::make_unique<IconThemeUpdates>(built);
+    });
+    QObject::connect(&startup, &WindowStartup::failed, &app, [] {
+        QCoreApplication::exit(1);
+    });
+    if (!startup.start(&progress, &main))
         return 1;
-    IconThemeUpdates iconThemeUpdates(engine.rootObjects().constFirst());
     return app.exec();
 }
 
