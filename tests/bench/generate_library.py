@@ -16,7 +16,9 @@ import argparse
 import hashlib
 import json
 import random
+import struct
 import sys
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -47,12 +49,15 @@ WORDS = (
 ).split()
 QUERIES = ["meeting", "invoice", "recipe", "travel", "lighthouse"]
 
-# A 1 x 1 PNG: the blob of every generated resource.
-PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-    "1f15c4890000000d49444154789c6360f8cfc0f01f0005000201a5"
-    "f3d3a10000000049454e44ae426082"
-)
+# A 1 x 1 PNG: the blob of every generated resource. Built with zlib so the CRCs are right.
+def _png_chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+PNG = (b"\x89PNG\r\n\x1a\n"
+       + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+       + _png_chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff\xff"))
+       + _png_chunk(b"IEND", b""))
 
 NOTE_DEFAULTS = (
     ("is_conflict", "0"), ("latitude", "0.00000000"), ("longitude", "0.00000000"),

@@ -31,12 +31,13 @@ TestCase {
     readonly property int stepLimit: bench.stepLimit * 1000
 
     // {metric, value, unit, budget, pass}; a null budget is reported without a limit.
+    // A step that is not reached fails, with or without a budget.
     property var results: []
 
     // Each result is printed when it is measured too, so a run that the system stops, for
     // example when it runs out of memory, still reports the steps it finished.
     function record(metric, value, unit, budget) {
-        const pass = budget === null || (value !== null && value <= budget)
+        const pass = value !== null && (budget === null || value <= budget)
         const result = {metric: metric, value: value, unit: unit, budget: budget, pass: pass}
         results = results.concat([result])
         bench.print(reportLine(result))
@@ -45,7 +46,7 @@ TestCase {
     function reportLine(result) {
         const value = result.value === null ? "not reached" : Math.round(result.value) + " " + result.unit
         const budget = result.budget === null ? "no budget" : "budget <= " + result.budget + " " + result.unit
-        const verdict = result.budget === null ? "INFO" : result.pass ? "PASS" : "FAIL"
+        const verdict = !result.pass ? "FAIL" : result.budget === null ? "INFO" : "PASS"
         return verdict + "  " + result.metric.padEnd(60) + value.padStart(14) + "   " + budget
     }
 
