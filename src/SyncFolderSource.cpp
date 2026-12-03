@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMutexLocker>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QThreadPool>
@@ -193,19 +194,24 @@ QVariantList sortedFolders(const QHash<QString, QVariantMap> &folders)
 }
 }
 
-std::optional<SyncFolderSource::Item> SyncFolderSource::parseItem(const QByteArray &content, const QString &id)
+namespace
 {
-    // BaseItem.unserialize: properties are read upward from the last line up to the first blank
-    // line. The first line above them is the title, the next line is skipped, and the rest is
-    // the body of a note.
-    const auto lines = QString::fromUtf8(content).split(u'\n');
+// BaseItem.unserialize: properties are read upward from the last line up to the first blank
+// line. Returns the properties and sets `end` to the index of that blank line, or 0 when every
+// line is a property. `complete` is false when the lines ran out before a blank line, so the
+// lines may be only the end of a file. Returns nothing when a property line is not valid.
+std::optional<QVariantMap> parseProperties(const QStringList &lines, qsizetype &end, bool &complete)
+{
     QVariantMap fields;
-    qsizetype end = lines.size();
+    end = lines.size();
+    complete = false;
     while (end > 0) {
         const auto line = lines.at(end - 1).trimmed();
         --end;
-        if (line.isEmpty())
+        if (line.isEmpty()) {
+            complete = true;
             break;
+        }
         const auto colon = line.indexOf(u':');
         if (colon < 0)
             return std::nullopt;
@@ -225,18 +231,83 @@ std::optional<SyncFolderSource::Item> SyncFolderSource::parseItem(const QByteArr
             fields.insert(key, unescapeValue(raw));
         }
     }
-    if (!fields.contains(u"type_"_s) || fields.value(u"id"_s).toString() != id || !itemId().match(id).hasMatch())
+    return fields;
+}
+
+bool validFields(const QVariantMap &fields, const QString &id)
+{
+    return fields.contains(u"type_"_s) && fields.value(u"id"_s).toString() == id && itemId().match(id).hasMatch();
+}
+
+// A larger item file is read in two parts for its metadata: the first line, which is the title,
+// and the end of the file, which holds the properties (JOPL-0208).
+constexpr qint64 metadataPart = 4096;
+
+// Reads the title and the properties of the item file `info` without its body, so the library
+// loads in a time that does not grow with the size of the bodies (JOPL-0208). The result is
+// parseItem's, without the body of a note. A file whose title line or property block does not
+// fit in metadataPart bytes is read whole.
+std::optional<SyncFolderSource::Item> readItemMetadata(const QFileInfo &info, const QString &id)
+{
+    const auto whole = [&info, &id]() -> std::optional<SyncFolderSource::Item> {
+        const auto content = readItemFile(info);
+        auto item = content ? SyncFolderSource::parseItem(*content, id) : std::nullopt;
+        if (item)
+            item->fields.remove(u"body"_s);
+        return item;
+    };
+    if (info.isSymLink() || !info.isFile() || info.size() > maxItemSize)
+        return std::nullopt;
+    if (info.size() <= 2 * metadataPart)
+        return whole();
+    QFile file(info.filePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const auto head = file.read(metadataPart);
+    const auto titleEnd = head.indexOf('\n');
+    if (titleEnd < 0 || !file.seek(file.size() - metadataPart))
+        return whole();
+    const auto tail = file.read(metadataPart);
+    // The first line of the tail may start inside a line, so only the lines after it are read.
+    const auto firstLine = tail.indexOf('\n');
+    if (firstLine < 0)
+        return whole();
+    const auto lines = QString::fromUtf8(tail.mid(firstLine + 1)).split(u'\n');
+    qsizetype end = 0;
+    bool complete = false;
+    auto fields = parseProperties(lines, end, complete);
+    if (fields && !complete)
+        return whole();
+    if (!fields || !validFields(*fields, id))
+        return std::nullopt;
+    SyncFolderSource::Item item;
+    item.type = fields->value(u"type_"_s).toInt();
+    fields->insert(u"title"_s, QString::fromUtf8(head.left(titleEnd)));
+    item.fields = std::move(*fields);
+    return item;
+}
+}
+
+std::optional<SyncFolderSource::Item> SyncFolderSource::parseItem(const QByteArray &content, const QString &id)
+{
+    // The first line above the properties is the title, the next line is skipped, and the rest
+    // is the body of a note.
+    const auto lines = QString::fromUtf8(content).split(u'\n');
+    qsizetype end = 0;
+    bool complete = false;
+    auto fields = parseProperties(lines, end, complete);
+    if (!fields || !validFields(*fields, id))
         return std::nullopt;
 
     Item item;
-    item.type = fields.value(u"type_"_s).toInt();
+    item.type = fields->value(u"type_"_s).toInt();
     if (end > 0)
-        fields.insert(u"title"_s, lines.at(0));
+        fields->insert(u"title"_s, lines.at(0));
     else
-        fields.insert(u"title"_s, QString());
+        fields->insert(u"title"_s, QString());
     if (item.type == noteType)
-        fields.insert(u"body"_s, end > 2 ? lines.mid(2, end - 2).join(u'\n') : QString());
-    item.fields = fields;
+        fields->insert(u"body"_s, end > 2 ? lines.mid(2, end - 2).join(u'\n') : QString());
+    item.fields = std::move(*fields);
     return item;
 }
 
@@ -290,6 +361,13 @@ void SyncFolderSource::close()
         reading = nullptr;
         Q_EMIT loadProgress(false, 0, 0);
     }
+    if (searching) {
+        searching->cancel();
+        searching->deleteLater();
+        searching = nullptr;
+    }
+    searchFailed.clear();
+    opened.clear();
     path.clear();
     writable = false;
     unconfirmedCreate.clear();
@@ -312,9 +390,7 @@ SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, bool canWri
         if (promise.isCanceled())
             return {};
         promise.setProgressValue(int(std::min<qsizetype>(read++, std::numeric_limits<int>::max())));
-        const auto name = entry.fileName();
-        const auto content = readItemFile(entry);
-        const auto item = content ? parseItem(*content, name.chopped(3)) : std::nullopt;
+        const auto item = readItemMetadata(entry, entry.fileName().chopped(3));
         if (!item) {
             ++items.skipped;
             continue;
@@ -334,7 +410,6 @@ SyncFolderSource::Scan SyncFolderSource::scan(const QString &folder, bool canWri
         return {};
     items.folderRows = sortedFolders(items.folders);
     items.noteRows = noteRows(items.notes, canWrite);
-    items.bodies = bodyEntries(items.noteRows, items.notes, canWrite);
     return items;
 }
 
@@ -348,7 +423,7 @@ void SyncFolderSource::load(Scan items)
     // The worker listed the rows as listLibrary would, so they reach QML in the same order.
     const auto count = skipped;
     Q_EMIT libraryReady(items.folderRows, items.noteRows);
-    emitSearchBodies(items.bodies);
+    searchBodies(items.noteRows);
     if (count == 1)
         Q_EMIT failed(tr("Folio skipped 1 file in the sync folder because it is not a valid Joplin item."));
     else if (count > 1)
@@ -387,71 +462,201 @@ QVariantList SyncFolderSource::noteRows(const QHash<QString, QVariantMap> &items
     return rows;
 }
 
-QVariantMap SyncFolderSource::bodyEntries(const QVariantList &rows, const QHash<QString, QVariantMap> &items, bool canWrite)
-{
-    QVariantMap bodies;
-    for (const auto &row : rows) {
-        const auto id = row.toMap().value(u"id"_s).toString();
-        const auto found = items.constFind(id);
-        if (found == items.cend())
-            continue;
-        const auto note = forReader(*found, canWrite);
-        if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s))
-            bodies.insert(id, searchBodyEntry(note));
-    }
-    return bodies;
-}
-
 void SyncFolderSource::searchBodies(QVariantList rows)
 {
-    emitSearchBodies(bodyEntries(rows, notes, writable));
+    // The bodies are read on a worker thread, a batch at a time, and only the window keeps them
+    // (JOPL-0208). Notes whose rows say they have no readable body are not read.
+    QStringList ids;
+    for (const auto &row : std::as_const(rows)) {
+        const auto note = row.toMap();
+        if (!flag(note, u"encryption_applied"_s) && !flag(note, u"is_locked"_s) && !flag(note, u"deleted_time"_s))
+            ids.append(note.value(u"id"_s).toString());
+    }
+    readSearchBodies(ids);
 }
 
-void SyncFolderSource::emitSearchBodies(const QVariantMap &bodies)
+void SyncFolderSource::readSearchBodies(const QStringList &ids)
 {
+    if (searching) {
+        searching->cancel();
+        searching->deleteLater();
+        searching = nullptr;
+    }
+    searchFailed.clear();
+    auto batches = std::make_shared<BodyBatches>();
+    auto promise = std::make_shared<QPromise<void>>();
+    promise->start();
+    auto *watcher = new QFutureWatcher<void>(this);
+    searching = watcher;
+    // The worker wakes the GUI thread through its progress; each wake-up emits what it has read.
+    connect(watcher, &QFutureWatcherBase::progressValueChanged, this, [this, watcher, batches]() {
+        if (watcher == searching)
+            emitSearchBatch(*batches);
+    });
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, batches, expected = generation]() {
+        watcher->deleteLater();
+        if (watcher != searching || expected != generation || watcher->isCanceled())
+            return;
+        searching = nullptr;
+        emitSearchBatch(*batches);
+        Q_EMIT searchLoadFinished(searchFailed.isEmpty());
+    });
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, batches, ids, folder = path, canWrite = writable]() {
+        readBodies(folder, canWrite, ids, *batches, *promise);
+        promise->finish();
+    });
+}
+
+void SyncFolderSource::readBodies(const QString &folder, bool canWrite, const QStringList &ids, BodyBatches &batches, QPromise<void> &promise)
+{
+    promise.setProgressRange(0, int(std::min<qsizetype>(ids.size(), std::numeric_limits<int>::max())));
+    const QDir root(folder);
+    int read = 0;
+    for (const auto &id : ids) {
+        if (promise.isCanceled())
+            return;
+        const QFileInfo info(root.filePath(id + u".md"_s));
+        const auto content = readItemFile(info);
+        const auto item = content ? parseItem(*content, id) : std::nullopt;
+        {
+            const QMutexLocker lock(&batches.mutex);
+            if (!item || item->type != noteType) {
+                // A file that is gone was deleted after the library loaded; any other file may be
+                // readable on a retry.
+                (info.exists() || info.isSymLink() ? batches.failed : batches.removed).append(id);
+            } else {
+                const auto note = forReader(item->fields, canWrite);
+                if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s))
+                    batches.bodies.insert(id, searchBodyEntry(note));
+            }
+        }
+        promise.setProgressValue(int(std::min<qsizetype>(++read, std::numeric_limits<int>::max())));
+    }
+}
+
+void SyncFolderSource::emitSearchBatch(BodyBatches &batches)
+{
+    QVariantMap bodies;
+    QStringList removed;
+    {
+        const QMutexLocker lock(&batches.mutex);
+        bodies = std::exchange(batches.bodies, {});
+        removed = std::exchange(batches.removed, {});
+        searchFailed.append(std::exchange(batches.failed, {}));
+    }
+    if (!removed.isEmpty()) {
+        for (const auto &id : std::as_const(removed)) {
+            notes.remove(id);
+            opened.remove(id);
+        }
+        Q_EMIT searchNotesReconciled({}, removed);
+    }
     if (!bodies.isEmpty())
         Q_EMIT searchBodiesReady(bodies);
-    Q_EMIT searchLoadFinished(true);
 }
 
 void SyncFolderSource::retrySearchLoad()
 {
-    // Every body was read with the library, so no read is left to retry.
-    Q_EMIT searchLoadFinished(true);
+    if (searching || searchFailed.isEmpty()) {
+        if (!searching)
+            Q_EMIT searchLoadFinished(true);
+        return;
+    }
+    readSearchBodies(std::exchange(searchFailed, {}));
 }
 
-std::optional<QVariantMap> SyncFolderSource::readNote(const QString &id) const
+std::optional<NoteCache::Stamp> SyncFolderSource::noteFile(const QString &id, QFileInfo &info) const
 {
     // The ID comes from QML, so it must be an item ID before it becomes part of a path.
     if (path.isEmpty() || !itemId().match(id).hasMatch())
         return std::nullopt;
-    const auto content = readItemFile(QFileInfo(QDir(path).filePath(id + u".md"_s)));
-    const auto item = content ? parseItem(*content, id) : std::nullopt;
-    if (!item || item->type != noteType)
+    info = QFileInfo(QDir(path).filePath(id + u".md"_s));
+    if (info.isSymLink() || !info.isFile())
         return std::nullopt;
-    return forReader(item->fields);
+    return stamp(info);
+}
+
+NoteCache::Stamp SyncFolderSource::stamp(const QFileInfo &info)
+{
+    return {info.size(), info.lastModified().toMSecsSinceEpoch()};
+}
+
+void SyncFolderSource::readNote(const QString &id, std::function<void(std::optional<QVariantMap>)> done)
+{
+    // A note is read on a worker thread, so a large one does not block the window. The answer
+    // always waits for the event loop. An unchanged file that was read recently comes from the
+    // cache.
+    QFileInfo info;
+    const auto expected = noteFile(id, info);
+    auto cached = expected ? opened.find(id, *expected) : std::nullopt;
+    if (!expected || cached) {
+        QTimer::singleShot(0, this, [this, done, note = std::move(cached), expected = generation]() {
+            if (expected == generation)
+                done(note ? std::optional(forReader(*note)) : std::nullopt);
+        });
+        return;
+    }
+    auto promise = std::make_shared<QPromise<NoteRead>>();
+    promise->start();
+    auto *watcher = new QFutureWatcher<NoteRead>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, id, done, expected = generation]() {
+        watcher->deleteLater();
+        if (expected != generation)
+            return;
+        const auto read = watcher->result();
+        if (!read.item || read.item->type != noteType) {
+            opened.remove(id);
+            done(std::nullopt);
+            return;
+        }
+        if (read.stamp)
+            opened.insert(id, *read.stamp, read.item->fields);
+        else
+            opened.remove(id);
+        done(forReader(read.item->fields));
+    });
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, info, id]() {
+        promise->addResult(readNoteFile(info, id));
+        promise->finish();
+    });
+}
+
+SyncFolderSource::NoteRead SyncFolderSource::readNoteFile(const QFileInfo &file, const QString &id)
+{
+    const QFileInfo before(file.filePath());
+    const auto content = readItemFile(before);
+    NoteRead read{content ? parseItem(*content, id) : std::nullopt, std::nullopt};
+    // A file that changed during the read gets no stamp, so the cache does not keep it.
+    const QFileInfo after(file.filePath());
+    if (read.item && stamp(after) == stamp(before) && before.size() == content->size())
+        read.stamp = stamp(before);
+    return read;
 }
 
 void SyncFolderSource::loadNote(QString id, int requestId)
 {
-    const auto note = readNote(id);
-    if (!note) {
-        Q_EMIT noteOpenFailed(requestId, tr("Folio cannot read this note from the sync folder. It may have been deleted or changed by another app."));
-        return;
-    }
-    Q_EMIT noteReady(requestId, *note);
+    readNote(id, [this, requestId](std::optional<QVariantMap> note) {
+        if (!note) {
+            Q_EMIT noteOpenFailed(requestId, tr("Folio cannot read this note from the sync folder. It may have been deleted or changed by another app."));
+            return;
+        }
+        Q_EMIT noteReady(requestId, *note);
+    });
 }
 
 void SyncFolderSource::previewNote(QString id, int requestId)
 {
-    auto note = readNote(id);
-    if (!note) {
-        Q_EMIT notePreviewFailed(requestId, tr("Folio cannot read this note from the sync folder. It may have been deleted or changed by another app."));
-        return;
-    }
-    if (flag(*note, u"deleted_time"_s))
-        note->remove(u"body"_s);
-    Q_EMIT notePreviewReady(requestId, *note);
+    readNote(id, [this, requestId](std::optional<QVariantMap> note) {
+        if (!note) {
+            Q_EMIT notePreviewFailed(requestId, tr("Folio cannot read this note from the sync folder. It may have been deleted or changed by another app."));
+            return;
+        }
+        if (flag(*note, u"deleted_time"_s))
+            note->remove(u"body"_s);
+        Q_EMIT notePreviewReady(requestId, *note);
+    });
 }
 
 void SyncFolderSource::loadNotebook(QString id, int requestId)
@@ -644,7 +849,11 @@ bool SyncFolderSource::writeNote(const QString &id, const QByteArray &content, c
             tr("Folio could not confirm the save in the sync folder. Your draft stays available. Check the note in Joplin Desktop before you save again."));
         return false;
     }
-    notes.insert(id, item->fields);
+    // The library keeps only metadata; the next open reads the saved file again.
+    auto fields = item->fields;
+    fields.remove(u"body"_s);
+    notes.insert(id, fields);
+    opened.remove(id);
     Q_EMIT saved(forReader(item->fields));
     return true;
 }
@@ -731,9 +940,16 @@ bool SyncFolderSource::removeResource(const QString &id, const QStringList &unco
         if (note.exists() || note.isSymLink())
             return false;
     }
+    // The library keeps no bodies (JOPL-0208), so each note file is read again: a note may
+    // link the resource. A note that cannot be read may link it too.
     const auto link = u":/"_s + id;
-    for (const auto &note : std::as_const(notes)) {
-        if (note.value(u"body"_s).toString().contains(link, Qt::CaseInsensitive))
+    for (auto note = notes.cbegin(); note != notes.cend(); ++note) {
+        const QFileInfo file(root.filePath(note.key() + u".md"_s));
+        if (!file.exists() && !file.isSymLink())
+            continue;
+        const auto content = readItemFile(file);
+        const auto item = content ? parseItem(*content, note.key()) : std::nullopt;
+        if (!item || item->fields.value(u"body"_s).toString().contains(link, Qt::CaseInsensitive))
             return false;
     }
     // Only a resource item is deleted, never a note or a notebook.

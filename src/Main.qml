@@ -648,11 +648,10 @@ C.ApplicationWindow {
         return character.normalize("NFD").replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/g, "")
     }
 
+    // Only characters outside ASCII can fold, so the rest of a long note is copied as it is: a
+    // fold per character took seconds and gigabytes for a 5 MB note (JOPL-0208).
     function foldSearchText(text) {
-        let folded = ""
-        for (const character of text)
-            folded += foldCharacter(character)
-        return folded
+        return text.replace(/[^\x00-\x7f]/gu, foldCharacter)
     }
 
     // The original offset where each folded code unit starts, followed by the text length.
@@ -660,7 +659,7 @@ C.ApplicationWindow {
         const starts = []
         let index = 0
         for (const character of text) {
-            const length = foldCharacter(character).length
+            const length = character.charCodeAt(0) < 0x80 ? 1 : foldCharacter(character).length
             for (let unit = 0; unit < length; ++unit)
                 starts.push(index)
             index += character.length
@@ -675,7 +674,13 @@ C.ApplicationWindow {
         const ranges = []
         let starts = null
         let hit
+        // A text that folds to itself has the same offsets, so a long note maps no offsets.
+        const same = folded === text
         while (ranges.length < limit && (hit = matcher.exec(folded)) !== null) {
+            if (same) {
+                ranges.push({start: hit.index, length: hit[0].length})
+                continue
+            }
             starts = starts ?? foldedStarts(text)
             let end = hit.index + hit[0].length
             // A match that ends inside one character's expansion covers the whole character.
@@ -821,10 +826,12 @@ C.ApplicationWindow {
 
     // Search matches and excerpts use the note's readable text, without Markdown syntax.
     // HTML notes (markup language 2) are read as HTML, everything else as Markdown.
-    // The entry keeps the ranges of fenced code in the text.
+    // The entry keeps the ranges of fenced code in the text. It keeps no raw body, and a folded
+    // text equal to the text is the same string, so the window holds each note's text once
+    // (JOPL-0208). JOPL-0209 replaces these entries with a full-text index in C++.
     function searchBodyEntry(body, markup, generation) {
         if (typeof body !== "string")
-            return {body: body, text: undefined, folded: undefined, tags: [], code: [], generation: generation}
+            return {text: undefined, folded: undefined, tags: [], code: [], generation: generation}
         const code = []
         let text = ""
         for (const part of MarkdownSections.readableParts(body, markup)) {
@@ -835,7 +842,8 @@ C.ApplicationWindow {
             text += part.text
         }
         const tags = MarkdownSections.tags(body, markup).map(tag => foldSearchText(tag).toLowerCase())
-        return {body: body, text: text, folded: foldSearchText(text), tags: tags, code: code, generation: generation}
+        const folded = foldSearchText(text)
+        return {text: text, folded: folded === text ? text : folded, tags: tags, code: code, generation: generation}
     }
 
     // A copy of searchBodies to change and assign back, so the search results update.

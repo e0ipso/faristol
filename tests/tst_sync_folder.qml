@@ -37,17 +37,20 @@ TestCase {
 
     SignalSpy { id: ready; target: test.lib; signalName: "libraryReady" }
     SignalSpy { id: bodies; target: test.lib; signalName: "searchBodiesReady" }
+    SignalSpy { id: searchDone; target: test.lib; signalName: "searchLoadFinished" }
+    SignalSpy { id: reconciled; target: test.lib; signalName: "searchNotesReconciled" }
     SignalSpy { id: failures; target: test.lib; signalName: "failed" }
     SignalSpy { id: opened; target: test.lib; signalName: "noteReady" }
     SignalSpy { id: openFailures; target: test.lib; signalName: "noteOpenFailed" }
     SignalSpy { id: previews; target: test.lib; signalName: "notePreviewReady" }
+    SignalSpy { id: previewFailures; target: test.lib; signalName: "notePreviewFailed" }
     SignalSpy { id: notebooks; target: test.lib; signalName: "notebookResolved" }
     SignalSpy { id: saves; target: test.lib; signalName: "saved" }
     SignalSpy { id: conflicts; target: test.lib; signalName: "saveConflict" }
     SignalSpy { id: createFailures; target: test.lib; signalName: "resourceCreateFailed" }
 
     function init() {
-        for (const spy of [ready, bodies, failures, opened, openFailures, previews, notebooks, saves, conflicts])
+        for (const spy of [ready, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts])
             spy.clear()
     }
 
@@ -141,6 +144,16 @@ TestCase {
         return {folders: ready.signalArguments[0][0], notes: ready.signalArguments[0][1]}
     }
 
+    // Every search body of the finished body read. A worker reads the bodies after the library
+    // and sends them in batches (JOPL-0208).
+    function searchBatches() {
+        tryCompare(searchDone, "count", 1, 20000)
+        const merged = {}
+        for (const args of bodies.signalArguments)
+            Object.assign(merged, args[0])
+        return merged
+    }
+
     function ids(rows) {
         return rows.map(row => row.id)
     }
@@ -177,8 +190,10 @@ TestCase {
         const before = fixture.syncFolderSnapshot(path)
         load(path)
 
+        // Notes open on a worker thread, so the answer comes after control returns (JOPL-0208).
         lib.loadNote(packing, 1)
-        compare(opened.count, 1)
+        compare(opened.count, 0)
+        tryCompare(opened, "count", 1)
         const packingNote = opened.signalArguments[0][1]
         compare(packingNote.body, "# Packing\n\nPassport and charger\n\nlast line")
         compare(packingNote.title, "Packing list")
@@ -186,7 +201,7 @@ TestCase {
 
         // Encrypted notes show as locked with no content.
         lib.loadNote(lockedNote, 2)
-        compare(opened.count, 2)
+        tryCompare(opened, "count", 2)
         const locked = opened.signalArguments[1][1]
         compare(locked.title, "Encrypted note")
         verify(!("body" in locked))
@@ -194,17 +209,18 @@ TestCase {
 
         // Conflict copies and trashed notes still open by ID; a trashed note's preview hides its body.
         lib.loadNote(conflict, 3)
+        tryCompare(opened, "count", 3)
         compare(opened.signalArguments[2][1].is_conflict, 1)
         compare(opened.signalArguments[2][1].body, "Conflict copy body")
         lib.previewNote(trashedNote, 4)
-        compare(previews.count, 1)
+        tryCompare(previews, "count", 1)
         verify(!("body" in previews.signalArguments[0][1]))
 
         // IDs from QML never reach a path unless they are item IDs.
         lib.loadNote("../" + packing, 5)
         lib.loadNote("locks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", 6)
         lib.loadNote(travel, 7)
-        compare(openFailures.count, 3)
+        tryCompare(openFailures, "count", 3)
         compare(opened.count, 3)
 
         lib.loadNotebook(archive, 8)
@@ -218,12 +234,92 @@ TestCase {
 
     function test_indexesBodiesForSearch() {
         load(libraryFolder())
-        compare(bodies.count, 1)
-        const batch = bodies.signalArguments[0][0]
+        const batch = searchBatches()
+        compare(searchDone.signalArguments[0][0], true)
         compare(Object.keys(batch).sort(), [htmlNote, packing, route].sort())
         compare(batch[packing].body, "# Packing\n\nPassport and charger\n\nlast line")
         compare(batch[packing].markup_language, 1)
         compare(batch[htmlNote].markup_language, 2)
+    }
+
+    // JOPL-0208: the library keeps only metadata. A large file is read in two parts for it, and
+    // its body is read when the note opens, from the file as it is then.
+    function test_readsNoteBodiesOnDemand() {
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        // Longer than the parts the metadata read takes, with blank lines and property-like lines.
+        const longBody = Array.from({length: 1500}, (_, line) => line % 7 ? "Line " + line + ": text" : "").join("\n")
+        files[packing + ".md"] = note(packing, travel, "Big note", longBody, "2026-11-03T10:00:00.000Z", {})
+        // A property block longer than those parts, so the whole file is read.
+        files[route + ".md"] = note(route, travel, "Long properties", longBody, "2026-11-02T10:00:00.000Z",
+                                    {user_data: "x".repeat(9000)})
+        files[htmlNote + ".md"] = note(htmlNote, travel, "Small", "Short body", "2026-11-01T10:00:00.000Z", {})
+        const path = makeFolder(files)
+        const library = load(path)
+        compare(ids(library.notes), [packing, route, htmlNote])
+        compare(library.notes.map(row => row.title), ["Big note", "Long properties", "Small"])
+        compare(library.notes[0].updated_time, Date.UTC(2026, 10, 3, 10))
+        compare(library.notes[1].user_data, "x".repeat(9000))
+        verify(library.notes.every(row => !("body" in row)))
+        compare(loaded(packing).body, longBody)
+        compare(loaded(route).body, longBody)
+        compare(searchBatches()[packing].body, longBody)
+
+        // A note whose file changed after the library loaded opens with its current body.
+        fixture.writeSyncFile(path, htmlNote + ".md",
+                              note(htmlNote, travel, "Small", "Changed on disk", "2026-11-01T11:00:00.000Z", {}))
+        compare(loaded(htmlNote).body, "Changed on disk")
+    }
+
+    // JOPL-0208: the source keeps the 8 notes it opened last. A cached note is used only while its
+    // file keeps its size and modification time.
+    function test_cachesRecentlyOpenedNotes() {
+        const files = {}
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        const id = index => "7" + String(index).padStart(31, "0")
+        for (let index = 0; index < 10; ++index)
+            files[id(index) + ".md"] = note(id(index), travel, "Note " + index, "Body " + index + " aaaa", "2026-11-03T10:00:00.000Z", {})
+        const path = makeFolder(files)
+        load(path)
+        const name = id(0) + ".md"
+        compare(loaded(id(0)).body, "Body 0 aaaa")
+
+        // The same size and time: the cache answers with the body it read.
+        const time = Number(fixture.syncFolderSnapshot(path)[name].split(":")[0])
+        fixture.writeSyncFile(path, name, note(id(0), travel, "Note 0", "Body 0 bbbb", "2026-11-03T10:00:00.000Z", {}))
+        fixture.setSyncFileTime(path, name, time)
+        compare(loaded(id(0)).body, "Body 0 aaaa")
+
+        // Eight other notes push it out, so the next open reads the file.
+        for (let index = 1; index <= 8; ++index)
+            compare(loaded(id(index)).body, "Body " + index + " aaaa")
+        compare(loaded(id(0)).body, "Body 0 bbbb")
+
+        // Seven others keep it, and a newer time reads the file again.
+        for (let index = 1; index <= 7; ++index)
+            loaded(id(index))
+        fixture.writeSyncFile(path, name, note(id(0), travel, "Note 0", "Body 0 cccc", "2026-11-03T10:00:00.000Z", {}))
+        fixture.setSyncFileTime(path, name, time + 2000)
+        compare(loaded(id(0)).body, "Body 0 cccc")
+    }
+
+    // JOPL-0208: a note whose file is gone or broken fails to open, cached or not.
+    function test_reportsNoteReadFailures() {
+        const path = libraryFolder()
+        load(path)
+        compare(loaded(packing).title, "Packing list")
+        fixture.removeSyncFile(path, packing + ".md")
+        opened.clear()
+        lib.loadNote(packing, 2)
+        tryCompare(openFailures, "count", 1)
+        compare(openFailures.signalArguments[0][0], 2)
+        lib.previewNote(packing, 3)
+        tryCompare(previewFailures, "count", 1)
+        fixture.writeSyncFile(path, route + ".md", "Route\n\nno properties " + secret)
+        lib.loadNote(route, 4)
+        tryCompare(openFailures, "count", 2)
+        verify(openFailures.signalArguments[1][1].indexOf(secret) < 0)
+        compare(opened.count, 0)
     }
 
     function test_skipsMalformedFilesWithoutQuotingThem() {
@@ -268,6 +364,7 @@ TestCase {
         compare(library.notes[0].editable, false)
         compare(library.notes[0].read_only_reason, "library")
         lib.loadNote(packing, 1)
+        tryCompare(opened, "count", 1)
         const loaded = opened.signalArguments[0][1]
         compare(loaded.editable, false)
         compare(loaded.read_only_reason, "library")
@@ -358,7 +455,7 @@ TestCase {
     function loaded(id) {
         opened.clear()
         lib.loadNote(id, 1)
-        compare(opened.count, 1)
+        tryCompare(opened, "count", 1)
         return opened.signalArguments[0][1]
     }
 
@@ -609,8 +706,7 @@ TestCase {
         compare(last.updated_time, Date.UTC(2026, 0, 1) + (largeCount - 1) * 1000)
         verify(!("body" in last))
         compare(failures.count, 0)
-        tryCompare(bodies, "count", 1)
-        const batch = bodies.signalArguments[0][0]
+        const batch = searchBatches()
         compare(Object.keys(batch).length, largeCount)
         compare(batch[largeId("e", 7)].body, "Body 7 lighthouse")
     }
@@ -620,8 +716,8 @@ TestCase {
         // The time a whole read takes, so the test waits for the dropped read below to finish.
         const started = Date.now()
         load(large)
+        searchBatches()
         const duration = Date.now() - started
-        tryCompare(bodies, "count", 1)
         init()
 
         compare(lib.openSyncFolder(large), "")
@@ -629,12 +725,13 @@ TestCase {
         compare(ids(library.notes), [packing, route, htmlNote, lockedNote])
         wait(2 * duration + 200)
         compare(ready.count, 1, "The dropped read of the large folder never replaces the small one")
-        compare(bodies.count, 1)
-        compare(Object.keys(bodies.signalArguments[0][0]).sort(), [htmlNote, packing, route].sort())
+        compare(searchDone.count, 1)
+        compare(Object.keys(searchBatches()).sort(), [htmlNote, packing, route].sort())
         compare(lib.source, "folder")
         opened.clear()
         lib.loadNote(largeId("e", 1), 1)
-        compare(openFailures.count, 1, "A note of the dropped folder does not open")
+        tryCompare(openFailures, "count", 1)
+        compare(opened.count, 0, "A note of the dropped folder does not open")
 
         compare(lib.openSyncFolder(large), "")
         lib.openFixture([{id: "f", title: "Sample"}], [])
@@ -702,8 +799,9 @@ TestCase {
         verify(counted.length > 1, "The status counts the items as they are read: " + statusTexts.join(" | "))
         verify(!lib.loading)
         verify(!status.visible, "The status clears when the library is ready")
-        // A search finds every body while the window still builds the search entries (JOPL-0205).
-        verify(win.searchEntryQueue.length > 0, "The window builds the search entries after the library is ready")
+        // A search finds every body while the window may still build the search entries
+        // (JOPL-0205). The bodies arrive after the library, from a worker (JOPL-0208).
+        tryCompare(win, "searchState", "complete", 20000)
         const field = findChild(win.contentItem, "searchField")
         // Bodies "Body 99 lighthouse", "Body 199 lighthouse" and so on hold the phrase.
         const phrase = "99 lighthouse"

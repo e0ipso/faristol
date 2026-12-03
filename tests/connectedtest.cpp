@@ -31,6 +31,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTimeZone>
 #include <QUrlQuery>
 #include <QUuid>
 #include <QtQml/QQmlExtensionPlugin>
@@ -502,6 +503,25 @@ public:
         const auto bytes = text.toUtf8();
         if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate) || out.write(bytes) != bytes.size())
             qFatal("Could not write a disposable sync file");
+    }
+
+    // Sets the modification time of a file in a folder that makeSyncFolder created, in ms since
+    // the epoch, so a test can change a file without changing its size or time (JOPL-0208).
+    Q_INVOKABLE void setSyncFileTime(const QString &folder, const QString &name, double time)
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
+            qFatal("Only disposable sync files change their time");
+        QFile file(QDir(folder).filePath(name));
+        if (!file.open(QIODevice::ReadWrite)
+            || !file.setFileTime(QDateTime::fromMSecsSinceEpoch(qint64(time), QTimeZone::UTC), QFileDevice::FileModificationTime))
+            qFatal("Could not set the time of a disposable sync file");
+    }
+
+    // Removes a file in a folder that makeSyncFolder created.
+    Q_INVOKABLE void removeSyncFile(const QString &folder, const QString &name)
+    {
+        if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s) || !QFile::remove(QDir(folder).filePath(name)))
+            qFatal("Could not remove a disposable sync file");
     }
 
     // Creates a directory, such as locks or .resource, in a folder that makeSyncFolder created.

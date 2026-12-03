@@ -1,9 +1,12 @@
 #pragma once
 #include "LibrarySource.h"
+#include "NoteCache.h"
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHash>
+#include <QMutex>
 #include <QPromise>
+#include <functional>
 #include <optional>
 
 // A Joplin File system sync target, read as a library. docs/research/joplin-filesystem-sync.md
@@ -24,9 +27,11 @@ public:
     };
 
     // Reads the folder at `path`, which SyncTarget::inspect has accepted, on a worker thread, so a
-    // large folder does not freeze the window. Then emits libraryReady, the search bodies and,
-    // when it skipped files, failed with their count, on the GUI thread and never before control
-    // returns to the event loop. A folder that is not `writable` (end-to-end encryption) opens
+    // large folder does not freeze the window. Then emits libraryReady and, when it skipped files,
+    // failed with their count, on the GUI thread and never before control returns to the event
+    // loop. The read keeps only the notes' metadata (JOPL-0208): another worker then reads the
+    // bodies for search and emits them in batches, and loadNote and previewNote read a note's
+    // file again when it opens. A folder that is not `writable` (end-to-end encryption) opens
     // read-only. loadProgress reports the read, and ends just before libraryReady.
     void open(const QString &path, bool writable);
     // Forgets the folder and drops a read that has not finished. Emits loadProgress(false) when it
@@ -75,25 +80,47 @@ private:
     bool writable = false;
     quint64 generation = 0;
     QHash<QString, QVariantMap> folders;
+    // The notes' metadata, without bodies (JOPL-0208).
     QHash<QString, QVariantMap> notes;
     int skipped = 0;
+    // The notes opened most recently, with their bodies.
+    NoteCache opened{8, 32 * 1024 * 1024};
     // The ID of a new note whose save was not confirmed. The next save of the draft writes the
     // same note again, so a retry never makes a second note.
     QString unconfirmedCreate;
 
     // The item files of a folder, as the worker thread read them, and the rows that load emits:
-    // the sorted libraryReady lists and the searchBodiesReady entries. The worker lists them, so
-    // a large folder does not block the GUI thread (JOPL-0204).
+    // the sorted libraryReady lists. The worker lists them, so a large folder does not block the
+    // GUI thread (JOPL-0204).
     struct Scan {
         QHash<QString, QVariantMap> folders;
         QHash<QString, QVariantMap> notes;
         int skipped = 0;
         QVariantList folderRows;
         QVariantList noteRows;
-        QVariantMap bodies;
     };
     // The read of the open folder, or nothing when no read is running.
     QFutureWatcher<Scan> *reading = nullptr;
+
+    // What the search body worker has read and the GUI thread has not emitted yet. The worker
+    // adds to it and the GUI thread takes it, both under `mutex`.
+    struct BodyBatches {
+        QMutex mutex;
+        QVariantMap bodies;
+        // Notes whose file is gone, and notes whose file could not be read.
+        QStringList removed;
+        QStringList failed;
+    };
+    // The search body read, or nothing when none is running.
+    QFutureWatcher<void> *searching = nullptr;
+    // The notes whose bodies the last search body read could not read, for retrySearchLoad.
+    QStringList searchFailed;
+    // A note file as a worker read it. `stamp` is the file's stamp, or nothing when the file
+    // changed during the read.
+    struct NoteRead {
+        std::optional<Item> item;
+        std::optional<NoteCache::Stamp> stamp;
+    };
 
     // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
     // Reports the number of item files as its progress range and the files read as its value.
@@ -103,11 +130,22 @@ private:
     void load(Scan items);
     // The listNotes rows of the notes `items`, newest first, for a folder that `canWrite` or not.
     static QVariantList noteRows(const QHash<QString, QVariantMap> &items, bool canWrite);
-    // The searchBodiesReady entries of the note rows `rows` that have a readable body.
-    static QVariantMap bodyEntries(const QVariantList &rows, const QHash<QString, QVariantMap> &items, bool canWrite);
-    void emitSearchBodies(const QVariantMap &bodies);
-    // Reads the item file `id` again, so an opened note shows its current content.
-    std::optional<QVariantMap> readNote(const QString &id) const;
+    // Reads the bodies of the notes `ids` on a worker thread for search, and drops a read that
+    // is still running. Emits searchBodiesReady in batches, searchNotesReconciled for notes whose
+    // file is gone, and searchLoadFinished last.
+    void readSearchBodies(const QStringList &ids);
+    // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
+    static void readBodies(const QString &folder, bool canWrite, const QStringList &ids, BodyBatches &batches, QPromise<void> &promise);
+    void emitSearchBatch(BodyBatches &batches);
+    // The file of the note `id` and its stamp, or nothing when `id` is not an item ID or the file
+    // is not a regular file.
+    std::optional<NoteCache::Stamp> noteFile(const QString &id, QFileInfo &info) const;
+    static NoteCache::Stamp stamp(const QFileInfo &info);
+    // Reads the item file `id` again, so an opened note shows its current content, and calls
+    // `done` with the note for the reader, or nothing, after control returns to the event loop.
+    void readNote(const QString &id, std::function<void(std::optional<QVariantMap>)> done);
+    // Runs on a worker thread.
+    static NoteRead readNoteFile(const QFileInfo &file, const QString &id);
     QVariantMap forReader(QVariantMap note) const;
     static QVariantMap forReader(QVariantMap note, bool canWrite);
     // A resourceLoaded entry for the resource `id`, or {title, reason} when it cannot be read.
