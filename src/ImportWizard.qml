@@ -78,6 +78,14 @@ C.Dialog {
         return text.replace(/&(&?)/g, "$1")
     }
 
+    // The text of a button with "&" accelerator marks only while the button is enabled. A Qt Quick
+    // button registers its accelerator with the enabled state it has at that moment and does not
+    // update it, so an accelerator registered while the button was disabled never works
+    // (JOPL-0198). Changing the text registers it again.
+    function accelerated(text: string, enabled: bool): string {
+        return enabled ? text : withoutMnemonic(text)
+    }
+
     function themedIcon(name: string): string {
         return refreshingIcons ? "" : name
     }
@@ -358,7 +366,7 @@ C.Dialog {
                     objectName: "importChooseFile"
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: K.Units.largeSpacing
-                    text: qsTr("Choose &File…")
+                    text: wizard.accelerated(qsTr("Choose &File…"), enabled)
                     Accessible.name: wizard.withoutMnemonic(text)
                     icon.name: wizard.themedIcon("document-open")
                     Keys.onReturnPressed: clicked()
@@ -428,7 +436,7 @@ C.Dialog {
                             id: changeButton
                             objectName: "importChangeFile"
                             Layout.alignment: Qt.AlignVCenter
-                            text: qsTr("Choose &Another File…")
+                            text: wizard.accelerated(qsTr("Choose &Another File…"), enabled)
                             Accessible.name: wizard.withoutMnemonic(text)
                             icon.name: wizard.themedIcon("document-open")
                             Keys.onReturnPressed: clicked()
@@ -719,7 +727,7 @@ C.Dialog {
 
             C.Button {
                 objectName: "importBack"
-                text: qsTr("&Back")
+                text: wizard.accelerated(qsTr("&Back"), enabled)
                 Accessible.name: wizard.withoutMnemonic(text)
                 icon.name: wizard.themedIcon("go-previous")
                 enabled: !wizard.busy && wizard.step > 0
@@ -755,7 +763,7 @@ C.Dialog {
 
             C.Button {
                 objectName: "importCancel"
-                text: qsTr("&Cancel")
+                text: wizard.accelerated(qsTr("&Cancel"), enabled)
                 Accessible.name: wizard.withoutMnemonic(text)
                 icon.name: wizard.themedIcon("dialog-cancel")
                 enabled: !wizard.busy
@@ -766,7 +774,7 @@ C.Dialog {
 
             C.Button {
                 objectName: "importNext"
-                text: wizard.step < 2 ? qsTr("&Next") : wizard.busy ? qsTr("Importing…") : qsTr("&Import")
+                text: wizard.accelerated(wizard.step < 2 ? qsTr("&Next") : wizard.busy ? qsTr("Importing…") : qsTr("&Import"), enabled)
                 Accessible.name: wizard.withoutMnemonic(text)
                 icon.name: wizard.themedIcon(wizard.step < 2 ? "go-next" : "dialog-ok-apply")
                 highlighted: true

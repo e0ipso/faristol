@@ -1180,6 +1180,44 @@ TestCase {
         compare(JSON.stringify(win.notes), before)
     }
 
+    // JOPL-0198: Alt with the marked letter of Next, Back and Import moves through the steps and
+    // imports the note. Each step can go back and on again, so every footer button keeps its key.
+    function test_stepAccelerators() {
+        openSample()
+        const before = win.notes.length
+        openWizardWithKeyboard()
+        const wizard = win.importWizard
+        const press = key => {
+            verify(waitForPolish(win))
+            keyClick(key, Qt.AltModifier)
+        }
+        press(Qt.Key_N)
+        compare(wizard.step, 0, "Alt+N does nothing before a file is chosen")
+        wizard.chooseFile(importFile("Accelerators.md", body))
+        verify(wizard.fileReady)
+        press(Qt.Key_B)
+        compare(wizard.step, 0, "Alt+B does nothing on the first step")
+        press(Qt.Key_N)
+        tryCompare(wizard, "step", 1)
+        press(Qt.Key_B)
+        tryCompare(wizard, "step", 0)
+        press(Qt.Key_N)
+        tryCompare(wizard, "step", 1)
+        chooseNotebook(win.books[0].id)
+        press(Qt.Key_N)
+        tryCompare(wizard, "step", 2)
+        press(Qt.Key_B)
+        tryCompare(wizard, "step", 1)
+        press(Qt.Key_N)
+        tryCompare(wizard, "step", 2)
+        compare(wizardControl("importNext").Accessible.name, "Import")
+        press(Qt.Key_I)
+        tryCompare(wizard, "visible", false)
+        tryCompare(win, "pending", false)
+        compare(win.notes.length, before + 1)
+        compare(win.current.title, "Trip plan")
+    }
+
     // JOPL-0169: the dialog fits each step's content instead of a fixed size with empty space.
     function test_wizardFitsEachStep() {
         openSample()
