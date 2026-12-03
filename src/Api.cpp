@@ -23,6 +23,12 @@ const auto noteFields = u"id,parent_id,title,body,created_time,updated_time,mark
 // The notebook and note sort orders need the times of every listed notebook and note (JOPL-0156).
 const auto notebookFields = u"id,parent_id,title,icon,created_time,updated_time"_s;
 const QStringList noteListFields{u"id"_s, u"parent_id"_s, u"title"_s, u"created_time"_s, u"updated_time"_s, u"is_todo"_s, u"deleted_time"_s};
+// A /search result needs its body only for the excerpt (JOPL-0213).
+const auto searchFields = u"id,parent_id,title,body,markup_language,encryption_applied,is_locked,deleted_time"_s;
+// The note pages that load at once, which leaves room for opening notes and searching.
+constexpr int notePagesAtOnce = 2;
+// Joplin returns at most 100 rows per page; a search page is the window's page of results.
+constexpr int searchPageSize = 50;
 
 bool validFlag(QJsonValue value)
 {
@@ -102,10 +108,10 @@ void Api::connectLibrary(QString secret, int selectedPort, QString draftFolder, 
             Q_EMIT failed(tr("Joplin’s Web Clipper service did not answer on this port."));
             return;
         }
-        listLibrary(
-            [this, library](QVariantList folders, QVariantList notes) {
-                connectingLibrary.reset();
-                activateLibrary(*library, folders, notes);
+        // The notebooks come first and show at once; the notes follow page by page (JOPL-0213).
+        listFolders(
+            [this, library](QVariantList folders) {
+                verifyDraft(library, folders);
             },
             [this, library](QString reason) {
                 connectingLibrary.reset();
@@ -113,20 +119,20 @@ void Api::connectLibrary(QString secret, int selectedPort, QString draftFolder, 
             });
     });
 }
-void Api::request(const Credentials &connection,
-                  QString path,
-                  QString fields,
-                  int page,
-                  QByteArray method,
-                  QJsonObject data,
-                  Callback done,
-                  RequestFailure onFailure)
+Api::CallHandle Api::request(const Credentials &connection,
+                             QString path,
+                             QString fields,
+                             int page,
+                             QByteArray method,
+                             QJsonObject data,
+                             Callback done,
+                             RequestFailure onFailure,
+                             QList<std::pair<QString, QString>> query)
 {
-    auto req = serviceRequest(connection, path, fields, page);
+    auto req = serviceRequest(connection, path, fields, page, query);
     req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
-    auto reply = method == "GET" ? network.get(req) : network.sendCustomRequest(req, method, QJsonDocument(data).toJson(QJsonDocument::Compact));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, done, onFailure]() {
-        reply->deleteLater();
+    const auto body = method == "GET" ? QByteArray() : QJsonDocument(data).toJson(QJsonDocument::Compact);
+    return send(req, method, body, [this, done, onFailure](QNetworkReply *reply) {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto doc = QJsonDocument::fromJson(reply->readAll());
         if (reply->error() || status / 100 != 2 || !doc.isObject()) {
@@ -139,7 +145,38 @@ void Api::request(const Credentials &connection,
         done(doc.object());
     });
 }
-QNetworkRequest Api::serviceRequest(const Credentials &connection, const QString &path, const QString &fields, int page)
+Api::CallHandle Api::send(QNetworkRequest req, QByteArray method, QByteArray body, std::function<void(QNetworkReply *)> finished)
+{
+    auto call = std::make_shared<Call>();
+    call->request = std::move(req);
+    call->method = std::move(method);
+    call->body = std::move(body);
+    call->finished = std::move(finished);
+    queue.enqueue(call);
+    startQueued();
+    return call;
+}
+void Api::startQueued()
+{
+    while (running < maxRequests && !queue.isEmpty()) {
+        const auto call = queue.dequeue();
+        if (call->canceled)
+            continue;
+        ++running;
+        auto *reply = call->method == "GET" ? network.get(call->request) : network.sendCustomRequest(call->request, call->method, call->body);
+        call->reply = reply;
+        connect(reply, &QNetworkReply::finished, this, [this, call, reply]() {
+            reply->deleteLater();
+            --running;
+            // A canceled request answers nothing; an aborted reply finishes at once.
+            if (!call->canceled)
+                call->finished(reply);
+            startQueued();
+        });
+    }
+}
+QNetworkRequest
+Api::serviceRequest(const Credentials &connection, const QString &path, const QString &fields, int page, const QList<std::pair<QString, QString>> &items)
 {
     QUrl url;
     url.setScheme(u"http"_s);
@@ -150,9 +187,12 @@ QNetworkRequest Api::serviceRequest(const Credentials &connection, const QString
     query.addQueryItem(u"token"_s, connection.token);
     if (!fields.isEmpty())
         query.addQueryItem(u"fields"_s, fields);
+    for (const auto &[key, value] : items)
+        query.addQueryItem(key, value);
     if (page) {
         query.addQueryItem(u"page"_s, QString::number(page));
-        query.addQueryItem(u"limit"_s, u"100"_s);
+        if (!query.hasQueryItem(u"limit"_s))
+            query.addQueryItem(u"limit"_s, u"100"_s);
     }
     url.setQuery(query);
     QNetworkRequest req(url);
@@ -435,129 +475,267 @@ void Api::pages(const std::shared_ptr<LibraryLoad> &library,
             failure(requestFailureMessage(status));
         });
 }
-void Api::activateLibrary(const LibraryLoad &library, const QVariantList &folders, const QVariantList &notes)
+void Api::verifyDraft(const std::shared_ptr<LibraryLoad> &library, const QVariantList &folders)
 {
-    if (!library.draftFolder.isEmpty()) {
-        const bool hasFolder = std::any_of(folders.cbegin(), folders.cend(), [&library](const QVariant &row) {
-            return row.toMap().value(u"id"_s).toString() == library.draftFolder;
-        });
-        const bool hasNote = library.draftNote.isEmpty() || std::any_of(notes.cbegin(), notes.cend(), [&library](const QVariant &row) {
-                                 const auto note = row.toMap();
-                                 return note.value(u"id"_s).toString() == library.draftNote && note.value(u"parent_id"_s).toString() == library.draftFolder;
-                             });
-        if (!hasFolder || !hasNote) {
-            Q_EMIT failed(tr("The draft’s original note or notebook is missing from this Joplin library. Open the original profile in Joplin and try again."));
-            return;
-        }
-    }
-    credentials = library.credentials;
-    ++libraryRevision;
-    // Replies for the previous library's search index are ignored from here on.
-    searchLoad.reset();
-    Q_EMIT libraryReady(folders, notes);
-    searchBodies(notes);
-}
-void Api::searchBodies(QVariantList notes)
-{
-    auto load = std::make_shared<SearchLoad>();
-    load->notes = std::move(notes);
-    searchLoad = load;
-    loadSearchBodies(load);
-}
-void Api::retrySearchLoad()
-{
-    if (!searchLoad || searchLoad->inFlight || searchLoad->failed.isEmpty())
-        return;
-    auto load = std::make_shared<SearchLoad>();
-    load->notes = std::move(searchLoad->failed);
-    searchLoad = load;
-    loadSearchBodies(load);
-}
-void Api::loadSearchBodies(const std::shared_ptr<SearchLoad> &load)
-{
-    if (searchLoad != load)
-        return;
-
-    // Leave room for interactive reads and writes on the same connection.
-    constexpr int parallelRequests = 4;
-    const bool finished = !load->inFlight && load->next == load->notes.size();
-    flushSearchChanges(*load, finished);
-    if (finished) {
-        load->notes.clear();
-        load->next = 0;
-        Q_EMIT searchLoadFinished(load->failed.isEmpty());
+    const auto missing = [this]() {
+        Q_EMIT failed(tr("The draft’s original note or notebook is missing from this Joplin library. Open the original profile in Joplin and try again."));
+    };
+    if (library->draftFolder.isEmpty()) {
+        connectingLibrary.reset();
+        activateLibrary(*library, folders);
         return;
     }
-
-    while (load->inFlight < parallelRequests && load->next < load->notes.size()) {
-        const auto row = load->notes[load->next++].toMap();
-        const auto id = row.value(u"id"_s).toString();
-        ++load->inFlight;
-        auto finish = [this, load, row](bool failed) {
-            if (searchLoad != load)
+    const bool hasFolder = std::any_of(folders.cbegin(), folders.cend(), [&library](const QVariant &row) {
+        return row.toMap().value(u"id"_s).toString() == library->draftFolder;
+    });
+    if (!hasFolder) {
+        connectingLibrary.reset();
+        missing();
+        return;
+    }
+    if (library->draftNote.isEmpty()) {
+        connectingLibrary.reset();
+        activateLibrary(*library, folders);
+        return;
+    }
+    // One request checks the draft's note, so the notes need not load first.
+    request(
+        library->credentials,
+        u"notes/"_s + library->draftNote,
+        u"id,parent_id,deleted_time"_s,
+        0,
+        "GET",
+        {},
+        [this, library, folders, missing](QJsonObject note) {
+            if (connectingLibrary != library)
                 return;
-            if (failed)
-                load->failed.append(row);
-            --load->inFlight;
-            loadSearchBodies(load);
-        };
+            connectingLibrary.reset();
+            if (note[u"id"_s].toString() != library->draftNote || note[u"parent_id"_s].toString() != library->draftFolder
+                || note[u"deleted_time"_s].toInteger() != 0) {
+                missing();
+                return;
+            }
+            activateLibrary(*library, folders);
+        },
+        [this, library, missing](int status) {
+            if (connectingLibrary != library)
+                return;
+            connectingLibrary.reset();
+            if (status == 404)
+                missing();
+            else
+                Q_EMIT failed(requestFailureMessage(status));
+        });
+}
+void Api::activateLibrary(const LibraryLoad &library, const QVariantList &folders)
+{
+    auto load = std::make_shared<NotesLoad>();
+    load->credentials = library.credentials;
+    load->folders = folders;
+    notesLoad = load;
+    // The notebooks show with the first page of notes that arrives, so a small library arrives
+    // whole; the other pages follow as they arrive (JOPL-0213).
+    loadNotePages(load);
+}
+void Api::loadNotePages(const std::shared_ptr<NotesLoad> &load)
+{
+    while (notesLoad == load && load->inFlight < notePagesAtOnce && (!load->lastPage || load->nextPage <= load->lastPage)) {
+        const int page = load->nextPage++;
+        ++load->inFlight;
         request(
-            credentials,
-            u"notes/"_s + id,
-            noteFields,
-            0,
+            load->credentials,
+            u"notes"_s,
+            noteListFields.join(u','),
+            page,
             "GET",
             {},
-            [this, load, row, finish](QJsonObject note) {
-                if (searchLoad != load)
+            [this, load, page](QJsonObject obj) {
+                if (notesLoad != load)
                     return;
-                finish(!indexSearchDetails(*load, row, note));
+                --load->inFlight;
+                if (!obj[u"items"_s].isArray() || !obj[u"has_more"_s].isBool()) {
+                    notesLoad.reset();
+                    if (load->started)
+                        Q_EMIT loadProgress(false, 0, 0);
+                    Q_EMIT failed(tr("Unexpected response from the Joplin service."));
+                    return;
+                }
+                QVariantList rows;
+                for (const auto &value : obj[u"items"_s].toArray()) {
+                    auto row = value.toObject();
+                    if (row[u"deleted_time"_s].toInteger())
+                        continue;
+                    row.remove(u"body"_s);
+                    rows.append(row.toVariantMap());
+                }
+                if (!obj[u"has_more"_s].toBool())
+                    load->lastPage = load->lastPage ? std::min(load->lastPage, page) : page;
+                load->loaded += int(rows.size());
+                if (!load->started) {
+                    load->started = true;
+                    // The new library replaces the open one only now, so a connection whose first
+                    // page fails leaves the open library as it was.
+                    credentials = load->credentials;
+                    ++libraryRevision;
+                    cancelRemoteSearch(0);
+                    cancelRemoteSearch(1);
+                    Q_EMIT libraryStarted(std::exchange(load->folders, {}), rows);
+                    if (notesLoad != load)
+                        return;
+                    Q_EMIT loadProgress(true, load->loaded, 0);
+                    // Search runs on the service, so it never waits for note bodies.
+                    searchBodies({});
+                } else if (!rows.isEmpty()) {
+                    Q_EMIT libraryChanged({}, rows, {});
+                }
+                if (notesLoad != load)
+                    return;
+                if (load->lastPage && !load->inFlight && load->nextPage > load->lastPage) {
+                    finishNotes(load);
+                    return;
+                }
+                Q_EMIT loadProgress(true, load->loaded, 0);
+                loadNotePages(load);
             },
-            [this, load, id, finish](int status) {
-                if (searchLoad != load)
+            [this, load](int status) {
+                if (notesLoad != load)
                     return;
-                // Joplin answers 404 once a note is permanently deleted, so retrying cannot recover it.
-                const bool deleted = status == 404 && !id.isEmpty();
-                if (deleted)
-                    load->removed.append(id);
-                finish(!deleted);
+                // The notes listed so far stay; a reconnect lists them again. A library whose
+                // first page failed never opens.
+                notesLoad.reset();
+                if (load->started)
+                    Q_EMIT loadProgress(false, 0, 0);
+                Q_EMIT failed(requestFailureMessage(status));
             });
     }
 }
-bool Api::indexSearchDetails(SearchLoad &load, const QVariantMap &row, const QJsonObject &note)
+void Api::finishNotes(const std::shared_ptr<NotesLoad> &load)
 {
-    const auto id = row.value(u"id"_s).toString();
-    if (id.isEmpty() || note[u"id"_s] != QJsonValue(id) || !validNoteDetails(note)
-        || note[u"updated_time"_s].toInteger() < row.value(u"updated_time"_s).toLongLong())
-        return false;
-    // The note moved or was renamed after the library list was read; the details are the current state.
-    if (note[u"parent_id"_s].toString() != row.value(u"parent_id"_s).toString() || note[u"title"_s].toString() != row.value(u"title"_s).toString()) {
-        QVariantMap current;
-        for (const auto &field : noteListFields) {
-            // A missing field keeps the listed value instead of replacing it with null.
-            if (note.contains(field))
-                current.insert(field, note[field].toVariant());
-        }
-        load.updated.append(current);
-    }
-    if (!note[u"deleted_time"_s].toInteger()) {
-        const auto readable = noteForReader(note);
-        if (readable.contains(u"body"_s))
-            load.bodies.insert(id, searchBodyEntry(readable));
-    }
-    return true;
-}
-void Api::flushSearchChanges(SearchLoad &load, bool finished)
-{
-    constexpr qsizetype batchSize = 16;
-    const auto pending = load.bodies.size() + load.updated.size() + load.removed.size();
-    if (!pending || (!finished && pending < batchSize))
+    if (notesLoad != load)
         return;
-    // Rows first, so the bodies that follow belong to notes with their current notebook.
-    if (!load.updated.isEmpty() || !load.removed.isEmpty())
-        Q_EMIT searchNotesReconciled(std::exchange(load.updated, {}), std::exchange(load.removed, {}));
-    if (!load.bodies.isEmpty())
-        Q_EMIT searchBodiesReady(std::exchange(load.bodies, {}));
+    notesLoad.reset();
+    Q_EMIT loadProgress(false, 0, 0);
+    Q_EMIT libraryListed();
+}
+void Api::searchBodies(QVariantList)
+{
+    Q_EMIT searchLoadFinished(true);
+}
+void Api::retrySearchLoad()
+{
+    Q_EMIT searchLoadFinished(true);
+}
+QString Api::serviceQuery(const QString &term) const
+{
+    const auto text = term.simplified();
+    if (text.startsWith(u'#')) {
+        const auto tag = text.mid(1).remove(u'"');
+        return tag.isEmpty() || tag.contains(u' ') ? QString() : u"tag:\""_s + tag + u'"';
+    }
+    const auto phrase = QString(text).remove(u'"').simplified();
+    if (phrase.isEmpty())
+        return {};
+    // One plain word also finds the words that start with it, as the window's search does.
+    static const QRegularExpression word(u"^[\\p{L}\\p{N}_]+$"_s);
+    if (word.match(phrase).hasMatch())
+        return phrase + u'*';
+    return u'"' + phrase + u'"';
+}
+void Api::searchRemote(int channel, const QString &term, int offset, int count, PageReady done)
+{
+    cancelRemoteSearch(channel);
+    const auto query = serviceQuery(term);
+    if (channel < 0 || channel >= int(searches.size()) || query.isEmpty() || count <= 0 || credentials.token.isEmpty()) {
+        QTimer::singleShot(0, this, [done]() {
+            done({}, false);
+        });
+        return;
+    }
+    auto run = std::make_shared<SearchRun>();
+    run->channel = channel;
+    run->term = term;
+    run->query = query;
+    // A note whose body Folio cannot read matches by its title only, so a result never tells what
+    // a locked or encrypted body holds. A tag is in the body, so such a note never matches one.
+    const auto text = QString(term).remove(u'"').simplified();
+    run->titleText = text.startsWith(u'#') ? QString() : text;
+    run->offset = std::max(0, offset);
+    run->wanted = count;
+    run->done = std::move(done);
+    // The next page of the same search continues where the last one ended.
+    const auto &cursor = cursors[channel];
+    const int position = run->offset == 0 ? 0 : cursor.term == term && cursor.shown == run->offset ? cursor.position : run->offset;
+    searchPages(run, position);
+}
+void Api::cancelRemoteSearch(int channel)
+{
+    if (channel < 0 || channel >= int(searches.size()))
+        return;
+    for (const auto &call : std::exchange(searches[channel], {})) {
+        call->canceled = true;
+        if (call->reply)
+            call->reply->abort();
+    }
+}
+void Api::searchPages(const std::shared_ptr<SearchRun> &run, int position)
+{
+    const auto revision = libraryRevision;
+    const int page = position / searchPageSize + 1;
+    auto handle = std::make_shared<CallHandle>();
+    auto forget = [this, run, handle]() {
+        searches[run->channel].removeOne(*handle);
+    };
+    *handle = request(
+        credentials,
+        u"search"_s,
+        searchFields,
+        page,
+        "GET",
+        {},
+        [this, run, position, page, revision, forget](QJsonObject obj) {
+            forget();
+            if (libraryRevision != revision)
+                return;
+            const auto items = obj[u"items"_s].toArray();
+            const bool more = obj[u"has_more"_s].toBool();
+            const int first = (page - 1) * searchPageSize;
+            int next = first + int(items.size());
+            for (qsizetype index = position - first; index < items.size(); ++index) {
+                if (run->rows.size() >= run->wanted) {
+                    next = first + int(index);
+                    break;
+                }
+                const auto note = items[index].toObject();
+                if (note[u"id"_s].toString().isEmpty() || note[u"deleted_time"_s].toInteger())
+                    continue;
+                auto row = note.toVariantMap();
+                const bool locked = note[u"encryption_applied"_s].toInteger() || note[u"is_locked"_s].toInteger();
+                if (locked || !note[u"body"_s].isString()) {
+                    if (run->titleText.isEmpty() || !note[u"title"_s].toString().contains(run->titleText, Qt::CaseInsensitive))
+                        continue;
+                    row.remove(u"body"_s);
+                }
+                run->rows.append(row);
+            }
+            const bool full = run->rows.size() >= run->wanted;
+            if (full || !more || items.isEmpty()) {
+                const bool after = items.isEmpty() ? false : next < first + int(items.size()) || more;
+                cursors[run->channel] = {run->term, run->offset + int(run->rows.size()), next};
+                run->done(run->rows, after);
+                return;
+            }
+            searchPages(run, next);
+        },
+        [this, run, revision, forget](int) {
+            forget();
+            if (libraryRevision != revision)
+                return;
+            // The window shows that the search failed and offers to retry it.
+            Q_EMIT searchLoadFinished(false);
+            run->done({}, false);
+        },
+        {{u"query"_s, run->query}, {u"type"_s, u"note"_s}, {u"limit"_s, QString::number(searchPageSize)}});
+    searches[run->channel].append(*handle);
 }
 void Api::loadNote(QString id, int requestId)
 {
@@ -754,7 +932,9 @@ int Api::connectedPort() const
 void Api::disconnectLibrary()
 {
     connectingLibrary.reset();
-    searchLoad.reset();
+    notesLoad.reset();
+    cancelRemoteSearch(0);
+    cancelRemoteSearch(1);
     submittedCreate = {};
     // Keep the port: it is not secret, and the dialog offers it again.
     credentials.token.clear();

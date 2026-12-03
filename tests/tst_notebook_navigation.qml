@@ -276,11 +276,10 @@ TestCase {
         const results = visibleItem(item => item.objectName === "searchResultsScroll", "Search results")
         const preview = visibleItem(item => item.objectName === "searchPreviewScroll", "Search preview")
         verify(results.x < preview.mapToItem(results.parent, 0, 0).x)
-        // Both titles match; bm25() ranks the note with the shorter body first (JOPL-0209).
-        compare(win.selectedSearchResult.id, deepestNote.id)
-        keyClick(Qt.Key_Down)
+        // Both titles match; the service lists its results in its own order, here the matching
+        // note first (JOPL-0213).
         compare(win.selectedSearchResult.id, matchingNote.id)
-        keyClick(Qt.Key_Up)
+        keyClick(Qt.Key_Down)
         const selected = visibleItem(item => item.objectName === "searchResultRow"
             && item.modelData.id === deepestNote.id, "Deepest note result", results)
         verify(selected.highlighted)

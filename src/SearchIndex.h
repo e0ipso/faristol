@@ -15,6 +15,7 @@
 #include <optional>
 
 class LibraryRows;
+class RemoteSearch;
 class IndexReader;
 class IndexWriter;
 
@@ -54,6 +55,9 @@ class SearchIndex : public QObject
     // The index is open, so a search also looks in the note bodies. Until then, and when the index
     // cannot open, a search finds note titles only.
     Q_PROPERTY(bool ready READ ready NOTIFY readyChanged)
+    // The searches run on the open library's service (JOPL-0213). Its results arrive a page at a
+    // time without a total: `total` in resultsReady counts one more note while more follow.
+    Q_PROPERTY(bool remote READ remote NOTIFY remoteChanged)
 public:
     // `notes` gives the notes to search, in order. An empty `directory` means the "search" folder
     // in QStandardPaths::CacheLocation.
@@ -61,6 +65,9 @@ public:
     ~SearchIndex() override;
 
     bool ready() const;
+    bool remote() const;
+    // Sends the searches to `search`, or to the index when it is null. Stops the running searches.
+    void setRemote(RemoteSearch *search);
 
     // Opens the index `name` for a library whose notes are `ids`, and drops every other note from
     // it. A source reads the returned stamps to skip the notes that have not changed.
@@ -77,6 +84,9 @@ public:
     void flush(std::function<void()> done);
     // Merges the index's segments, when a load has finished.
     void optimize();
+    // The library's notes changed where the rows do not show it, as after a save through the
+    // service (JOPL-0213), so a shown search runs again.
+    void notesEdited();
 
     // The searches run on separate channels, so one never stops the other.
     enum Channel {
@@ -98,6 +108,7 @@ public:
 
 Q_SIGNALS:
     void readyChanged();
+    void remoteChanged();
     // A page of results: `notes` holds {kind, id, notebookId, title, titleMatch, excerpt,
     // matchRanges: {title, excerpt}} from `offset`; `total` is the number of note results.
     // `titlesOnly` is true when the index was not ready, so only titles were searched.
@@ -120,6 +131,9 @@ private:
     QHash<int, std::function<void()>> flushes;
     int flushCount = 0;
     bool isReady = false;
+    RemoteSearch *service = nullptr;
+    // The term of the newest search of each channel, for its later pages from the service.
+    std::array<QString, ChannelCount> terms;
     std::shared_ptr<IndexStamps> stamps;
     // The newest search of each channel; the reader drops the searches before it.
     std::shared_ptr<std::array<std::atomic<int>, ChannelCount>> latest;
@@ -143,4 +157,6 @@ private:
     void sendNotes();
     void send(const Search &request);
     void stopDeferring();
+    // Asks the service for a page of the search `generation` and has the reader describe it.
+    void searchService(int channel, int generation, const QString &term, int offset, int count);
 };

@@ -9,6 +9,7 @@ TestCase {
     // qmllint disable unqualified
     readonly property var service: harnessService
     readonly property var fixture: harnessFixture
+    readonly property var lib: library
     // qmllint enable unqualified
 
     readonly property string noteId: "11111111111111111111111111111111"
@@ -25,10 +26,15 @@ TestCase {
         source_url: "https://example.test/fixture", user_created_time: 1700000000000
     })
 
-    SignalSpy { id: library; target: test.service; signalName: "libraryReady" }
+    // The service sends the notebooks with the first page of notes, then the other pages
+    // (JOPL-0213).
+    SignalSpy { id: started; target: test.service; signalName: "libraryStarted" }
+    SignalSpy { id: changed; target: test.service; signalName: "libraryChanged" }
+    SignalSpy { id: listed; target: test.service; signalName: "libraryListed" }
+    SignalSpy { id: progress; target: test.service; signalName: "loadProgress" }
     SignalSpy { id: search; target: test.service; signalName: "searchLoadFinished" }
-    SignalSpy { id: reconciled; target: test.service; signalName: "searchNotesReconciled" }
     SignalSpy { id: bodies; target: test.service; signalName: "searchBodiesReady" }
+    SignalSpy { id: results; target: test.lib.searchIndex; signalName: "resultsReady" }
     SignalSpy { id: opened; target: test.service; signalName: "noteReady" }
     SignalSpy { id: saved; target: test.service; signalName: "saved" }
     SignalSpy { id: failed; target: test.service; signalName: "failed" }
@@ -46,16 +52,21 @@ TestCase {
             is_locked: 0, deleted_time: 0, share_id: ""
         }, metadata), {}, [], false)
         service.discardCreateDraft()
-        for (const spy of [library, search, reconciled, bodies, opened, saved, failed, conflict])
+        for (const spy of [started, changed, listed, progress, search, bodies, opened, saved, failed, conflict, results])
             spy.clear()
     }
 
+    // The notebooks and every note, once the last page of notes has arrived.
     function connectFixture() {
         service.connectLibrary("fixture", fixture.port)
-        const rows = waitForSignal(library)
+        const [folders, first] = waitForSignal(started)
+        tryCompare(listed, "count", 1, 120000)
         waitForSignal(search)
         compare(failed.count, 0)
-        return rows
+        let notes = first
+        for (const args of changed.signalArguments)
+            notes = notes.concat(args[1])
+        return [folders, notes]
     }
 
     function loadDetail(id) {
@@ -88,8 +99,11 @@ TestCase {
         compare(notes.map(note => note.id), [noteId, otherNoteId])
         compare(notes[1].parent_id, otherFolderId)
         compare(notes[1].body, undefined)
-        for (const path of ["/folders", "/notes"])
-            compare(requests("GET", path).map(request => request.page), ["1", "2"])
+        compare(requests("GET", "/folders").map(request => request.page), ["1", "2"])
+        // The note pages load a few at a time, so at most one page past the last is asked for.
+        const notePages = requests("GET", "/notes").map(request => request.page).sort()
+        compare(notePages.slice(0, 2), ["1", "2"])
+        verify(notePages.length <= 3, notePages.join())
         // The sort orders need the times of every listed notebook and note (JOPL-0156).
         for (const request of requests("GET", "/folders"))
             verify(["created_time", "updated_time"].every(field => request.fields.split(",").includes(field)), request.fields)
@@ -106,76 +120,159 @@ TestCase {
         compare(fixture.unexpectedConnections, 0)
     }
 
-    // Each batch maps a note ID to {body, markup_language}; this returns the bodies by ID.
-    function searchedBodies() {
-        const batches = Object.assign({}, ...bodies.signalArguments.map(args => args[0]))
-        for (const id of Object.keys(batches)) {
-            compare(batches[id].markup_language, 1, id)
-            batches[id] = batches[id].body
+    // JOPL-0213: loading the library never reads a note body, and search needs none either.
+    function test_loadReadsNoBodies() {
+        fixture.setSecondNote(Object.assign(fixture.storedNote(), {id: otherNoteId, title: "Later note", body: "Later body"}))
+        const [, notes] = connectFixture()
+        compare(notes.map(note => note.id).sort(), [noteId, otherNoteId].sort())
+        compare(search.signalArguments[0][0], true)
+        compare(bodies.count, 0)
+        compare(fixture.bodiesSent, 0)
+        compare(fixture.requests.filter(request => request.path.startsWith("/notes/")).length, 0)
+    }
+
+    // JOPL-0213: a 100,000-note library shows its notebooks with the first page of notes, within
+    // the first-paint budget (JOPL-0207), then gets the other pages as they arrive, with progress.
+    function test_progressiveNotePages() {
+        const notebookCount = 200, noteCount = 100000
+        fixture.useLargeLibrary(notebookCount, noteCount)
+        const begin = Date.now()
+        service.connectLibrary("fixture", fixture.port)
+        const [folders, first] = waitForSignal(started)
+        const shown = Date.now() - begin
+        verify(shown < 1000, "The notebooks showed after " + shown + " ms")
+        compare(folders.length, notebookCount)
+        verify(first.length > 0 && first.length <= 100, first.length)
+        compare(listed.count, 0, "The notebooks show before the last page")
+
+        tryCompare(listed, "count", 1, 300000)
+        let total = first.length
+        const ids = new Set(first.map(note => note.id))
+        for (const args of changed.signalArguments) {
+            compare(args[0].length, 0)
+            compare(args[2].length, 0)
+            total += args[1].length
+            for (const note of args[1])
+                ids.add(note.id)
         }
-        return batches
+        compare(total, noteCount)
+        compare(ids.size, noteCount)
+        verify(changed.count > 100, "The pages arrived one by one: " + changed.count)
+        // Progress counts the notes as they arrive, and ends after the last page.
+        const counts = progress.signalArguments.filter(args => args[0]).map(args => args[1])
+        verify(counts.length > 100 && counts[counts.length - 1] > counts[0], counts.length)
+        const last = progress.signalArguments[progress.count - 1]
+        compare(last[0], false)
+        // Folio never held a body.
+        compare(first[0].body, undefined)
+        compare(fixture.bodiesSent, 0)
+        compare(bodies.count, 0)
+        compare(failed.count, 0)
     }
 
-    function test_searchReconcilesMovedNote() {
-        fixture.reset(fixture.storedNote(), {parent_id: otherFolderId, title: "Renamed"}, [], false)
-        const [, notes] = connectFixture()
-        compare(notes[0].parent_id, folderId)
-        compare(search.signalArguments[0][0], true)
-        compare(reconciled.count, 1)
-        const [updated, removed] = reconciled.signalArguments[0]
-        compare(removed, [])
-        compare(updated.length, 1)
-        compare(updated[0].id, noteId)
-        compare(updated[0].parent_id, otherFolderId)
-        compare(updated[0].title, "Renamed")
-        compare(updated[0].updated_time, detailTime)
-        compare(updated[0].body, undefined)
-        compare(searchedBodies()[noteId], originalBody)
+    // JOPL-0213: at most Api.maxRequests requests wait for the service at once.
+    function test_requestsStayWithinTheLimit() {
+        fixture.useLargeLibrary(10, 3000)
+        connectFixture()
+        fixture.delayReplies(50)
+        for (let index = 0; index < 12; ++index)
+            service.loadNote(fixture.largeNoteId(index), index + 1)
+        tryCompare(opened, "count", 12, 20000)
+        compare(fixture.maxPendingReplies, 4)
+        const answered = opened.signalArguments.map(args => args[1].id).sort()
+        compare(answered, Array.from({length: 12}, (_, index) => fixture.largeNoteId(index)).sort())
     }
 
-    function test_searchDropsDeletedNote() {
-        fixture.setSecondNote(Object.assign(fixture.storedNote(), {id: otherNoteId, title: "Deleted later"}))
-        fixture.setDetailReply(otherNoteId, 404, '{"error":"Note not found"}')
-        const [, notes] = connectFixture()
-        compare(notes.map(note => note.id), [noteId, otherNoteId])
-        compare(search.signalArguments[0][0], true)
-        compare(reconciled.count, 1)
-        compare(reconciled.signalArguments[0][0], [])
-        compare(reconciled.signalArguments[0][1], [otherNoteId])
-        compare(Object.keys(searchedBodies()), [noteId])
+    function lighthouseId(match) {
+        return fixture.largeNoteId(match * 1000 + 7)
     }
 
-    function test_searchRetriesFailedDetail_data() {
+    // JOPL-0213: search runs on the service through /search, a page at a time, and fetches only the
+    // bodies of the results it shows.
+    function test_searchPagesThroughTheService() {
+        fixture.useLargeLibrary(20, 100000)
+        lib.connectService("fixture", fixture.port)
+        // A library that starts stops the searches of the one before it.
+        tryCompare(started, "count", 1, 20000)
+        compare(lib.source, "service")
+        verify(lib.searchIndex.remote)
+        const generation = lib.searchIndex.search("lighthouse", 50)
+        tryCompare(results, "count", 1, 20000)
+        let [resultGeneration, term, notes, offset, total, titlesOnly] = results.signalArguments[0]
+        compare(resultGeneration, generation)
+        compare(term, "lighthouse")
+        compare(offset, 0)
+        compare(notes.length, 50)
+        compare(total, 51, "More results follow")
+        verify(!titlesOnly)
+        compare(notes.map(note => note.id), Array.from({length: 50}, (_, match) => lighthouseId(match)))
+        compare(notes[0].title, "Note 7")
+        compare(notes[0].notebookId, fixture.largeNotebookId(7 % 20))
+        verify(notes[0].excerpt.includes("lighthouse"), notes[0].excerpt)
+        verify(notes[0].matchRanges.excerpt.length > 0)
+        const queries = requests("GET", "/search")
+        verify(queries.every(request => request.fields.split(",").includes("body")))
+        compare(fixture.bodiesSent, 50, "Only the shown page's bodies")
+
+        lib.searchIndex.more(generation, 50, 50)
+        tryCompare(results, "count", 2, 20000)
+        ;[resultGeneration, term, notes, offset, total] = results.signalArguments[1]
+        compare(offset, 50)
+        compare(notes.map(note => note.id), Array.from({length: 50}, (_, match) => lighthouseId(match + 50)))
+        compare(total, 100, "The last page ends the results")
+        verify(fixture.bodiesSent <= 100, fixture.bodiesSent)
+        lib.disconnectService()
+    }
+
+    // JOPL-0213: a newer search stops the older one on the service, and only its results arrive.
+    function test_searchCancelsStaleQueries() {
+        fixture.useLargeLibrary(20, 2000)
+        lib.connectService("fixture", fixture.port)
+        // A library that starts stops the searches of the one before it.
+        tryCompare(started, "count", 1, 20000)
+        compare(lib.source, "service")
+        fixture.holdSearches(true)
+        const stale = lib.searchIndex.search("lighthouse", 50)
+        tryCompare(fixture, "heldSearchCount", 1)
+        fixture.holdSearches(false)
+        const current = lib.searchIndex.search("Note 1999", 50)
+        tryCompare(fixture, "abortedSearches", 1, 5000)
+        tryCompare(results, "count", 1, 20000)
+        compare(results.signalArguments[0][0], current)
+        compare(results.signalArguments[0][2].map(note => note.id), [fixture.largeNoteId(1999)])
+
+        // Cancel stops a running search the same way.
+        fixture.holdSearches(true)
+        lib.searchIndex.search("lighthouse", 50)
+        tryCompare(fixture, "heldSearchCount", 1)
+        lib.searchIndex.cancel(0)
+        tryCompare(fixture, "abortedSearches", 2, 5000)
+        fixture.releaseSearches()
+        wait(100)
+        compare(results.count, 1)
+        verify(stale !== current)
+        lib.disconnectService()
+    }
+
+    function test_serviceQuery_data() {
         return [
-            {tag: "transient", status: 503, body: '{"error":"Temporary fixture failure"}'},
-            {tag: "malformed", status: 200, body: "{"}
+            {tag: "word", term: "light", query: "light*"},
+            {tag: "phrase", term: " ferry  times ", query: "\"ferry times\""},
+            {tag: "quotes", term: "say \"hi\"", query: "\"say hi\""},
+            {tag: "filter-like", term: "tag:work", query: "\"tag:work\""},
+            {tag: "tag", term: "#work", query: "tag:\"work\""},
+            {tag: "empty", term: "  ", query: ""}
         ]
     }
 
-    function test_searchRetriesFailedDetail(data) {
-        fixture.setDetailReply(noteId, data.status, data.body)
-        connectFixture()
-        compare(search.signalArguments[0][0], false)
-        compare(reconciled.count, 0)
-        compare(bodies.count, 0)
-
-        search.clear()
-        service.retrySearchLoad()
-        compare(waitForSignal(search)[0], false)
-        compare(reconciled.count, 0)
-
-        fixture.clearDetailReplies()
-        search.clear()
-        service.retrySearchLoad()
-        compare(waitForSignal(search)[0], true)
-        compare(reconciled.count, 0)
-        compare(searchedBodies()[noteId], originalBody)
+    function test_serviceQuery(data) {
+        compare(service.serviceQuery(data.term), data.query)
     }
 
     function test_rejectedToken() {
         service.connectLibrary("rejected", fixture.port)
         verify(/rejected.*token/i.test(waitForSignal(failed)[0]))
-        compare(library.count, 0)
+        compare(started.count, 0)
         compare(requests("GET", "/folders").length, 1)
         compare(requests("GET", "/notes").length, 0)
     }
@@ -187,7 +284,7 @@ TestCase {
     function test_serviceUnavailable(data) {
         service.connectLibrary("fixture", data.foreign ? fixture.foreignPort : fixture.closedPort)
         compare(waitForSignal(failed)[0], "Joplin’s Web Clipper service did not answer on this port.")
-        compare(library.count, 0)
+        compare(started.count, 0)
         compare(fixture.foreignConnections, data.foreign ? 1 : 0)
         compare(fixture.requests.length, 0)
 
@@ -219,14 +316,16 @@ TestCase {
             fixture.setToken("other-library")
             if (data.missing === "notebook")
                 fixture.setNotebookList([{id: otherFolderId, title: "Unused notebook", parent_id: ""}])
-            else
+            else {
                 fixture.listStoredNote(false)
+                fixture.setDetailReply(noteId, 404, '{"error":"Note not found"}')
+            }
             service.connectLibrary("other-library", fixture.port, folderId, noteId)
         } else {
             service.connectLibrary("fixture", fixture.foreignPort, folderId, noteId)
         }
         compare(waitForSignal(failed)[0], data.problem)
-        compare(library.count, 1)
+        compare(started.count, 1)
         compare(fixture.foreignConnections, 0)
         compare(requests("PUT", notePath).length, 0)
         compare(fixture.storedNote().body, originalBody)
@@ -235,6 +334,7 @@ TestCase {
         fixture.setToken("fixture")
         fixture.setNotebookList([])
         fixture.listStoredNote(true)
+        fixture.clearDetailReplies()
         failed.clear()
         service.saveNote(folderId, original, draftEdit)
         const note = waitForSignal(saved)[0]
@@ -254,7 +354,7 @@ TestCase {
         fixture.redirect(data.path)
         service.connectLibrary("fixture", fixture.port)
         waitForSignal(failed)
-        compare(library.count, 0)
+        compare(started.count, 0)
         compare(requests("GET", data.path).length, 1)
         compare(fixture.unexpectedConnections, 0)
     }
@@ -401,7 +501,7 @@ TestCase {
         compare(failed.signalArguments[0][0], data.problem)
         if (data.token.trim())
             verify(!failed.signalArguments[0][0].includes(data.token.trim()))
-        compare(library.count, 0)
+        compare(started.count, 0)
         compare(fixture.requests.length, 0)
         compare(fixture.unexpectedConnections, 0)
 

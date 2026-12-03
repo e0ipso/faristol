@@ -1,5 +1,6 @@
 #include "SearchIndex.h"
 #include "LibraryRows.h"
+#include "RemoteSearch.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -515,6 +516,47 @@ public:
         js.reset();
     }
 
+    // Describes a page of results that the service found (JOPL-0213): rows {id, parent_id, title,
+    // body, markup_language}, as the index describes its own. `more` is whether more pages follow.
+    void describeRows(int channel, int generation, const QString &term, const QVariantList &rows, int offset, bool more)
+    {
+        if (stale(channel, generation) || !scripts())
+            return;
+        const auto query = js->call(u"indexQuery"_s, {term});
+        const auto text = query.isObject() ? query.property(u"text"_s).toString() : QString();
+        const bool tag = query.isObject() && !query.property(u"tag"_s).toString().isEmpty();
+        QVariantList notes;
+        for (const auto &value : rows) {
+            const auto row = value.toMap();
+            const auto title = row.value(u"title"_s).toString();
+            const bool titleMatch = !tag && !text.isEmpty() && js->call(u"indexedText"_s, {title}).toString().contains(text);
+            QJSValue readable(QJSValue::UndefinedValue), ranges(QJSValue::UndefinedValue);
+            if (row.value(u"body"_s).typeId() == QMetaType::QString) {
+                const auto indexed = js->call(u"indexEntry"_s, {row.value(u"body"_s).toString(), row.value(u"markup_language"_s, 1).toInt()});
+                if (indexed.isObject()) {
+                    readable = indexed.property(u"text"_s);
+                    ranges = indexed.property(u"code"_s);
+                }
+            }
+            const auto described = js->call(u"describeResult"_s, {term, title, titleMatch, readable, ranges});
+            notes.append(QVariantMap{
+                {u"kind"_s, u"note"_s},
+                {u"id"_s, row.value(u"id"_s)},
+                {u"notebookId"_s, row.value(u"parent_id"_s)},
+                {u"title"_s, title},
+                {u"titleMatch"_s, titleMatch},
+                {u"excerpt"_s, described.property(u"excerpt"_s).toString()},
+                {u"matchRanges"_s,
+                 QVariantMap{{u"title"_s, described.property(u"titleRanges"_s).toVariant()},
+                             {u"excerpt"_s, described.property(u"excerptRanges"_s).toVariant()}}},
+            });
+        }
+        if (stale(channel, generation))
+            return;
+        const int total = offset + int(notes.size()) + (more ? 1 : 0);
+        Q_EMIT resultsReady(generation, term, notes, offset, total, false);
+    }
+
 Q_SIGNALS:
     void opened(int session, bool ok);
     void resultsReady(int generation, const QString &term, const QVariantList &notes, int offset, int total, bool titlesOnly);
@@ -760,7 +802,10 @@ SearchIndex::SearchIndex(LibraryRows *notes, const QString &directory, QObject *
     connect(reader, &IndexReader::resultsReady, this, &SearchIndex::resultsReady);
     connect(rows, &LibraryRows::revisionChanged, this, [this]() {
         notesChanged = true;
-        Q_EMIT changed();
+        // The service's results do not come from the rows, so a page of notes that arrives does
+        // not run the shown search again (JOPL-0213).
+        if (!service)
+            Q_EMIT changed();
     });
     writerThread.start();
     readerThread.start();
@@ -768,6 +813,11 @@ SearchIndex::SearchIndex(LibraryRows *notes, const QString &directory, QObject *
 
 SearchIndex::~SearchIndex()
 {
+    // The service outlives the index, and drops the answers of the searches it cancels.
+    if (service) {
+        for (int channel = 0; channel < ChannelCount; ++channel)
+            service->cancelRemoteSearch(channel);
+    }
     for (auto &channel : *latest)
         channel.store(-1);
     if (stamps)
@@ -785,6 +835,34 @@ SearchIndex::~SearchIndex()
 bool SearchIndex::ready() const
 {
     return isReady;
+}
+
+bool SearchIndex::remote() const
+{
+    return service;
+}
+
+void SearchIndex::setRemote(RemoteSearch *search)
+{
+    if (search == service)
+        return;
+    for (int channel = 0; channel < ChannelCount; ++channel) {
+        cancel(channel);
+        terms[channel].clear();
+    }
+    service = search;
+    Q_EMIT remoteChanged();
+}
+
+void SearchIndex::searchService(int channel, int generation, const QString &term, int offset, int count)
+{
+    service->searchRemote(channel, term, offset, count, [this, channel, generation, term, offset](const QVariantList &found, bool more) {
+        if ((*latest)[channel].load() != generation)
+            return;
+        QMetaObject::invokeMethod(reader, [reader = reader, channel, generation, term, found, offset, more]() {
+            reader->describeRows(channel, generation, term, found, offset, more);
+        });
+    });
 }
 
 void SearchIndex::setReady(bool value)
@@ -858,6 +936,11 @@ void SearchIndex::optimize()
     });
 }
 
+void SearchIndex::notesEdited()
+{
+    Q_EMIT changed();
+}
+
 void SearchIndex::sendNotes()
 {
     notesChanged = false;
@@ -877,6 +960,14 @@ int SearchIndex::search(const QString &term, int count, int channel)
         return 0;
     const int generation = ++generations;
     (*latest)[channel].store(generation);
+    if (service) {
+        terms[channel] = term;
+        if (term.trimmed().isEmpty())
+            service->cancelRemoteSearch(channel);
+        else
+            searchService(channel, generation, term, 0, count);
+        return generation;
+    }
     const Search request{channel, generation, term, count};
     if (deferring)
         pending[channel] = request;
@@ -892,6 +983,8 @@ int SearchIndex::cancel(int channel)
     const int generation = ++generations;
     (*latest)[channel].store(generation);
     pending[channel].reset();
+    if (service)
+        service->cancelRemoteSearch(channel);
     return generation;
 }
 
@@ -916,6 +1009,13 @@ void SearchIndex::stopDeferring()
 
 void SearchIndex::more(int generation, int offset, int count)
 {
+    if (service) {
+        for (int channel = 0; channel < ChannelCount; ++channel) {
+            if ((*latest)[channel].load() == generation && !terms[channel].trimmed().isEmpty())
+                searchService(channel, generation, terms[channel], offset, count);
+        }
+        return;
+    }
     QMetaObject::invokeMethod(reader, [reader = reader, generation, offset, count]() {
         reader->more(generation, offset, count);
     });

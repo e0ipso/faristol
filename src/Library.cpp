@@ -104,6 +104,10 @@ void Library::attach(LibrarySource *source)
     connect(source, &LibrarySource::searchLoadFinished, this, [this, source](bool complete) {
         if (source != active)
             return;
+        if (source == service) {
+            Q_EMIT searchLoadFinished(complete);
+            return;
+        }
         index.flush([this, source, complete]() {
             if (source != active)
                 return;
@@ -122,6 +126,9 @@ void Library::attach(LibrarySource *source)
             return;
         noteModel.upsert(note);
         recordNote(note);
+        // The service searches its own copy, which the save changed (JOPL-0213).
+        if (source == service)
+            index.notesEdited();
         Q_EMIT saved(note);
     });
     relay(source, &LibrarySource::saveConflict, &Library::saveConflict);
@@ -168,6 +175,9 @@ void Library::start(LibrarySource *source, const QVariantList &folders, const QV
     });
     notebookModel.reset(folders);
     noteModel.reset(notes);
+    // The service keeps no index (JOPL-0213), so an earlier library's index takes none of its notes.
+    if (source == service)
+        index.close();
 }
 
 void Library::reconcileNotes(const QVariantList &updated, const QStringList &removed)
@@ -187,6 +197,12 @@ void Library::reconcileNotes(const QVariantList &updated, const QStringList &rem
 
 void Library::openIndex(LibrarySource *source, const QVariantList &notes)
 {
+    // The service searches on its own side, so Folio keeps no index or bodies of it (JOPL-0213).
+    if (source == service) {
+        index.close();
+        source->setIndexedStamps({});
+        return;
+    }
     // Only notes with a readable body stay in the index: one that is now encrypted, locked or in
     // the trash leaves it.
     QStringList ids;
@@ -520,6 +536,8 @@ void Library::activate(LibrarySource *source)
     if (active == source)
         return;
     active = source;
+    // The service searches on its own side; every other library searches its index (JOPL-0213).
+    index.setRemote(source && source == service ? service : nullptr);
     // With no library open, no rows show. A library that becomes active sets its rows next.
     if (!source) {
         index.close();

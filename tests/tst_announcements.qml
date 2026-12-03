@@ -212,14 +212,16 @@ TestCase {
         compare(spoken(error.text).length, 1)
     }
 
-    function test_searchLoadAndFailureAreSpokenOnce() {
+    // A connected search runs on the service (JOPL-0213), so no note contents load: only its
+    // failure is spoken, once and assertively.
+    function test_searchFailureIsSpokenOnce() {
         fixture.reset(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."), {}, [], false)
         fixture.setSecondNote(connectedNote(secondNoteId, "Publishing checklist", "Check credits."))
         fixture.paginate()
-        fixture.holdNoteDetails(secondNoteId)
         openWindow()
         connectFixture()
-        tryCompare(fixture, "heldDetailCount", 1)
+        tryCompare(win, "searchState", "complete")
+        fixture.setSearchReply(503, '{"error":"Temporary fixture failure"}')
         fixture.recordAnnouncements(true)
 
         keyClick(Qt.Key_K, Qt.ControlModifier)
@@ -229,39 +231,10 @@ TestCase {
         field.text = "premiere"
         tryCompare(win, "query", "premiere")
         const message = control("searchLoadMessage")
-        verify(message.visible)
-        compareSpoken("Loading note contents…", ["polite"])
-
-        fixture.releaseNoteDetails(true)
         tryCompare(message, "text", "Some note contents could not be loaded.")
         compareSpoken("Some note contents could not be loaded.", ["assertive"])
-        compareSpoken("Loading note contents…", ["polite"])
-    }
-
-    // JOPL-0200 in the window: a search whose selected result and note contents both still load
-    // shows both messages in one turn. Orca 49.7 dropped the second of two separate announcements,
-    // so Folio speaks them as one.
-    function test_searchPreviewAndContentsLoadingAreSpokenAsOne() {
-        fixture.reset(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."), {}, [], false)
-        fixture.setSecondNote(connectedNote(secondNoteId, "Publishing checklist", "Check credits."))
-        fixture.paginate()
-        fixture.holdNoteDetails(secondNoteId)
-        openWindow()
-        connectFixture()
-        tryCompare(fixture, "heldDetailCount", 1)
-        fixture.recordAnnouncements(true)
-
-        keyClick(Qt.Key_K, Qt.ControlModifier)
-        const field = control("searchField")
-        tryCompare(field, "activeFocus", true)
-        field.text = "publishing"
-        tryCompare(win, "query", "publishing")
-        compare(win.selectedSearchResult.id, secondNoteId)
-        verify(control("searchLoadMessage").visible)
-        verify(control("searchPreviewLoading").visible)
-        compareSpoken("Loading note contents…", ["polite"])
-        compare(fixture.announcements().map(entry => entry.message),
-                ["Loading note preview… Loading note contents…"])
+        compare(spoken("Loading note contents…").length, 0)
+        fixture.clearDetailReplies()
     }
 
     function test_previewLoadingAndErrorAreSpoken() {
@@ -271,7 +244,7 @@ TestCase {
         openWindow()
         connectFixture()
         tryCompare(win, "searchState", "complete")
-        fixture.holdNoteDetails(secondNoteId)
+        fixture.holdNoteDetails(firstNoteId)
         fixture.recordAnnouncements(true)
 
         keyClick(Qt.Key_K, Qt.ControlModifier)
@@ -279,7 +252,8 @@ TestCase {
         tryCompare(field, "activeFocus", true)
         field.text = "draft"
         tryCompare(win, "query", "draft")
-        compare(win.selectedSearchResult.id, secondNoteId)
+        // The service lists the first note first, so it is selected.
+        compare(win.selectedSearchResult.id, firstNoteId)
         tryCompare(fixture, "heldDetailCount", 1)
         verify(control("searchPreviewLoading").visible)
         compareSpoken("Loading note preview…", ["polite"])

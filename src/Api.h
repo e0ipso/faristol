@@ -1,11 +1,24 @@
 #pragma once
 #include "LibrarySource.h"
+#include "RemoteSearch.h"
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QPointer>
+#include <QQueue>
+#include <array>
 #include <memory>
 
+class QNetworkReply;
+
 // The library source for Joplin's Web Clipper service on the loopback address.
-class Api : public LibrarySource
+//
+// A large library arrives in parts (JOPL-0213): libraryStarted shows the notebooks, then each page
+// of notes reaches the views as it arrives, with loadProgress. Folio never reads every note body:
+// a note's body is read when it opens, and search runs on the service through /search, which
+// returns the bodies of one page of results for the excerpts. At most maxRequests requests for
+// notebooks, notes and search run at once; the others wait their turn, and a stale search leaves
+// the queue or stops.
+class Api : public LibrarySource, public RemoteSearch
 {
     Q_OBJECT
 public:
@@ -33,6 +46,16 @@ public:
     // DELETE /resources/:id.
     void deleteUnlinkedResource(QString id, QString earlierNote) override;
 
+    // Searches the connected library through GET /search (JOPL-0213).
+    void searchRemote(int channel, const QString &term, int offset, int count, PageReady done) override;
+    void cancelRemoteSearch(int channel) override;
+    // The /search query for a term that Folio's search field holds: "#tag" finds a tag, one word
+    // finds words that start with it, and other text finds it as a phrase.
+    Q_INVOKABLE QString serviceQuery(const QString &term) const;
+
+    // The most requests that run at once.
+    static constexpr int maxRequests = 4;
+
 protected:
     void listFolders(RowsReady ready, Failure failure) override;
     void listNotes(RowsReady ready, Failure failure) override;
@@ -49,15 +72,28 @@ private:
         QString draftFolder;
         QString draftNote;
     };
-    struct SearchLoad {
-        QVariantList notes;
-        QVariantList failed;
-        QVariantMap bodies;
-        QVariantList updated;
-        QStringList removed;
-        qsizetype next = 0;
+    // The notes of the library that is loading, page by page.
+    struct NotesLoad {
+        Credentials credentials;
+        int nextPage = 1;
+        // The last page, once a reply says that no page follows; 0 until then.
+        int lastPage = 0;
         int inFlight = 0;
+        int loaded = 0;
+        // The notebooks, until the first page of notes shows them with its notes.
+        QVariantList folders;
+        bool started = false;
     };
+    // A request in the queue or running. `cancel` drops it and its answer.
+    struct Call {
+        QNetworkRequest request;
+        QByteArray method;
+        QByteArray body;
+        std::function<void(QNetworkReply *)> finished;
+        QPointer<QNetworkReply> reply;
+        bool canceled = false;
+    };
+    using CallHandle = std::shared_ptr<Call>;
 
     using Callback = std::function<void(QJsonObject)>;
     using RequestFailure = std::function<void(int)>;
@@ -65,27 +101,64 @@ private:
     Credentials credentials;
     quint64 libraryRevision = 0;
     std::shared_ptr<LibraryLoad> connectingLibrary;
-    std::shared_ptr<SearchLoad> searchLoad;
+    std::shared_ptr<NotesLoad> notesLoad;
+    // The requests that wait for a free place, and the number running.
+    QQueue<CallHandle> queue;
+    int running = 0;
+    // The running /search requests of each search channel.
+    std::array<QList<CallHandle>, 2> searches;
     QJsonObject submittedCreate;
     void createNote(const QString &folder, QJsonObject draft);
     void
     pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page, std::shared_ptr<QVariantList> rows, RowsReady ready, Failure failure);
     void preflight(const Credentials &connection, const QString &folder, const QString &id, qint64 version, std::function<void()> proceed);
-    void activateLibrary(const LibraryLoad &library, const QVariantList &folders, const QVariantList &notes);
-    void loadSearchBodies(const std::shared_ptr<SearchLoad> &load);
-    void flushSearchChanges(SearchLoad &load, bool finished);
-    static bool indexSearchDetails(SearchLoad &load, const QVariantMap &row, const QJsonObject &note);
+    // Checks that the draft's note is still in the draft's notebook, then activates the library.
+    void verifyDraft(const std::shared_ptr<LibraryLoad> &library, const QVariantList &folders);
+    void activateLibrary(const LibraryLoad &library, const QVariantList &folders);
+    // Asks for the next pages of notes, as many as may run at once.
+    void loadNotePages(const std::shared_ptr<NotesLoad> &load);
+    void finishNotes(const std::shared_ptr<NotesLoad> &load);
+    // One search on the service: Folio drops trashed rows and the locked rows whose title does not
+    // match, so the service's position of a result can be after its place in the window's list.
+    struct SearchRun {
+        int channel = 0;
+        QString term;
+        QString query;
+        // A note without a readable body stays only when its title holds this text.
+        QString titleText;
+        int offset = 0;
+        int wanted = 0;
+        QVariantList rows;
+        PageReady done;
+    };
+    // Where the last page of each channel's search ended: the window's offset after it and the
+    // service's position of the next row.
+    struct SearchCursor {
+        QString term;
+        int shown = 0;
+        int position = 0;
+    };
+    std::array<SearchCursor, 2> cursors;
+    // Fetches the /search page that holds the service's position `position`, and the pages after
+    // it, until the run has its rows; then calls its `done`.
+    void searchPages(const std::shared_ptr<SearchRun> &run, int position);
+    // Queues a request and starts it once fewer than maxRequests run.
+    CallHandle send(QNetworkRequest request, QByteArray method, QByteArray body, std::function<void(QNetworkReply *)> started);
+    void startQueued();
     void fetchNote(QString id, std::function<void(QVariantMap)> loaded, std::function<void(QString)> failed);
-    void request(const Credentials &connection,
-                 QString path,
-                 QString fields,
-                 int page,
-                 QByteArray method,
-                 QJsonObject data,
-                 Callback done,
-                 RequestFailure onFailure = {});
-    // A request to the service at `path` with the token and, when set, `fields` and `page`.
-    static QNetworkRequest serviceRequest(const Credentials &connection, const QString &path, const QString &fields, int page);
+    CallHandle request(const Credentials &connection,
+                       QString path,
+                       QString fields,
+                       int page,
+                       QByteArray method,
+                       QJsonObject data,
+                       Callback done,
+                       RequestFailure onFailure = {},
+                       QList<std::pair<QString, QString>> query = {});
+    // A request to the service at `path` with the token and, when set, `fields`, `page` and the
+    // other query items `query`.
+    static QNetworkRequest
+    serviceRequest(const Credentials &connection, const QString &path, const QString &fields, int page, const QList<std::pair<QString, QString>> &query = {});
     static QString requestFailureMessage(int status);
     void requestFailed(int status);
 };

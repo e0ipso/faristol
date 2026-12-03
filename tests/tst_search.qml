@@ -1020,46 +1020,29 @@ TestCase {
         return fixture.requests.filter(request => request.method === method && request.path === path)
     }
 
-    function test_connectedIndexRetryAndConfirmedEdit() {
+    // JOPL-0213: the service searches the bodies itself, so Folio reads none before a search, and
+    // a confirmed edit shows in the next search.
+    function test_connectedSearchAndConfirmedEdit() {
         startConnected(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."),
                        connectedNote(secondNoteId, "Publishing checklist", publishingBody))
-        const laterPath = "/notes/" + secondNoteId
-        fixture.holdNoteDetails(secondNoteId)
         connectFixture()
-        tryCompare(fixture, "heldDetailCount", 1)
-        compare(requests("GET", "/notes").map(request => request.page), ["1", "2"])
+        tryCompare(win, "searchState", "complete")
+        compare(fixture.bodiesSent, 0, "Loading the library reads no body")
         startSearch()
         enterQuery("premiere")
 
         const count = control("searchResultCount")
-        const message = control("searchLoadMessage")
-        verify(message.visible)
-        compare(message.text, "Loading note contents…")
-        compare(count.text, "1 result so far")
-        compare(resultRows().map(row => row.modelData.id), [firstNoteId])
-
-        fixture.releaseNoteDetails(true)
-        tryCompare(message, "text", "Some note contents could not be loaded.")
-        verify(message.visible)
-        compare(count.text, "1 result so far")
-        compare(resultRows().map(row => row.modelData.id), [firstNoteId])
-        compare(requests("GET", laterPath).length, 1)
-        const retry = visibleItems(message, item => item.text === "Retry" && typeof item.clicked === "function")
-        compare(retry.length, 1)
-        click(retry[0])
-
-        tryCompare(count, "text", "2 results")
-        verify(!message.visible)
+        compare(count.text, "2 results")
         compare(resultRows().map(row => row.modelData.id), [firstNoteId, secondNoteId])
-        compare(requests("GET", laterPath).length, 2)
-        compare(requests("GET", "/notes").length, 2)
+        verify(!control("searchLoadMessage").visible)
+        compare(fixture.bodiesSent, 2, "Search reads the bodies of the shown results only")
         click(control("searchField"))
         keyClick(Qt.Key_Down)
         tryVerify(() => win.searchPreviewNote?.id === secondNoteId)
         compare(control("searchPreviewTitle").text, "Publishing checklist")
         verify(previewText().includes(latePassage))
 
-        // Confirm the old body matches before editing the first-page note.
+        // Confirm the old body matches before editing the first note.
         enterQuery("signed off")
         compare(count.text, "1 result")
         compare(resultRows().map(row => row.modelData.id), [firstNoteId])
@@ -1081,7 +1064,7 @@ TestCase {
         click(control("backToSearchResults"))
         tryCompare(control("searchField"), "activeFocus", true)
         compare(control("searchField").text, "signed off")
-        // The saved note reaches the search index on its worker thread (JOPL-0209).
+        // The save runs the shown search again on the service.
         expectCountText("0 results")
         verifyVisibleText(control("searchResultsScroll"), "No matches.")
         enterQuery("final handover")
@@ -1112,17 +1095,19 @@ TestCase {
         tryCompare(win, "searchState", "complete")
         startSearch()
 
-        enterQuery("fish & rice")
+        // The service decides which notes match (JOPL-0213); Folio makes the excerpt from the HTML.
+        const term = data.connected ? "saffron" : "fish & rice"
+        enterQuery(term)
         compare(win.searchResults.notes.map(result => result.id), [secondNoteId])
         const note = win.searchResults.notes[0]
         verify(note.excerpt.startsWith("Fish & rice with saffron."), note.excerpt)
-        compare(note.matchRanges.excerpt.map(range => note.excerpt.substr(range.start, range.length)), ["Fish & rice"])
+        compare(note.matchRanges.excerpt.map(range => note.excerpt.substr(range.start, range.length)), [data.connected ? "saffron" : "Fish & rice"])
         for (const hidden of ["&amp;", "hiddenScriptWord", "hiddenStyleWord", "<p>"])
             verify(!note.excerpt.includes(hidden), hidden + " in " + note.excerpt)
 
-        for (const term of ["hiddenScriptWord", "hiddenStyleWord", "amp"]) {
-            enterQuery(term)
-            compare(win.searchResults.notes.map(result => result.id), [], term)
+        for (const hidden of data.connected ? [] : ["hiddenScriptWord", "hiddenStyleWord", "amp"]) {
+            enterQuery(hidden)
+            compare(win.searchResults.notes.map(result => result.id), [], hidden)
         }
 
         // Markdown bodies keep their own readable text.
@@ -1140,9 +1125,8 @@ TestCase {
     function test_statusAndAlertsAreAnnounced() {
         startConnected(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."),
                        connectedNote(secondNoteId, "Publishing checklist", publishingBody))
-        fixture.holdNoteDetails(secondNoteId)
         connectFixture()
-        tryCompare(fixture, "heldDetailCount", 1)
+        tryCompare(win, "searchState", "complete")
 
         const banner = control("problemBanner")
         win.problem = "First problem"
@@ -1153,19 +1137,16 @@ TestCase {
         compareAnnounced(banner, Accessible.AlertMessage, "second problem")
         win.problem = ""
 
+        // A search that fails on the service is an alert (JOPL-0213).
+        fixture.setSearchReply(503, '{"error":"Temporary fixture failure"}')
         startSearch()
-        enterQuery("premiere")
+        replaceFocusedText(control("searchField"), "premiere")
         const count = control("searchResultCount")
         const message = control("searchLoadMessage")
-        compare(count.text, "1 result so far")
-        compareAnnounced(count, Accessible.StatusBar, "partial count")
-        compare(message.text, "Loading note contents…")
-        compareAnnounced(message, Accessible.StatusBar, "loading message")
-
-        fixture.releaseNoteDetails(true)
         tryCompare(message, "text", "Some note contents could not be loaded.")
-        compareAnnounced(message, Accessible.AlertMessage, "partial failure")
+        compareAnnounced(message, Accessible.AlertMessage, "failure")
 
+        fixture.clearDetailReplies()
         win.retrySearch()
         tryCompare(count, "text", "2 results")
         compareAnnounced(count, Accessible.StatusBar, "final count")
@@ -1178,30 +1159,31 @@ TestCase {
                        connectedNote(secondNoteId, "Draft two", secondBody))
         connectFixture()
         tryCompare(win, "searchState", "complete")
-        // The second page has the newer summary, so it is initially selected.
-        fixture.holdNoteDetails(secondNoteId)
+        // The service lists its results in its own order (JOPL-0213): the first note comes first,
+        // so it is initially selected.
+        fixture.holdNoteDetails(firstNoteId)
         previewReady.clear()
 
         startSearch()
         enterQuery("draft")
-        compare(win.selectedSearchResult.id, secondNoteId)
+        compare(win.selectedSearchResult.id, firstNoteId)
         tryCompare(fixture, "heldDetailCount", 1)
         verify(control("searchPreviewLoading").visible)
 
         keyClick(Qt.Key_Down)
         tryCompare(previewReady, "count", 1)
-        compare(previewReady.signalArguments[0][1].id, firstNoteId)
-        tryCompare(control("searchPreviewTitle"), "text", "Draft one")
-        compare(previewText(), firstBody)
-        compare(win.searchPreviewNote.id, firstNoteId)
+        compare(previewReady.signalArguments[0][1].id, secondNoteId)
+        tryCompare(control("searchPreviewTitle"), "text", "Draft two")
+        compare(previewText(), secondBody)
+        compare(win.searchPreviewNote.id, secondNoteId)
 
         fixture.releaseNoteDetails(false)
         tryCompare(previewReady, "count", 2)
-        compare(previewReady.signalArguments[1][1].id, secondNoteId)
-        compare(win.selectedSearchResult.id, firstNoteId)
-        compare(win.searchPreviewNote.id, firstNoteId)
-        compare(control("searchPreviewTitle").text, "Draft one")
-        compare(previewText(), firstBody)
+        compare(previewReady.signalArguments[1][1].id, firstNoteId)
+        compare(win.selectedSearchResult.id, secondNoteId)
+        compare(win.searchPreviewNote.id, secondNoteId)
+        compare(control("searchPreviewTitle").text, "Draft two")
+        compare(previewText(), secondBody)
     }
 
     function tagNotes() {

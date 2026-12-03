@@ -2306,11 +2306,12 @@ TestCase {
         }
     }
 
+    // JOPL-0213: the service searches the notes as they are now, so a note that moved after the
+    // library listed it shows under its new notebook, which the window looks up when needed.
     function test_searchMovedNote_data() {
         return [
-            {tag: "listed notebook on load", id: "33333333333333333333333333333333", title: "Unused notebook", retry: false},
-            {tag: "unlisted notebook on load", id: "55555555555555555555555555555555", title: "Moved notebook", retry: false},
-            {tag: "listed notebook on retry", id: "33333333333333333333333333333333", title: "Unused notebook", retry: true}
+            {tag: "listed notebook", id: "33333333333333333333333333333333", title: "Unused notebook"},
+            {tag: "unlisted notebook", id: "55555555555555555555555555555555", title: "Moved notebook"}
         ]
     }
 
@@ -2319,28 +2320,20 @@ TestCase {
         resetFixture(body, {parent_id: data.id})
         if (data.title !== "Unused notebook")
             fixture.setUnlistedNotebook(data.id, data.title)
-        if (data.retry)
-            fixture.setDetailReply(noteId, 503, '{"error":"Temporary fixture failure"}')
         connectFixture()
-        if (data.retry) {
-            tryCompare(win, "searchState", "failed")
-            compare(win.notes.rows().find(note => note.id === noteId).parent_id, folderId)
-            fixture.clearDetailReplies()
-            win.retrySearch()
-        }
         tryCompare(win, "searchState", "complete")
 
-        compare(win.notes.rows().find(note => note.id === noteId).parent_id, data.id)
-        tryVerify(() => win.byId.get(data.id)?.title === data.title)
-        compare(win.books.rows().filter(book => book.id === data.id).length, 1)
         findChild(win.contentItem, "searchField").text = "okapi"
         tryCompare(win, "query", "okapi")
-        const results = win.searchResults.notes
-        compare(results.map(result => result.id), [noteId])
-        compare(results[0].notebookId, data.id)
-        verify(results[0].path.includes(data.title))
+        tryVerify(() => win.searchResults.notes.length === 1)
+        compare(win.searchResults.notes[0].id, noteId)
+        compare(win.searchResults.notes[0].notebookId, data.id)
+        tryVerify(() => win.byId.get(data.id)?.title === data.title)
+        compare(win.books.rows().filter(book => book.id === data.id).length, 1)
+        tryVerify(() => win.searchResults.notes[0]?.path.includes(data.title), 5000, "The result shows its notebook")
     }
 
+    // JOPL-0213: a note deleted after the library listed it is not a search result.
     function test_searchDeletedNote() {
         const deletedId = "44444444444444444444444444444444"
         resetFixture("kept passage okapi")
@@ -2353,39 +2346,39 @@ TestCase {
         connectFixture()
         tryCompare(win, "searchState", "complete")
 
-        verify(!win.notes.rows().some(note => note.id === deletedId))
         findChild(win.contentItem, "searchField").text = "okapi"
         tryCompare(win, "query", "okapi")
         compare(win.searchResults.notes.map(result => result.id), [noteId])
         compare(findChild(win.contentItem, "searchLoadMessage").visible, false)
     }
 
-    function test_searchDetailFailure_data() {
+    function test_serviceSearchFailure_data() {
         return [
             {tag: "transient", status: 503, body: '{"error":"Temporary fixture failure"}'},
             {tag: "malformed", status: 200, body: "{"}
         ]
     }
 
-    function test_searchDetailFailure(data) {
+    // JOPL-0213: a failed search on the service shows the warning with Retry, which runs it again.
+    function test_serviceSearchFailure(data) {
         resetFixture("unreachable passage okapi")
-        fixture.setDetailReply(noteId, data.status, data.body)
         connectFixture()
-        tryCompare(win, "searchState", "failed")
-        verify(win.notes.rows().some(note => note.id === noteId))
+        tryCompare(win, "searchState", "complete")
+        fixture.setSearchReply(data.status, data.body)
 
         findChild(win.contentItem, "searchField").text = "okapi"
         tryCompare(win, "query", "okapi")
+        tryCompare(win, "searchState", "failed")
         tryCompare(findChild(win.contentItem, "searchLoadMessage"), "visible", true)
         compare(win.searchResults.notes.length, 0)
-        win.retrySearch()
-        tryCompare(win, "searchState", "failed")
 
         fixture.clearDetailReplies()
         win.retrySearch()
         tryCompare(win, "searchState", "complete")
-        // The results run again once the index holds the body (JOPL-0209).
         tryVerify(() => win.searchResults.notes.map(result => result.id).join() === noteId)
+        compare(findChild(win.contentItem, "searchLoadMessage").visible, false)
+        // The service returns the bodies of the results it found.
+        verify(fixture.requests.filter(request => request.path === "/search").every(request => request.fields.split(",").includes("body")))
     }
 
     function test_bodySearchAfterOpen_data() {

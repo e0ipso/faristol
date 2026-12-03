@@ -32,10 +32,12 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimeZone>
+#include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuickTest/quicktest.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -85,6 +87,12 @@ class ConnectedFixture : public QObject
     Q_PROPERTY(int createdNoteCount READ createdNoteCount)
     Q_PROPERTY(QString clipboard READ clipboard WRITE setClipboard)
     Q_PROPERTY(int heldDetailCount READ heldDetailCount)
+    // JOPL-0213: the most requests that waited for a reply at once, the note rows sent with a body,
+    // the held /search requests, and those whose client closed the connection while held.
+    Q_PROPERTY(int maxPendingReplies MEMBER maxPendingReplies)
+    Q_PROPERTY(int bodiesSent MEMBER bodiesSent)
+    Q_PROPERTY(int heldSearchCount READ heldSearchCount)
+    Q_PROPERTY(int abortedSearches MEMBER abortedSearches)
     Q_PROPERTY(QString wordFolder READ wordFolder CONSTANT)
 
 public:
@@ -161,8 +169,10 @@ public:
                     const auto [status, response] = respond(method, url, body);
                     if (method == "GET" && url.path() == heldDetailPath) {
                         heldDetails.append({socket, status, response});
+                    } else if (method == "GET" && url.path() == u"/search" && holdingSearches) {
+                        holdSearch(socket, status, response);
                     } else {
-                        sendResponse(socket, status, response);
+                        reply(socket, status, response);
                     }
                 });
             }
@@ -207,6 +217,57 @@ public:
     int heldDetailCount() const
     {
         return heldDetails.size();
+    }
+
+    int heldSearchCount() const
+    {
+        return int(heldSearches.size());
+    }
+
+    // JOPL-0213: serves a generated library of `notes` notes in `notebooks` notebooks instead of
+    // the stored note, until reset. Note `index` is "Note <index>" in notebook index % notebooks,
+    // and its body is "Body <index>", with " lighthouse" when index % 1000 is 7.
+    Q_INVOKABLE void useLargeLibrary(int notebooks, int notes)
+    {
+        largeBooks = notebooks;
+        largeNotes = notes;
+    }
+
+    Q_INVOKABLE static QString largeNoteId(int index)
+    {
+        return u"e"_s + QString::number(index, 16).rightJustified(31, u'0');
+    }
+
+    Q_INVOKABLE static QString largeNotebookId(int index)
+    {
+        return u"f"_s + QString::number(index, 16).rightJustified(31, u'0');
+    }
+
+    // Answers every request `ms` later, so the client's concurrent requests can be counted.
+    Q_INVOKABLE void delayReplies(int ms)
+    {
+        replyDelay = ms;
+        maxPendingReplies = 0;
+    }
+
+    // Keeps the replies to GET /search until releaseSearches.
+    // Answers GET /search with this status and body until clearDetailReplies.
+    Q_INVOKABLE void setSearchReply(int status, const QString &body)
+    {
+        detailReplies.insert(u"/search"_s, {status, body.toUtf8()});
+    }
+
+    Q_INVOKABLE void holdSearches(bool hold)
+    {
+        holdingSearches = hold;
+    }
+
+    Q_INVOKABLE void releaseSearches()
+    {
+        for (const auto &held : std::exchange(heldSearches, {})) {
+            if (held.socket && held.socket->state() == QAbstractSocket::ConnectedState)
+                sendResponse(held.socket, held.status, held.body);
+        }
     }
 
     Q_INVOKABLE void holdNoteDetails(const QString &noteId)
@@ -260,6 +321,14 @@ public:
         handoff.clear();
         resourceReply = 200;
         deleteReply = 200;
+        largeBooks = 0;
+        largeNotes = 0;
+        replyDelay = 0;
+        maxPendingReplies = 0;
+        bodiesSent = 0;
+        holdingSearches = false;
+        releaseSearches();
+        abortedSearches = 0;
         for (const auto &id : createdResourceData.keys())
             attachments.remove(id);
         createdResourceData.clear();
@@ -922,6 +991,126 @@ private:
         socket->disconnectFromHost();
     }
 
+    void reply(QTcpSocket *socket, int status, const QByteArray &response)
+    {
+        if (!replyDelay) {
+            sendResponse(socket, status, response);
+            return;
+        }
+        maxPendingReplies = std::max(maxPendingReplies, ++pendingReplies);
+        QTimer::singleShot(replyDelay, this, [this, socket = QPointer<QTcpSocket>(socket), status, response]() {
+            --pendingReplies;
+            if (socket && socket->state() == QAbstractSocket::ConnectedState)
+                sendResponse(socket, status, response);
+        });
+    }
+
+    void holdSearch(QTcpSocket *socket, int status, const QByteArray &response)
+    {
+        heldSearches.append({socket, status, response});
+        // A client that drops a stale search closes its connection before the reply.
+        connect(socket, &QTcpSocket::disconnected, this, [this, socket = QPointer<QTcpSocket>(socket)]() {
+            for (const auto &held : std::as_const(heldSearches)) {
+                if (held.socket == socket) {
+                    ++abortedSearches;
+                    heldSearches.removeIf([&socket](const HeldSearch &entry) {
+                        return entry.socket == socket;
+                    });
+                    return;
+                }
+            }
+        });
+    }
+
+    QJsonObject largeNote(int index) const
+    {
+        const auto time = 1767225600000LL + qint64(index) * 1000;
+        return {{u"id"_s, largeNoteId(index)},
+                {u"parent_id"_s, largeNotebookId(index % largeBooks)},
+                {u"title"_s, QString(u"Note "_s + QString::number(index))},
+                {u"body"_s, QString(u"Body "_s + QString::number(index) + (index % 1000 == 7 ? u" lighthouse"_s : QString()))},
+                {u"created_time"_s, time},
+                {u"updated_time"_s, time},
+                {u"markup_language"_s, 1},
+                {u"encryption_applied"_s, 0},
+                {u"is_locked"_s, 0},
+                {u"is_todo"_s, 0},
+                {u"deleted_time"_s, 0},
+                {u"share_id"_s, QString()}};
+    }
+
+    // Sends a page of `rows` from `page` (1 first) of `limit` rows, as Joplin pages its lists.
+    QByteArray listPage(const std::function<QJsonObject(qsizetype)> &row, qsizetype count, int page, int limit, const QStringList &fields)
+    {
+        const qsizetype start = qsizetype(std::max(page, 1) - 1) * limit;
+        QJsonArray items;
+        for (qsizetype index = start; index < std::min(count, start + limit); ++index) {
+            const auto selected = selectedFields(row(index), fields);
+            if (selected.contains(u"body"_s))
+                ++bodiesSent;
+            items.append(selected);
+        }
+        return QJsonDocument(QJsonObject{{u"items"_s, items}, {u"has_more"_s, start + limit < count}}).toJson(QJsonDocument::Compact);
+    }
+
+    // GET /search: the notes whose title or body holds the query's text, without Joplin's quotes
+    // and prefix marker, in any case. Tag queries find nothing here.
+    std::pair<int, QByteArray> search(const QUrlQuery &query, const QStringList &fields)
+    {
+        auto text = query.queryItemValue(u"query"_s, QUrl::FullyDecoded);
+        if (query.queryItemValue(u"type"_s) != u"note"_s || text.startsWith(u"tag:"_s))
+            return {200, R"({"items":[],"has_more":false})"};
+        text.remove(u'"');
+        if (text.endsWith(u'*'))
+            text.chop(1);
+        QList<QJsonObject> found;
+        // Joplin's search ignores case and accents.
+        const auto fold = [](const QString &value) {
+            auto decomposed = value.normalized(QString::NormalizationForm_D);
+            decomposed.removeIf([](QChar character) {
+                return character.category() == QChar::Mark_NonSpacing;
+            });
+            return decomposed.toCaseFolded();
+        };
+        text = fold(text);
+        const auto matches = [&text, &fold](const QJsonObject &note) {
+            return fold(note.value(u"title"_s).toString()).contains(text) || fold(note.value(u"body"_s).toString()).contains(text);
+        };
+        if (largeNotes) {
+            for (int index = 0; index < largeNotes; ++index) {
+                const auto note = largeNote(index);
+                if (matches(note))
+                    found.append(note);
+            }
+        } else {
+            // The search sees each note as its details are now, and never a deleted note.
+            auto current = stored;
+            for (auto it = detailOverrides.constBegin(); it != detailOverrides.constEnd(); ++it)
+                current.insert(it.key(), it.value());
+            QList<QJsonObject> notes{current};
+            if (!secondNote.isEmpty())
+                notes.append(secondNote);
+            notes.append(createdNotes.values());
+            for (const auto &note : std::as_const(notes)) {
+                const auto detail = detailReplies.constFind(u"/notes/"_s + note.value(u"id"_s).toString());
+                if (detail != detailReplies.cend() && detail->first == 404)
+                    continue;
+                if (!note.isEmpty() && matches(note))
+                    found.append(note);
+            }
+        }
+        const int limit = std::clamp(query.queryItemValue(u"limit"_s).toInt(), 1, 100);
+        return {200,
+                listPage(
+                    [&found](qsizetype index) {
+                        return found.at(index);
+                    },
+                    found.size(),
+                    query.queryItemValue(u"page"_s).toInt(),
+                    limit,
+                    fields)};
+    }
+
     std::pair<int, QByteArray> respond(const QByteArray &method, const QUrl &url, const QByteArray &body)
     {
         const auto path = url.path();
@@ -936,6 +1125,45 @@ private:
             return detailReplies.value(path);
         const auto fields = query.queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
         const auto page = query.queryItemValue(u"page"_s).toInt();
+        if (method == "GET" && path == u"/search")
+            return search(query, fields);
+        if (largeNotes && method == "GET") {
+            const int limit = query.hasQueryItem(u"limit"_s) ? std::clamp(query.queryItemValue(u"limit"_s).toInt(), 1, 100) : 100;
+            if (path == u"/folders")
+                return {200,
+                        listPage(
+                            [](qsizetype index) {
+                                return QJsonObject{{u"id"_s, largeNotebookId(int(index))},
+                                                   {u"parent_id"_s, QString()},
+                                                   {u"title"_s, QString(u"Notebook "_s + QString::number(index))},
+                                                   {u"created_time"_s, 1767225600000LL},
+                                                   {u"updated_time"_s, 1767225600000LL}};
+                            },
+                            largeBooks,
+                            page,
+                            limit,
+                            fields)};
+            if (path == u"/notes")
+                return {200,
+                        listPage(
+                            [this](qsizetype index) {
+                                return largeNote(int(index));
+                            },
+                            largeNotes,
+                            page,
+                            limit,
+                            fields)};
+            if (path.startsWith(u"/notes/")) {
+                bool ok = false;
+                const int index = path.mid(8).toInt(&ok, 16);
+                if (!ok || path.mid(7) != largeNoteId(index) || index >= largeNotes)
+                    return {404, R"({"error":"Note not found"})"};
+                const auto note = selectedFields(largeNote(index), fields);
+                if (note.contains(u"body"_s))
+                    ++bodiesSent;
+                return {200, QJsonDocument(note).toJson(QJsonDocument::Compact)};
+            }
+        }
         const bool more = paginated && page == 1;
         const auto parent = stored.value(u"parent_id"_s).toString();
         const auto otherParent = u"33333333333333333333333333333333"_s;
@@ -982,11 +1210,13 @@ private:
             auto summary = stored;
             summary.insert(u"updated_time"_s, 1700000000000LL);
             QJsonArray notes;
-            if (storedListed && (!paginated || page == 1))
+            // Without pagination every note is on the first page, and a later page is empty.
+            const bool firstPage = page <= 1;
+            if (storedListed && (paginated ? page == 1 : firstPage))
                 notes.append(selectedFields(summary, fields));
-            if ((!paginated || page == 2) && !secondNote.isEmpty())
+            if ((paginated ? page == 2 : firstPage) && !secondNote.isEmpty())
                 notes.append(selectedFields(secondNote, fields));
-            if (!paginated || page == 2) {
+            if (paginated ? page == 2 : firstPage) {
                 for (const auto &note : std::as_const(createdNotes))
                     notes.append(selectedFields(note, fields));
             }
@@ -1245,6 +1475,20 @@ private:
     QJsonObject written;
     QString heldDetailPath;
     QList<DetailReply> heldDetails;
+    struct HeldSearch {
+        QPointer<QTcpSocket> socket;
+        int status;
+        QByteArray body;
+    };
+    QList<HeldSearch> heldSearches;
+    bool holdingSearches = false;
+    int abortedSearches = 0;
+    int largeBooks = 0;
+    int largeNotes = 0;
+    int replyDelay = 0;
+    int pendingReplies = 0;
+    int maxPendingReplies = 0;
+    int bodiesSent = 0;
     QMap<QString, std::pair<int, QByteArray>> detailReplies;
     QMap<QString, QJsonObject> createdNotes;
     QVariantList requests;

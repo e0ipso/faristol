@@ -639,7 +639,10 @@ C.ApplicationWindow {
         return search ? text => SearchText.matchRanges(text, search.matcher) : null
     }
     readonly property var searchHits: searchResults.notes.concat(searchResults.notebooks)
-    readonly property int searchCount: searchNoteTotal + searchNotebooks.length
+    // The service finds its results a page at a time and gives no total (JOPL-0213), so its
+    // count is the notes loaded so far until the last page.
+    readonly property bool searchCountKnown: !library.searchIndex.remote || searchResults.notes.length >= searchNoteTotal
+    readonly property int searchCount: (searchCountKnown ? searchNoteTotal : searchResults.notes.length) + searchNotebooks.length
     readonly property var selectedSearchResult: searchHits.find(isSearchSelected) ?? null
     readonly property var previewBook: {
         const result = selectedSearchResult
@@ -742,6 +745,11 @@ C.ApplicationWindow {
         if (generation !== searchGeneration || offset !== (offset ? searchResults.notes.length : 0))
             return
         const page = notes.map(searchResult)
+        // The service may find notes in notebooks that the shelf does not list yet (JOPL-0213).
+        if (library.searchIndex.remote) {
+            for (const note of notes)
+                resolveSearchNotebook(note.notebookId)
+        }
         const loaded = offset ? searchResults.notes.concat(page) : page
         const position = offset ? searchListPosition() : null
         if (!offset)
@@ -834,6 +842,9 @@ C.ApplicationWindow {
     function retrySearch() {
         searchState = "loading"
         library.retrySearchLoad()
+        // A search on the service runs again (JOPL-0213).
+        if (library.searchIndex.remote && typedQuery)
+            runSearch(Math.max(searchPageSize, searchResults.notes.length))
     }
 
     // A cover's child notebook and note counts, shared by its caption and its accessible text.
@@ -1783,8 +1794,12 @@ C.ApplicationWindow {
                 requests.delete(requestId)
                 win.searchNotebookRequests = requests
                 // An unresolved notebook leaves the row in place; opening the note looks it up again.
-                if (!reason)
+                if (!reason) {
                     win.addNotebook(notebook)
+                    // The service's results get the notebook's path when they run again.
+                    if (library.searchIndex.remote && win.typedQuery)
+                        searchRefresh.restart()
+                }
                 return
             }
             if (!win.isOpeningNote(requestId))
@@ -2776,11 +2791,15 @@ C.ApplicationWindow {
             Layout.fillWidth:true
             Layout.margins:K.Units.largeSpacing
             wrapMode:Text.Wrap
-            text:library.itemCount > 0
+            // The service sends its notes a page at a time with no total (JOPL-0213).
+            text:library.source === "service"
+                ? (library.loadedItems > 0 ? qsTr("Loading notes from Joplin… %1 notes").arg(Number(library.loadedItems).toLocaleString(Qt.locale(), "f", 0))
+                                           : qsTr("Loading notes from Joplin…"))
+                : library.itemCount > 0
                 ? qsTr("Loading the sync folder… %1 of %2 items").arg(Number(library.loadedItems).toLocaleString(Qt.locale(), "f", 0))
                                                                  .arg(Number(library.itemCount).toLocaleString(Qt.locale(), "f", 0))
                 : qsTr("Loading the sync folder…")
-            Accessible.name:qsTr("Loading the sync folder…")
+            Accessible.name:library.source === "service" ? qsTr("Loading notes from Joplin…") : qsTr("Loading the sync folder…")
             Announcer {target:libraryLoadingStatus}
         }
         FirstRunPage {
@@ -3489,7 +3508,7 @@ C.ApplicationWindow {
                         objectName:"searchResultCount"
                         visible:!!win.query
                         font.bold:true
-                        text:win.resultCountText(win.searchCount, win.searchState === "complete" && !win.searchTitlesOnly)
+                        text:win.resultCountText(win.searchCount, win.searchState === "complete" && !win.searchTitlesOnly && win.searchCountKnown)
                     }
                     Caption {
                         Layout.fillWidth:true
