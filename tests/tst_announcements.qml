@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
 import "../src" as Folio
+import "../src/AnnouncementQueue.js" as AnnouncementQueue
 
 // Screen-reader announcements for progress, loading and error text (JOPL-0142). Orca speaks
 // these only through Accessible.announce, so each message must be announced once when it
@@ -23,6 +24,20 @@ TestCase {
     readonly property string folderId: "22222222222222222222222222222222"
 
     Component { id: folio; Folio.Main {} }
+
+    // A status or alert text with its own Announcer, as Main shows them.
+    Component {
+        id: statusText
+        Item {
+            id: status
+            property string text
+            property bool alert: false
+            visible: false
+            Accessible.role: alert ? Accessible.AlertMessage : Accessible.StatusBar
+            Accessible.name: text
+            Folio.Announcer { target: status }
+        }
+    }
 
     function init() {
         fixture.clearSettings()
@@ -81,9 +96,10 @@ TestCase {
         mouseClick(item)
     }
 
-    // The announcements of one message, as "polite" or "assertive" entries.
+    // The announcements that speak one message, as "polite" or "assertive" entries. Messages that
+    // appear together share one announcement (JOPL-0200).
     function spoken(message) {
-        return fixture.announcements().filter(entry => entry.message === message)
+        return fixture.announcements().filter(entry => entry.message.indexOf(message) >= 0)
             .map(entry => entry.assertive ? "assertive" : "polite")
     }
 
@@ -93,6 +109,56 @@ TestCase {
         tryVerify(() => spoken(message).length >= expected.length, 2000, message)
         wait(50)
         compare(spoken(message), expected, message)
+    }
+
+    // Orca 49 and later drop an announcement that Orca handles less than 0.1 s after the previous
+    // one from the same application (JOPL-0200). Messages that appear in one turn are spoken as one
+    // announcement, assertive when one of them is an alert.
+    function test_messagesShownTogetherAreSpokenAsOne() {
+        const preview = createTemporaryObject(statusText, test.Window.contentItem, {text: "Loading note preview…"})
+        const contents = createTemporaryObject(statusText, test.Window.contentItem, {text: "Loading note contents…"})
+        const failure = createTemporaryObject(statusText, test.Window.contentItem, {text: "Some note contents could not be loaded.", alert: true})
+        fixture.recordAnnouncements(true)
+        preview.visible = true
+        contents.visible = true
+        failure.visible = true
+        compareSpoken("Loading note preview…", ["assertive"])
+        compareSpoken("Loading note contents…", ["assertive"])
+        compareSpoken("Some note contents could not be loaded.", ["assertive"])
+        compare(fixture.announcements().map(entry => entry.message),
+                ["Loading note preview… Loading note contents… Some note contents could not be loaded."])
+    }
+
+    // A message that appears soon after another is spoken at least AnnouncementQueue.gap later.
+    function test_messagesShownInTurnAreSpokenApart() {
+        const preview = createTemporaryObject(statusText, test.Window.contentItem, {text: "Loading note preview…"})
+        const contents = createTemporaryObject(statusText, test.Window.contentItem, {text: "Loading note contents…"})
+        fixture.recordAnnouncements(true)
+        preview.visible = true
+        tryVerify(() => spoken("Loading note preview…").length === 1, 2000)
+        contents.visible = true
+        compareSpoken("Loading note contents…", ["polite"])
+        compareSpoken("Loading note preview…", ["polite"])
+        const times = fixture.announcements().map(entry => entry.time)
+        compare(times.length, 2)
+        verify(times[1] - times[0] >= AnnouncementQueue.gap, "Gap: " + (times[1] - times[0]) + " ms")
+    }
+
+    // A message that waits for its turn and is hidden before it comes is not spoken.
+    function test_messageHiddenBeforeItsTurnIsNotSpoken() {
+        const preview = createTemporaryObject(statusText, test.Window.contentItem, {text: "Loading note preview…"})
+        const contents = createTemporaryObject(statusText, test.Window.contentItem, {text: "Loading note contents…"})
+        fixture.recordAnnouncements(true)
+        preview.visible = true
+        tryVerify(() => spoken("Loading note preview…").length === 1, 2000)
+        contents.visible = true
+        wait(0)
+        contents.visible = false
+        wait(AnnouncementQueue.gap + 50)
+        compare(spoken("Loading note contents…"), [])
+        // Shown again, it is spoken once.
+        contents.visible = true
+        compareSpoken("Loading note contents…", ["polite"])
     }
 
     function test_progressIsSpokenOncePerAppearance() {
@@ -143,7 +209,7 @@ TestCase {
         compareSpoken(error.text, ["assertive"])
         compare(spoken("Opening note…").length <= 1, true, "Opening note… is spoken at most once")
         // The banner does not repeat the note-open error.
-        compare(fixture.announcements().filter(entry => entry.message === error.text).length, 1)
+        compare(spoken(error.text).length, 1)
     }
 
     function test_searchLoadAndFailureAreSpokenOnce() {

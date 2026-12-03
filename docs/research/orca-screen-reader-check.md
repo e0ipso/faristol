@@ -1,5 +1,28 @@
 # Orca screen-reader check
 
+## Messages that appear together, after JOPL-0200
+
+On 3 December 2026 Folio started to speak messages that appear together as
+one announcement (JOPL-0200). All `Announcer` objects now send their
+messages through one queue, `src/AnnouncementQueue.js`. The queue joins
+the messages that wait together in one announcement, in the order they
+appeared. That announcement is assertive when one of the messages is an
+alert. Announcements are at least 250 ms apart.
+
+Spacing alone was not enough. With the announcements only spaced 250 ms
+apart, Orca 49.7 handled **Loading note preview…** and **Loading note
+contents…** 348 ms, 1 ms and 193 ms apart in three runs. Orca was busy
+with the search field's events, so it handled the two announcements
+almost together, and the second run failed `status-loading` again.
+
+With the joined announcement, Orca 49.7 spoke **Loading note preview…
+Loading note contents…** as one line. The check reported every status
+check as pass in three consecutive runs, and Orca logged no ignored
+announcement. Orca 46.1 also passed every status check. The runs used
+Folio built from `b18ae2a82fc30cbbdf2c0bd192256068bc710419` with the
+JOPL-0200 change, Qt 6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2
+and KWin 6.6.4 (X11).
+
 ## Heading navigation with Orca 49.7
 
 On 3 December 2026 the check ran with Orca 49.7 (JOPL-0153). Folio has no

@@ -11,6 +11,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -51,6 +52,8 @@ namespace
 QVariantList recordedAnnouncements;
 QAccessible::UpdateHandler previousAccessibilityHandler = nullptr;
 bool recordingAnnouncements = false;
+// Orders the recorded announcements in time, so tests can check the gap between two of them.
+QElapsedTimer announcementClock;
 
 void recordAnnouncement(QAccessibleEvent *event)
 {
@@ -59,6 +62,7 @@ void recordAnnouncement(QAccessibleEvent *event)
         recordedAnnouncements.append(QVariantMap{
             {u"message"_s, announcement->message()},
             {u"assertive"_s, announcement->politeness() == QAccessible::AnnouncementPoliteness::Assertive},
+            {u"time"_s, announcementClock.elapsed()},
         });
     }
     if (previousAccessibilityHandler)
@@ -551,8 +555,8 @@ public:
         return snapshot;
     }
 
-    // Records each Accessible.announce call as {message, assertive} until recording stops.
-    // Starting clears the earlier record.
+    // Records each Accessible.announce call as {message, assertive, time} until recording stops.
+    // time is in milliseconds from the start of the recording. Starting clears the earlier record.
     Q_INVOKABLE void recordAnnouncements(bool record)
     {
         if (record == recordingAnnouncements)
@@ -560,6 +564,7 @@ public:
         recordingAnnouncements = record;
         if (record) {
             recordedAnnouncements.clear();
+            announcementClock.start();
             previousAccessibilityHandler = QAccessible::installUpdateHandler(recordAnnouncement);
         } else {
             QAccessible::installUpdateHandler(previousAccessibilityHandler);

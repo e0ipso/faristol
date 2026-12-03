@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../src" as Folio
+import "../src/AnnouncementQueue.js" as AnnouncementQueue
 
 // Reading a Joplin sync folder as the library (JOPL-0101) and saving notes into it (JOPL-0102).
 // Every folder is a disposable folder that the harness creates in a temporary directory, never a
@@ -662,7 +663,8 @@ TestCase {
         compare(lib.loadedItems, 0)
         compare(lib.itemCount, 0)
         compare(largestItemCount, largeCount + largeBooks, "The read reports the number of item files")
-        wait(50)
+        // Announcements wait their turn in the shared queue (JOPL-0200).
+        wait(AnnouncementQueue.gap + 50)
         const spoken = fixture.announcements().filter(entry => entry.message.startsWith("Loading the sync folder"))
         compare(spoken.map(entry => entry.message + (entry.assertive ? " (assertive)" : "")), ["Loading the sync folder…"])
         fixture.clearSettings()
@@ -674,7 +676,7 @@ TestCase {
         fixture.recordAnnouncements(true)
         openFolderWindow(libraryFolder())
         const spoken = () => fixture.announcements().filter(entry => entry.message.startsWith("Loading the sync folder")).length
-        wait(50)
+        wait(AnnouncementQueue.gap + 50)
         const before = spoken()
         compare(lib.openSyncFolder(path), "")
         const status = control("libraryLoading")
@@ -685,7 +687,7 @@ TestCase {
         lib.openFixture([{id: "f", title: "Sample"}], [])
         verify(!lib.loading)
         verify(!status.visible)
-        wait(50)
+        wait(AnnouncementQueue.gap + 50)
         compare(spoken(), before + 1, "Clearing the status says nothing more")
         fixture.clearSettings()
     }
@@ -978,8 +980,9 @@ TestCase {
         openFolderWindow(makeFolder(files))
         tryVerify(() => win.problem.indexOf("skipped 1 file ") >= 0, 5000, win.problem)
         verify(win.problem.indexOf(secret) < 0, "The alert never quotes the file")
-        wait(50)
-        const spoken = fixture.announcements().filter(entry => entry.message === win.problem)
+        // The alert waits its turn behind the loading status in the shared queue (JOPL-0200).
+        wait(AnnouncementQueue.gap + 50)
+        const spoken = fixture.announcements().filter(entry => entry.message.indexOf(win.problem) >= 0)
         compare(spoken.map(entry => entry.assertive ? "assertive" : "polite"), ["assertive"])
         verify(fixture.announcements().every(entry => entry.message.indexOf(secret) < 0))
         fixture.clearSettings()
