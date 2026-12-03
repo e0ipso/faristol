@@ -7,7 +7,8 @@ library with the same shape; the largest note stays 5 MB.
 
 The output directory must be new or empty. The script writes only inside it:
     <output>/sync           the File system sync target that Folio opens
-    <output>/manifest.json  the counts, the queries and the IDs that the benchmark uses
+    <output>/manifest.json  the counts, the queries and the IDs that the benchmark uses, among
+                        them a resource that no note links
 
     python3 tests/bench/generate_library.py --scale 0.2 "$(mktemp -d)/library"
 """
@@ -208,6 +209,7 @@ class Library:
         in_largest = max(1, int(self.notes * LARGEST_NOTEBOOK_SHARE))
         sizes = self.note_sizes()
         note_ids = []
+        linked = set()
         largest_note = None
         bytes_written = 0
         for number, size in enumerate(sizes):
@@ -224,6 +226,7 @@ class Library:
             links = [self.rng.choice(resource_ids) for _ in range(self.rng.randint(1, 3))] if self.rng.random() < 0.2 else []
             title = self.words(self.rng.randint(2, 6)).capitalize()
             body = self.body(size, links)
+            linked.update(links)
             conflict = number and kind < ENCRYPTED_SHARE + CONFLICT_SHARE
             props = [("id", note), ("parent_id", parent), ("created_time", updated), ("updated_time", updated)]
             props += [(key, "1" if key == "is_conflict" and conflict else value) for key, value in NOTE_DEFAULTS]
@@ -259,6 +262,7 @@ class Library:
             "markdownBytes": bytes_written, "resources": self.resources, "tags": self.tags, "noteTags": links,
             "encryptedNotebooks": len(encrypted_books), "largestNote": largest_note,
             "largestNotebook": {"id": largest_book[0], "notes": in_largest}, "queries": QUERIES,
+            "unlinkedResource": next((resource for resource in resource_ids if resource not in linked), None),
         }
 
     def write_encrypted(self, sync, item, parent, updated, kind):

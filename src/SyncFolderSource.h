@@ -52,7 +52,8 @@ public:
     // temp/, and reads both back. A folder that is not writable refuses.
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
     // Removes the resource item <id>.md, then its file .resource/<id>, as a Joplin delete does.
-    // A folder that is not writable refuses.
+    // A folder that is not writable refuses. The check for links reads every note file on a
+    // worker thread (JOPL-0218); a close before it removes a file answers false.
     void deleteUnlinkedResource(QString id, QString earlierNote) override;
 
     // Parses one item file. Returns nothing when the content is not a valid Joplin item or its
@@ -173,7 +174,16 @@ private:
     bool replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous) const;
     // Stores a new resource and returns {id, title, mime}, or {reason} when it fails.
     QVariantMap writeResource(const QByteArray &data, const QVariantMap &file) const;
-    // Deletes the resource `id` unless a note in the library links it or one of the unconfirmed
-    // notes `unconfirmedNotes` exists. Returns whether both of its files are gone.
-    bool removeResource(const QString &id, const QStringList &unconfirmedNotes) const;
+    // The resource deletes whose check runs on a worker thread. close cancels them.
+    QList<QFutureWatcher<bool> *> deleting;
+    // Runs on a worker thread. Deletes the resource `id` from `folder` unless one of the notes
+    // `noteIds` links it or cannot be read, or one of the unconfirmed notes `unconfirmedNotes`
+    // exists. Stops without removing a file when `promise` is canceled. Returns whether both of
+    // its files are gone.
+    static bool removeResource(const QString &folder,
+                               bool canWrite,
+                               const QString &id,
+                               const QStringList &unconfirmedNotes,
+                               const QStringList &noteIds,
+                               const QPromise<bool> &promise);
 };

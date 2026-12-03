@@ -200,6 +200,7 @@ TestCase {
         if (!measureLoad())
             return
         measureSearch(manifest.queries)
+        measureResourceDelete(manifest.unlinkedResource)
         if (!measureNotebook(manifest.largestNotebook.id))
             return
         measureLargeNote(manifest.largestNote.id)
@@ -267,6 +268,28 @@ TestCase {
                "items", null)
         win.closeSearch()
         wait(100)
+    }
+
+    // A delete of a resource that no note links, as after a cancelled import: the sync folder
+    // checks every note file for a link before it deletes (JOPL-0218).
+    function measureResourceDelete(id) {
+        verify(id, "The manifest names a resource that no note links")
+        let answer = null
+        const settle = (resource, deleted) => {
+            if (resource === id)
+                answer = deleted
+        }
+        lib.resourceDeleted.connect(settle)
+        beginStalls()
+        const started = Date.now()
+        lib.deletePendingResource(id, "")
+        const deadline = started + stepLimit
+        while (answer === null && Date.now() < deadline)
+            wait(5)
+        const stall = endStalls()
+        lib.resourceDeleted.disconnect(settle)
+        record("Delete an unlinked resource", answer === true ? Date.now() - started : null, "ms", null)
+        record("Longest GUI stall deleting an unlinked resource", stall, "ms", stallBudget)
     }
 
     function measureNotebook(id) {

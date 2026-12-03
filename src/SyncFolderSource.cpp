@@ -366,6 +366,9 @@ void SyncFolderSource::close()
         searching->deleteLater();
         searching = nullptr;
     }
+    // A resource delete that has not removed a file yet stops; its answer is false.
+    for (auto *watcher : std::as_const(deleting))
+        watcher->cancel();
     searchFailed.clear();
     opened.clear();
     path.clear();
@@ -917,8 +920,30 @@ void SyncFolderSource::deleteUnlinkedResource(QString id, QString earlierNote)
     // The note to check is the one unconfirmed now: a discardCreateDraft may follow this call.
     QStringList unconfirmed{earlierNote, unconfirmedCreate};
     unconfirmed.removeAll(QString());
+    // The check starts after control returns to the event loop, so a close in the same turn
+    // drops it before any file is read.
     QTimer::singleShot(0, this, [this, id, expected = generation, unconfirmed]() {
-        Q_EMIT resourceDeleted(id, expected == generation && removeResource(id, unconfirmed));
+        if (expected != generation) {
+            Q_EMIT resourceDeleted(id, false);
+            return;
+        }
+        // Each note file is read to check for a link, so a worker thread does it, as the scan
+        // does (JOPL-0218). The worker gets copies of what it reads, never this object.
+        auto promise = std::make_shared<QPromise<bool>>();
+        promise->start();
+        auto *watcher = new QFutureWatcher<bool>(this);
+        deleting.append(watcher);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, id, expected]() {
+            deleting.removeOne(watcher);
+            watcher->deleteLater();
+            const bool deleted = expected == generation && !watcher->isCanceled() && watcher->future().resultCount() && watcher->result();
+            Q_EMIT resourceDeleted(id, deleted);
+        });
+        watcher->setFuture(promise->future());
+        QThreadPool::globalInstance()->start([promise, folder = path, canWrite = writable, id, unconfirmed, noteIds = notes.keys()]() {
+            promise->addResult(removeResource(folder, canWrite, id, unconfirmed, noteIds, *promise));
+            promise->finish();
+        });
     });
 }
 
@@ -927,11 +952,16 @@ QString SyncFolderSource::unconfirmedNote() const
     return unconfirmedCreate;
 }
 
-bool SyncFolderSource::removeResource(const QString &id, const QStringList &unconfirmedNotes) const
+bool SyncFolderSource::removeResource(const QString &folder,
+                                      bool canWrite,
+                                      const QString &id,
+                                      const QStringList &unconfirmedNotes,
+                                      const QStringList &noteIds,
+                                      const QPromise<bool> &promise)
 {
-    if (!writable || path.isEmpty() || !itemId().match(id).hasMatch())
+    if (!canWrite || folder.isEmpty() || !itemId().match(id).hasMatch())
         return false;
-    const QDir root(path);
+    const QDir root(folder);
     // A note whose save was not confirmed may be in the folder and link the resource.
     for (const auto &unconfirmedNote : unconfirmedNotes) {
         if (!itemId().match(unconfirmedNote).hasMatch())
@@ -943,15 +973,20 @@ bool SyncFolderSource::removeResource(const QString &id, const QStringList &unco
     // The library keeps no bodies (JOPL-0208), so each note file is read again: a note may
     // link the resource. A note that cannot be read may link it too.
     const auto link = u":/"_s + id;
-    for (auto note = notes.cbegin(); note != notes.cend(); ++note) {
-        const QFileInfo file(root.filePath(note.key() + u".md"_s));
+    for (const auto &note : noteIds) {
+        if (promise.isCanceled())
+            return false;
+        const QFileInfo file(root.filePath(note + u".md"_s));
         if (!file.exists() && !file.isSymLink())
             continue;
         const auto content = readItemFile(file);
-        const auto item = content ? parseItem(*content, note.key()) : std::nullopt;
+        const auto item = content ? parseItem(*content, note) : std::nullopt;
         if (!item || item->fields.value(u"body"_s).toString().contains(link, Qt::CaseInsensitive))
             return false;
     }
+    // A close stops the delete before it removes a file.
+    if (promise.isCanceled())
+        return false;
     // Only a resource item is deleted, never a note or a notebook.
     const QFileInfo item(root.filePath(id + u".md"_s));
     const auto content = readItemFile(item);

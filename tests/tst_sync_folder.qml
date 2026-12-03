@@ -48,9 +48,10 @@ TestCase {
     SignalSpy { id: saves; target: test.lib; signalName: "saved" }
     SignalSpy { id: conflicts; target: test.lib; signalName: "saveConflict" }
     SignalSpy { id: createFailures; target: test.lib; signalName: "resourceCreateFailed" }
+    SignalSpy { id: deletions; target: test.lib; signalName: "resourceDeleted" }
 
     function init() {
-        for (const spy of [ready, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts])
+        for (const spy of [ready, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions])
             spy.clear()
     }
 
@@ -709,6 +710,67 @@ TestCase {
         const batch = searchBatches()
         compare(Object.keys(batch).length, largeCount)
         compare(batch[largeId("e", 7)].body, "Body 7 lighthouse")
+    }
+
+    // JOPL-0218: the check for links reads every note file on a worker thread. A resource that
+    // a note links, or that an unreadable note may link, stays; one that no note links goes.
+    function test_resourceDeleteChecksNoteFilesOffTheGuiThread_data() {
+        return [
+            {tag: "no note links it", link: "", unreadable: false, deleted: true},
+            {tag: "a note links it", link: "![photo](:/" + resource + ")", unreadable: false, deleted: false},
+            {tag: "a note cannot be read", link: "", unreadable: true, deleted: false}
+        ]
+    }
+
+    function test_resourceDeleteChecksNoteFilesOffTheGuiThread(data) {
+        const files = {}
+        for (let index = 0; index < largeCount; ++index) {
+            const id = largeId("e", index)
+            const body = index === largeCount - 1 && data.link ? data.link : "Body " + index
+            files[id + ".md"] = note(id, travel, "Note " + index, body, "2026-11-01T10:00:00.000Z", {})
+        }
+        files[travel + ".md"] = notebook(travel, "Travel", {})
+        files[resource + ".md"] = item("photo.jpg", "", {id: resource, mime: "image/jpeg", type_: 4})
+        const path = makeFolder(files)
+        fixture.makeSyncDirectory(path, ".resource")
+        fixture.writeSyncFile(path, ".resource/" + resource, "blob")
+        load(path)
+        if (data.unreadable)
+            fixture.writeSyncFile(path, largeId("e", 3) + ".md", "Not a Joplin item")
+        ticks = []
+        const started = Date.now()
+        lib.deletePendingResource(resource, "")
+        compare(deletions.count, 0, "No answer before control returns to the event loop")
+        ticker.start()
+        tryCompare(deletions, "count", 1, 60000)
+        ticker.stop()
+        const answered = Date.now()
+        compare(deletions.signalArguments[0][0], resource)
+        compare(deletions.signalArguments[0][1], data.deleted)
+        compare(fixture.pathExists(path + "/" + resource + ".md"), !data.deleted)
+        compare(fixture.pathExists(path + "/.resource/" + resource), !data.deleted)
+        // The GUI thread kept running timers while the worker read the note files.
+        const times = [started].concat(ticks.filter(time => time < answered), [answered])
+        let longest = 0
+        for (let i = 1; i < times.length; ++i)
+            longest = Math.max(longest, times[i] - times[i - 1])
+        verify(longest < 250, "The GUI thread was blocked for " + longest + " ms of " + (answered - started) + " ms")
+    }
+
+    // JOPL-0218: closing the folder drops a resource delete that has not removed a file. The
+    // library relays no answer for a closed folder, and the files stay, so Main retries the
+    // pending delete on the next load of the folder.
+    function test_closeDropsAResourceDelete() {
+        const path = libraryFolder()
+        fixture.writeSyncFile(path, ".resource/" + resource, "blob")
+        load(path)
+        lib.deletePendingResource(resource, "")
+        compare(lib.openSyncFolder(makeFolder({})), "")
+        tryCompare(ready, "count", 2)
+        wait(100)
+        compare(deletions.count, 0, "The closed folder's delete is dropped")
+        verify(fixture.pathExists(path + "/" + resource + ".md"))
+        verify(fixture.pathExists(path + "/.resource/" + resource))
     }
 
     function test_anotherFolderReplacesALargeRead() {
