@@ -116,6 +116,68 @@ TestCase {
         compare(editor.text, data.body)
     }
 
+    // Prose of at least `size` characters: paragraphs, a heading, a list and a code block in turn.
+    function longFiller(size) {
+        const parts = []
+        let length = 0
+        for (let index = 0; length < size; ++index) {
+            const part = index % 40 === 0 ? "## Part " + index
+                : index % 40 === 13 ? "1. first " + index + "\n2. second\n3. third"
+                : index % 40 === 27 ? "```js\nlet value = " + index + "\n```"
+                : "Paragraph " + index + " has **bold** and _emphasis_ and a [link](https://example.com/" + index + ")."
+            parts.push(part)
+            length += part.length + 2
+        }
+        return parts.join("\n\n")
+    }
+
+    function test_longBodiesLoadInRunsAndSaveByteForByte_data() {
+        return test_untouchedBodiesSaveByteForByte_data()
+    }
+
+    // JOPL-0212: a long body loads on a worker thread and then in runs between frames. It takes no
+    // edits until it has loaded, and it saves byte for byte, with every construct at its start and end.
+    function test_longBodiesLoadInRunsAndSaveByteForByte(data) {
+        const body = data.body + "\n\n" + longFiller(300 * 1024) + "\n\n" + data.body
+        editor.text = body
+        verify(editor.loading, "a long body loads in runs")
+        verify(editor.textArea.readOnly, "the text takes no edits while it loads")
+        compare(editor.text, body)
+        tryCompare(editor, "loading", false, 30000)
+        verify(!editor.textArea.readOnly)
+        // The runs go in after the caret, and the body opens at its start all the same (JOPL-0181).
+        compare(editor.textArea.cursorPosition, 0)
+        compare((editor.textArea.parent.parent as Flickable).contentY, 0)
+        // An unclosed fence at the start makes the rest of the body code.
+        if (data.tag !== "unclosed fence")
+            verify(shown().includes("Paragraph 1 has bold"), "the text shows formatted")
+        compare(editor.text, body)
+        touch(0)
+        tryCompare(editor, "text", body, 5000, "a document whose text is unchanged writes the body unchanged")
+        touch(editor.textArea.length)
+        tryCompare(editor, "text", body)
+    }
+
+    // JOPL-0212: an edit of a long body writes again only what it changed, and Undo takes it back.
+    function test_longBodyEditsWriteOnlyTheirSegment() {
+        const body = "# Start\n\n" + longFiller(300 * 1024) + "\n\nLast words here."
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        editor.textArea.cursorPosition = positionOf("Part 40")
+        typeText("New ")
+        const heading = body.replace("## Part 40\n", "## New Part 40\n")
+        tryCompare(editor, "text", heading, 5000)
+        // An item of an ordered list numbers from the list.
+        editor.textArea.insert(positionOf("second"), "the ")
+        const item = heading.replace("2. second", "2. the second")
+        tryCompare(editor, "text", item, 5000)
+        editor.textArea.insert(positionOf("Last words"), "The ")
+        tryCompare(editor, "text", item.replace("Last words", "The Last words"), 5000)
+        editor.textArea.undo()
+        editor.textArea.undo()
+        tryCompare(editor, "text", heading, 5000)
+    }
+
     // A body that starts with a table shows formatted, as it does after a paragraph, and so do the
     // blocks after a table (JOPL-0180).
     function test_tableFirstShowsFormatted() {

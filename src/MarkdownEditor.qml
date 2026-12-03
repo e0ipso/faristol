@@ -18,7 +18,9 @@ FocusScope {
     // A new body, and the editor when it shows again, open at the start of the body with the view at
     // the top (JOPL-0181). Edits come back as text the document already holds, so they keep the caret.
     onTextChanged: {
-        if (markdownDocument.markdown === text)
+        // Comparing a long body in JavaScript reads all of it, so edits say that they come from the
+        // document instead (JOPL-0212).
+        if (editor.documentWriting || markdownDocument.markdown === text)
             return
         markdownDocument.markdown = text
         findBar.close()
@@ -45,6 +47,11 @@ FocusScope {
     property alias color: area.color
     // The editing surface, for controls that act on its selection, such as the formatting bar.
     readonly property alias textArea: area
+    // The document is setting text to its edited Markdown.
+    property bool documentWriting: false
+    // A long body is still loading, in runs between frames; the text takes no edits until it ends
+    // (JOPL-0212).
+    readonly property bool loading: markdownDocument.loading
     // The note style that the reader also uses (JOPL-0165).
     readonly property alias noteStyle: noteStyle
     // Find in the draft (JOPL-0048). Ctrl+F opens the bar; Escape closes it.
@@ -247,9 +254,47 @@ FocusScope {
                 border.color: area.activeFocus ? K.Theme.focusColor : area.hovered ? K.Theme.hoverColor : "transparent"
             }
 
+            // The code blocks with text near the view: the view and one view height above and below
+            // it. A long note draws the frames of these only (JOPL-0212). The list changes only when
+            // they do, so scrolling keeps the frames that stay near the view.
+            property var shownCodeBlocks: []
+            function updateShownCodeBlocks() {
+                const flickable = scroll.contentItem as Flickable
+                const blocks = markdownDocument.codeBlocks
+                let shown = blocks
+                if (flickable && blocks.length) {
+                    const first = area.positionAt(0, Math.max(0, flickable.contentY - flickable.height))
+                    const last = area.positionAt(area.width, flickable.contentY + 2 * flickable.height)
+                    shown = blocks.filter(block => block.end >= first && block.start <= last)
+                }
+                if (JSON.stringify(shown) !== JSON.stringify(area.shownCodeBlocks))
+                    area.shownCodeBlocks = shown
+            }
+            onContentHeightChanged: {
+                // The first run of a long body goes in at the caret and moves it to the run's end.
+                if (markdownDocument.loading && area.cursorPosition !== 0)
+                    editor.showStart()
+                area.updateShownCodeBlocks()
+            }
+            onWidthChanged: area.updateShownCodeBlocks()
+            Connections {
+                target: markdownDocument
+                function onCodeBlocksChanged() {
+                    area.updateShownCodeBlocks()
+                }
+            }
+            Connections {
+                target: scroll.contentItem as Flickable
+                function onContentYChanged() {
+                    area.updateShownCodeBlocks()
+                }
+                function onHeightChanged() {
+                    area.updateShownCodeBlocks()
+                }
+            }
             // The fill, accent and label of each code block, behind its text, as in the reader.
             Repeater {
-                model: markdownDocument.codeBlocks
+                model: area.shownCodeBlocks
                 NoteCodeFrame {
                     id: codeFrame
                     required property var modelData
@@ -378,7 +423,19 @@ FocusScope {
         id: markdownDocument
         textDocument: area.textDocument
         style: noteStyle
-        onMarkdownChanged: editor.text = markdownDocument.markdown
+        onMarkdownChanged: {
+            editor.documentWriting = true
+            editor.text = markdownDocument.markdown
+            editor.documentWriting = false
+        }
         onResourceImageIdsChanged: Qt.callLater(editor.showResourceImages)
+        // A long body takes no edits while it loads in runs (JOPL-0212). The runs go in after the
+        // caret, which ends at the end of the body, so the caret goes back to the start before the
+        // text takes edits and shows its caret again (JOPL-0181).
+        onLoadingChanged: {
+            area.readOnly = loading
+            if (!loading)
+                editor.showStart()
+        }
     }
 }

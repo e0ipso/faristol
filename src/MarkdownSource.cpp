@@ -173,6 +173,75 @@ QString referenceDefinitions(const QString &body)
     return found.join(u'\n');
 }
 
+namespace
+{
+// A segment that a new part can start with: a fenced block, or a top-level paragraph or heading.
+// List items, block quotes, tables and indented text continue what comes before them.
+bool startsPart(const Segment &segment)
+{
+    if (segment.kind == Segment::Code)
+        return true;
+    if (segment.kind != Segment::Rich)
+        return false;
+    static const QRegularExpression continuation(u"^(?:[ \\t]|[-*+>|]|\\d{1,9}[.)])"_s);
+    return !continuation.match(segment.text).hasMatch();
+}
+
+// The end of an HTML block that runs across blank lines (CommonMark types 1 to 5), when the text
+// opens one and does not close it; else empty.
+QString openHtmlBlockEnd(const QString &text)
+{
+    static const QRegularExpression opening(u"<!--|<\\?|<![A-Za-z]|<!\\[CDATA\\[|<(pre|script|style|textarea)(?=[\\s>]|$)"_s,
+                                            QRegularExpression::CaseInsensitiveOption);
+    qsizetype from = 0;
+    QString end;
+    while (true) {
+        if (!end.isEmpty()) {
+            const qsizetype closed = text.indexOf(end, from, Qt::CaseInsensitive);
+            if (closed < 0)
+                return end;
+            from = closed + end.size();
+            end.clear();
+        }
+        const auto match = opening.match(text, from);
+        if (!match.hasMatch())
+            return {};
+        const QString found = match.captured().toLower();
+        end = found == u"<!--"_s        ? u"-->"_s
+            : found == u"<?"_s          ? u"?>"_s
+            : found == u"<![cdata["_s   ? u"]]>"_s
+            : found.startsWith(u"<!"_s) ? u">"_s
+                                        : u"</"_s + match.captured(1).toLower() + u'>';
+        from = match.capturedEnd();
+    }
+}
+}
+
+QStringList chunks(const QString &body, qsizetype size)
+{
+    const Split parts = split(body);
+    QStringList out;
+    QString current = parts.prefix;
+    QString htmlEnd;
+    for (const Segment &segment : parts.segments) {
+        if (current.size() >= size && htmlEnd.isEmpty() && startsPart(segment)) {
+            out.append(current);
+            current.clear();
+        }
+        if (!htmlEnd.isEmpty()) {
+            const qsizetype closed = segment.text.indexOf(htmlEnd, 0, Qt::CaseInsensitive);
+            if (closed >= 0)
+                htmlEnd = openHtmlBlockEnd(segment.text.sliced(closed + htmlEnd.size()));
+        } else {
+            htmlEnd = openHtmlBlockEnd(segment.text);
+        }
+        current += segment.text + segment.separator;
+    }
+    if (!current.isEmpty() || out.isEmpty())
+        out.append(current);
+    return out;
+}
+
 bool protect(const QString &text, QString *protectedText, QStringList *spans)
 {
     // Code spans and escapes stay as they are; the other alternatives are protected.

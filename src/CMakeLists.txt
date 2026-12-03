@@ -14,6 +14,7 @@ qt_add_qml_module(folio-markdown
         MarkdownSource.cpp MarkdownSource.h
         MarkdownStyle.cpp MarkdownStyle.h
         MarkdownWriter.cpp MarkdownWriter.h
+        NoteChunks.cpp NoteChunks.h
         WordFile.cpp WordFile.h
 )
 target_link_libraries(folio-markdown PRIVATE Qt6::Gui Qt6::Quick)

@@ -7,6 +7,9 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextImageFormat>
+#include <QVariantMap>
+
+using namespace Qt::StringLiterals;
 
 namespace
 {
@@ -71,6 +74,43 @@ void MarkdownText::restyle()
 {
     if (QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr; document && m_style)
         m_style->apply(document);
+}
+
+QVariantList MarkdownText::links() const
+{
+    QVariantList found;
+    const QTextDocument *document = m_textDocument ? m_textDocument->textDocument() : nullptr;
+    if (!document)
+        return found;
+    QString href;
+    int start = -1;
+    int end = -1;
+    const auto close = [&]() {
+        if (!href.isEmpty())
+            found.append(QVariantMap{{u"start"_s, start}, {u"end"_s, end}, {u"href"_s, href}});
+        href.clear();
+    };
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid())
+                continue;
+            const QTextCharFormat format = fragment.charFormat();
+            const QString target = format.isAnchor() ? format.anchorHref() : QString();
+            if (!target.isEmpty() && target == href && fragment.position() == end) {
+                end = fragment.position() + fragment.length();
+                continue;
+            }
+            close();
+            if (!target.isEmpty()) {
+                href = target;
+                start = fragment.position();
+                end = fragment.position() + fragment.length();
+            }
+        }
+    }
+    close();
+    return found;
 }
 
 void MarkdownText::fitImages(qreal maxWidth)

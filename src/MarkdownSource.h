@@ -34,6 +34,12 @@ Split split(const QString &body);
 // The link reference definitions in the body, so that a segment loaded alone still resolves them.
 QString referenceDefinitions(const QString &body);
 
+// The body in consecutive parts of about `size` characters or more, for a reader that lays out a long
+// note part by part (JOPL-0212). Joined, the parts are the body. A part ends only between segments
+// where Markdown reads the same in two documents: not inside a list, a block quote, a table, an
+// indented block or an HTML block that runs across blank lines.
+QStringList chunks(const QString &body, qsizetype size);
+
 // Source spans in a rich segment that load as source text: images (a video shows as its
 // Markdown image syntax), inline HTML, footnote references and inline math. Each span becomes
 // one Private Use Area character; spans holds the replaced source in order. Returns false when

@@ -291,26 +291,32 @@ TestCase {
     function measureLargeNote(id) {
         const note = win.notes.get(id)
         verify(note, "The 5 MB note is in the library")
-        watch("open", () => win.current?.id === id && !win.pending)
+        // The reader lays out a long note in parts (JOPL-0212): open counts until it shows some.
+        const part = () => findChild(win.contentItem, "noteSectionPart")
+        watch("open", () => win.current?.id === id && !win.pending && !!part())
         beginStalls()
         let started = Date.now()
         win.openNote(note)
         const opened = waitFor("open")
         record("Open the 5 MB note", since(started, opened), "ms", null)
-        record("Longest GUI stall opening the 5 MB note", endStalls(), "ms", null)
+        record("Longest GUI stall opening the 5 MB note", endStalls(), "ms", stallBudget)
         if (opened === null)
             return
+        const reader = findChild(win.contentItem, "readerScroll").contentItem
+        scroll(reader, "Longest GUI stall scrolling the 5 MB note in the reader")
 
         const body = findChild(win.contentItem, "draftBody")
-        watch("edit", () => win.editing && !!body?.visible)
+        // The editor loads a long note in runs between frames (JOPL-0212); editing starts when it ends.
+        watch("edit", () => win.editing && !!body?.visible && !body.loading)
         beginStalls()
         started = Date.now()
         win.edit(false)
         const editing = waitFor("edit")
         record("Edit the 5 MB note", since(started, editing), "ms", null)
-        record("Longest GUI stall starting to edit the 5 MB note", endStalls(), "ms", null)
+        record("Longest GUI stall starting to edit the 5 MB note", endStalls(), "ms", stallBudget)
         if (editing === null)
             return
+        scroll(win.flickableOf(body.textArea), "Longest GUI stall scrolling the 5 MB note in the editor")
 
         bodyWatch.target = body
         bodyEdits = 0
@@ -319,7 +325,7 @@ TestCase {
         started = Date.now()
         keyClick(Qt.Key_A)
         record("Type one character in the 5 MB note", since(started, waitFor("typed", 60000)), "ms", null)
-        record("Longest GUI stall typing in the 5 MB note", endStalls(), "ms", null)
+        record("Longest GUI stall typing in the 5 MB note", endStalls(), "ms", stallBudget)
         bodyWatch.target = null
         win.discardDraft()
     }

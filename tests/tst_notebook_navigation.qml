@@ -1018,6 +1018,84 @@ TestCase {
         return {fixtureBooks: Sample.books, fixtureNotes: notes}
     }
 
+    // JOPL-0212: a note long enough that the reader lays it out in parts.
+    function partsNoteLibrary() {
+        const notes = Sample.notes()
+        const blocks = []
+        for (let index = 0; index < 1500; ++index) {
+            blocks.push(index % 100 === 50 ? "```sh\necho step " + index + "\n```"
+                : "Paragraph " + index + " of the very long note, with [a link](https://example.com/" + index + ") to follow.")
+        }
+        notes.unshift({id: "long", parent_id: "proc", title: "Very long procedure", body: blocks.join("\n\n"),
+                       markup_language: 1, updated_time: notes[0].updated_time + 1000})
+        return {fixtureBooks: Sample.books, fixtureNotes: notes}
+    }
+
+    // The items under `root` that match, visible or not.
+    function allItems(root, matches, found = []) {
+        if (matches(root))
+            found.push(root)
+        for (const child of root.children)
+            allItems(child, matches, found)
+        return found
+    }
+
+    function shownBody(text) {
+        return allItems(win.contentItem, item => item.objectName === "noteBody" && item.visible
+                        && item.getText(0, item.length).includes(text)).length > 0
+    }
+
+    // JOPL-0212: the reader lays out a long note in parts, only near the view. Scrolling lays out the
+    // parts that come into view, links in them take the focus, and the view keeps its place when
+    // the note column changes width.
+    function test_longNoteLaysOutPartsNearTheView() {
+        openWindow(partsNoteLibrary())
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        const view = visibleItem(item => item.objectName === "readerScroll", "Reader").contentItem
+        let parts = []
+        tryVerify(() => (parts = allItems(win.contentItem, item => item.objectName === "noteSectionPart")).length > 10,
+                  5000, "The long note is in parts")
+        tryVerify(() => shownBody("Paragraph 0 of"), 5000, "The first part is laid out")
+        const laidOut = parts.filter(part => allItems(part, item => item.objectName === "noteBody").length > 0).length
+        verify(laidOut > 0 && laidOut < parts.length / 2, "Only the parts near the view are laid out: " + laidOut + " of " + parts.length)
+        verify(!shownBody("Paragraph 1499 of"), "The last part is not laid out yet")
+
+        let height = -1
+        tryVerify(() => {
+            view.contentY = view.originY + view.contentHeight - view.height
+            const settled = view.contentHeight === height
+            height = view.contentHeight
+            return settled && shownBody("Paragraph 1499 of")
+        }, 10000, "Scrolling to the end lays out the last part")
+        verify(!shownBody("Paragraph 0 of"), "Parts far from the view are not laid out")
+
+        // A link in a laid-out part takes the focus from the keyboard.
+        findChild(win.contentItem, "readerScroll").forceActiveFocus()
+        for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
+            keyClick(Qt.Key_Tab)
+        compare(win.activeFocusItem?.objectName, "readerLink")
+        verify(/^https:\/\/example\.com\/\d+$/.test(win.activeFocusItem.href))
+
+        // The reader keeps its place in the note when the sidebar hides (JOPL-0202).
+        view.contentY = view.originY + (view.contentHeight - view.height) / 2
+        // The part with the focused link stays laid out far below, so look only inside the view.
+        // The parts in view lay out over a few frames.
+        let first = null
+        tryVerify(() => first = allItems(win.contentItem, item => item.objectName === "noteBody" && item.visible
+            && item.mapToItem(view, 0, 0).y >= 0 && item.mapToItem(view, 0, 0).y < view.height
+            && /Paragraph \d+ of/.test(item.getText(0, item.length)))[0], 5000, "A section shows in the view")
+        const marker = /Paragraph \d+ of/.exec(first.getText(0, first.length))[0]
+        keyClick(Qt.Key_F9)
+        tryCompare(sidebarList(), "visible", false)
+        verify(waitForRendering(win.contentItem))
+        tryVerify(() => shownBody(marker), 5000, "The section that was in view is still laid out")
+        const again = allItems(win.contentItem, item => item.objectName === "noteBody" && item.visible
+            && item.getText(0, item.length).includes(marker))[0]
+        const top = again.mapToItem(view, 0, 0).y
+        verify(top > -view.height && top < view.height, "The section stays in view: " + top)
+    }
+
     function windowContent(name) {
         for (let i = 0; i < win.contentData.length; ++i) {
             if (win.contentData[i].objectName === name)

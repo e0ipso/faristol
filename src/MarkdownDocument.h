@@ -10,8 +10,23 @@
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 #include <functional>
+#include <memory>
 
 class QTextDocument;
+
+// The saved text of the first run of each segment of a loaded body, so a save writes again only
+// the segments that edits touched (JOPL-0212): the segment's source while the writer still writes
+// what it wrote when loaded, else what it writes. An entry is used while it is clean (no edit
+// marked it), its run has the same number of items and none of its blocks has a newer revision.
+struct MarkdownWriteCache {
+    struct Entry {
+        bool clean = false;
+        qsizetype items = 0;
+        int revision = 0;
+        QString text;
+    };
+    QList<Entry> entries;
+};
 
 // Shows a Markdown note body as formatted text in an editor's document and writes the edited
 // document back as Markdown. A source block that the writer did not change saves byte for byte,
@@ -33,9 +48,17 @@ class MarkdownDocument : public QObject
     // The Joplin resources that images of the loaded body link, ![alt](:/id), while those images
     // still show as their source (JOPL-0185). See showResourceImage().
     Q_PROPERTY(QStringList resourceImageIds READ resourceImageIds NOTIFY resourceImageIdsChanged)
+    // A long body is still loading into the document, in runs of blocks between frames (JOPL-0212).
+    // The document takes no edits or commands until it ends; markdown is the body meanwhile.
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
 
 public:
     explicit MarkdownDocument(QObject *parent = nullptr);
+    ~MarkdownDocument() override;
+
+    // Bodies of at least this many characters load on a worker thread and then in runs; shorter
+    // ones load at once (JOPL-0212).
+    static constexpr qsizetype StagedLoadSize = 256 * 1024;
 
     QQuickTextDocument *textDocument() const;
     void setTextDocument(QQuickTextDocument *textDocument);
@@ -45,6 +68,7 @@ public:
     void setStyle(MarkdownStyle *style);
     QVariantList codeBlocks() const;
     QStringList resourceImageIds() const;
+    bool loading() const;
 
     // The formatting of the character at a text position, as the editor shows it: bold, italic,
     // strikethrough, underline, code and source (bool), link (the target or ""), heading and quote (levels),
@@ -117,22 +141,30 @@ Q_SIGNALS:
     void styleChanged();
     void codeBlocksChanged();
     void resourceImageIdsChanged();
+    void loadingChanged();
 
 private:
+    struct StagedLoad;
+
     QTextDocument *document() const;
+    QTextDocument *editableDocument() const;
     void load();
-    bool build(const MarkdownSource::Split &split);
-    void insertRaw(QTextCursor &cursor, const QString &text, int segment);
-    bool insertRich(QTextCursor &cursor, const MarkdownSource::Segment &segment, const QString &definitions);
+    void startStagedLoad();
+    void transferStaged(int generation);
+    void setStagedLoading(bool loading);
+    void resetWriteCache();
+    void markChanged(int position, int added);
     QString serialize() const;
     QStringList writeSegments() const;
     void updateResourceImageIds();
     void update();
+    void scheduleUpdate();
     void endBlockFormatAfterBreak(int position, int added);
     void endTypedLink(int position, int removed, int added);
     void markLinkEnd(int position);
     void restyle(bool joinPrevious);
-    void scheduleRestyle();
+    void restyleRange(bool joinPrevious, int start, int end);
+    void scheduleRestyle(int position, int added);
     void updateCodeBlocks();
     QList<QTextBlock> blocksIn(int start, int end) const;
     QList<QTextBlock> editableBlocks(int start, int end) const;
@@ -148,12 +180,24 @@ private:
     QVariantList m_codeBlocks;
     QStringList m_resourceImageIds;
     bool m_restylePending = false;
+    bool m_updatePending = false;
     bool m_styling = false;
     QString m_markdown;
     MarkdownSource::Split m_split;
     // The writer's Markdown for each segment as loaded; a segment that still writes it is unchanged.
     QStringList m_written;
     bool m_loading = false;
+    // See loading(): the staged body, the position of its next block to copy, and the run length.
+    bool m_stagedLoading = false;
+    std::shared_ptr<StagedLoad> m_staged;
+    int m_stagedPosition = 0;
+    int m_chunkBlocks = 64;
+    // Each load() has its own number, so the work of a replaced load ends.
+    int m_loadGeneration = 0;
+    mutable MarkdownWriteCache m_cache;
+    // The text that edits changed since the last restyle; see scheduleRestyle().
+    QTextCursor m_restyleStart;
+    QTextCursor m_restyleEnd;
     // A formatting command is changing the document, so the rules for new empty blocks do not apply.
     bool m_commanding = false;
     // Reserved insertion positions by reservation; a cursor moves with the edits around it.

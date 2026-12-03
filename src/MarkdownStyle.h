@@ -69,6 +69,9 @@ public:
     // edit block, so undoing an edit also undoes the restyle that followed it. Returns whether
     // anything changed.
     bool apply(QTextDocument *document, bool joinPrevious = false) const;
+    // Applies the style as above, to the blocks from the one before `start` to the one after `end`
+    // only, with their tables; to every block when `end` is -1 (JOPL-0212).
+    bool apply(QTextDocument *document, bool joinPrevious, int start, int end) const;
     Q_INVOKABLE void apply(QQuickTextDocument *document) const;
 
     // The presentation of the first character of the first occurrence of `text`, for tests that

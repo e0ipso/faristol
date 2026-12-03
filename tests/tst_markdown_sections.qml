@@ -1,3 +1,4 @@
+import QtQuick
 import QtTest
 import "../src/MarkdownSections.js" as MarkdownSections
 
@@ -196,5 +197,63 @@ TestCase {
                 "<img src=\"https://example.com/a.png\"> <em>Loading image “A &lt;b&gt;”…</em></p>")
         compare(MarkdownSections.resourceImageIds(html, "html"), [a, b.toLowerCase(), "cccccccccccccccccccccccccccccccc"])
         compare(MarkdownSections.resourceImageIds("No images", "markdown"), [])
+    }
+
+    // NoteChunks is a C++ type that the test lint run cannot resolve without the build, so the test
+    // makes it from a string.
+    readonly property var chunks: Qt.createQmlObject("import com.canpicasoft.folio.markdown; NoteChunks { size: 64 }", this)
+
+    // The parts that NoteChunks makes of `body`, once they are ready.
+    function partsOf(body) {
+        chunks.body = ""
+        chunks.body = body
+        tryVerify(() => chunks.parts.length > 0, 5000)
+        return chunks.parts
+    }
+
+    // JOPL-0212: a long body splits into parts that join to the body. A part starts only with a
+    // paragraph, a heading or a fenced block, never inside a list, a quote, a table, indented text
+    // or an HTML block that runs across blank lines.
+    function test_chunksKeepBlocksWhole() {
+        const filler = "A paragraph that is long enough to pass the part size of this test, more or less."
+        const blocks = [
+            "# Heading", filler,
+            "- one\n- two", "- three after a blank line", "  continued item",
+            "1. first", "2. second",
+            "> quoted", "> more quote",
+            "| A | B |\n| - | - |\n| 1 | 2 |",
+            "<!-- a comment", filler, "that ends here -->",
+            "<pre>", filler, "</pre>",
+            "    indented code", "    more code",
+            "```\ncode " + filler + "\n```",
+            filler, "Last " + filler
+        ]
+        const body = blocks.join("\n\n") + "\n"
+        const parts = partsOf(body)
+        verify(parts.length > 3, "the body splits: " + parts.length)
+        compare(parts.join(""), body)
+        for (let index = 1; index < parts.length; ++index) {
+            const start = parts[index]
+            verify(/^(# |A paragraph|```|Last )/.test(start), "part " + index + " starts a block: " + JSON.stringify(start.slice(0, 30)))
+            verify(!/^that ends here/.test(start) && !/^<\/pre>/.test(start), "an HTML block stays whole")
+        }
+        const comment = parts.find(part => part.includes("<!-- a comment"))
+        verify(comment.includes("that ends here -->"), "a comment across blank lines stays in one part")
+    }
+
+    function test_chunksShortAndEmptyBodies() {
+        compare(partsOf("Short body"), ["Short body"])
+        chunks.body = ""
+        compare(chunks.parts, [])
+    }
+
+    // A part that uses a link reference definition from another part still resolves it.
+    function test_chunksCarryReferenceDefinitions() {
+        const filler = "A paragraph that is long enough to pass the part size of this test, more or less."
+        const body = "See [the site][site].\n\n" + filler + "\n\n" + filler + "\n\n[site]: https://example.com\n"
+        const parts = partsOf(body)
+        verify(parts.length > 1)
+        for (const part of parts)
+            verify(part.endsWith("\n\n[site]: https://example.com"), JSON.stringify(part))
     }
 }

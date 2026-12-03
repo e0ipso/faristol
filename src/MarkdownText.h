@@ -32,6 +32,10 @@ public:
     // gives an image that was scaled down earlier its own size again when it fits. Works for any
     // content of the document, Markdown or HTML (JOPL-0160, JOPL-0161).
     Q_INVOKABLE void fitImages(qreal maxWidth);
+    // The links of the document's text in document order, {start, end, href}: each run of text that
+    // links one target, read from the text's formats in one pass (JOPL-0212). A link that wraps stays
+    // whole, with the spaces where it wraps (JOPL-0146). Works for Markdown and HTML.
+    Q_INVOKABLE QVariantList links() const;
 
 Q_SIGNALS:
     void textDocumentChanged();

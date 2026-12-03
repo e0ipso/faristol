@@ -313,7 +313,10 @@ C.ApplicationWindow {
     // again before `narrow` changes, so crossing the breakpoint keeps these (JOPL-0203).
     property var drawnNotePositions: null
     function currentNotePositions() {
-        return noteViews.map(view => {
+        return noteViews.map((view, index) => {
+            // A long note in parts keeps the part in view (JOPL-0212).
+            if (index === 0 && readerSections.inParts)
+                return readerSections.viewAnchor() ?? -1
             const range = view ? view.contentHeight - view.height : 0
             return range > 0 ? (view.contentY - view.originY) / range : -1
         })
@@ -335,7 +338,9 @@ C.ApplicationWindow {
             return
         noteViews.forEach((view, index) => {
             const fraction = notePositions[index]
-            if (view && fraction >= 0)
+            if (index === 0 && typeof fraction === "object" && fraction)
+                readerSections.showAnchor(fraction)
+            else if (view && fraction >= 0)
                 view.contentY = view.originY + fraction * Math.max(0, view.contentHeight - view.height)
         })
     }
@@ -1353,7 +1358,8 @@ C.ApplicationWindow {
         }
     }
     readonly property bool titleChanged: titleInput.text !== draftTitleBaseline
-    readonly property bool bodyChanged: bodyInput.text !== draftBodyBaseline
+    // Comparing the lengths first keeps a long draft from being read whole after each key (JOPL-0212).
+    readonly property bool bodyChanged: bodyInput.text.length !== draftBodyBaseline.length || bodyInput.text !== draftBodyBaseline
     readonly property bool draftChanged: titleChanged || bodyChanged
     readonly property bool canSave: editing && !pending && !attaching && (creating || draftChanged)
         && canSaveNotes && (creating || canEdit)
@@ -1927,28 +1933,10 @@ C.ApplicationWindow {
         property var links:[]
         signal linkFocused(rect area)
 
-        // TextEdit has no list of its anchors, so read each character's link from the layout.
+        // Read the link ranges from the text's formats in one pass, not by hit-testing each character,
+        // which stalled long notes (JOPL-0212). A link that wraps stays whole (JOPL-0146).
         function findLinks() {
-            const found = []
-            if (keyboardLinks && textFormat !== TextEdit.PlainText) {
-                for (let position = 0; position < length; ++position) {
-                    const box = positionToRectangle(position)
-                    const last = found[found.length - 1]
-                    let href = linkAt(box.x + 1, box.y + box.height / 2)
-                    // A link that wraps at a space leaves that space at the end of the line, where
-                    // nothing can be hit. Keep the link whole when it goes on at the next line (JOPL-0146).
-                    if (!href && last?.end === position && /\s/.test(getText(position, position + 1))) {
-                        const next = positionToRectangle(position + 1)
-                        if (next.y > box.y && linkAt(next.x + 1, next.y + next.height / 2) === last.href)
-                            href = last.href
-                    }
-                    if (href && last?.href === href && last.end === position)
-                        last.end = position + 1
-                    else if (href)
-                        found.push({start: position, end: position + 1, href: href})
-                }
-            }
-            links = found
+            links = keyboardLinks && textFormat !== TextEdit.PlainText ? markdownText.links() : []
         }
 
         // The area of a link, from its first to its last line. Reading the width makes
@@ -2049,6 +2037,7 @@ C.ApplicationWindow {
         onWidthChanged: if (imageIds.length) Qt.callLater(fitImages)
     }
     // The sections of a note body, drawn and spaced the same way in the reader and the search preview.
+    // A long Markdown body lays out in parts, and only the parts near the view (JOPL-0212).
     component NoteSections: ColumnLayout {
         id:noteSections
         // A note with a body and a markup_language, or null.
@@ -2061,10 +2050,203 @@ C.ApplicationWindow {
         property string bodyName:"noteBody"
         // Marks search matches in prose and code; see ReadOnlyText.highlighter. The reader marks none.
         property var highlighter:null
+        // The Flickable that shows the sections. A long body lays out only the parts near its view,
+        // and all of them without one.
+        property Flickable view:null
+        // The note style that the editor also uses (JOPL-0165).
+        readonly property alias noteStyle:noteStyle
+        signal linkActivated(string link)
+        signal linkFocused(Item text, rect area)
+
+        readonly property string body:typeof note?.body === "string" ? note.body : ""
+        readonly property int markup:note?.markup_language ?? 1
+        // A Markdown body of at least this many characters lays out in parts of about partSize.
+        readonly property int longBody:64 * 1024
+        readonly property int partSize:3 * 1024
+        readonly property bool inParts:laysOutInParts(note)
+        // Each binding that chooses between the whole body and its parts reads the note itself, so
+        // none of them sees the new body with the old choice when the note changes.
+        function laysOutInParts(shown: var): bool {
+            return typeof shown?.body === "string" && shown.body.length >= longBody && (shown.markup_language ?? 1) !== 2
+        }
+        // The view's top and bottom in the column of parts, and how far beyond them parts stay laid out.
+        property real viewTop:0
+        property real viewBottom:Number.MAX_VALUE
+        readonly property real viewMargin:view ? view.height : 0
+        function updateViewport() {
+            if (!view) {
+                viewTop = 0
+                viewBottom = Number.MAX_VALUE
+                return
+            }
+            viewTop = partColumn.mapFromItem(view.contentItem, 0, view.contentY).y
+            viewBottom = viewTop + view.height
+        }
+        Connections {
+            target:noteSections.inParts ? noteSections.view : null
+            function onContentYChanged() {
+                noteSections.updateViewport()
+                if (!noteSections.anchoring)
+                    noteSections.scrollAnchor = noteSections.viewAnchor(false)
+            }
+            function onHeightChanged() { noteSections.updateViewport() }
+        }
+        // Scroll anchoring: the part at the top of the view and how far into it the view starts.
+        // Parts above the view lay out over several frames and change height, so whenever a part
+        // moves or changes height the view moves with the anchor part, and the text in view stays.
+        // A view that starts above the parts, such as at the title, has no anchor.
+        property var scrollAnchor:null
+        property bool anchoring:false
+        function keepScrollAnchor() {
+            const part = scrollAnchor && view ? partRepeater.itemAt(scrollAnchor.part) : null
+            if (!part)
+                return
+            const target = view.contentItem.mapFromItem(partColumn, 0, part.y + scrollAnchor.offset).y
+            if (Math.abs(target - view.contentY) < .5)
+                return
+            anchoring = true
+            view.contentY = target
+            anchoring = false
+            updateViewport()
+        }
+        // Where the view is in the note: the part at its top and how far down that part, as a fraction.
+        // A fraction of the whole scroll range moves when parts below the view change height, so a
+        // change of the column width keeps this instead (JOPL-0202).
+        // With `fraction`, the offset is a fraction of the part's height, which suits a part that
+        // lays out again at another width; else it is in pixels.
+        function viewAnchor(fraction = true) {
+            if (viewTop < 0 || !partRepeater.count)
+                return null
+            // The parts are in order down the column: find the first that ends below the view's top.
+            let low = 0
+            let high = partRepeater.count - 1
+            while (low < high) {
+                const middle = (low + high) >> 1
+                const part = partRepeater.itemAt(middle)
+                if (part.y + part.height > viewTop)
+                    high = middle
+                else
+                    low = middle + 1
+            }
+            const part = partRepeater.itemAt(low)
+            const offset = viewTop - part.y
+            return {part: low, offset: !fraction ? offset : part.height > 0 ? offset / part.height : 0}
+        }
+        function showAnchor(anchor) {
+            const part = anchor && view ? partRepeater.itemAt(anchor.part) : null
+            if (!part)
+                return
+            view.contentY = view.contentItem.mapFromItem(partColumn, 0, part.y + anchor.offset * part.height).y
+            scrollAnchor = viewAnchor(false)
+        }
+        onYChanged:if (inParts) updateViewport()
+        onInPartsChanged:updateViewport()
+        onViewChanged:updateViewport()
+
+        visible:inParts ? chunks.parts.length > 0 : whole.sections.length > 0
+        Layout.fillWidth:true
+        spacing:noteStyle.sectionSpacing
+        NoteStyle {id:noteStyle}
+        FontMetrics {id:bodyMetrics;font:win.font}
+        NoteChunks {
+            id:chunks
+            body:noteSections.laysOutInParts(noteSections.note) ? noteSections.note.body : ""
+            size:noteSections.partSize
+            onPartsChanged:noteSections.scrollAnchor = null
+        }
+        NoteSectionList {
+            id:whole
+            visible:!noteSections.inParts
+            body:!noteSections.laysOutInParts(noteSections.note) && typeof noteSections.note?.body === "string" ? noteSections.note.body : ""
+            markup:noteSections.note?.markup_language ?? 1
+            noteStyle:noteSections.noteStyle
+            keyboardLinks:noteSections.keyboardLinks
+            copyable:noteSections.copyable
+            bodyName:noteSections.bodyName
+            highlighter:noteSections.highlighter
+            onLinkActivated: link => noteSections.linkActivated(link)
+            onLinkFocused: (text, area) => noteSections.linkFocused(text, area)
+        }
+        // A Column, not a layout: a part that changes height moves the parts after it without the
+        // layout measuring every part again.
+        Column {
+            id:partColumn
+            visible:noteSections.inParts
+            Layout.fillWidth:true
+            spacing:noteSections.noteStyle.sectionSpacing
+            Repeater {
+                id:partRepeater
+                model:noteSections.inParts ? chunks.parts : []
+                NoteSectionPart {
+                    owner:noteSections
+                    width:partColumn.width
+                    lineHeight:bodyMetrics.lineSpacing
+                    characterWidth:bodyMetrics.averageCharacterWidth
+                }
+            }
+        }
+    }
+    // One part of a long note body (NoteChunks). Near the view it lays out its sections. Elsewhere it
+    // is an empty space as tall as it was when laid out, or as its estimated height, and a part above
+    // the view that changes height moves the view with it, so the text in view stays (JOPL-0212).
+    component NoteSectionPart: Item {
+        id:part
+        required property string modelData
+        required property int index
+        required property NoteSections owner
+        property real lineHeight:0
+        property real characterWidth:1
+        // Stays laid out while it holds the focus, such as a focused link.
+        readonly property bool holdsFocus:!!loader.item && win.contains(loader.item, Window.activeFocusItem)
+        // Every part but the first is below the one before it once the layout has placed it.
+        readonly property bool placed:index === 0 || y > 0
+        // The estimated height, not the height: laying the part out changes its height.
+        readonly property bool near:placed && y + estimate >= owner.viewTop - owner.viewMargin && y <= owner.viewBottom + owner.viewMargin
+        readonly property int paragraphs:(modelData.match(/\n[ \t]*\n/g) ?? []).length + 1
+        readonly property real estimate:Math.ceil(modelData.length * characterWidth / Math.max(characterWidth, width || owner.width)) * lineHeight
+            + paragraphs * (lineHeight + owner.noteStyle.paragraphSpacing)
+        property real laidOutHeight:0
+        objectName:"noteSectionPart"
+        implicitHeight:loader.item ? loader.item.implicitHeight : laidOutHeight || estimate
+        // A part that is not laid out was measured at its old width.
+        onWidthChanged:if (!loader.item) laidOutHeight = 0
+        onYChanged:owner.keepScrollAnchor()
+        onHeightChanged:owner.keepScrollAnchor()
+        Loader {
+            id:loader
+            width:part.width
+            active:part.near || part.holdsFocus
+            // Its sections build over several frames, so scrolling keeps drawing.
+            asynchronous:true
+            sourceComponent:NoteSectionList {
+                body:part.modelData
+                noteStyle:part.owner.noteStyle
+                keyboardLinks:part.owner.keyboardLinks
+                copyable:part.owner.copyable
+                bodyName:part.owner.bodyName
+                highlighter:part.owner.highlighter
+                onImplicitHeightChanged:part.laidOutHeight = implicitHeight
+                onLinkActivated: link => part.owner.linkActivated(link)
+                onLinkFocused: (text, area) => part.owner.linkFocused(text, area)
+            }
+        }
+    }
+    // The sections of a Markdown or HTML text: a whole note body, or a part of a long one.
+    component NoteSectionList: ColumnLayout {
+        id:sectionList
+        property string body
+        property int markup:1
+        property bool keyboardLinks:false
+        property bool copyable:true
+        property string bodyName:"noteBody"
+        property var highlighter:null
+        required property NoteStyle noteStyle
+        signal linkActivated(string link)
+        signal linkFocused(Item text, rect area)
         // JOPL-0129: links alone on a line that may name attachments. Links to known notes stay
         // links; the library loads the others, and each loaded one becomes a card or a player.
-        readonly property var linkIds:typeof note?.body === "string"
-            ? MarkdownSections.attachmentLinkIds(note.body, note.markup_language).filter(id => !win.notes.has(id)) : []
+        readonly property var linkIds:body
+            ? MarkdownSections.attachmentLinkIds(body, markup).filter(id => !win.notes.has(id)) : []
         // The linkIds whose loads ended ready. Library.resource() starts a load, and a source that
         // answers at once emits resourceChanged before it returns, so the loads start here and not
         // in the sections binding, which would then depend on itself (JOPL-0186).
@@ -2077,38 +2259,31 @@ C.ApplicationWindow {
         onLinkIdsChanged:settleLinks()
         Component.onCompleted:settleLinks()
         readonly property var sections:{
-            const body = note?.body
-            if (typeof body !== "string")
+            if (!body)
                 return []
             const ready = readyLinkIds
-            return MarkdownSections.displaySections(body, note.markup_language, id => ready.includes(id))
+            return MarkdownSections.displaySections(body, markup, id => ready.includes(id))
         }
         Connections {
-            target:noteSections.linkIds.length ? library : null
+            target:sectionList.linkIds.length ? library : null
             function onResourceChanged(id) {
-                if (noteSections.linkIds.includes(id))
-                    Qt.callLater(noteSections.settleLinks)
+                if (sectionList.linkIds.includes(id))
+                    Qt.callLater(sectionList.settleLinks)
             }
         }
-        // The note style that the editor also uses (JOPL-0165).
-        readonly property alias noteStyle:noteStyle
-        signal linkActivated(string link)
-        signal linkFocused(Item text, rect area)
 
-        visible:sections.length > 0
         Layout.fillWidth:true
         spacing:noteStyle.sectionSpacing
-        NoteStyle {id:noteStyle}
         Repeater {
-            model:noteSections.sections
+            model:sectionList.sections
             NoteSection {
-                noteStyle:noteSections.noteStyle
-                keyboardLinks:noteSections.keyboardLinks
-                copyable:noteSections.copyable
-                bodyName:noteSections.bodyName
-                highlighter:noteSections.highlighter
-                onLinkActivated: link => noteSections.linkActivated(link)
-                onLinkFocused: (text, area) => noteSections.linkFocused(text, area)
+                noteStyle:sectionList.noteStyle
+                keyboardLinks:sectionList.keyboardLinks
+                copyable:sectionList.copyable
+                bodyName:sectionList.bodyName
+                highlighter:sectionList.highlighter
+                onLinkActivated: link => sectionList.linkActivated(link)
+                onLinkFocused: (text, area) => sectionList.linkFocused(text, area)
             }
         }
     }
@@ -2957,7 +3132,9 @@ C.ApplicationWindow {
                                 text:qsTr("This note’s content is unavailable in Folio.")
                             }
                             NoteSections {
+                                id:readerSections
                                 note:win.current
+                                view:readerScroll.contentItem as Flickable
                                 keyboardLinks:true
                                 onLinkActivated: link=>win.followLink(link)
                                 onLinkFocused: (text, area)=>win.reveal(readerScroll.contentItem, text, area.y, area.height)
@@ -3404,6 +3581,7 @@ C.ApplicationWindow {
                             // The reader's sections, with inert links and no Copy action in a quick look.
                             NoteSections {
                                 note:win.searchPreviewNote
+                                view:previewScroll.contentItem as Flickable
                                 copyable:false
                                 bodyName:"searchPreviewBody"
                                 highlighter:win.previewHighlighter

@@ -148,6 +148,11 @@ qreal MarkdownStyle::codeTop() const
 
 bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious) const
 {
+    return apply(document, joinPrevious, 0, -1);
+}
+
+bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start, int end) const
+{
     if (!document)
         return false;
     if (document->indentWidth() != m_listIndent)
@@ -160,7 +165,20 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious) const
     QSet<QTextTable *> tables;
     const QStringList fixedFamilies = m_fixedFont.families().isEmpty() ? QStringList{m_fixedFont.family()} : m_fixedFont.families();
 
-    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+    QTextBlock first = document->begin();
+    QTextBlock stop;
+    if (end >= 0) {
+        first = document->findBlock(start);
+        if (!first.isValid())
+            first = document->lastBlock();
+        if (first.previous().isValid())
+            first = first.previous();
+        QTextBlock last = document->findBlock(end);
+        if (!last.isValid())
+            last = document->lastBlock();
+        stop = last.next().isValid() ? last.next().next() : QTextBlock();
+    }
+    for (QTextBlock block = first; block.isValid() && block != stop; block = block.next()) {
         const QTextBlock previous = block.previous();
         const QTextBlock next = block.next();
         const QTextBlockFormat current = block.blockFormat();
