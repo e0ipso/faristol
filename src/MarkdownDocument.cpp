@@ -14,6 +14,8 @@
 #include <QTextList>
 #include <QTextTable>
 #include <QTimer>
+#include <algorithm>
+#include <functional>
 #include <optional>
 
 using namespace Qt::StringLiterals;
@@ -1249,9 +1251,10 @@ void MarkdownDocument::endBlockFormatAfterBreak(int position, int added)
     });
 }
 
-// Text typed right after a link that linkTypedSyntax() or setLink() made takes the link's format, as
-// text typed after any character does. It is not part of the link, so the link goes from it, joined to the
-// typing's undo step. Any other edit ends this.
+// Text added right after a link that linkTypedSyntax(), setLink() or insertLink() made takes the link's
+// format, as text typed after any character does. It is not part of the link, so the link goes from it.
+// Keys typed in the editor go through typeAfterLink() and never get the format; this handles other text,
+// such as from an input method, and its link removal is an undo step of its own. Any other edit ends this.
 void MarkdownDocument::endTypedLink(int position, int removed, int added)
 {
     if (m_typedLinkEnd.isNull() || m_loading || m_commanding || m_styling)
@@ -1282,6 +1285,30 @@ void MarkdownDocument::endTypedLink(int position, int removed, int added)
         }
         cursor.endEditBlock();
     });
+}
+
+// A character typed in the text area is one undo command that is not part of an edit block, and
+// QTextDocument cannot join a later edit block to it. So endTypedLink() can only remove the link
+// format in an undo step of its own. Text inserted here has no link format, and it is an edit
+// block that the text typed next joins.
+bool MarkdownDocument::typeAfterLink(int position, const QString &text)
+{
+    QTextDocument *target = document();
+    const bool printable = std::all_of(text.cbegin(), text.cend(), std::mem_fn(&QChar::isPrint));
+    if (!target || m_typedLinkEnd.isNull() || m_typedLinkEnd.position() != position || text.isEmpty() || !printable)
+        return false;
+    QTextCursor cursor(target);
+    cursor.setPosition(position);
+    QTextCharFormat format = cursor.charFormat();
+    if (!format.isAnchor())
+        return false;
+    setInline(format, u"link"_s, false);
+    m_typedLinkEnd = {};
+    const QScopedValueRollback commanding(m_commanding, true);
+    cursor.beginEditBlock();
+    cursor.insertText(text, format);
+    cursor.endEditBlock();
+    return true;
 }
 
 // Ends the new link at the position for the text typed next (see endTypedLink()).

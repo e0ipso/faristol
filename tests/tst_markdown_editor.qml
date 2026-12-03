@@ -581,6 +581,50 @@ TestCase {
         compare(editor.text, "Start \\[Folio\\](https://example.org)")
     }
 
+    // JOPL-0199: after text typed past a new link, each Undo changes the text. The first removes the
+    // typed text and the second removes the link, with no empty undo steps between them.
+    function test_undoAfterTypingPastANewLink_data() {
+        const id = "0123456789abcdef0123456789abcdef"
+        return [
+            {tag: "typed", body: "Start", typed: " [a](https://example.org)", linked: "Start [a](https://example.org)",
+             linkShown: "Start a", before: "Start \\[a\\](https://example.org)", beforeShown: "Start [a](https://example.org)"},
+            {tag: "link button", body: "See docs", select: "docs", linked: "See [docs](https://example.org)",
+             linkShown: "See docs", before: "See docs", beforeShown: "See docs"},
+            {tag: "note link", body: "", noteLink: id, linked: "[Other](:/" + id + ")",
+             linkShown: "Other", before: "", beforeShown: ""}
+        ]
+    }
+
+    function test_undoAfterTypingPastANewLink(data) {
+        editor.text = data.body
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = editor.textArea.length
+        if (data.typed) {
+            typeText(data.typed)
+        } else if (data.select) {
+            selectText(data.select)
+            runCommand({link: "https://example.org"})
+            tryVerify(() => editor.textArea.activeFocus, 1000, "the editor keeps the focus")
+            keyClick(Qt.Key_End)
+        } else {
+            verify(editor.insertNoteLink(0, data.noteLink, "Other"))
+            editor.textArea.cursorPosition = editor.textArea.length
+        }
+        wait(0)
+        compare(editor.text, data.linked)
+        typeText(" more")
+        wait(0)
+        compare(editor.text, data.linked + " more")
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        wait(0)
+        compare(shown(), data.linkShown, "the first Undo removes the typed text")
+        compare(editor.text, data.linked)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        wait(0)
+        compare(shown(), data.beforeShown, "the second Undo removes the link")
+        compare(editor.text, data.before)
+    }
+
     // Link syntax stays literal in code, as image syntax, with a destination that is not a web URL
     // or a note, and when it arrives as pasted text.
     function test_typedLinkSyntaxStaysLiteral_data() {

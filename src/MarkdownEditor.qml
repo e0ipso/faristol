@@ -228,11 +228,15 @@ FocusScope {
             // Formatting comes from the document; pasted text arrives as plain text.
             textFormat: TextEdit.PlainText
             Accessible.name: editor.Accessible.name
-            // The text area inserts the character after this handler, so the link waits for it.
+            // The text area inserts the character after this handler, so the link waits for it. Text
+            // typed at the end of a new link is inserted plain by the document, in one undo step
+            // with the text typed after it (JOPL-0199).
             Keys.onPressed: event => {
                 if (event.text === ")")
                     Qt.callLater(editor.linkTypedSyntax)
-                event.accepted = false
+                event.accepted = area.selectionStart === area.selectionEnd && !area.overwriteMode
+                    && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                    && markdownDocument.typeAfterLink(area.cursorPosition, event.text)
             }
             // No box: the text sits in the reader's column. A frame shows focus and hover only.
             background: Rectangle {

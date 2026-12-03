@@ -76,6 +76,11 @@ public:
     // typed. Returns the caret position after the label, {start, end}, or an empty map when it
     // changed nothing.
     Q_INVOKABLE QVariantMap linkTypedSyntax(int position);
+    // Inserts text typed at the end of a new link (see linkTypedSyntax(), setLink() and insertLink()) as
+    // plain text that is not part of the link. The text typed next joins its undo step, so one Undo
+    // removes all the typing and the next removes the link (JOPL-0199). Returns false and changes
+    // nothing when the position is not the end of a new link or the text has a control character.
+    Q_INVOKABLE bool typeAfterLink(int position, const QString &text);
     // Makes the blocks headings of the level (1 to 6), or paragraphs for level 0. Headings that already
     // have the level become paragraphs.
     Q_INVOKABLE QVariantMap setHeading(int start, int end, int level);
