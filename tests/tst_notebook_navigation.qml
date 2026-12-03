@@ -424,7 +424,18 @@ TestCase {
         openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
         win.openBook(win.byId.get("proc"))
         tryVerify(() => win.current?.id === "gate")
-        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        const list = sidebarList()
+        // In a narrow window a pick closes the sidebar over the note, and F9 opens it on the
+        // open note's row (JOPL-0203).
+        const reopen = () => {
+            if (!win.narrow)
+                return
+            tryCompare(list, "visible", false)
+            tryVerify(() => findChild(win.contentItem, "readerScroll").activeFocus, 5000, "The reader takes the focus")
+            keyClick(Qt.Key_F9)
+            tryCompare(list, "visible", true)
+        }
+        reopen()
         verify(expectSidebarFocus(list, "gate", "Opened note").highlighted)
 
         // Another note opened elsewhere moves the current row with it.
@@ -439,12 +450,14 @@ TestCase {
         compare(win.current.id, "cache")
         keyClick(Qt.Key_Return)
         tryVerify(() => win.current?.id === "sso")
+        reopen()
         expectSidebarFocus(list, "sso", "Return")
         keyClick(Qt.Key_Down)
         keyClick(Qt.Key_Down)
         expectSidebarFocus(list, "login", "Down")
         keyClick(Qt.Key_Enter)
         tryVerify(() => win.current?.id === "login")
+        reopen()
         expectSidebarFocus(list, "login", "Enter")
     }
 
@@ -668,11 +681,19 @@ TestCase {
         focusByTab(handoff, "Note")
         keyClick(Qt.Key_Space)
         tryVerify(() => win.current?.id === "handoff")
+        // At 720 px the note takes the whole width, and F9 opens the sidebar over it (JOPL-0203).
+        verify(win.narrow)
+        tryCompare(list, "visible", false)
+        keyClick(Qt.Key_F9)
+        tryCompare(list, "visible", true)
         verify(handoff.highlighted)
 
         // A leaf notebook keeps the mixed notebook's sidebar width.
         mouseClick(sidebarEntry("proc", list))
         tryVerify(() => win.book?.id === "proc" && win.current?.id === "gate")
+        tryCompare(list, "visible", false)
+        keyClick(Qt.Key_F9)
+        tryCompare(list, "visible", true)
         verify(waitForPolish(win))
         compare(sidebar.width, mixedWidth)
         verify(sidebarEntry("gate", list).highlighted)
@@ -969,10 +990,17 @@ TestCase {
         return (view.contentY - view.originY) / (view.contentHeight - view.height)
     }
 
-    // Scrolls to the middle of the note and returns the scroll position as a fraction.
+    // Scrolls to the middle of the note once it is laid out, draws the frame, and returns the
+    // scroll position as a fraction.
     function scrollToMiddle(view) {
-        tryVerify(() => view.contentHeight > 2 * view.height, 5000, "The note is long enough to scroll")
+        let height = -1
+        tryVerify(() => {
+            const settled = view.contentHeight === height
+            height = view.contentHeight
+            return settled && height > 2 * view.height
+        }, 5000, "The note is laid out and long enough to scroll")
         view.contentY = view.originY + (view.contentHeight - view.height) / 2
+        verify(waitForRendering(win.contentItem))
         return scrollFraction(view)
     }
 
@@ -1099,6 +1127,162 @@ TestCase {
         win.openBook(win.byId.get("proc"))
         tryVerify(() => win.current?.id === "long" && !win.pending)
         expectSidebar(true, "A stored shown sidebar")
+    }
+
+    function test_narrowNotebookView_data() {
+        const narrow = {width: 720, height: 600, font: Qt.font({pointSize: 16})}
+        return [{tag: "reader at 720 px, 16 pt", editing: false, properties: narrow},
+                {tag: "editor at 720 px, 16 pt", editing: true, properties: narrow}]
+    }
+
+    // Below the window breakpoint the note takes the whole width and the sidebar opens over it
+    // on demand (JOPL-0203). Crossing the breakpoint keeps the note, the focus and the stored choice.
+    function test_narrowNotebookView(data) {
+        openSizedWindow(Object.assign(longNoteLibrary(), data.properties))
+        verify(win.narrow, "720 px is below the breakpoint")
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        const page = findChild(win.contentItem, "readerPage")
+        expectSidebar(false, "Hidden by default in a narrow window")
+        compare(page.width, win.contentItem.width, "The note has the whole width")
+        compare(fixture.settingsValues()["Layout/showSidebar"], undefined)
+
+        let view
+        let body
+        let column = findChild(win.contentItem, "readerColumn")
+        if (data.editing) {
+            win.edit(false)
+            tryCompare(win, "editing", true)
+            body = visibleItem(item => item.objectName === "draftBody", "Draft body")
+            body.textArea.insert(0, "Draft text. ")
+            body.textArea.cursorPosition = 40
+            view = flickableOf(body.textArea)
+            column = findChild(win.contentItem, "draftColumn")
+            body.textArea.forceActiveFocus()
+        } else {
+            view = visibleItem(item => item.objectName === "readerScroll", "Reader").contentItem
+            findChild(win.contentItem, "readerScroll").forceActiveFocus()
+        }
+        const draft = body?.text
+        const focusedNote = win.activeFocusItem
+        expectCentredColumn(column, data.tag)
+
+        // F9 opens the sidebar over the note and focuses the open note's row.
+        keyClick(Qt.Key_F9)
+        expectSidebar(true, "F9 opens the sidebar")
+        compare(page.width, win.contentItem.width, "The sidebar opens over the note")
+        compare(windowContent("sidebarStatus").Accessible.name, "Sidebar shown")
+        tryVerify(() => sidebarEntry("long", sidebarList()).activeFocus, 5000, "The open note's row takes the focus")
+        // Escape closes it and returns the focus; it does not cancel a draft.
+        keyClick(Qt.Key_Escape)
+        expectSidebar(false, "Escape closes the sidebar")
+        compare(win.activeFocusItem, focusedNote, "The focus returns to the note")
+        compare(win.editing, data.editing)
+        compare(fixture.settingsValues()["Layout/showSidebar"], undefined, "Opening it over the note stores nothing")
+
+        if (!data.editing) {
+            // Picking a note opens it and closes the sidebar.
+            mouseClick(findChild(win.contentItem, "sidebarAction"))
+            expectSidebar(true, "The action opens the sidebar")
+            mouseClick(sidebarEntry("gate", sidebarList()))
+            tryVerify(() => win.current?.id === "gate" && !win.pending)
+            expectSidebar(false, "A picked note closes the sidebar")
+            tryVerify(() => findChild(win.contentItem, "readerScroll").activeFocus, 5000, "The reader takes the focus")
+            // A press on the note beside the open sidebar closes it too.
+            keyClick(Qt.Key_F9)
+            expectSidebar(true, "F9 opens it again")
+            const scrim = findChild(win.contentItem, "sidebarScrim")
+            mouseClick(scrim, scrim.width / 2, scrim.height / 2)
+            expectSidebar(false, "A press beside the sidebar closes it")
+            win.openNote(win.byId.get("long") ?? win.notes.find(note => note.id === "long"))
+            tryVerify(() => win.current?.id === "long" && !win.pending)
+            findChild(win.contentItem, "readerScroll").forceActiveFocus()
+        }
+
+        // Crossing the breakpoint keeps the draft, the caret, the scroll position and the focus.
+        const fraction = scrollToMiddle(view)
+        const focused = win.activeFocusItem
+        const wide = Math.ceil(48 * K.Units.gridUnit) + 100
+        win.width = wide
+        tryCompare(win, "narrow", false)
+        expectSidebar(true, "Above the breakpoint the stored choice (shown) applies")
+        tryVerify(() => Math.abs(scrollFraction(view) - fraction) < .02, 5000,
+                  "Wide: scroll " + scrollFraction(view) + " vs " + fraction)
+        compare(win.activeFocusItem, focused, "Wide: the focus stays")
+        compare(fixture.settingsValues()["Layout/showSidebar"], undefined, "Crossing stores nothing")
+        if (data.editing) {
+            compare(body.text, draft)
+            compare(body.textArea.cursorPosition, 40)
+        }
+
+        // A hidden choice above the breakpoint survives a trip below it with the sidebar opened there.
+        keyClick(Qt.Key_F9)
+        expectSidebar(false, "F9 hides the sidebar above the breakpoint")
+        compare(String(fixture.settingsValues()["Layout/showSidebar"]), "false")
+        win.width = 720
+        tryCompare(win, "narrow", true)
+        expectSidebar(false, "Narrow again")
+        tryVerify(() => Math.abs(scrollFraction(view) - fraction) < .02, 5000, "Narrow: scroll position kept")
+        compare(win.activeFocusItem, focused, "Narrow: the focus stays")
+        keyClick(Qt.Key_F9)
+        expectSidebar(true, "Opened over the note")
+        win.width = wide
+        tryCompare(win, "narrow", false)
+        expectSidebar(false, "Above the breakpoint the stored choice (hidden) applies")
+        verify(findChild(win.contentItem, data.editing ? "draftBody" : "readerScroll").activeFocus
+               || (data.editing && body.textArea.activeFocus), "The note takes the focus from the closed sidebar")
+        compare(String(fixture.settingsValues()["Layout/showSidebar"]), "false")
+        if (data.editing) {
+            compare(body.text, draft)
+            verify(win.editing)
+        }
+    }
+
+    // A focused sidebar stays open over the note when the window becomes narrow.
+    function test_focusedSidebarStaysOpenBelowTheBreakpoint() {
+        openWindow(longNoteLibrary())
+        verify(!win.narrow)
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        expectSidebar(true, "Wide")
+        verify(win.focusSidebarRow(win.sidebarIndex("gate")))
+        const row = win.activeFocusItem
+        win.width = 720
+        tryCompare(win, "narrow", true)
+        expectSidebar(true, "The focused sidebar opens over the note")
+        compare(win.activeFocusItem, row)
+        keyClick(Qt.Key_Escape)
+        expectSidebar(false, "Escape closes it")
+        verify(findChild(win.contentItem, "readerScroll").activeFocus)
+    }
+
+    // Search and the notebook view switch at the same window width.
+    function test_searchAndNotebookShareTheBreakpoint() {
+        openWindow(longNoteLibrary())
+        const breakpoint = 48 * K.Units.gridUnit
+        verify(breakpoint > win.minimumWidth, "The breakpoint " + breakpoint + " is above the minimum width")
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        const page = findChild(win.contentItem, "readerPage")
+        for (const width of [Math.ceil(breakpoint) - 1, Math.ceil(breakpoint)]) {
+            win.width = width
+            tryCompare(win.contentItem, "width", width)
+            verify(waitForPolish(win))
+            const narrow = width < breakpoint
+            compare(win.narrow, narrow, width + " px")
+            compare(win.sidebarOverlay, narrow, width + " px: the sidebar opens over the note")
+            compare(page.width === win.contentItem.width, narrow, width + " px: note width")
+        }
+        win.startSearch()
+        findChild(win.contentItem, "searchField").text = "procedure"
+        tryVerify(() => !!win.selectedSearchResult, 5000, "A search result is selected")
+        const preview = findChild(win.contentItem, "searchPreviewScroll")
+        for (const width of [Math.ceil(breakpoint) - 1, Math.ceil(breakpoint)]) {
+            win.width = width
+            tryCompare(win.contentItem, "width", width)
+            verify(waitForPolish(win))
+            tryCompare(preview, "visible", width >= breakpoint, 5000, width + " px: search preview beside the results")
+        }
     }
 
     // Sample library edits stay in memory and new notes get Joplin-style IDs (JOPL-0099).

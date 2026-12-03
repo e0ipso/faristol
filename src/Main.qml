@@ -177,7 +177,64 @@ C.ApplicationWindow {
     property bool sidebarPreferred: true
     // A note or an empty leaf notebook is open, where the sidebar can be hidden.
     readonly property bool noteView: !!book && !onShelf
-    readonly property bool sidebarShown: !!book && (onShelf || sidebarPreferred)
+    // The one width below which search shows one pane at a time and the notebook view gives the
+    // note the whole width (JOPL-0203).
+    readonly property bool narrow: width < 48*u
+    // In a narrow window the sidebar is hidden beside a note and opens over it on demand. Opening
+    // it there never changes sidebarPreferred.
+    readonly property bool sidebarOverlay: narrow && noteView
+    property bool sidebarOverlayOpen: false
+    readonly property bool sidebarShown: !!book && (onShelf || (narrow ? sidebarOverlayOpen : sidebarPreferred))
+    onNoteViewChanged: if (!noteView) sidebarOverlayOpen = false
+    // Crossing the breakpoint keeps the note's position and the keyboard focus. A focused sidebar
+    // stays open over the note in a narrow window; a focused overlay that does not stay beside the
+    // note hands the focus to the note.
+    onNarrowChanged: {
+        const focusInSidebar = contains(sidebar, activeFocusItem)
+        keepNotePosition(() => {
+            sidebarOverlayOpen = narrow && noteView && focusInSidebar
+            if (focusInSidebar && !sidebarShown)
+                focusNote()
+        }, drawnNotePositions ?? currentNotePositions())
+    }
+    function setSidebarShown(shown) {
+        if (narrow)
+            setSidebarOverlayOpen(shown)
+        else
+            setSidebarPreference(shown)
+    }
+    function setSidebarOverlayOpen(open) {
+        if (!sidebarOverlay || open === sidebarOverlayOpen)
+            return
+        const focusInSidebar = contains(sidebar, activeFocusItem)
+        sidebarOverlayOpen = open
+        sidebarAnnouncement = open ? qsTr("Sidebar shown") : qsTr("Sidebar hidden")
+        if (open)
+            focusSidebar()
+        else if (focusInSidebar)
+            focusNote()
+    }
+    function closeSidebarOverlay() {
+        setSidebarOverlayOpen(false)
+    }
+    // Runs a pick from the sidebar. A pick closes the sidebar that opened over the note, and the
+    // note takes the focus when the sidebar no longer shows (JOPL-0203).
+    function pickFromSidebar(pick) {
+        const focusInSidebar = contains(sidebar, activeFocusItem)
+        pick()
+        if (sidebarOverlayOpen) {
+            sidebarOverlayOpen = false
+            sidebarAnnouncement = qsTr("Sidebar hidden")
+        }
+        if (focusInSidebar && !sidebarShown)
+            focusNote()
+    }
+    // Focuses the open note's row, else the first row, else the parent action.
+    function focusSidebar() {
+        const row = sidebarIndex(current?.id)
+        if (!focusSidebarRow(row >= 0 ? row : sidebarRows.findIndex(r => !r.heading), Qt.OtherFocusReason))
+            focusFirstOf([parentAction])
+    }
     // The last sidebar change, for assistive technology.
     property string sidebarAnnouncement: ""
     function storedFlag(value, fallback) {
@@ -188,14 +245,16 @@ C.ApplicationWindow {
             return
         const focusInSidebar = contains(sidebar, activeFocusItem)
         layoutPrefs.setValue("showSidebar", shown)
-        keepNotePosition(() => sidebarPreferred = shown)
+        keepNotePosition(() => {
+            sidebarPreferred = shown
+            if (!shown && focusInSidebar)
+                focusNote()
+        })
         sidebarAnnouncement = shown ? qsTr("Sidebar shown") : qsTr("Sidebar hidden")
-        if (!shown && focusInSidebar)
-            focusNote()
     }
     function toggleSidebar() {
         if (noteView && !searchActive)
-            setSidebarPreference(!sidebarPreferred)
+            setSidebarShown(!sidebarShown)
     }
     function contains(container, item) {
         for (let node = item; node; node = node.parent) {
@@ -214,6 +273,7 @@ C.ApplicationWindow {
     // The reader's and the editor's scroll positions, as fractions of their scroll ranges, while a
     // change of the note column's width lays the note out again; see keepNotePosition().
     property var notePositions: null
+    property int notePositionFrames: 0
     readonly property var noteViews: [readerScroll.contentItem, flickableOf(bodyInput.textArea)]
     function flickableOf(item) {
         for (let node = item; node; node = node.parent) {
@@ -222,16 +282,25 @@ C.ApplicationWindow {
         }
         return null
     }
-    // Runs `change`, which changes the width of the note column, and keeps the part of the note
-    // that the reader and the editor show. The text reflows over the next frames, so the
-    // positions are applied again until the layout settles.
-    function keepNotePosition(change) {
-        notePositions = noteViews.map(view => {
+    // The positions in the last frame drawn beside a note. A window resize lays the note out
+    // again before `narrow` changes, so crossing the breakpoint keeps these (JOPL-0203).
+    property var drawnNotePositions: null
+    function currentNotePositions() {
+        return noteViews.map(view => {
             const range = view ? view.contentHeight - view.height : 0
             return range > 0 ? (view.contentY - view.originY) / range : -1
         })
+    }
+    // Runs `change`, which changes the width of the note column, and keeps the part of the note
+    // that the reader and the editor show: by default the current part, else `positions`. The
+    // layout and the editor's own scrolling settle before the next frames, so the positions are
+    // applied again after each of the next two frames.
+    function keepNotePosition(change, positions = currentNotePositions()) {
+        notePositions = positions
+        notePositionFrames = 0
         change()
         applyNotePositions()
+        // A window that draws no frames, such as a minimized one, stops after a while.
         notePositionTimer.restart()
     }
     function applyNotePositions() {
@@ -243,16 +312,18 @@ C.ApplicationWindow {
                 view.contentY = view.originY + fraction * Math.max(0, view.contentHeight - view.height)
         })
     }
-    Timer {id:notePositionTimer;interval:250;onTriggered:{win.applyNotePositions();win.notePositions=null}}
+    Timer {id:notePositionTimer;interval:1000;onTriggered:win.notePositions=null}
     Connections {
-        target:win.notePositions ? win.noteViews[0] : null
-        function onContentHeightChanged() { win.applyNotePositions() }
-        function onHeightChanged() { win.applyNotePositions() }
-    }
-    Connections {
-        target:win.notePositions ? win.noteViews[1] : null
-        function onContentHeightChanged() { win.applyNotePositions() }
-        function onHeightChanged() { win.applyNotePositions() }
+        target:win.notePositions || win.noteView ? win : null
+        function onFrameSwapped() {
+            if (!win.notePositions) {
+                win.drawnNotePositions = win.currentNotePositions()
+                return
+            }
+            win.applyNotePositions()
+            if (++win.notePositionFrames >= 2)
+                win.notePositions = null
+        }
     }
     // Notebook card sizes (JOPL-0134). Each one scales the readable card width and the card height,
     // and caps the shelf columns. "medium" is the JOPL-0037 sizing.
@@ -1684,7 +1755,9 @@ C.ApplicationWindow {
         sequence:"Escape"
         enabled:!discard.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
         onActivated: {
-            if (win.editing && bodyInput.findOpen)
+            if (win.sidebarOverlayOpen)
+                win.closeSidebarOverlay()
+            else if (win.editing && bodyInput.findOpen)
                 bodyInput.closeFind()
             else if (win.editing)
                 win.cancelEdit()
@@ -2250,7 +2323,7 @@ C.ApplicationWindow {
                 Action {
                     id:showSearchPreviewAction
                     objectName:"showSearchPreview"
-                    visible:win.searchActive && searchPanes.narrow && !searchPanes.previewOnly && !!win.selectedSearchResult
+                    visible:win.searchActive && win.narrow && !searchPanes.previewOnly && !!win.selectedSearchResult
                     text:qsTr("Preview")
                     icon.name:win.themedIcon("document-preview")
                     onClicked:win.showSearchPreview(visualFocus ? focusReason : Qt.OtherFocusReason)
@@ -2280,7 +2353,7 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("sidebar-show-symbolic")
                     // A click changes `checked` itself, so the binding comes back after the change.
                     onToggled: {
-                        win.setSidebarPreference(checked)
+                        win.setSidebarShown(checked)
                         checked = Qt.binding(() => win.sidebarShown)
                     }
                 }
@@ -2386,165 +2459,185 @@ C.ApplicationWindow {
         RowLayout {
             visible:!win.searchActive&&!win.firstRun
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
-            Rectangle {
-                id:sidebar
-                readonly property var artwork:win.book ? win.artworkFor(win.book) : null
-                readonly property var parentBook:win.byId.get(win.book?.parent_id)
-                // Match the list rows' text inset for the parent action, title and section headings.
-                readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
-                // Depend only on the window width, so mixed and leaf notebooks keep one sidebar width.
-                readonly property real fixedWidth:Math.round(Math.min(win.width*.29,20*win.u))
+            // The sidebar's place in the row. In a narrow window the sidebar opens over the note
+            // (JOPL-0203): the slot takes no width, and the sidebar draws past its edge, above the note.
+            Item {
+                id:sidebarSlot
+                readonly property real slotWidth:win.sidebarOverlay ? 0 : sidebar.fixedWidth
                 visible:win.sidebarShown
-                Layout.preferredWidth:fixedWidth;Layout.minimumWidth:fixedWidth;Layout.maximumWidth:fixedWidth
+                z:1
+                Layout.preferredWidth:slotWidth;Layout.minimumWidth:slotWidth;Layout.maximumWidth:slotWidth
                 Layout.fillHeight:true
-                K.Theme.colorSet:K.Theme.Window
-                K.Theme.inherit:false
-                color:K.Theme.backgroundColor
-                ColumnLayout {
-                    anchors.fill:parent;spacing:0
-                    Action {
-                        id:parentAction
-                        readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
-                        objectName:"sidebarParent"
-                        // The tool button's own padding aligns its icon with the list row icons.
-                        Layout.margins:K.Units.smallSpacing
-                        Layout.maximumWidth:sidebar.width-2*Layout.margins
-                        text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
-                                                      Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
-                        Accessible.name:parentLabel
-                        // The full label for elided text, with the shortcut.
-                        shortcut:parentShortcut
-                        C.ToolTip.text:win.withShortcut(parentLabel, parentShortcut)
-                        FontMetrics {id:parentMetrics;font:parentAction.font}
-                        icon.name:win.themedIcon("go-up");enabled:!win.editing&&!win.pending
-                        onClicked:win.up()
-                    }
-                    Jacket {
-                        objectName:"sidebarJacket"
-                        Layout.fillWidth:true
-                        // A banner strip in the Sidebar mockup's proportions, not a cover.
-                        Layout.preferredHeight:Math.round(Math.min(sidebar.width*.23,sidebar.height*.24))
-                        visible:!!sidebar.artwork
-                        paper:sidebar.artwork?.paper ?? "transparent"
-                        ink:sidebar.artwork?.ink ?? "transparent"
-                        spot:sidebar.artwork?.spot ?? "transparent"
-                        motif:sidebar.artwork?.motif ?? 0
-                    }
-                    Txt {
-                        objectName:"sidebarTitle"
-                        Layout.fillWidth:true;Layout.leftMargin:sidebar.inset;Layout.rightMargin:sidebar.inset
-                        Layout.topMargin:sidebar.inset;Layout.bottomMargin:K.Units.smallSpacing
-                        text:win.book ? win.label(win.book) : ""
-                        maximumLineCount:2;elide:Text.ElideRight
-                        font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.Wrap
-                    }
-                    ListView {
-                        id:toc
-                        objectName:"sidebarList"
-                        Layout.fillHeight:true;Layout.fillWidth:true;clip:true
-                        bottomMargin:sidebar.inset
-                        model:win.sidebarRows
-                        // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
-                        acceptedButtons:Qt.NoButton
-                        C.ScrollBar.vertical:C.ScrollBar {}
-                        delegate:Loader {
-                            required property var modelData
-                            required property int index
-                            id:sidebarRow
-                            width:ListView.view.width
-                            sourceComponent:modelData.heading ? sidebarHeading : sidebarEntry
-                            // Drag a note row into the editor to link the note (JOPL-0189), also while
-                            // the row is disabled because a draft is open. It sits under the row, so
-                            // the row takes presses and clicks first.
-                            NoteDragSource {
-                                objectName:"sidebarNoteDrag"
-                                anchors.fill:parent;z:-1
-                                noteId:sidebarRow.modelData.note?.id ?? ""
-                                noteTitle:sidebarRow.modelData.note?.title ?? ""
-                            }
-                            Component {
-                                id:sidebarHeading
-                                RowLayout {
-                                    spacing:K.Units.largeSpacing
-                                    Heading {
-                                        objectName:"sidebarHeading"
-                                        Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
-                                        Layout.bottomMargin:K.Units.smallSpacing
-                                        text:sidebarRow.modelData.heading;font.bold:true
-                                    }
-                                    Rule {
-                                        Layout.rightMargin:sidebar.inset
-                                        Layout.topMargin:2*K.Units.largeSpacing;Layout.bottomMargin:K.Units.smallSpacing
+                // A press on the note beside the open overlay closes it.
+                MouseArea {
+                    objectName:"sidebarScrim"
+                    visible:win.sidebarOverlay
+                    x:sidebar.width;width:win.width;height:parent.height
+                    onPressed:win.setSidebarShown(false)
+                }
+                K.Separator {visible:win.sidebarOverlay;x:sidebar.width;height:parent.height}
+                Rectangle {
+                    id:sidebar
+                    readonly property var artwork:win.book ? win.artworkFor(win.book) : null
+                    readonly property var parentBook:win.byId.get(win.book?.parent_id)
+                    // Match the list rows' text inset for the parent action, title and section headings.
+                    readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
+                    // Depend only on the window width, so mixed and leaf notebooks keep one sidebar width,
+                    // also when it opens over the note.
+                    readonly property real fixedWidth:Math.round(Math.min(win.width*.29,20*win.u))
+                    width:fixedWidth
+                    height:parent.height
+                    K.Theme.colorSet:K.Theme.Window
+                    K.Theme.inherit:false
+                    color:K.Theme.backgroundColor
+                    ColumnLayout {
+                        anchors.fill:parent;spacing:0
+                        Action {
+                            id:parentAction
+                            readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
+                            objectName:"sidebarParent"
+                            // The tool button's own padding aligns its icon with the list row icons.
+                            Layout.margins:K.Units.smallSpacing
+                            Layout.maximumWidth:sidebar.width-2*Layout.margins
+                            text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
+                                                          Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
+                            Accessible.name:parentLabel
+                            // The full label for elided text, with the shortcut.
+                            shortcut:parentShortcut
+                            C.ToolTip.text:win.withShortcut(parentLabel, parentShortcut)
+                            FontMetrics {id:parentMetrics;font:parentAction.font}
+                            icon.name:win.themedIcon("go-up");enabled:!win.editing&&!win.pending
+                            onClicked:win.pickFromSidebar(win.up)
+                        }
+                        Jacket {
+                            objectName:"sidebarJacket"
+                            Layout.fillWidth:true
+                            // A banner strip in the Sidebar mockup's proportions, not a cover.
+                            Layout.preferredHeight:Math.round(Math.min(sidebar.width*.23,sidebar.height*.24))
+                            visible:!!sidebar.artwork
+                            paper:sidebar.artwork?.paper ?? "transparent"
+                            ink:sidebar.artwork?.ink ?? "transparent"
+                            spot:sidebar.artwork?.spot ?? "transparent"
+                            motif:sidebar.artwork?.motif ?? 0
+                        }
+                        Txt {
+                            objectName:"sidebarTitle"
+                            Layout.fillWidth:true;Layout.leftMargin:sidebar.inset;Layout.rightMargin:sidebar.inset
+                            Layout.topMargin:sidebar.inset;Layout.bottomMargin:K.Units.smallSpacing
+                            text:win.book ? win.label(win.book) : ""
+                            maximumLineCount:2;elide:Text.ElideRight
+                            font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.Wrap
+                        }
+                        ListView {
+                            id:toc
+                            objectName:"sidebarList"
+                            Layout.fillHeight:true;Layout.fillWidth:true;clip:true
+                            bottomMargin:sidebar.inset
+                            model:win.sidebarRows
+                            // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
+                            acceptedButtons:Qt.NoButton
+                            C.ScrollBar.vertical:C.ScrollBar {}
+                            delegate:Loader {
+                                required property var modelData
+                                required property int index
+                                id:sidebarRow
+                                width:ListView.view.width
+                                sourceComponent:modelData.heading ? sidebarHeading : sidebarEntry
+                                // Drag a note row into the editor to link the note (JOPL-0189), also while
+                                // the row is disabled because a draft is open. It sits under the row, so
+                                // the row takes presses and clicks first.
+                                NoteDragSource {
+                                    objectName:"sidebarNoteDrag"
+                                    anchors.fill:parent;z:-1
+                                    noteId:sidebarRow.modelData.note?.id ?? ""
+                                    noteTitle:sidebarRow.modelData.note?.title ?? ""
+                                }
+                                Component {
+                                    id:sidebarHeading
+                                    RowLayout {
+                                        spacing:K.Units.largeSpacing
+                                        Heading {
+                                            objectName:"sidebarHeading"
+                                            Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
+                                            Layout.bottomMargin:K.Units.smallSpacing
+                                            text:sidebarRow.modelData.heading;font.bold:true
+                                        }
+                                        Rule {
+                                            Layout.rightMargin:sidebar.inset
+                                            Layout.topMargin:2*K.Units.largeSpacing;Layout.bottomMargin:K.Units.smallSpacing
+                                        }
                                     }
                                 }
-                            }
-                            Component {
-                                id:sidebarEntry
-                                C.ItemDelegate {
-                                    id:entry
-                                    readonly property var row:sidebarRow.modelData
-                                    text:row.folder ? win.label(row.folder) : row.note.title
-                                    icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
-                                    // The icon shows the kind, so assistive technology gets it as text.
-                                    Accessible.description:row.folder ? qsTr("Notebook") : qsTr("Note")
-                                    // The note being edited keeps its selection, so the writer sees which note changes.
-                                    readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
-                                    enabled:selected || (!win.editing&&!win.pending)
-                                    highlighted:selected
-                                    Accessible.selected:highlighted
-                                    focusPolicy:Qt.StrongFocus
-                                    // The list gives focus to its current row through this row's loader.
-                                    focus:true
-                                    // Leave room for the child notebook's forward cue.
-                                    rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
-                                    function activate() {
-                                        if (row.folder)
-                                            win.openBook(row.folder)
-                                        else
-                                            win.openNote(row.note)
-                                    }
-                                    onClicked:activate()
-                                    // The focused row is the list's current row, scrolled fully into view.
-                                    onActiveFocusChanged: {
-                                        if (!activeFocus)
-                                            return
-                                        toc.currentIndex = sidebarRow.index
-                                        toc.positionViewAtIndex(sidebarRow.index, ListView.Contain)
-                                    }
-                                    Keys.onUpPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1))
-                                    Keys.onDownPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
-                                    // The list creates only the rows near its view, so Tab and Shift+Tab
-                                    // step through rows here and leave the list after the first or last row.
-                                    Keys.onTabPressed: event => {
-                                        event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
-                                    }
-                                    Keys.onBacktabPressed: event => {
-                                        event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1),
-                                                                             Qt.BacktabFocusReason)
-                                    }
-                                    Keys.onReturnPressed:activate()
-                                    Keys.onEnterPressed:activate()
-                                    // The style draws a selected row in the highlight color, which hides its
-                                    // own focus tint, so keyboard focus gets a ring in the focus color.
-                                    Rectangle {
-                                        objectName:"sidebarFocus"
-                                        anchors.fill:parent
-                                        visible:entry.visualFocus || (entry.activeFocus && entry.focusReason === Qt.OtherFocusReason)
-                                        color:"transparent"
-                                        radius:K.Units.cornerRadius
-                                        border.width:Math.max(1, K.Units.smallSpacing/2)
-                                        border.color:K.Theme.focusColor
-                                    }
-                                    K.Icon {
-                                        id:forward
-                                        objectName:"sidebarForward"
-                                        visible:!!entry.row.folder
-                                        anchors.right:parent.right;anchors.rightMargin:K.Units.largeSpacing
-                                        anchors.verticalCenter:entry.contentItem.verticalCenter
-                                        width:K.Units.iconSizes.sizeForLabels;height:width
-                                        source:win.themedIcon("go-next")
-                                        isMask:true
-                                        color:K.Theme.disabledTextColor
+                                Component {
+                                    id:sidebarEntry
+                                    C.ItemDelegate {
+                                        id:entry
+                                        readonly property var row:sidebarRow.modelData
+                                        text:row.folder ? win.label(row.folder) : row.note.title
+                                        icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
+                                        // The icon shows the kind, so assistive technology gets it as text.
+                                        Accessible.description:row.folder ? qsTr("Notebook") : qsTr("Note")
+                                        // The note being edited keeps its selection, so the writer sees which note changes.
+                                        readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
+                                        enabled:selected || (!win.editing&&!win.pending)
+                                        highlighted:selected
+                                        Accessible.selected:highlighted
+                                        focusPolicy:Qt.StrongFocus
+                                        // The list gives focus to its current row through this row's loader.
+                                        focus:true
+                                        // Leave room for the child notebook's forward cue.
+                                        rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
+                                        function activate() {
+                                            win.pickFromSidebar(() => {
+                                                if (row.folder)
+                                                    win.openBook(row.folder)
+                                                else
+                                                    win.openNote(row.note)
+                                            })
+                                        }
+                                        onClicked:activate()
+                                        // The focused row is the list's current row, scrolled fully into view.
+                                        onActiveFocusChanged: {
+                                            if (!activeFocus)
+                                                return
+                                            toc.currentIndex = sidebarRow.index
+                                            toc.positionViewAtIndex(sidebarRow.index, ListView.Contain)
+                                        }
+                                        Keys.onUpPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1))
+                                        Keys.onDownPressed:win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
+                                        // The list creates only the rows near its view, so Tab and Shift+Tab
+                                        // step through rows here and leave the list after the first or last row.
+                                        Keys.onTabPressed: event => {
+                                            event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, 1))
+                                        }
+                                        Keys.onBacktabPressed: event => {
+                                            event.accepted = win.focusSidebarRow(win.stepSidebarRow(sidebarRow.index, -1),
+                                                                                 Qt.BacktabFocusReason)
+                                        }
+                                        Keys.onReturnPressed:activate()
+                                        Keys.onEnterPressed:activate()
+                                        // The style draws a selected row in the highlight color, which hides its
+                                        // own focus tint, so keyboard focus gets a ring in the focus color.
+                                        Rectangle {
+                                            objectName:"sidebarFocus"
+                                            anchors.fill:parent
+                                            visible:entry.visualFocus || (entry.activeFocus && entry.focusReason === Qt.OtherFocusReason)
+                                            color:"transparent"
+                                            radius:K.Units.cornerRadius
+                                            border.width:Math.max(1, K.Units.smallSpacing/2)
+                                            border.color:K.Theme.focusColor
+                                        }
+                                        K.Icon {
+                                            id:forward
+                                            objectName:"sidebarForward"
+                                            visible:!!entry.row.folder
+                                            anchors.right:parent.right;anchors.rightMargin:K.Units.largeSpacing
+                                            anchors.verticalCenter:entry.contentItem.verticalCenter
+                                            width:K.Units.iconSizes.sizeForLabels;height:width
+                                            source:win.themedIcon("go-next")
+                                            isMask:true
+                                            color:K.Theme.disabledTextColor
+                                        }
                                     }
                                 }
                             }
@@ -2552,7 +2645,7 @@ C.ApplicationWindow {
                     }
                 }
             }
-            K.Separator {visible:sidebar.visible;Layout.fillHeight:true}
+            K.Separator {visible:win.sidebarShown&&!win.sidebarOverlay;Layout.fillHeight:true}
             C.ScrollView {
                 id:shelfScroll;objectName:"shelf";visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
                 K.Theme.colorSet:K.Theme.Window
@@ -2684,7 +2777,7 @@ C.ApplicationWindow {
                 readonly property real margin:Math.min(width*.10,4*win.u)
                 // A comfortable reading measure that follows the desktop font.
                 readonly property real measure:48*win.textHeight
-                readonly property bool centred:!sidebar.visible
+                readonly property bool centred:!win.sidebarShown || win.sidebarOverlay
                 ReadingScroll {
                     id:readerScroll;objectName:"readerScroll";anchors.fill:parent;visible:!win.editing
                     Accessible.name:qsTr("Note")
@@ -2887,29 +2980,28 @@ C.ApplicationWindow {
         }
         RowLayout {
             id:searchPanes
-            readonly property bool narrow:win.width < 48*win.u
-            readonly property bool previewOnly:narrow && win.searchPreviewRequested && !!win.selectedSearchResult
+            readonly property bool previewOnly:win.narrow && win.searchPreviewRequested && !!win.selectedSearchResult
             visible:win.searchActive
             Layout.fillWidth:true
             Layout.fillHeight:true
             spacing:0
-            onNarrowChanged: {
-                if (narrow && !previewOnly) {
-                    let item = win.activeFocusItem
-                    while (item && item !== searchPreviewPane)
-                        item = item.parent
-                    if (item)
+            Connections {
+                target:win
+                function onNarrowChanged() {
+                    if (win.narrow && !searchPanes.previewOnly) {
+                        if (win.contains(searchPreviewPane, win.activeFocusItem))
+                            findBox.forceActiveFocus(Qt.OtherFocusReason)
+                    } else if (!win.narrow && backFromSearchPreview.activeFocus)
+                        openSearchSelection.forceActiveFocus(Qt.OtherFocusReason)
+                    else if (!win.narrow && showSearchPreviewAction.activeFocus)
                         findBox.forceActiveFocus(Qt.OtherFocusReason)
-                } else if (!narrow && backFromSearchPreview.activeFocus)
-                    openSearchSelection.forceActiveFocus(Qt.OtherFocusReason)
-                else if (!narrow && showSearchPreviewAction.activeFocus)
-                    findBox.forceActiveFocus(Qt.OtherFocusReason)
+                }
             }
 
             ColumnLayout {
                 id:resultsPane
                 visible:!searchPanes.previewOnly
-                Layout.fillWidth:searchPanes.narrow
+                Layout.fillWidth:win.narrow
                 // The Search design gives results about a third of the workspace.
                 Layout.preferredWidth:Math.max(win.width*.35, 20*win.u)
                 Layout.fillHeight:true
@@ -3017,7 +3109,7 @@ C.ApplicationWindow {
                                         C.ToolTip.text:modelData.path
                                         onClicked: {
                                             win.selectSearchResult(modelData)
-                                            if (searchPanes.narrow)
+                                            if (win.narrow)
                                                 win.showSearchPreview(Qt.OtherFocusReason)
                                             else
                                                 findBox.forceActiveFocus(Qt.MouseFocusReason)
@@ -3063,10 +3155,10 @@ C.ApplicationWindow {
                     }
                 }
             }
-            K.Separator {visible:!searchPanes.narrow;Layout.fillHeight:true}
+            K.Separator {visible:!win.narrow;Layout.fillHeight:true}
             Rectangle {
                 id:searchPreviewPane
-                visible:!searchPanes.narrow || searchPanes.previewOnly
+                visible:!win.narrow || searchPanes.previewOnly
                 Layout.fillWidth:true
                 Layout.fillHeight:true
                 Layout.minimumWidth:0
@@ -3086,7 +3178,7 @@ C.ApplicationWindow {
                         Action {
                             id:backFromSearchPreview
                             objectName:"backFromSearchPreview"
-                            visible:searchPanes.narrow
+                            visible:win.narrow
                             text:qsTr("Results")
                             icon.name:win.themedIcon("go-previous")
                             onClicked: {
@@ -3096,11 +3188,11 @@ C.ApplicationWindow {
                         }
                         Txt {
                             Layout.fillWidth:true
-                            visible:!searchPanes.narrow
+                            visible:!win.narrow
                             color:K.Theme.disabledTextColor
                             text:qsTr("Preview")
                         }
-                        Item {visible:searchPanes.narrow;Layout.fillWidth:true}
+                        Item {visible:win.narrow;Layout.fillWidth:true}
                         Button {
                             id:openSearchSelection
                             objectName:"openSearchSelection"

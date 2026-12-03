@@ -296,6 +296,22 @@ capture_session() {
     click_client 1085 128
     screenshot image-note-dark 1240x812 'Library fixture · Digital Setup · dark Whiteboard photo'
     close_app
+
+    # Below the narrow breakpoint the note takes the whole width, and F9 opens the sidebar over
+    # it (JOPL-0203). 720 px with a 16 pt font, as for the narrow search captures.
+    apply_theme BreezeLight 16 14
+    launch narrow-notebook
+    connect_fixture
+    python3 "$tools_path/resize.py" "$window" 720 812
+    sleep 0.35
+    find_text console
+    type_keys 'key Return'
+    screenshot reader-narrow 720x812 'Library fixture · Procedures · Gate a video · note at full width'
+    type_keys 'key F9'
+    screenshot reader-narrow-sidebar 720x812 'Library fixture · Procedures · Gate a video · sidebar open over the note'
+    type_keys 'key Escape' 'key F2'
+    screenshot editor-narrow 720x812 'Library fixture · Procedures · Gate a video · unchanged Markdown draft at full width'
+    close_app
     stop_fixture
 
     # The search captures start from a clean Folio profile with no stored covers.

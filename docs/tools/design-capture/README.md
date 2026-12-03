@@ -38,6 +38,7 @@ directory for each revision and record the commit before building.
 | `image-note.png`, `image-editor.png`, `image-note-dark.png` | Search `planning session` and open **Whiteboard photo** in Digital Setup; press F2 for the unchanged draft, then Escape. The dark session opens the same note. | README screenshots |
 | `attachments.png` | Search `Keep these together` and open **Warranty papers** in Personal: a PDF and an OpenDocument attachment card. | README screenshot |
 | `search.png` | Search `layout` in the library fixture: **Desktop tour recording** with its video preview. | README screenshot |
+| `reader-narrow.png`, `reader-narrow-sidebar.png`, `editor-narrow.png` | At 720 px with 16 pt DejaVu Sans and 14 pt DejaVu Sans Mono, open **Gate a video** in Procedures. The note has the whole width. F9 opens the sidebar over the note; Escape closes it, and F2 captures the unchanged draft at the whole width. | **Notebook.png** for the note column; the narrow layout has no mockup (JOPL-0203) |
 | `search-narrow-results.png`, `search-narrow-preview.png`, `search-narrow-return.png` | At 720 px with 16 pt DejaVu Sans and 14 pt DejaVu Sans Mono, show the results, Tab past **Clear search** to **Preview**, press Space, then press Space on **Results** to return. The query and selected note persist. | **Search mockup.html** at 720 px for the matched viewport and at 540 px for the separate results and preview states |
 
 Every capture connects Folio to a loopback fixture, as a user connects to

@@ -1243,9 +1243,17 @@ TestCase {
             verify(right.x <= win.width + 1 && right.y <= win.height + 1, description + ": " + name + " fits the window")
         }
         verify(!findVisibleText(win.contentItem, "Search"), description + ": no disabled navigation")
+        // In a narrow window the sidebar opens over the draft on demand (JOPL-0203).
+        if (win.narrow)
+            keyClick(Qt.Key_F9)
         const selected = findVisibleItem(win.contentItem, item => item instanceof Controls.ItemDelegate
                                          && item.text === "Known title")
         verify(selected && selected.highlighted && selected.enabled, description + ": the edited note stays selected")
+        if (win.narrow) {
+            keyClick(Qt.Key_Escape)
+            tryCompare(win, "sidebarOverlayOpen", false)
+            verify(win.editing, description + ": Escape closes the sidebar, not the draft")
+        }
 
         title.forceActiveFocus()
         const frame = findChild(title, "draftTitleFrame")
