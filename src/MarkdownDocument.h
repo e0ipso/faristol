@@ -121,6 +121,7 @@ private:
     void update();
     void endBlockFormatAfterBreak(int position, int added);
     void endTypedLink(int position, int removed, int added);
+    void markLinkEnd(int position);
     void restyle(bool joinPrevious);
     void scheduleRestyle();
     void updateCodeBlocks();
@@ -148,7 +149,7 @@ private:
     bool m_commanding = false;
     // Reserved insertion positions by reservation; a cursor moves with the edits around it.
     QHash<int, QTextCursor> m_insertions;
-    // The end of a link that linkTypedSyntax() made, while typing continues there; null otherwise.
+    // The end of a link that linkTypedSyntax() or setLink() made, while typing continues there; null otherwise.
     QTextCursor m_typedLinkEnd;
     int m_lastInsertion = 0;
 };

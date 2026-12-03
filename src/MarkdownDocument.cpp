@@ -693,9 +693,17 @@ QVariantMap MarkdownDocument::setLink(int start, int end, const QString &href)
         if (from == to)
             std::tie(from, to) = wordAt(from);
     }
-    if (from == to)
-        return target.isEmpty() ? QVariantMap() : insertFormatted(from, target, u"link"_s, target);
+    if (from == to) {
+        if (target.isEmpty())
+            return {};
+        const QVariantMap done = insertFormatted(from, target, u"link"_s, target);
+        if (!done.isEmpty())
+            markLinkEnd(from + int(target.size()));
+        return done;
+    }
     const QVariantMap done = formatInline(u"link"_s, !target.isEmpty(), from, to, target);
+    if (!done.isEmpty() && !target.isEmpty())
+        markLinkEnd(to);
     return done.isEmpty() || !caret ? done : selection(start, start);
 }
 
@@ -735,8 +743,7 @@ QVariantMap MarkdownDocument::linkTypedSyntax(int position)
     cursor.setPosition(labelEnd - 1, QTextCursor::KeepAnchor);
     cursor.mergeCharFormat(link);
     cursor.endEditBlock();
-    m_typedLinkEnd = QTextCursor(target);
-    m_typedLinkEnd.setPosition(labelEnd - 1);
+    markLinkEnd(labelEnd - 1);
     return selection(labelEnd - 1, labelEnd - 1);
 }
 
@@ -1237,8 +1244,8 @@ void MarkdownDocument::endBlockFormatAfterBreak(int position, int added)
     });
 }
 
-// Text typed right after a link that linkTypedSyntax() made takes the link's format, as text typed
-// after any character does. It is not part of the link, so the link goes from it, joined to the
+// Text typed right after a link that linkTypedSyntax() or setLink() made takes the link's format, as
+// text typed after any character does. It is not part of the link, so the link goes from it, joined to the
 // typing's undo step. Any other edit ends this.
 void MarkdownDocument::endTypedLink(int position, int removed, int added)
 {
@@ -1270,6 +1277,13 @@ void MarkdownDocument::endTypedLink(int position, int removed, int added)
         }
         cursor.endEditBlock();
     });
+}
+
+// Ends the new link at the position for the text typed next (see endTypedLink()).
+void MarkdownDocument::markLinkEnd(int position)
+{
+    m_typedLinkEnd = QTextCursor(document());
+    m_typedLinkEnd.setPosition(position);
 }
 
 // Applies the style after an edit, when the document has stopped changing. The restyle joins the

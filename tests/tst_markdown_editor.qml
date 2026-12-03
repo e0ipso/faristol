@@ -504,6 +504,54 @@ TestCase {
         compare(editor.text, "[Other note](:/0123456789abcdef0123456789abcdef)")
     }
 
+    // JOPL-0197: a link made with the link button ends at its label too, so text typed right after
+    // it is plain, while typing inside a label still extends it.
+    function test_linkButtonEndsAtTheLabel_data() {
+        return [
+            {tag: "selection", body: "See docs", select: "docs", written: "See [docs](https://example.org) more"},
+            {tag: "word at the caret", body: "See docs", caret: "doc", written: "See [docs](https://example.org) more"},
+            {tag: "empty paragraph", body: "", caretAt: 0, written: "[https://example.org](https://example.org) more"}
+        ]
+    }
+
+    function test_linkButtonEndsAtTheLabel(data) {
+        editor.text = data.body
+        editor.forceActiveFocus()
+        if (data.select)
+            selectText(data.select)
+        else
+            editor.textArea.cursorPosition = data.caret ? positionOf(data.caret) + 1 : data.caretAt
+        runCommand({link: "https://example.org"})
+        tryVerify(() => editor.textArea.activeFocus, 1000, "the editor keeps the focus")
+        keyClick(Qt.Key_End)
+        typeText(" more")
+        wait(0)
+        compare(editor.text, data.written)
+        compare(editor.formatAt(positionOf("more")).link, "")
+        // The text after the link is one undo step with the typing.
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(editor.text, data.written.replace(" more", ""))
+    }
+
+    function test_typingInsideALinkLabelExtendsIt() {
+        editor.text = "See [docs](https://example.org) here"
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = positionOf("docs") + 2
+        typeText("XY")
+        wait(0)
+        compare(editor.text, "See [doXYcs](https://example.org) here")
+        // The caret at the end of a link made by the button, then moved into it and back.
+        editor.text = "See docs"
+        editor.forceActiveFocus()
+        selectText("docs")
+        runCommand({link: "https://example.org"})
+        tryVerify(() => editor.textArea.activeFocus, 1000, "the editor keeps the focus")
+        editor.textArea.cursorPosition = positionOf("docs") + 2
+        typeText("XY")
+        wait(0)
+        compare(editor.text, "See [doXYcs](https://example.org)")
+    }
+
     // One Undo after the link returns the typed characters as plain text.
     function test_typedLinkUndo() {
         editor.text = "Start"
