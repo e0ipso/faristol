@@ -32,8 +32,12 @@ public:
 
     // The size of a chunk of a long body and the size of the window, in characters of Markdown. A
     // window move while scrolling loads one chunk, which keeps the move within a frame budget.
-    static constexpr qsizetype ChunkSize = 8 * 1024;
+    static constexpr qsizetype ChunkSize = 4 * 1024;
     static constexpr qsizetype WindowSize = 64 * 1024;
+    // The size of the window after a jump to a chunk away from it, such as Ctrl+End or a find step
+    // (JOPL-0226). Every chunk of such a window is new to the document, so a smaller one keeps the
+    // jump within the stall budget; scrolling then adds chunks until the window has WindowSize.
+    static constexpr qsizetype JumpSize = 2 * ChunkSize;
 
     // Holds the chunks with the chunks from `first` up to `last` in the window.
     void reset(const QList<Chunk> &chunks, qsizetype first, qsizetype last);
@@ -48,18 +52,21 @@ public:
     // Puts the chunks from `first` up to `last` in the window.
     void setRange(qsizetype first, qsizetype last);
 
-    // The Markdown before and after the window.
-    const QString &before() const;
-    const QString &after() const;
+    // The characters of Markdown before and after the window.
+    qsizetype sizeBefore() const;
+    qsizetype sizeAfter() const;
+    // The body: the Markdown before the window, `window` and the Markdown after it.
+    QString body(const QString &window) const;
 
     // The chunk that holds the body's character at `offset`, counting each chunk's Markdown.
     qsizetype chunkAt(qsizetype offset) const;
     // The Markdown offset in the body where the chunk starts.
     qsizetype offsetOf(qsizetype chunk) const;
-    // A window of at least WindowSize characters, or all chunks, with `chunk` in its middle.
-    std::pair<qsizetype, qsizetype> rangeAround(qsizetype chunk) const;
+    // A window of at least `minimum` characters, or all chunks, with `chunk` in its middle.
+    std::pair<qsizetype, qsizetype> rangeAround(qsizetype chunk, qsizetype minimum = WindowSize) const;
     // The window for `chunk`: when it is in the window or next to it, the window moves by as few
-    // chunks as keep a chunk on each side of it; otherwise see rangeAround().
+    // chunks as keep a chunk on each side of it, and keeps chunks while it is smaller than
+    // WindowSize; otherwise it is rangeAround(chunk, JumpSize).
     std::pair<qsizetype, qsizetype> rangeFor(qsizetype chunk) const;
     // The characters of Markdown of the chunks from `from` up to `to`.
     qsizetype sizeOf(qsizetype from, qsizetype to) const;
@@ -70,20 +77,21 @@ public:
     // The chunk outside the window that holds the match `index` of all the body's matches, where the
     // window has `windowMatches` of them, or -1 when the match is in the window or does not exist.
     qsizetype chunkOfMatch(const QString &term, Qt::CaseSensitivity sensitivity, int index, int windowMatches) const;
+    // The nearest chunk after the window, or before it, that has a match of `term`, or -1.
+    qsizetype nearestMatch(const QString &term, Qt::CaseSensitivity sensitivity, bool after) const;
     // The non-overlapping occurrences of `term` in `text`.
     static int countMatches(const QString &text, const QString &term, Qt::CaseSensitivity sensitivity);
 
 private:
     int matchesIn(qsizetype chunk, const QString &term, Qt::CaseSensitivity sensitivity) const;
-    void join();
 
     QList<Chunk> m_chunks;
     qsizetype m_first = 0;
     qsizetype m_last = 0;
-    QString m_before;
-    QString m_after;
+    qsizetype m_sizeBefore = 0;
+    qsizetype m_sizeAfter = 0;
     // The match count of each chunk for the last term, so typing with the find bar open counts again
-    // only in the window.
+    // only in the window, and a window move counts again only in the chunks whose text changed.
     mutable QString m_countedTerm;
     mutable Qt::CaseSensitivity m_countedSensitivity = Qt::CaseSensitive;
     mutable QList<int> m_counts;

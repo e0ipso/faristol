@@ -95,8 +95,9 @@ public:
     // Forgets the caret outside the window, after the editor placed a new one.
     Q_INVOKABLE void forgetCaret();
     // The matches of the term in the text that the body shows before and after the window, {before,
-    // after}, counted as the find bar counts them in the window.
-    Q_INVOKABLE QVariantMap outsideMatches(const QString &term, bool caseSensitive) const;
+    // after}, counted as the find bar counts them in the window. The chunks of the nearest matches
+    // outside the window load ahead of a find step to them (JOPL-0226).
+    Q_INVOKABLE QVariantMap outsideMatches(const QString &term, bool caseSensitive);
     // Moves the window to the match `index` of all the body's matches of the term when the match is
     // outside it; `windowMatches` is the number of matches in the window. Returns whether it moved.
     Q_INVOKABLE bool showMatch(const QString &term, bool caseSensitive, int index, int windowMatches);
@@ -248,14 +249,17 @@ private:
     MarkdownWindow m_window;
     // Undo or redo is moving the window back or forward; see replayWindowMove().
     bool m_replaying = false;
-    // Chunks next to the window, loaded or loading, by chunk; see prefetchChunks(). New segments are
-    // numbered from m_segmentReserve.
+    // Chunks next to the window and chunks that a jump would load, loaded or loading, by chunk; see
+    // prefetchChunks(). New segments are numbered from m_segmentReserve.
     static constexpr qsizetype PrefetchChunks = 2;
     QHash<qsizetype, std::shared_ptr<Prefetched>> m_prefetched;
     int m_segmentReserve = 0;
     // The caret outside the window: its chunk and its position in the text the chunk shows, or -1.
     qsizetype m_caretChunk = -1;
     int m_caretOffset = 0;
+    // The last term that find counted outside the window; see outsideMatches().
+    QString m_findTerm;
+    Qt::CaseSensitivity m_findSensitivity = Qt::CaseSensitive;
     QString m_definitions;
     QList<int> m_next;
     mutable MarkdownWriteCache m_cache;

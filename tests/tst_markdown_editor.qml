@@ -255,6 +255,53 @@ TestCase {
         tryCompare(editor, "text", edited, 5000, "untouched chunks save byte for byte")
     }
 
+    function test_windowedBodiesSaveByteForByte_data() {
+        return test_untouchedBodiesSaveByteForByte_data()
+    }
+
+    // JOPL-0226: a body edited in a window saves the chunks that no edit changed byte for byte, wherever
+    // the window moves. Each construct comes again every few kilobytes, so the chunks start and end
+    // next to all of them.
+    function test_windowedBodiesSaveByteForByte(data) {
+        const parts = []
+        for (let index = 0; index < 90; ++index)
+            parts.push(longFiller(3 * 1024), data.body)
+        const body = parts.join("\n\n")
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        verify(editor.windowed, "a long body is edited in a window")
+        const document = markdownDocument()
+        const flickable = editor.textArea.parent.parent as Flickable
+        compare(editor.text, body)
+        touch(0)
+        tryCompare(editor, "text", body, 5000, "the window at the start writes its chunks unchanged")
+
+        // The window moves on, one or two chunks at a time, to the end of the body.
+        for (let step = 0; step < 300 && document.charactersAfter > 0; ++step) {
+            flickable.contentY = flickable.contentHeight - flickable.height
+            wait(0)
+            wait(0)
+        }
+        compare(document.charactersAfter, 0, "scrolling reaches the end of the body")
+        compare(editor.text, body)
+        touch(editor.textArea.length)
+        tryCompare(editor, "text", body, 5000, "the window at the end writes its chunks unchanged")
+
+        // Jumps load the window from the chunks' Markdown.
+        keyClick(Qt.Key_Home, Qt.ControlModifier)
+        compare(document.charactersBefore, 0)
+        touch(0)
+        tryCompare(editor, "text", body, 5000)
+        editor.scrollTo(0.5)
+        verify(document.charactersBefore > 0 && document.charactersAfter > 0)
+        touch(Math.floor(editor.textArea.length / 2))
+        tryCompare(editor, "text", body, 5000, "the window in the middle writes its chunks unchanged")
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        compare(document.charactersAfter, 0)
+        touch(editor.textArea.length)
+        tryCompare(editor, "text", body, 5000)
+    }
+
     // JOPL-0216: scrolling can take the caret's text out of the window. The next key acts at the caret,
     // as in a short note, and the window moves back to it.
     function test_keyAfterScrollingGoesToTheCaret() {
@@ -279,9 +326,14 @@ TestCase {
         verify(shown().includes("ZParagraph 60 has"))
         compare(editor.textArea.cursorPosition, positionOf("ZParagraph 60 ") + 1)
 
-        // A caret placed after the move stays where it was placed.
-        flickable.contentY = flickable.contentHeight - flickable.height
-        tryVerify(() => !shown().includes("ZParagraph 60 "), 5000)
+        // A caret placed after the move stays where it was placed. The window that the key moved to is
+        // small and grows as the view scrolls on, before its first chunks leave (JOPL-0226).
+        for (let step = 0; step < 60 && shown().includes("ZParagraph 60 "); ++step) {
+            flickable.contentY = flickable.contentHeight - flickable.height
+            wait(0)
+            wait(0)
+        }
+        verify(!shown().includes("ZParagraph 60 "), "the edited text left the window")
         for (let step = 0; step < 3; ++step) {
             flickable.contentY = flickable.contentHeight - flickable.height
             wait(0)

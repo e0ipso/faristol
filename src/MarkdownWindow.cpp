@@ -26,7 +26,8 @@ const QList<MarkdownWindow::Chunk> &MarkdownWindow::chunks() const
 MarkdownWindow::Chunk &MarkdownWindow::chunk(qsizetype index)
 {
     // The caller may change the text that the chunk shows.
-    m_counts.clear();
+    if (index < m_counts.size())
+        m_counts[index] = -1;
     return m_chunks[index];
 }
 
@@ -49,34 +50,31 @@ void MarkdownWindow::setRange(qsizetype first, qsizetype last)
 {
     m_first = std::clamp<qsizetype>(first, 0, m_chunks.size());
     m_last = std::clamp<qsizetype>(last, m_first, m_chunks.size());
-    m_counts.clear();
-    join();
+    // The Markdown outside the window joins only when the body is written (JOPL-0226).
+    m_sizeBefore = sizeOf(0, m_first);
+    m_sizeAfter = sizeOf(m_last, m_chunks.size());
 }
 
-const QString &MarkdownWindow::before() const
+qsizetype MarkdownWindow::sizeBefore() const
 {
-    return m_before;
+    return m_sizeBefore;
 }
 
-const QString &MarkdownWindow::after() const
+qsizetype MarkdownWindow::sizeAfter() const
 {
-    return m_after;
+    return m_sizeAfter;
 }
 
-void MarkdownWindow::join()
+QString MarkdownWindow::body(const QString &window) const
 {
-    const auto joined = [this](qsizetype from, qsizetype to) {
-        qsizetype size = 0;
-        for (qsizetype index = from; index < to; ++index)
-            size += m_chunks[index].markdown.size();
-        QString out;
-        out.reserve(size);
-        for (qsizetype index = from; index < to; ++index)
-            out += m_chunks[index].markdown;
-        return out;
-    };
-    m_before = joined(0, m_first);
-    m_after = joined(m_last, m_chunks.size());
+    QString out;
+    out.reserve(m_sizeBefore + window.size() + m_sizeAfter);
+    for (qsizetype index = 0; index < m_first; ++index)
+        out += m_chunks[index].markdown;
+    out += window;
+    for (qsizetype index = m_last; index < m_chunks.size(); ++index)
+        out += m_chunks[index].markdown;
+    return out;
 }
 
 qsizetype MarkdownWindow::chunkAt(qsizetype offset) const
@@ -98,7 +96,7 @@ qsizetype MarkdownWindow::offsetOf(qsizetype chunk) const
     return offset;
 }
 
-std::pair<qsizetype, qsizetype> MarkdownWindow::rangeAround(qsizetype chunk) const
+std::pair<qsizetype, qsizetype> MarkdownWindow::rangeAround(qsizetype chunk, qsizetype minimum) const
 {
     if (m_chunks.isEmpty())
         return {0, 0};
@@ -106,7 +104,7 @@ std::pair<qsizetype, qsizetype> MarkdownWindow::rangeAround(qsizetype chunk) con
     qsizetype to = from + 1;
     qsizetype size = m_chunks[from].markdown.size();
     // Alternately add the chunk after and the chunk before, so the chunk stays in the middle.
-    for (bool after = true; size < WindowSize && (from > 0 || to < m_chunks.size()); after = !after) {
+    for (bool after = true; size < minimum && (from > 0 || to < m_chunks.size()); after = !after) {
         if (after && to < m_chunks.size())
             size += m_chunks[to++].markdown.size();
         else if (!after && from > 0)
@@ -119,7 +117,7 @@ std::pair<qsizetype, qsizetype> MarkdownWindow::rangeFor(qsizetype chunk) const
 {
     const qsizetype count = m_chunks.size();
     if (m_last <= m_first || chunk < m_first - 1 || chunk > m_last)
-        return rangeAround(chunk);
+        return rangeAround(chunk, JumpSize);
     qsizetype from = std::min(m_first, std::max<qsizetype>(chunk - 1, 0));
     qsizetype to = std::max(m_last, std::min(chunk + 2, count));
     // The chunks on the side the window moves away from go while the rest is large enough.
@@ -193,6 +191,24 @@ qsizetype MarkdownWindow::chunkOfMatch(const QString &term, Qt::CaseSensitivity 
         index -= matchesIn(chunk, term, sensitivity);
         if (index < 0)
             return chunk;
+    }
+    return -1;
+}
+
+qsizetype MarkdownWindow::nearestMatch(const QString &term, Qt::CaseSensitivity sensitivity, bool after) const
+{
+    if (term.isEmpty())
+        return -1;
+    if (after) {
+        for (qsizetype chunk = m_last; chunk < m_chunks.size(); ++chunk) {
+            if (matchesIn(chunk, term, sensitivity) > 0)
+                return chunk;
+        }
+    } else {
+        for (qsizetype chunk = m_first - 1; chunk >= 0; --chunk) {
+            if (matchesIn(chunk, term, sensitivity) > 0)
+                return chunk;
+        }
     }
     return -1;
 }

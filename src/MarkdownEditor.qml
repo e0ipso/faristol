@@ -373,30 +373,44 @@ FocusScope {
                 border.color: area.activeFocus ? K.Theme.focusColor : area.hovered ? K.Theme.hoverColor : "transparent"
             }
 
-            // The code blocks with text near the view: the view and one view height above and below
-            // it. A long note draws the frames of these only (JOPL-0212). The list changes only when
-            // they do, so scrolling keeps the frames that stay near the view.
+            // The items, {start, end}, with text near the view: the view and one view height above and
+            // below it.
+            function nearView(items: var): var {
+                const flickable = scroll.contentItem as Flickable
+                if (!flickable || !items.length)
+                    return items
+                const first = area.positionAt(0, Math.max(0, flickable.contentY - flickable.height))
+                const last = area.positionAt(area.width, flickable.contentY + 2 * flickable.height)
+                return items.filter(item => item.end >= first && item.start <= last)
+            }
+            // The code blocks near the view. A long note draws the frames of these only (JOPL-0212).
+            // The list changes only when they do, so scrolling keeps the frames that stay near the view.
             property var shownCodeBlocks: []
             function updateShownCodeBlocks() {
-                const flickable = scroll.contentItem as Flickable
-                const blocks = markdownDocument.codeBlocks
-                let shown = blocks
-                if (flickable && blocks.length) {
-                    const first = area.positionAt(0, Math.max(0, flickable.contentY - flickable.height))
-                    const last = area.positionAt(area.width, flickable.contentY + 2 * flickable.height)
-                    shown = blocks.filter(block => block.end >= first && block.start <= last)
-                }
+                const shown = area.nearView(markdownDocument.codeBlocks)
                 if (JSON.stringify(shown) !== JSON.stringify(area.shownCodeBlocks))
                     area.shownCodeBlocks = shown
+            }
+            // The find matches near the view, which the editor marks. A long note has many matches in
+            // its window, and the marks of all of them made each window move stall (JOPL-0226).
+            property var shownMatches: []
+            function updateShownMatches() {
+                const shown = area.nearView(findBar.matches)
+                if (JSON.stringify(shown) !== JSON.stringify(area.shownMatches))
+                    area.shownMatches = shown
+            }
+            function updateShown() {
+                area.updateShownCodeBlocks()
+                area.updateShownMatches()
             }
             onContentHeightChanged: {
                 // The first run of a long body goes in at the caret and moves it to the run's end.
                 if (markdownDocument.loading && area.cursorPosition !== 0)
                     editor.showStart()
-                area.updateShownCodeBlocks()
+                area.updateShown()
             }
             onWidthChanged: {
-                area.updateShownCodeBlocks()
+                area.updateShown()
                 Qt.callLater(editor.measureWindow)
             }
             Connections {
@@ -406,14 +420,20 @@ FocusScope {
                 }
             }
             Connections {
+                target: findBar
+                function onMatchesChanged() {
+                    area.updateShownMatches()
+                }
+            }
+            Connections {
                 target: scroll.contentItem as Flickable
                 function onContentYChanged() {
-                    area.updateShownCodeBlocks()
+                    area.updateShown()
                     if (editor.windowed)
                         Qt.callLater(editor.followView)
                 }
                 function onHeightChanged() {
-                    area.updateShownCodeBlocks()
+                    area.updateShown()
                     if (editor.windowed)
                         Qt.callLater(editor.followView)
                 }
@@ -440,10 +460,10 @@ FocusScope {
                     Accessible.ignored: true
                 }
             }
-            // The find matches, in the theme's selection color, behind the text. The current match
-            // is the selection. A match that wraps is marked on its first line.
+            // The find matches near the view, in the theme's selection color, behind the text. The
+            // current match is the selection. A match that wraps is marked on its first line.
             Repeater {
-                model: findBar.matches
+                model: area.shownMatches
                 Rectangle {
                     id: matchMark
                     objectName: "findMatch"
