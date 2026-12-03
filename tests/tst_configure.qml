@@ -106,6 +106,59 @@ TestCase {
         compare(win.connectedPort, 41185)
     }
 
+    // JOPL-0193: a typed port is stored and applied once, when the edit ends with Return, Tab or
+    // closing the dialog. The arrow keys and the spin buttons still store the port at once.
+    function test_typedPortIsStoredWhenTypingEnds() {
+        openWindow()
+        let dialog = openWithShortcut()
+        let port = findChild(dialog.contentItem, "portPreference")
+        tryCompare(port, "activeFocus", true)
+        const stored = () => fixture.settingsValues()["Connection/port"]
+        const applied = []
+        const record = () => applied.push(win.connectedPort)
+        win.connectedPortChanged.connect(record)
+        const type = keys => {
+            keyClick(Qt.Key_A, Qt.ControlModifier)
+            for (const key of keys)
+                keyClick(key)
+        }
+
+        type([Qt.Key_4, Qt.Key_1, Qt.Key_1, Qt.Key_8, Qt.Key_5])
+        compare(port.value, 41185)
+        compare(stored(), undefined, "Typing stores no intermediate port")
+        compare(applied, [], "Typing applies no intermediate port")
+        keyClick(Qt.Key_Return)
+        compare(Number(stored()), 41185)
+        compare(applied, [41185], "Return stores and applies the port once")
+
+        keyClick(Qt.Key_Up)
+        compare(Number(stored()), 41186, "The Up key stores the port at once")
+        keyClick(Qt.Key_Down)
+        compare(Number(stored()), 41185, "The Down key stores the port at once")
+        verify(waitForPolish(win))
+        verify(port.up.indicator.width > 0 && port.up.indicator.height > 0)
+        mouseClick(port.up.indicator)
+        compare(Number(stored()), 41186, "The up button stores the port at once")
+        compare(applied, [41185, 41186, 41185, 41186])
+
+        port.forceActiveFocus()
+        type([Qt.Key_7, Qt.Key_0])
+        compare(Number(stored()), 41186, "Typing stores no intermediate port")
+        keyClick(Qt.Key_Tab)
+        compare(Number(stored()), 70, "Leaving the field stores the port")
+        compare(applied, [41185, 41186, 41185, 41186, 70])
+
+        port.forceActiveFocus()
+        type([Qt.Key_5, Qt.Key_5, Qt.Key_5])
+        compare(Number(stored()), 70, "Typing stores no intermediate port")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+        compare(Number(stored()), 555, "Closing the dialog stores the port")
+        compare(win.connectedPort, 555)
+        compare(applied, [41185, 41186, 41185, 41186, 70, 555])
+        win.connectedPortChanged.disconnect(record)
+    }
+
     function test_restoreDefaults() {
         const folder = fixture.makeSyncFolder(JSON.stringify({
             version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"

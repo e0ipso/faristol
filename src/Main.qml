@@ -3187,6 +3187,8 @@ C.ApplicationWindow {
         onReset:win.restoreDefaultPreferences()
         onAboutToShow:syncFolder=win.librarySource === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
         onOpened:configurePage.focusFirstField()
+        // Closing the dialog ends a port edit, so a typed port is stored (JOPL-0193).
+        onAboutToHide:configurePage.commitPort()
         onClosed:win.restoreFocus("view")
     }
     ImportWizard {

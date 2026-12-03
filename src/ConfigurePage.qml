@@ -123,6 +123,14 @@ K.Page {
         portBox.forceActiveFocus(Qt.TabFocusReason)
     }
 
+    // Reports a typed port once the edit ends: Return, leaving the field, or closing the dialog
+    // (JOPL-0193). The spin box keeps its last valid value, so text that is not a port reports
+    // nothing new.
+    function commitPort() {
+        if (page.portEditable && portBox.value !== page.port)
+            page.portEdited(portBox.value)
+    }
+
     ColumnLayout {
         id: form
         anchors.fill: parent
@@ -188,7 +196,27 @@ K.Page {
                     valueFromText: (text, locale) => Number(text)
                     Accessible.name: qsTr("Web Clipper port")
                     Accessible.description: portStatus.visible ? portStatus.text : portSetting.description
-                    onValueModified: page.portEdited(value)
+                    // The desktop style sets the value from each typed valid prefix and reports it
+                    // as modified before the field reports its new text. The arrow keys and the spin
+                    // buttons change the value, and so the text, before they report it. So a
+                    // modified value that the last reported text already shows is a step and is
+                    // stored at once; a typed value waits for commitPort (JOPL-0193).
+                    // Not a binding: it must not follow a typed value before the text does.
+                    property string shownText
+                    Component.onCompleted: shownText = (contentItem as TextInput).text
+                    onValueModified: {
+                        if (Number(shownText) === value)
+                            page.portEdited(value)
+                    }
+                    Connections {
+                        target: portBox.contentItem as TextInput
+                        function onTextChanged() {
+                            portBox.shownText = (portBox.contentItem as TextInput).text
+                        }
+                        function onEditingFinished() {
+                            page.commitPort()
+                        }
+                    }
                 }
             }
             K.InlineMessage {
