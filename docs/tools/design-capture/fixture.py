@@ -11,6 +11,7 @@ A server prints its random loopback port on the first line of stdout.
 import json
 import re
 import sys
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -104,6 +105,29 @@ def covers(books):
     return "\n".join(["[NotebookCovers]", *lines]) + "\n"
 
 
+def fold(text):
+    """Lowercase text without accents, as Joplin's search compares it."""
+    return "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
+
+
+def search(notes_by_id, query):
+    """GET /search for notes: a phrase in quotes, or one word with a trailing * as a prefix (JOPL-0213).
+
+    The notes whose title or body holds the text, in pages of `limit` rows. Tag queries match nothing:
+    the fixture notes have no tags.
+    """
+    text = query.get("query", [""])[0].strip()
+    if query.get("type", ["note"])[0] != "note" or not text or text.startswith("tag:"):
+        return dict(items=[], has_more=False)
+    needle = fold(text.strip('"').rstrip("*"))
+    rows = [note for note in notes_by_id.values() if needle in fold(note["title"]) or needle in fold(note["body"])]
+    limit = min(max(int(query.get("limit", ["100"])[0]), 1), 100)
+    page = max(int(query.get("page", ["1"])[0]), 1)
+    names = [name for name in query.get("fields", [""])[0].split(",") if name]
+    items = [{name: note.get(name) for name in names} if names else note for note in rows[(page - 1) * limit:page * limit]]
+    return dict(items=items, has_more=page * limit < len(rows))
+
+
 class CaptureFixture(BaseHTTPRequestHandler):
     def do_GET(self):
         parts = urlsplit(self.path)
@@ -122,6 +146,8 @@ class CaptureFixture(BaseHTTPRequestHandler):
             data = dict(items=list(notes_by_id.values()), has_more=False)
         elif parts.path.startswith("/notes/") and parts.path[7:] in notes_by_id:
             data = notes_by_id[parts.path[7:]]
+        elif parts.path == "/search":
+            data = search(notes_by_id, parse_qs(parts.query))
         elif parts.path.startswith("/resources/"):
             self.send_resource(parts.path[11:].split("/"), parse_qs(parts.query).get("fields", [""])[0])
             return
