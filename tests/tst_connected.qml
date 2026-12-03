@@ -1625,6 +1625,9 @@ TestCase {
     function test_leaveEditorFocus_data() {
         return [
             {tag: "Save", change: true, leave: "save"},
+            // With the sidebar hidden or narrow, Save gives the focus to the reader (JOPL-0206).
+            {tag: "Save, sidebar hidden", change: true, leave: "save", hideSidebar: true},
+            {tag: "Save, narrow window", change: true, leave: "save", width: 720},
             {tag: "Cancel", change: false, leave: "cancel"},
             {tag: "Discard", change: true, leave: "discard"}
         ]
@@ -1632,7 +1635,9 @@ TestCase {
 
     function test_leaveEditorFocus(data) {
         resetFixture("Original Markdown")
-        connectFixture()
+        if (data.hideSidebar)
+            fixture.setSetting("Layout/showSidebar", false)
+        connectFixture(data.width ? {width: data.width, height: narrowHeight} : undefined)
         openFixtureNotebook()
         const body = findChild(win.contentItem, "draftBody")
         keyClick(Qt.Key_F2)
@@ -1650,7 +1655,20 @@ TestCase {
             }
         }
         tryCompare(win, "editing", false)
-        expectReaderFocus(data.tag)
+        if (data.hideSidebar || data.width) {
+            verify(!win.sidebarShown, data.tag + ": the sidebar is hidden")
+            expectNoteFocus(data.tag)
+        } else {
+            expectReaderFocus(data.tag)
+        }
+    }
+
+    // The reader of the open note, which takes focus after Save while the sidebar is hidden.
+    function expectNoteFocus(description) {
+        const reader = findChild(win.contentItem, "readerScroll")
+        tryVerify(() => win.activeFocusItem === reader, 5000,
+                  description + ": focus is on " + win.activeFocusItem)
+        verify(win.shown(win.activeFocusItem), description + ": the focused reader is visible")
     }
 
     function test_discardDraft_data() {

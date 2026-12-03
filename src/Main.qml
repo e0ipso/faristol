@@ -1079,6 +1079,13 @@ C.ApplicationWindow {
         }
         return !!item
     }
+    // Elides each word that is wider than a line, so wrapped text breaks only between words.
+    function fitWords(text, metrics, lineWidth) {
+        if (lineWidth <= 0)
+            return text
+        return text.split(/(\s+)/).map(part => /^\s*$/.test(part) || metrics.advanceWidth(part) <= lineWidth
+            ? part : metrics.elidedText(part, Text.ElideRight, lineWidth)).join("")
+    }
     // The KDE style draws keyboard focus for the Tab reason, as on the note open Retry button.
     function focusFirstOf(items) {
         const item = items.find(candidate => shown(candidate) && candidate.enabled)
@@ -1388,6 +1395,10 @@ C.ApplicationWindow {
             return
         }
         editing=false;creating=false;problem="";clearReload();readNote(n)
+        // readNote() focuses the note's sidebar row. With the sidebar hidden, the reader takes
+        // the focus from the closed draft (JOPL-0206).
+        if (!sidebarShown)
+            focusNote()
         confirm(qsTr("Saved"))
     }
     function confirm(text) {
@@ -2529,12 +2540,17 @@ C.ApplicationWindow {
                             motif:sidebar.artwork?.motif ?? 0
                         }
                         Txt {
+                            id:sidebarTitle
+                            readonly property string fullText:win.book ? win.label(win.book) : ""
                             objectName:"sidebarTitle"
                             Layout.fillWidth:true;Layout.leftMargin:sidebar.inset;Layout.rightMargin:sidebar.inset
                             Layout.topMargin:sidebar.inset;Layout.bottomMargin:K.Units.smallSpacing
-                            text:win.book ? win.label(win.book) : ""
+                            // The title wraps only between words; a word wider than the line is elided (JOPL-0206).
+                            text:win.fitWords(fullText,titleMetrics,width-leftPadding-rightPadding)
+                            Accessible.name:fullText
                             maximumLineCount:2;elide:Text.ElideRight
-                            font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.Wrap
+                            font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.WordWrap
+                            FontMetrics {id:titleMetrics;font:sidebarTitle.font}
                         }
                         ListView {
                             id:toc

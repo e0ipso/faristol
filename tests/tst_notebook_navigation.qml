@@ -697,6 +697,17 @@ TestCase {
         verify(waitForPolish(win))
         compare(sidebar.width, mixedWidth)
         verify(sidebarEntry("gate", list).highlighted)
+        // The overlay's title breaks only between words: a word wider than the line is elided
+        // and keeps its full accessible name (JOPL-0206).
+        compare(title.Accessible.name, "Procedures")
+        titleMetrics.font = title.font
+        const lineWidth = title.width - title.leftPadding - title.rightPadding
+        verify(titleMetrics.advanceWidth("Procedures") > lineWidth, "The fixture title is wider than the line")
+        verify(title.text.endsWith("…") && "Procedures".startsWith(title.text.slice(0, -1)),
+               "The title is elided: " + title.text)
+        compare(title.lineCount, 1)
+        for (const word of title.text.split(/\s+/))
+            verify(titleMetrics.advanceWidth(word) <= lineWidth, "\"" + word + "\" fits the line")
     }
 
     // Live accessibility tree (JOPL-0090): the tree that AT-SPI publishes, not only the item tree.
@@ -931,6 +942,7 @@ TestCase {
     }
 
     TextMetrics { id: promptMetrics }
+    FontMetrics { id: titleMetrics }
 
     function test_toolbarSpacing_data() {
         return [
