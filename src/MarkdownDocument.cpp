@@ -770,6 +770,70 @@ private:
     bool m_opening;
 };
 
+// A Redo step that a window move kept (JOPL-0228). In the document, the text from the start of
+// `chunk` is `prefix` and then `before`, which the step makes `fragment`. While the step is read,
+// `position` and `removed` are where it changes the document and how many characters it replaces.
+struct MarkdownDocument::RedoStep {
+    qsizetype chunk = 0;
+    QString prefix;
+    QString before;
+    QTextDocumentFragment fragment;
+    int position = 0;
+    int removed = 0;
+};
+
+// A window move takes the steps of the document's redo stack before its edits drop them, and they
+// wait behind this item, which it leaves on the redo stack in their place (JOPL-0228). Redo of the
+// item applies the next step as a new edit after it. From then on the item changes nothing, so Undo
+// and Redo pass it as they pass a window move.
+class MarkdownDocument::WindowRedo : public QAbstractUndoItem
+{
+public:
+    WindowRedo(MarkdownDocument *owner, std::shared_ptr<const QList<RedoStep>> steps, qsizetype index)
+        : m_owner(owner)
+        , m_steps(std::move(steps))
+        , m_index(index)
+    {
+    }
+    ~WindowRedo() override
+    {
+        if (m_owner && m_owner->m_waitingRedo == this)
+            m_owner->m_waitingRedo = nullptr;
+    }
+    void undo() override
+    {
+        if (m_applied && m_owner)
+            m_owner->passKeptRedo(true);
+    }
+    void redo() override
+    {
+        if (!m_owner)
+            return;
+        if (m_applied) {
+            m_owner->passKeptRedo(false);
+            return;
+        }
+        if (m_owner->m_keepingRedo && m_owner->m_waitingRedo == this)
+            m_owner->m_keptChange.waiting = true;
+        if (m_owner->m_keepingRedo || m_owner->m_waitingRedo != this)
+            return;
+        m_applied = true;
+        m_owner->m_waitingRedo = nullptr;
+        m_owner->redoKeptStep(m_steps, m_index);
+    }
+    // The steps that wait behind the item, from the next one on.
+    QList<RedoStep> waiting() const
+    {
+        return m_steps->mid(m_index);
+    }
+
+private:
+    QPointer<MarkdownDocument> m_owner;
+    std::shared_ptr<const QList<RedoStep>> m_steps;
+    qsizetype m_index;
+    bool m_applied = false;
+};
+
 // The window's Markdown cut at its chunks (see cutWindow()): where each chunk of the window starts in
 // the Markdown and in the document. A position is -1 where the document cannot be cut.
 struct MarkdownDocument::WindowCut {
@@ -817,6 +881,13 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument *textDocument)
     if (QTextDocument *current = document()) {
         connect(current, &QTextDocument::contentsChanged, this, &MarkdownDocument::scheduleUpdate);
         connect(current, &QTextDocument::contentsChange, this, [this](int position, int removed, int added) {
+            if (m_keepingRedo) {
+                m_keptChange.position = position;
+                m_keptChange.removed = removed;
+                m_keptChange.added = added;
+                ++m_keptChange.changes;
+                return;
+            }
             markChanged(position, added);
             endBlockFormatAfterBreak(position, added);
             endTypedLink(position, removed, added);
@@ -2007,13 +2078,19 @@ int MarkdownDocument::chunkOfSegment(int segment) const
 // Where the first block of the window's chunk is, or 0 when none of its blocks is left.
 int MarkdownDocument::chunkPosition(qsizetype chunk) const
 {
+    return std::max(chunkStart(chunk), 0);
+}
+
+// Where the first block of the chunk is in the document, or -1 when none is.
+int MarkdownDocument::chunkStart(qsizetype chunk) const
+{
     QTextDocument *source = document();
     for (QTextBlock block = source ? source->begin() : QTextBlock(); block.isValid(); block = block.next()) {
         const QVariant segment = block.blockFormat().property(MarkdownWriter::SegmentProperty);
         if (segment.isValid() && chunkOfSegment(segment.toInt()) == chunk)
             return block.position();
     }
-    return 0;
+    return -1;
 }
 
 // The window's Markdown and where each of its chunks starts. A chunk starts at the first part whose
@@ -2098,6 +2175,8 @@ QVariantMap MarkdownDocument::moveWindowTo(qsizetype wanted, qsizetype offset, i
     const qsizetype last = m_window.last();
     if (from == first && to == last)
         return {};
+    // The edits of the move would drop the steps that Redo has; they wait for Redo instead.
+    const std::shared_ptr<const QList<RedoStep>> redo = target->isRedoAvailable() ? keepRedo(target) : nullptr;
 
     // The window's chunks take the Markdown they write now, which those that leave keep. A chunk that
     // still has the Markdown it came in with shows the text it showed then.
@@ -2198,7 +2277,8 @@ QVariantMap MarkdownDocument::moveWindowTo(qsizetype wanted, qsizetype offset, i
     {
         const QScopedValueRollback loading(m_loading, true);
         const bool modified = target->isModified();
-        // With nothing to undo, the move is part of how the body shows, as loading is.
+        // With nothing to undo, the move is part of how the body shows, as loading is. Any steps for
+        // Redo are kept above, so this drops nothing.
         if (!undoable)
             target->setUndoRedoEnabled(false);
         // The window takes its new range first: the editor reacts to each change below, and find
@@ -2301,6 +2381,8 @@ QVariantMap MarkdownDocument::moveWindowTo(qsizetype wanted, qsizetype offset, i
         }
         if (!undoable)
             target->setUndoRedoEnabled(true);
+        if (redo)
+            placeRedo(target, redo, 0);
         target->setModified(modified);
     }
     m_typedLinkEnd = {};
@@ -2426,6 +2508,10 @@ void MarkdownDocument::replayWindowMove(const WindowMove &move, bool forward)
     else
         m_window.reset(move.beforeChunks, move.beforeFirst, move.beforeLast);
     linkWindowSegments();
+    if (m_keepingRedo) {
+        m_keptChange.moved = true;
+        return;
+    }
     m_caretChunk = -1;
     m_replaying = true;
     m_typedLinkEnd = {};
@@ -2440,6 +2526,166 @@ void MarkdownDocument::replayWindowMove(const WindowMove &move, bool forward)
         Q_EMIT windowChanged();
         prefetchChunks();
         Q_EMIT windowRestored(!forward);
+    });
+}
+
+// Takes the steps of the document's redo stack, so a window move can keep them (JOPL-0228): redoes
+// each step and reads what it changed, then undoes them all again, so the document and its stacks are
+// as they were. Steps that only move the window are left out, since the kept steps move the window
+// themselves. Steps already waiting behind a WindowRedo follow. Returns null when nothing waits for
+// Redo or a step cannot be read.
+std::shared_ptr<const QList<MarkdownDocument::RedoStep>> MarkdownDocument::keepRedo(QTextDocument *target)
+{
+    WindowRedo *waiting = m_waitingRedo;
+    QList<RedoStep> steps;
+    bool readable = true;
+    {
+        const QList<MarkdownWindow::Chunk> chunks = m_window.chunks();
+        const qsizetype first = m_window.first();
+        const qsizetype last = m_window.last();
+        const QScopedValueRollback keeping(m_keepingRedo, true);
+        const QScopedValueRollback loading(m_loading, true);
+        // The step that each redo read, or -1.
+        QList<qsizetype> read;
+        // The steps already waiting end the stack, behind `waiting`, which changes nothing here.
+        while (target->isRedoAvailable()) {
+            m_keptChange = {};
+            target->redo();
+            if (m_keptChange.waiting) {
+                read.append(-1);
+                break;
+            }
+            if (m_keptChange.moved || m_keptChange.changes == 0) {
+                read.append(-1);
+                continue;
+            }
+            // One redo makes one change; more would need a step for each.
+            if (m_keptChange.changes > 1)
+                readable = false;
+            RedoStep step;
+            step.position = m_keptChange.position;
+            step.removed = m_keptChange.removed;
+            // A change can reach the paragraph separator after the last block, which no cursor selects.
+            const int added = std::min(m_keptChange.added, target->characterCount() - 1 - step.position);
+            QTextCursor range(target);
+            range.setPosition(step.position);
+            range.setPosition(step.position + std::max(added, 0), QTextCursor::KeepAnchor);
+            step.fragment = QTextDocumentFragment(range);
+            read.append(steps.size());
+            steps.append(step);
+        }
+        for (qsizetype index = read.size() - 1; index >= 0; --index) {
+            target->undo();
+            if (read[index] >= 0 && !anchorRedoStep(target, &steps[read[index]]))
+                readable = false;
+        }
+        m_window.reset(chunks, first, last);
+        linkWindowSegments();
+    }
+    if (!readable)
+        return nullptr;
+    if (waiting)
+        steps += waiting->waiting();
+    if (steps.isEmpty())
+        return nullptr;
+    return std::make_shared<const QList<RedoStep>>(std::move(steps));
+}
+
+// Finds where the step changes the document as it is before the step: in which chunk, and the text
+// from the chunk's start up to the end of what it replaces.
+bool MarkdownDocument::anchorRedoStep(QTextDocument *target, RedoStep *step) const
+{
+    step->removed = std::min(step->removed, target->characterCount() - 1 - step->position);
+    if (step->removed < 0)
+        return false;
+    qsizetype chunk = -1;
+    for (QTextBlock block = target->begin(); block.isValid() && block.position() <= step->position; block = block.next()) {
+        const QVariant segment = block.blockFormat().property(MarkdownWriter::SegmentProperty);
+        const int index = segment.isValid() ? chunkOfSegment(segment.toInt()) : -1;
+        if (index >= 0)
+            chunk = index;
+    }
+    const int start = chunk >= 0 ? chunkStart(chunk) : -1;
+    if (start < 0 || start > step->position)
+        return false;
+    QTextCursor range(target);
+    range.setPosition(start);
+    range.setPosition(step->position, QTextCursor::KeepAnchor);
+    step->chunk = chunk;
+    step->prefix = range.selectedText();
+    range.setPosition(step->position);
+    range.setPosition(step->position + step->removed, QTextCursor::KeepAnchor);
+    step->before = range.selectedText();
+    return true;
+}
+
+// Puts a WindowRedo for the steps from `index` on at the end of the document's redo stack: it adds the
+// item as an undo step and undoes it, which changes nothing.
+void MarkdownDocument::placeRedo(QTextDocument *target, std::shared_ptr<const QList<RedoStep>> steps, qsizetype index)
+{
+    const bool modified = target->isModified();
+    auto *item = new WindowRedo(this, std::move(steps), index);
+    {
+        const QScopedValueRollback keeping(m_keepingRedo, true);
+        target->appendUndoItem(item);
+        target->undo();
+    }
+    m_waitingRedo = item;
+    target->setModified(modified);
+}
+
+// Redo reached a WindowRedo. Its step changes the document after the redo ends, as an edit of its own;
+// the steps after it wait behind a new WindowRedo.
+void MarkdownDocument::redoKeptStep(std::shared_ptr<const QList<RedoStep>> steps, qsizetype index)
+{
+    const int generation = m_loadGeneration;
+    QTimer::singleShot(0, this, [this, steps = std::move(steps), index, generation]() {
+        QTextDocument *target = editableDocument();
+        if (generation != m_loadGeneration || !target || !applyRedoStep(target, steps->at(index)))
+            return;
+        if (index + 1 < steps->size())
+            placeRedo(target, steps, index + 1);
+    });
+}
+
+// Moves the window to the step's chunk and makes the step's change, if the text there is still the text
+// the step changes. Returns whether it did.
+bool MarkdownDocument::applyRedoStep(QTextDocument *target, const RedoStep &step)
+{
+    if (!m_window.isActive() || target->isRedoAvailable())
+        return false;
+    if (step.chunk < m_window.first() || step.chunk >= m_window.last())
+        moveWindowTo(step.chunk, 0, -1, -1);
+    const int start = step.chunk >= m_window.first() && step.chunk < m_window.last() ? chunkStart(step.chunk) : -1;
+    const int position = start + int(step.prefix.size());
+    const int end = position + int(step.before.size());
+    if (start < 0 || end > target->characterCount() - 1)
+        return false;
+    QTextCursor cursor(target);
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    if (cursor.selectedText() != step.prefix + step.before)
+        return false;
+    cursor.beginEditBlock();
+    cursor.setPosition(position);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    cursor.insertFragment(step.fragment);
+    cursor.endEditBlock();
+    Q_EMIT redoneAt(cursor.position());
+    return true;
+}
+
+// Undo or Redo passed a WindowRedo whose step is in the document's history now. The editor takes the
+// next step as part of the same command, as after a window move.
+void MarkdownDocument::passKeptRedo(bool undone)
+{
+    if (m_keepingRedo)
+        return;
+    const int generation = m_loadGeneration;
+    QTimer::singleShot(0, this, [this, undone, generation]() {
+        if (generation == m_loadGeneration)
+            Q_EMIT windowRestored(undone);
     });
 }
 

@@ -654,5 +654,7 @@ FocusScope {
             else if (!undone && area.canRedo)
                 area.redo()
         }
+        // Redo of a step that a window move kept leaves the caret where the step ends, as Redo does (JOPL-0228).
+        onRedoneAt: position => area.cursorPosition = position
     }
 }

@@ -383,6 +383,134 @@ TestCase {
         compare(editor.text, body, "find leaves the body as it was")
     }
 
+    // Moves the window of a long body away from its start: by scrolling to the end of the view, with
+    // Ctrl+End, or with find.
+    function moveWindowAway(how) {
+        const document = markdownDocument()
+        if (how === "scroll") {
+            const flickable = editor.textArea.parent.parent as Flickable
+            for (let step = 0; step < 4; ++step) {
+                flickable.contentY = flickable.contentHeight - flickable.height
+                wait(0)
+                wait(0)
+            }
+        } else if (how === "ctrl+end") {
+            keyClick(Qt.Key_End, Qt.ControlModifier)
+        } else {
+            keyClick(Qt.Key_F, Qt.ControlModifier)
+            typeText("Last words")
+            if (document.charactersBefore === 0)
+                keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Escape)
+        }
+        verify(document.charactersBefore > 0, "the window moved")
+    }
+
+    function test_redoAfterWindowMove_data() {
+        return [{tag: "scroll", how: "scroll"}, {tag: "ctrl+end", how: "ctrl+end"}, {tag: "find", how: "find"}]
+    }
+
+    // JOPL-0228: Redo after the window of a long body moves brings the edit back, as in a short note.
+    function test_redoAfterWindowMove(data) {
+        failOnWarning(/moving the window changed/)
+        const body = "# Start\n\n" + longFiller(600 * 1024) + "\n\nLast words here."
+        const edited = "# XStart" + body.slice("# Start".length)
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        editor.textArea.cursorPosition = 0
+        keyClick("X")
+        tryCompare(editor, "text", edited, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        verify(editor.textArea.canRedo)
+        moveWindowAway(data.how)
+        compare(editor.text, body)
+        verify(editor.textArea.canRedo, "the window move keeps Redo")
+        verify(!editor.textArea.canUndo, "the window move is no Undo step")
+        editor.textArea.redo()
+        tryCompare(editor, "text", edited, 5000)
+        verify(shown().startsWith("XStart"), "Redo shows the edit")
+        verify(!editor.textArea.canRedo)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        editor.textArea.redo()
+        tryCompare(editor, "text", edited, 5000)
+    }
+
+    // JOPL-0228: Undo and Redo across several edits and window moves give the text that they give in
+    // a short note, and a new edit ends Redo.
+    function test_undoAndRedoAcrossWindowMoves() {
+        failOnWarning(/moving the window changed/)
+        const body = "# Start\n\n" + longFiller(600 * 1024) + "\n\nLast words here."
+        const first = "# XStart" + body.slice("# Start".length)
+        const second = "# YXStart" + body.slice("# Start".length)
+        const third = second + "!"
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        const document = markdownDocument()
+        editor.textArea.cursorPosition = 0
+        keyClick("X")
+        wait(0)
+        editor.textArea.cursorPosition = 0
+        keyClick("Y")
+        tryCompare(editor, "text", second, 5000)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        keyClick("!")
+        tryCompare(editor, "text", third, 5000)
+
+        // Undo with more to undo, a move, then Redo.
+        editor.textArea.undo()
+        tryCompare(editor, "text", second, 5000)
+        keyClick(Qt.Key_Home, Qt.ControlModifier)
+        compare(document.charactersBefore, 0)
+        editor.textArea.undo()
+        tryCompare(editor, "text", first, 5000)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        verify(document.charactersBefore > 0)
+        editor.textArea.redo()
+        tryCompare(editor, "text", second, 5000)
+        editor.textArea.redo()
+        tryCompare(editor, "text", third, 5000)
+        verify(!editor.textArea.canRedo)
+
+        // Undo all, moves between steps, then Redo all and Undo all again.
+        editor.textArea.undo()
+        tryCompare(editor, "text", second, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", first, 5000)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        verify(!editor.textArea.canUndo)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        keyClick(Qt.Key_Home, Qt.ControlModifier)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        editor.textArea.redo()
+        tryCompare(editor, "text", first, 5000)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        editor.textArea.redo()
+        tryCompare(editor, "text", second, 5000)
+        editor.textArea.redo()
+        tryCompare(editor, "text", third, 5000)
+        verify(!editor.textArea.canRedo)
+        editor.textArea.undo()
+        tryCompare(editor, "text", second, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", first, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+
+        // A new edit after Undo ends Redo, as in a short note.
+        editor.textArea.redo()
+        tryCompare(editor, "text", first, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        keyClick("?")
+        tryCompare(editor, "text", body + "?", 5000)
+        verify(!editor.textArea.canRedo)
+    }
+
     // A body that starts with a table shows formatted, as it does after a paragraph, and so do the
     // blocks after a table (JOPL-0180).
     function test_tableFirstShowsFormatted() {

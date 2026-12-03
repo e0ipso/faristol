@@ -175,25 +175,37 @@ Q_SIGNALS:
     void resourceImageIdsChanged();
     void loadingChanged();
     void windowChanged();
-    // Undo or redo moved the window back or forward (JOPL-0216). The move changed no text, so the
-    // editor undoes (`undone`) or redoes the next step as part of the same command.
+    // Undo or redo moved the window back or forward (JOPL-0216), or passed a step that a window move
+    // left for Redo (JOPL-0228). That changed no text, so the editor undoes (`undone`) or redoes the
+    // next step as part of the same command.
     void windowRestored(bool undone);
+    // Redo applied a step that a window move kept (JOPL-0228); the caret goes to where it ends.
+    void redoneAt(int position);
 
 private:
     struct StagedLoad;
     struct WindowMove;
     class WindowUndo;
+    struct RedoStep;
+    class WindowRedo;
     struct WindowCut;
     struct Prefetched;
 
     WindowCut cutWindow() const;
     int chunkOfSegment(int segment) const;
     int chunkPosition(qsizetype chunk) const;
+    int chunkStart(qsizetype chunk) const;
     void linkWindowSegments();
     QVariantMap moveWindowTo(qsizetype wanted, qsizetype offset, int anchor, int caret);
     std::shared_ptr<QTextDocument> enterChunk(qsizetype index, QList<std::pair<int, int>> *fresh);
     void prefetchChunks();
     void replayWindowMove(const WindowMove &move, bool forward);
+    std::shared_ptr<const QList<RedoStep>> keepRedo(QTextDocument *target);
+    bool anchorRedoStep(QTextDocument *target, RedoStep *step) const;
+    void placeRedo(QTextDocument *target, std::shared_ptr<const QList<RedoStep>> steps, qsizetype index);
+    void redoKeptStep(std::shared_ptr<const QList<RedoStep>> steps, qsizetype index);
+    bool applyRedoStep(QTextDocument *target, const RedoStep &step);
+    void passKeptRedo(bool undone);
     QString serializeWindow(const QList<std::pair<int, int>> *fresh, QList<MarkdownWindow::PartStart> *starts = nullptr) const;
 
     QTextDocument *document() const;
@@ -249,6 +261,21 @@ private:
     MarkdownWindow m_window;
     // Undo or redo is moving the window back or forward; see replayWindowMove().
     bool m_replaying = false;
+    // A window move is reading the document's redo stack to keep its steps; see keepRedo(). What one
+    // redo or undo of it changed: the last change, the number of changes, whether it moved the window,
+    // and whether it reached the WindowRedo behind which steps already wait.
+    struct KeptChange {
+        int position = -1;
+        int removed = 0;
+        int added = 0;
+        int changes = 0;
+        bool moved = false;
+        bool waiting = false;
+    };
+    bool m_keepingRedo = false;
+    KeptChange m_keptChange;
+    // The item at the end of the document's redo stack behind which the kept steps wait, or null.
+    WindowRedo *m_waitingRedo = nullptr;
     // Chunks next to the window and chunks that a jump would load, loaded or loading, by chunk; see
     // prefetchChunks(). New segments are numbered from m_segmentReserve.
     static constexpr qsizetype PrefetchChunks = 2;
