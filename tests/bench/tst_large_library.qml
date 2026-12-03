@@ -233,6 +233,10 @@ TestCase {
             wait(5)
         record("Search index ready after start", indexed() ? Date.now() - started : null, "ms", null)
         record("Longest GUI stall during load", endStalls(), "ms", stallBudget)
+        // The shelf makes covers near its view only (JOPL-0214).
+        record("Shelf cover delegates for " + win.shelfRows.count + " notebooks",
+               countItems(findChild(win.contentItem, "shelf"), item => !!item.artwork && item.modelData !== undefined),
+               "items", null)
         record("Peak resident memory growth during load", (bench.peakMemory() - resident) / 1024, "MB", null)
         // Steady memory: the library open and idle.
         wait(2000)

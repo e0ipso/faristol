@@ -14,7 +14,7 @@ set_tests_properties(folio.markdown-editor PROPERTIES FAIL_REGULAR_EXPRESSION "B
 
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
     ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
-    ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h
+    ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h
     ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
 folio_add_sample_attachments(folio-connected-tests)
@@ -78,7 +78,7 @@ endif()
 # `FOLIO_BENCH_SCALE=0.2 ctest --test-dir build/dev -L benchmark`.
 qt_add_executable(folio-large-library-bench bench/largelibrarybench.cpp ../src/Api.cpp ../src/Api.h
     ../src/FixtureSource.cpp ../src/FixtureSource.h ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
-    ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h
+    ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h
     ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h
     ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-large-library-bench PRIVATE ../src)

@@ -182,6 +182,11 @@ SidebarRows *Library::sidebarRows()
     return &sidebar;
 }
 
+ShelfRows *Library::shelfLines()
+{
+    return &shelfLineRows;
+}
+
 QString Library::resourceKey(const LibrarySource *source, const QString &id) const
 {
     QString library;

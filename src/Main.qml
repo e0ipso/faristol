@@ -50,6 +50,8 @@ C.ApplicationWindow {
     Binding { target: library.sidebarRows; property: "parentId"; value: win.book?.id ?? "" }
     Binding { target: library.sidebarRows; property: "folderHeading"; value: qsTr("Notebooks") }
     Binding { target: library.sidebarRows; property: "noteHeading"; value: qsTr("Notes") }
+    // The shelf shows its covers in lines as wide as its columns (JOPL-0214).
+    Binding { target: library.shelfLines; property: "columns"; value: shelfList.cols }
     // Rows that tests inject to open the in-memory fixture library (JOPL-0105). Folio itself
     // leaves them empty, so it never opens that library.
     property var fixtureBooks: []
@@ -435,20 +437,20 @@ C.ApplicationWindow {
     }
     // Returns keyboard focus to a notebook card on the shelf, for example after the cover picker.
     function focusCover(id) {
-        for (let i = 0; i < coverRepeater.count; ++i) {
-            const card = coverRepeater.itemAt(i)
-            if (card?.modelData?.id === id) {
-                card.forceActiveFocus(Qt.TabFocusReason)
-                return
-            }
-        }
-        restoreFocus("view")
+        if (!focusShelfEntry(shelfRows.indexOf(id)))
+            restoreFocus("view")
     }
     function resetCover(book) {
         if (!hasCoverOverride(book))
             return
         coverPrefs.setValue(book.id, undefined)
         ++coverRevision
+    }
+    // Focus outside the shelf ends the shelf's focus tracking (keepShelfFocus).
+    onActiveFocusItemChanged: {
+        const focused = activeFocusItem
+        if (focused && focused !== contentItem && shown(focused) && !within(focused, shelfList))
+            shelfList.focusedId = ""
     }
     readonly property int defaultWidth: 1240
     readonly property int defaultHeight: 812
@@ -1111,7 +1113,7 @@ C.ApplicationWindow {
         book=b;problem="";current=null
         if (changedBook)
             toc.positionViewAtBeginning()
-        shelfScroll.contentItem.contentY=0
+        shelfList.positionViewAtBeginning()
         restoreFocus("view")
     }
     // A transition that hides the focused control calls this, so keyboard focus lands on a
@@ -1136,7 +1138,7 @@ C.ApplicationWindow {
         if (focusSidebarRow(row >= 0 ? row : sidebarRows.step(-1, 1)))
             return
         // With the sidebar hidden (JOPL-0202), the note takes the focus.
-        focusFirstOf([coverRepeater.itemAt(0), writeFirstNote, parentAction, readerScroll, findBox, libraryAction])
+        focusFirstOf([shelfEntry(0), writeFirstNote, parentAction, readerScroll, findBox, libraryAction])
     }
     function within(item, ancestor) {
         for (let node = item; node; node = node.parent) {
@@ -1189,6 +1191,57 @@ C.ApplicationWindow {
             if (!item || item === row)
                 return false
             if (!within(item, toc) && shown(item) && item.enabled) {
+                item.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+                return true
+            }
+        }
+        return false
+    }
+    // The cover or note at this position of the shelf, covers first, scrolled into view; or null.
+    // The shelf makes the lines near its view only (JOPL-0214).
+    function shelfEntry(position) {
+        if (position < 0 || !shown(shelfList))
+            return null
+        const note = position - shelfRows.count
+        const line = note < 0 ? library.shelfLines.folderLine(position) : library.shelfLines.noteLine(note)
+        if (line < 0)
+            return null
+        shelfList.positionViewAtIndex(line, ListView.Contain)
+        const item = shelfList.itemAtIndex(line)
+        return (note < 0 ? item?.coverAt(position) : item?.note) ?? null
+    }
+    function focusShelfEntry(position, reason = Qt.TabFocusReason) {
+        const item = shelfEntry(position)
+        if (!item?.enabled)
+            return false
+        item.forceActiveFocus(reason)
+        return true
+    }
+    // After the shelf lines change, moves the focus to the cover or note with this ID, when the
+    // focused line now shows another one or the focus was lost with a line.
+    function keepShelfFocus(id) {
+        const focused = activeFocusItem
+        if (id !== shelfList.focusedId)
+            return
+        if (focused?.shelfEntry && shown(focused)) {
+            if ((focused.modelData ?? focused.record)?.id === id)
+                return
+        } else if (focused && focused !== contentItem && shown(focused) && !within(focused, shelfList)) {
+            return
+        }
+        const cover = shelfRows.indexOf(id)
+        const note = contents.indexOf(id)
+        focusShelfEntry(cover >= 0 ? cover : note >= 0 ? shelfRows.count + note : -1)
+    }
+    // Moves the focus from a shelf cover or note to the next item outside them, in the Tab order.
+    // The list reuses its lines, so the item after an entry in the focus chain can be another entry.
+    function leaveShelf(entry, forward) {
+        let item = entry
+        for (let step = 0; step < 1000; ++step) {
+            item = item.nextItemInFocusChain(forward)
+            if (!item || item === entry)
+                return false
+            if (!item.shelfEntry && shown(item) && item.enabled) {
                 item.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
                 return true
             }
@@ -1344,7 +1397,7 @@ C.ApplicationWindow {
         book=null;current=null
         closeSearch()
         problem=""
-        shelfScroll.contentItem.contentY=0
+        shelfList.positionViewAtBeginning()
         restoreFocus("view")
     }
     // The active source decides which notes Folio may edit.
@@ -2951,16 +3004,49 @@ C.ApplicationWindow {
             K.Separator {visible:win.sidebarShown&&!win.sidebarOverlay;Layout.fillHeight:true}
             C.ScrollView {
                 id:shelfScroll;objectName:"shelf";visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
+                // The list's content height is no size request: the shelf fills the window's
+                // height, and before the layout sizes it the list makes no lines it will not show.
+                implicitHeight:0
                 K.Theme.colorSet:K.Theme.Window
                 K.Theme.inherit:false
                 background:Rectangle {color:K.Theme.backgroundColor}
-                contentWidth:availableWidth;C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
-                ColumnLayout {
-                    width:shelfScroll.availableWidth; spacing:0
-                    ColumnLayout {
-                        Layout.fillWidth:true;Layout.margins:Math.min(shelfScroll.availableWidth*.12,3*win.u);spacing:K.Units.largeSpacing
+                C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+                // Library's shelf lines: rows of covers, then the notes of a notebook with child
+                // notebooks. The list makes and reuses lines near its view only, so a shelf with many
+                // notebooks or notes opens without a delegate for each (JOPL-0214).
+                ListView {
+                    id:shelfList
+                    objectName:"shelfList"
+                    readonly property real margin:Math.min(shelfScroll.availableWidth*.12,3*win.u)
+                    readonly property real gridWidth:Math.max(0,width-2*margin)
+                    readonly property real gutter:K.Units.gridUnit+K.Units.smallSpacing
+                    // Fit as many readable cards as the content width allows, up to the card size's cap
+                    // (the design's three for the default size, JOPL-0134). A card never needs more
+                    // than the whole shelf width.
+                    readonly property real minimumCardWidth:Math.min(Math.max(gridWidth,1),win.cardDimension.width)
+                    readonly property int cols:Math.max(1,Math.min(win.cardSizing.columns,Math.floor((gridWidth+gutter)/(minimumCardWidth+gutter))))
+                    readonly property real cardHeight:win.cardDimension.height
+                    readonly property real cardWidth:(gridWidth-(cols-1)*gutter)/cols
+                    // The notebook or note whose cover or row has the focus. When the lines change,
+                    // the focus follows it to the line that shows it now.
+                    property string focusedId:""
+                    bottomMargin:margin
+                    model:library.shelfLines
+                    reuseItems:true
+                    Connections {
+                        target:library.shelfLines
+                        function onRevisionChanged() {
+                            if (shelfList.focusedId)
+                                Qt.callLater(win.keepShelfFocus, shelfList.focusedId)
+                        }
+                    }
+                    header:ColumnLayout {
+                        width:shelfList.width
+                        spacing:K.Units.largeSpacing
                         RowLayout {
-                            Layout.fillWidth:true;spacing:K.Units.largeSpacing
+                            Layout.fillWidth:true;Layout.topMargin:shelfList.margin
+                            Layout.leftMargin:shelfList.margin;Layout.rightMargin:shelfList.margin
+                            spacing:K.Units.largeSpacing
                             BigTitle {objectName:"shelfTitle";Layout.fillWidth:true;elide:Text.ElideRight;text:win.book?win.label(win.book):qsTr("Notebooks")}
                             Button {
                                 id:resumeAction
@@ -2979,36 +3065,72 @@ C.ApplicationWindow {
                             }
                         }
                         RowLayout {
-                            Layout.fillWidth:true
+                            Layout.fillWidth:true;Layout.bottomMargin:K.Units.largeSpacing
+                            Layout.leftMargin:shelfList.margin;Layout.rightMargin:shelfList.margin
                             Heading {objectName:"notebooksHeading";text:win.shelfRows.count+" "+(win.shelfRows.count===1?qsTr("notebook"):qsTr("notebooks"));font.bold:true}
                             Rule {Layout.leftMargin:K.Units.smallSpacing}
                         }
-                        Grid {
-                            id:coverGrid
-                            Layout.fillWidth:true;Layout.preferredWidth:1
-                            // Fit as many readable cards as the content width allows, up to the card size's cap
-                            // (the design's three for the default size, JOPL-0134). A card never needs more
-                            // than the whole shelf width.
-                            readonly property real minimumCardWidth:Math.min(Math.max(width,1),win.cardDimension.width)
-                            readonly property int cols:Math.max(1,Math.min(win.cardSizing.columns,Math.floor((width+columnSpacing)/(minimumCardWidth+columnSpacing))))
-                            readonly property real cardHeight:win.cardDimension.height
-                            columns:cols
-                            rowSpacing:K.Units.gridUnit+K.Units.smallSpacing;columnSpacing:rowSpacing
+                        // A shelf without notebooks has no lines, so the header says so.
+                        Txt {
+                            visible:!win.shelfRows.count
+                            Layout.leftMargin:shelfList.margin;Layout.rightMargin:shelfList.margin
+                            text:qsTr("This library has no notebooks.")
+                        }
+                    }
+                    // Each line holds a row of covers, the notes heading and a note, and shows one of
+                    // them, so a reused line changes its covers and text, never its other items.
+                    delegate:FocusScope {
+                        id:shelfLine
+                        // "folders", "heading" or "note", and its entry; see ShelfRows.
+                        required property string kind
+                        required property var entry
+                        required property int index
+                        width:ListView.view.width
+                        // A Row lays out its covers when it polishes, and every cover is at least a
+                        // card high, so a new line is never empty: the list then makes the lines
+                        // near its view only.
+                        implicitHeight:kind === "folders" ? coverRow.y+Math.max(shelfList.cardHeight,coverRow.height)
+                                      : kind === "heading" ? notesHeadingRow.y+notesHeadingRow.implicitHeight
+                                      : shelfNote.y+shelfNote.implicitHeight
+                        // A line waiting for reuse is only culled, so it is hidden from focus and
+                        // assistive technology until the list shows it again.
+                        ListView.onPooled:visible = false
+                        ListView.onReused:visible = true
+                        // The cover of the notebook at this shelf position, or null.
+                        function coverAt(position) {
+                            return kind === "folders" ? coverRepeater.itemAt(position - entry.first) : null
+                        }
+                        readonly property var note:kind === "note" ? shelfNote : null
+                        Row {
+                            id:coverRow
+                            // The shelf layout that the covers share, as the cover grid had it.
+                            readonly property int cols:shelfList.cols
+                            readonly property real columnSpacing:spacing
+                            readonly property real rowSpacing:shelfList.gutter
+                            readonly property real minimumCardWidth:shelfList.minimumCardWidth
+                            readonly property real cardHeight:shelfList.cardHeight
+                            visible:shelfLine.kind === "folders"
+                            x:shelfList.margin;y:shelfLine.index>0?rowSpacing:0
+                            width:shelfList.gridWidth
+                            spacing:shelfList.gutter
                             Repeater {
                                 id:coverRepeater
-                                model:win.shelfRows
+                                // A count, so a line whose notebooks change keeps its covers.
+                                model:shelfLine.kind === "folders" ? shelfLine.entry.folders.length : 0
                                 C.AbstractButton {
                                     id:cover
-                                    required property var record
-                                    readonly property var modelData:record
-                                    readonly property var artwork:win.artworkFor(modelData)
-                                    width:(coverGrid.width-(coverGrid.cols-1)*coverGrid.columnSpacing)/coverGrid.cols
-                                    height:Math.max(coverGrid.cardHeight,
+                                    required property int index
+                                    readonly property var modelData:shelfLine.entry.folders?.[index] ?? null
+                                    readonly property int position:(shelfLine.entry.first ?? 0)+index
+                                    readonly property bool shelfEntry:true
+                                    readonly property var artwork:win.artworkFor(modelData ?? {})
+                                    width:shelfList.cardWidth
+                                    height:Math.max(shelfList.cardHeight,
                                                     coverArt.height+coverDetails.implicitHeight+2*padding+3*K.Units.largeSpacing)
                                     padding:K.Units.smallSpacing
                                     focusPolicy:Qt.StrongFocus
-                                    hoverEnabled:true;Accessible.name:win.label(modelData)
-                                    Accessible.description:win.bookCounts(modelData).join(", ")
+                                    hoverEnabled:true;Accessible.name:modelData ? win.label(modelData) : ""
+                                    Accessible.description:modelData ? win.bookCounts(modelData).join(", ") : ""
                                     onClicked:win.openBook(modelData)
                                     // Return and Enter open a cover, as Space does and as on sidebar rows.
                                     Keys.onReturnPressed:win.openBook(modelData)
@@ -3020,11 +3142,25 @@ C.ApplicationWindow {
                                             event.accepted = true
                                         }
                                     }
+                                    // The list creates only the lines near its view, so Tab and Shift+Tab
+                                    // step through the covers and notes here and leave the shelf after them.
+                                    Keys.onTabPressed: event => {
+                                        event.accepted = win.focusShelfEntry(position+1) || win.leaveShelf(cover, true)
+                                    }
+                                    Keys.onBacktabPressed: event => {
+                                        event.accepted = win.focusShelfEntry(position-1, Qt.BacktabFocusReason)
+                                            || win.leaveShelf(cover, false)
+                                    }
                                     TapHandler {
                                         acceptedButtons:Qt.RightButton
                                         onTapped: point => coverMenu.show(cover.modelData, cover, point.position.x, point.position.y)
                                     }
-                                    onActiveFocusChanged:if (activeFocus) win.reveal(shelfScroll.contentItem, cover)
+                                    onActiveFocusChanged: {
+                                        if (!activeFocus || !modelData)
+                                            return
+                                        shelfList.focusedId = modelData.id
+                                        win.reveal(shelfList, cover)
+                                    }
                                     background: Rectangle {
                                         color:cover.artwork.paper
                                         border.width:cover.visualFocus||cover.hovered ? K.Units.smallSpacing/2 : 0
@@ -3035,7 +3171,7 @@ C.ApplicationWindow {
                                             id:coverArt
                                             x:K.Units.mediumSpacing
                                             width:parent.width-x
-                                            height:Math.round(coverGrid.cardHeight*.52)
+                                            height:Math.round(shelfList.cardHeight*.52)
                                             paper:cover.artwork.paper
                                             ink:cover.artwork.ink
                                             spot:cover.artwork.spot
@@ -3048,10 +3184,10 @@ C.ApplicationWindow {
                                             x:coverArt.x+2*K.Units.largeSpacing
                                             y:parent.height-implicitHeight-K.Units.largeSpacing
                                             width:parent.width-x-2*K.Units.largeSpacing;spacing:K.Units.smallSpacing
-                                            Txt {text:win.label(cover.modelData);color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
+                                            Txt {text:cover.modelData ? win.label(cover.modelData) : "";color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true
-                                                Txt {objectName:"coverCounts";text:win.bookCounts(cover.modelData).join("   ·   ");color:cover.artwork.ink;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                                Txt {objectName:"coverCounts";text:cover.modelData ? win.bookCounts(cover.modelData).join("   ·   ") : "";color:cover.artwork.ink;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                                 K.Icon {source:win.themedIcon("go-next");color:cover.artwork.ink;isMask:true;Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
                                             }
                                         }
@@ -3059,14 +3195,37 @@ C.ApplicationWindow {
                                 }
                             }
                         }
-                        RowLayout {visible:win.contents.count>0;Layout.fillWidth:true;Layout.topMargin:2*K.Units.largeSpacing
+                        RowLayout {
+                            id:notesHeadingRow
+                            visible:shelfLine.kind === "heading"
+                            x:shelfList.margin;y:3*K.Units.largeSpacing
+                            width:shelfList.gridWidth
                             Heading {objectName:"notesHeading";text:qsTr("Notes")+" · "+win.contents.count;font.bold:true}
                             Rule {}
                         }
-                        Repeater {model:win.contents
-                            C.ItemDelegate {required property var record;Layout.fillWidth:true;text:record.title;icon.name:win.themedIcon("document-open");onClicked:win.openBook(win.bookById(record.parent_id),record)}
+                        C.ItemDelegate {
+                            id:shelfNote
+                            readonly property var record:shelfLine.entry.note ?? null
+                            readonly property int position:win.shelfRows.count+(shelfLine.entry.position ?? 0)
+                            readonly property bool shelfEntry:true
+                            visible:shelfLine.kind === "note"
+                            x:shelfList.margin;y:K.Units.largeSpacing
+                            width:shelfList.gridWidth
+                            text:record?.title ?? ""
+                            icon.name:win.themedIcon("document-open")
+                            onClicked:win.openBook(win.bookById(record.parent_id),record)
+                            Keys.onTabPressed: event => {
+                                event.accepted = win.focusShelfEntry(position+1) || win.leaveShelf(shelfNote, true)
+                            }
+                            Keys.onBacktabPressed: event => {
+                                event.accepted = win.focusShelfEntry(position-1, Qt.BacktabFocusReason)
+                                    || win.leaveShelf(shelfNote, false)
+                            }
+                            onActiveFocusChanged: {
+                                if (activeFocus && record)
+                                    shelfList.focusedId = record.id
+                            }
                         }
-                        Txt {visible:!win.shelfRows.count;text:qsTr("This library has no notebooks.")}
                     }
                 }
             }

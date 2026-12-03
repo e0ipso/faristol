@@ -326,11 +326,18 @@ TestCase {
         compare(win.current, null)
     }
 
+    // Returns the focused item. The shelf reuses its covers as it scrolls (JOPL-0214), so a cover
+    // is found by its notebook, not by the item.
     function focusByTab(item, description) {
-        for (let step = 0; step < 40 && !item.activeFocus; ++step)
+        const coverId = item.artwork && item.modelData ? item.modelData.id : ""
+        const focused = () => coverId ? (win.activeFocusItem?.artwork && win.activeFocusItem.modelData?.id === coverId
+                                         ? win.activeFocusItem : null)
+                                      : item.activeFocus ? item : null
+        for (let step = 0; step < 40 && !focused(); ++step)
             keyClick(Qt.Key_Tab)
-        verify(item.activeFocus, description + " is in the tab order")
-        verify(item.visualFocus, description + " shows keyboard focus")
+        verify(focused(), description + " is in the tab order")
+        verify(focused().visualFocus, description + " shows keyboard focus")
+        return focused()
     }
 
     function shown(item) {
@@ -356,7 +363,7 @@ TestCase {
     }
 
     function cover(id) {
-        return visibleItem(item => item.modelData?.id === id && !!item.artwork, "Cover " + id)
+        return shelfCover(id, "Cover " + id)
     }
 
     function activateByTab(item, description) {
@@ -506,6 +513,100 @@ TestCase {
         verify(findVisibleItem(list, item => item.row?.note?.id === "bulk-0"), "The last note shows at the end")
     }
 
+    // JOPL-0214: the shelf makes the lines of covers near its view only.
+    function test_largeShelfMakesCoversNearTheView() {
+        const books = Array.from({length: 5000}, (_, index) => ({
+            id: "shelf-" + index, title: "Shelf " + String(index).padStart(4, "0")
+        }))
+        openSizedWindow({height: 510, fixtureBooks: books, fixtureNotes: []})
+        tryCompare(win.shelfRows, "count", 5000)
+        const list = visibleItem(item => item.objectName === "shelfList", "Shelf list")
+        const made = () => countItems(list, item => !!item.artwork && item.modelData !== undefined)
+        verify(made() > 0 && made() < 100, "The shelf made " + made() + " covers for 5000 notebooks")
+        // The covers keep the notebook order and their accessible names.
+        compare(shelfCover("shelf-0").Accessible.name, "Shelf 0000")
+        compare(shelfCover("shelf-1").Accessible.name, "Shelf 0001")
+        verify(shelfCover("shelf-1").x > shelfCover("shelf-0").x, "The second notebook follows the first")
+        list.positionViewAtEnd()
+        tryVerify(() => !!findVisibleItem(list, item => item.modelData?.id === "shelf-4999" && !!item.artwork), 5000,
+                  "The last cover shows at the end")
+        verify(made() < 100, "The shelf made " + made() + " covers after scrolling")
+    }
+
+    // JOPL-0214: a new card size makes new lines of covers, and the focused cover keeps the focus.
+    function test_focusedCoverStaysFocusedWhenTheLinesChange() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        verify(waitForPolish(win))
+        win.focusCover("work")
+        tryVerify(() => win.activeFocusItem?.modelData?.id === "work" && !!win.activeFocusItem.artwork)
+        win.setCardSizePreference("small")
+        tryVerify(() => win.activeFocusItem?.modelData?.id === "work" && !!win.activeFocusItem.artwork, 5000,
+                  "The Work cover has the focus, not " + win.activeFocusItem)
+        win.setCardSizePreference("large")
+        tryVerify(() => win.activeFocusItem?.modelData?.id === "work" && !!win.activeFocusItem.artwork, 5000,
+                  "The Work cover has the focus, not " + win.activeFocusItem)
+    }
+
+    // An item file as Joplin's BaseItem.serialize writes it.
+    function syncItem(title, props) {
+        return [title, ""].concat(Object.keys(props).map(key => key + ": " + props[key])).join("\n")
+    }
+
+    // JOPL-0214: a notebook with a child notebook and 20,000 notes makes the note lines near the
+    // view only. Tab goes from its cover to the notes in order, and Shift+Tab back. The folder is
+    // a disposable sync folder in the harness's temporary directory.
+    function test_largeShelfMakesNotesNearTheView() {
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        const nested = "a".repeat(32), child = "b".repeat(32)
+        const book = {created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z", encryption_applied: 0, deleted_time: 0, type_: 2}
+        fixture.writeSyncFile(path, nested + ".md", syncItem("Nested", Object.assign({id: nested, parent_id: ""}, book)))
+        fixture.writeSyncFile(path, child + ".md", syncItem("Child", Object.assign({id: child, parent_id: nested}, book)))
+        const noteId = index => "e" + index.toString(16).padStart(31, "0")
+        for (let index = 0; index < 20000; ++index) {
+            fixture.writeSyncFile(path, noteId(index) + ".md", syncItem("Nested note " + index, {
+                id: noteId(index), parent_id: nested, created_time: "2026-11-01T09:00:00.000Z",
+                updated_time: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString(),
+                is_conflict: 0, markup_language: 1, encryption_applied: 0, deleted_time: 0, type_: 1
+            }))
+        }
+        fixture.setSetting("Connection/syncFolder", path)
+        openSizedWindow({height: 510})
+        tryVerify(() => win.notes.count === 20000, 60000, "The folder library loaded")
+        win.openBook(win.byId.get(nested))
+        tryVerify(() => win.book?.id === nested && win.contents.count === 20000)
+        const list = visibleItem(item => item.objectName === "shelfList", "Shelf list")
+        verify(waitForPolish(win))
+        const rows = () => countItems(list, item => item.shelfEntry === true && item.record !== undefined)
+        verify(rows() > 0 && rows() < 100, "The shelf made " + rows() + " note rows for 20,000 notes")
+        compare(findVisibleItem(list, item => item.objectName === "notesHeading").text, "Notes · 20000")
+        // Tab goes from the cover to the first note, newest first, and Shift+Tab goes back.
+        win.focusCover(child)
+        tryVerify(() => win.activeFocusItem?.modelData?.id === child)
+        keyClick(Qt.Key_Tab)
+        tryVerify(() => win.activeFocusItem?.record?.id === noteId(19999), 5000, "Tab reaches the first note")
+        compare(win.activeFocusItem.text, "Nested note 19999")
+        keyClick(Qt.Key_Tab)
+        tryVerify(() => win.activeFocusItem?.record?.id === noteId(19998), 5000, "Tab reaches the second note")
+        keyClick(Qt.Key_Backtab)
+        keyClick(Qt.Key_Backtab)
+        tryVerify(() => win.activeFocusItem?.modelData?.id === child, 5000, "Shift+Tab returns to the cover")
+        list.positionViewAtEnd()
+        tryVerify(() => !!findVisibleItem(list, item => item.record?.id === noteId(0)), 5000, "The last note shows at the end")
+        verify(rows() < 100, "The shelf made " + rows() + " note rows after scrolling")
+    }
+
+    function countItems(root, predicate) {
+        let count = 0
+        const visit = item => {
+            if (predicate(item))
+                ++count
+            for (const child of item?.children ?? [])
+                visit(child)
+        }
+        visit(root)
+        return count
+    }
+
     function test_tabScrollsIntoView_data() {
         return [
             {tag: "default width", properties: {height: 510}},
@@ -564,9 +665,10 @@ TestCase {
         mouseMove(win.contentItem, -1, -1)
         tryVerify(() => !work.hovered, 5000, "The pointer is not over the Work cover")
         compare(border.width, 0, "An unfocused cover has no ring")
-        focusByTab(work, "Work cover")
-        verify(border.width > 0, "The focused cover has a ring")
-        verify(Qt.colorEqual(border.color, work.K.Theme.focusColor), "The ring uses the focus color, not " + border.color)
+        const focused = focusByTab(work, "Work cover")
+        const ring = focused.background.border
+        verify(ring.width > 0, "The focused cover has a ring")
+        verify(Qt.colorEqual(ring.color, focused.K.Theme.focusColor), "The ring uses the focus color, not " + ring.color)
         keyClick(data.key)
         tryVerify(() => win.book?.id === "work", 5000, data.tag + " opens the notebook")
     }
@@ -770,8 +872,12 @@ TestCase {
         verify(waitForPolish(win))
     }
 
-    function shelfCover(id) {
-        return visibleItem(item => item.modelData?.id === id && !!item.artwork, id + " cover")
+    // The shelf makes the covers near its view only (JOPL-0214), so it scrolls to the cover first.
+    function shelfCover(id, description = id + " cover") {
+        const position = win.shelfRows.indexOf(id)
+        if (position >= 0)
+            win.shelfEntry(position)
+        return visibleItem(item => item.modelData?.id === id && !!item.artwork, description)
     }
 
     function coverJacket(cover) {
@@ -813,29 +919,38 @@ TestCase {
     function test_shelfLayout(data) {
         openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
         // The covers in shelf order, which follows the notebook sort order (JOPL-0135).
-        const covers = win.subbooks(null).map(book => shelfCover(book.id))
-        const grid = covers[0].parent
+        const ids = win.subbooks(null).map(book => book.id)
         // The shelf reflows after the resize; wait for the layout to settle.
-        tryCompare(grid, "cols", data.columns)
+        tryCompare(shelfCover(ids[0]).parent, "cols", data.columns)
         verify(waitForPolish(win))
-        compare(new Set(covers.map(cover => cover.x)).size, data.columns, "Covers sit in " + data.columns + " columns")
         const gutter = K.Units.gridUnit + K.Units.smallSpacing
-        compare(grid.columnSpacing, gutter)
-        compare(grid.rowSpacing, gutter)
-        if (data.columns > 1)
-            compare(covers[1].x - covers[0].x - covers[0].width, gutter)
-        compare(covers[data.columns].y - covers[0].y - covers[0].height, gutter)
-        for (const cover of covers) {
-            const name = cover.modelData.id
-            verify(cover.width >= grid.minimumCardWidth, name + " is at least the readable card width")
-            verify(cover.x + cover.width <= grid.width + 0.5, name + " fits the shelf")
+        // The shelf makes the covers near its view only, so each cover is checked in view.
+        const columns = new Set()
+        for (const id of ids) {
+            const cover = shelfCover(id)
+            const grid = cover.parent
+            columns.add(cover.x)
+            compare(grid.columnSpacing, gutter)
+            compare(grid.rowSpacing, gutter)
+            verify(cover.width >= grid.minimumCardWidth, id + " is at least the readable card width")
+            verify(cover.x + cover.width <= grid.width + 0.5, id + " fits the shelf")
             const jacket = coverJacket(cover)
-            compare(jacket.height, Math.round(grid.cardHeight * .52), name + " artwork height")
+            compare(jacket.height, Math.round(grid.cardHeight * .52), id + " artwork height")
             const caption = findVisibleItem(cover.contentItem, item => item.objectName === "coverCounts").parent.parent
-            verify(caption.y >= jacket.y + jacket.height, name + " caption is below the artwork")
+            verify(caption.y >= jacket.y + jacket.height, id + " caption is below the artwork")
             compare(caption.y + caption.height, cover.contentItem.height - K.Units.largeSpacing,
-                    name + " caption sits at the card's foot")
+                    id + " caption sits at the card's foot")
         }
+        compare(columns.size, data.columns, "Covers sit in " + data.columns + " columns")
+        // The gutters between neighbouring covers, which sit in one line or in two lines.
+        const below = shelfCover(ids[data.columns])
+        const first = shelfCover(ids[0])
+        verify(waitForPolish(win))
+        verify(below.visible && below.modelData.id === ids[data.columns], "The second line of covers is still made")
+        if (data.columns > 1)
+            compare(shelfCover(ids[1]).x - first.x - first.width, gutter)
+        const shelf = first.mapToItem(null, 0, 0)
+        compare(below.mapToItem(null, 0, 0).y - shelf.y - first.height, gutter)
     }
 
     function test_cardSizes_data() {
@@ -854,8 +969,8 @@ TestCase {
         fixture.setSetting("Shelf/cardSize", data.size)
         openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
         compare(win.cardSize, data.size)
-        const covers = Sample.books.filter(book => !book.parent_id).map(book => shelfCover(book.id))
-        const grid = covers[0].parent
+        const ids = Sample.books.filter(book => !book.parent_id).map(book => book.id)
+        let grid = shelfCover(ids[0]).parent
         const sizing = {small: {scale: .8, columns: 4}, medium: {scale: 1, columns: 3}, large: {scale: 1.3, columns: 2}}[data.size]
         const readable = Math.max(15 * K.Units.gridUnit, 17 * win.textHeight)
         const minimum = Math.min(grid.width, sizing.scale * readable)
@@ -863,11 +978,15 @@ TestCase {
         const columns = Math.max(1, Math.min(sizing.columns, Math.floor((grid.width + gutter) / (minimum + gutter))))
         tryCompare(grid, "cols", columns)
         verify(waitForPolish(win))
+        grid = shelfCover(ids[0]).parent
         compare(grid.minimumCardWidth, minimum)
-        compare(new Set(covers.map(cover => cover.x)).size, columns, "Covers sit in " + columns + " columns")
         compare(grid.cardHeight, sizing.scale * Math.min(13 * K.Units.gridUnit, win.height * .279))
-        for (const cover of covers) {
-            const name = cover.modelData.id
+        // The shelf makes the covers near its view only, so each cover is checked in view.
+        const xs = new Set()
+        for (const name of ids) {
+            const cover = shelfCover(name)
+            grid = cover.parent
+            xs.add(cover.x)
             verify(cover.width >= grid.minimumCardWidth, name + " is at least the readable card width")
             verify(cover.x + cover.width <= grid.width + 0.5, name + " fits the shelf")
             const caption = findVisibleItem(cover.contentItem, item => item.objectName === "coverCounts").parent.parent
@@ -875,13 +994,14 @@ TestCase {
             verify(caption.y >= jacket.y + jacket.height, name + " caption is below the artwork")
             verify(caption.y + caption.height <= cover.contentItem.height + 0.5, name + " caption stays inside the card")
         }
+        compare(xs.size, columns, "Covers sit in " + columns + " columns")
     }
 
     // A size change resizes the cards at once: larger sizes never add columns (JOPL-0134).
     function test_cardSizeChangeResizesTheShelf() {
         openSizedWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
-        const grid = shelfCover("work").parent
-        const measure = () => ({cols: grid.cols, width: shelfCover("work").width, height: shelfCover("work").height})
+        // The shelf makes new lines of covers for a new column count, so each measure finds the cover.
+        const measure = () => ({cols: shelfCover("work").parent.cols, width: shelfCover("work").width, height: shelfCover("work").height})
         win.setCardSizePreference("small")
         verify(waitForPolish(win))
         const small = measure()

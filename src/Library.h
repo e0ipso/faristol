@@ -2,6 +2,7 @@
 #include "FixtureSource.h"
 #include "LibraryModel.h"
 #include "LibraryRows.h"
+#include "ShelfRows.h"
 #include "SidebarRows.h"
 #include "SyncFolderSource.h"
 #include <QHash>
@@ -48,6 +49,8 @@ class Library : public QObject
     Q_PROPERTY(LibraryRows *contentRows READ contentRows CONSTANT)
     // The sidebar: shelfRows and contentRows under their headings.
     Q_PROPERTY(SidebarRows *sidebarRows READ sidebarRows CONSTANT)
+    // The shelf: shelfRows in lines of covers, then the "Notes" heading and contentRows (JOPL-0214).
+    Q_PROPERTY(ShelfRows *shelfLines READ shelfLines CONSTANT)
 public:
     explicit Library(Api *service, QObject *parent = nullptr);
 
@@ -63,6 +66,7 @@ public:
     LibraryRows *shelfRows();
     LibraryRows *contentRows();
     SidebarRows *sidebarRows();
+    ShelfRows *shelfLines();
 
     // Sets the title, parent and update time that a loaded note has, when its row differs.
     Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
@@ -156,6 +160,7 @@ private:
     LibraryRows shelf{&notebookModel, LibraryRows::Filter::Shelf, this};
     LibraryRows contents{&noteModel, LibraryRows::Filter::Children, this};
     SidebarRows sidebar{&shelf, &contents, this};
+    ShelfRows shelfLineRows{&shelf, &contents, this};
     FixtureSource fixture;
     SyncFolderSource folder;
     LibrarySource *active = nullptr;
