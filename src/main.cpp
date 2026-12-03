@@ -45,6 +45,7 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setApplicationName(u"Joplin Folio"_s);
+    app.setApplicationVersion(QStringLiteral(FOLIO_VERSION_STRING));
     app.setOrganizationDomain(u"canpicasoft.com"_s);
     app.setOrganizationName(u"Can Picasoft"_s);
     app.setDesktopFileName(u"com.canpicasoft.joplin-folio"_s);

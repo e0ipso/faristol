@@ -43,6 +43,8 @@ jobs:
             npx --no -- commitlint --last --verbose
           fi
       - run: tools/test-commitlint.sh
+      - name: Test the release helpers
+        run: npm run test:release
 
       # The image changes only with its Dockerfile and the pinned tool lists.
       - name: Identify the CI image
@@ -83,3 +85,58 @@ jobs:
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
+
+  # The next release version, from the commit-analyzer rules in .releaserc.json and the vX.Y.Z
+  # tags. It needs no token: semantic-release runs only in the release job.
+  analyze-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.analyze.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Analyze the commits since the last release
+        id: analyze
+        run: |
+          version="$(node packaging/ci/next-release.mjs)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Only a main push whose tests all pass, and whose commits call for a release, gets here. It is
+  # the only job with write access. semantic-release tags vX.Y.Z, commits CHANGELOG.md and the
+  # package.json version as chore(release), and publishes a GitHub release with the notes.
+  release:
+    needs: [test, analyze-release]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.analyze-release.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FOLIO_RELEASE_VERSION: ${{ needs.analyze-release.outputs.version }}
+        run: npx --no -- semantic-release

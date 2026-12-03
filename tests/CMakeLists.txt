@@ -62,11 +62,16 @@ set_tests_properties(folio.color-scheme PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
     FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
+# The installed AppStream file, with the release entry the configure step adds (JOPL-0222).
 find_program(APPSTREAMCLI appstreamcli)
 if(APPSTREAMCLI)
-    add_test(NAME folio.metainfo COMMAND "${APPSTREAMCLI}" validate --no-net
-        "${PROJECT_SOURCE_DIR}/data/${folio_id}.metainfo.xml")
+    add_test(NAME folio.metainfo COMMAND "${APPSTREAMCLI}" validate --no-net "${folio_metainfo}")
 endif()
+# The package.json version reaches the project, the app and the AppStream file (JOPL-0222).
+add_test(NAME folio.version COMMAND "${CMAKE_COMMAND}" -DFOLIO_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+    -DFOLIO_BINARY_DIR=${PROJECT_BINARY_DIR} -DFOLIO_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/folio-version
+    -DFOLIO_BUILT_VERSION=${FOLIO_RESOLVED_VERSION} -DFOLIO_OVERRIDE=${FOLIO_VERSION} -DFOLIO_METAINFO=${folio_metainfo}
+    -P "${PROJECT_SOURCE_DIR}/cmake/FolioVersionTest.cmake")
 find_program(DESKTOP_FILE_VALIDATE desktop-file-validate)
 if(DESKTOP_FILE_VALIDATE)
     add_test(NAME folio.desktop-entry COMMAND "${DESKTOP_FILE_VALIDATE}"
