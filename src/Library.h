@@ -79,6 +79,11 @@ public:
     // resourceDeleted(id, deleted), never before control returns to the event loop. Any other
     // resource stays.
     Q_INVOKABLE void deleteUnlinkedResource(const QString &id);
+    // Delete pending resource: deletes the resource `id` that attachFile stored in the open library
+    // in an earlier session, or earlier in this one, and that Folio could not delete then
+    // (JOPL-0196). The source applies the same guards as deleteUnlinkedResource, so a resource that
+    // a note links stays. Emits resourceDeleted(id, deleted) the same way.
+    Q_INVOKABLE void deletePendingResource(const QString &id);
 
 Q_SIGNALS:
     void sourceChanged();
@@ -132,6 +137,9 @@ private:
     // use the same ID never share an entry.
     QString resourceKey(const LibrarySource *source, const QString &id) const;
     void refuseAttach(int requestId, const QString &reason);
+    // Asks the active source to delete the resource `id`, or answers false when `allowed` is false
+    // or Folio cannot write to the open library.
+    void deleteResource(const QString &id, bool allowed);
     void settleResource(LibrarySource *source, const QString &id, const QVariantMap &entry);
     // The resourceChanged entry for a resource loaded into memory.
     QVariantMap readyResource(const QString &id, const QVariantMap &resource);

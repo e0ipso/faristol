@@ -412,6 +412,82 @@ TestCase {
         verify(!fixture.requests.some(request => request.method === "DELETE"))
     }
 
+    // Imports report.docx into the service library, and the note save fails after the image is
+    // stored. Returns the ID of the stored image.
+    function failServiceImport() {
+        fixture.usePandoc(true)
+        openServiceLibrary()
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        win.importWizard.next()
+        chooseNotebook(serviceFolder)
+        win.importWizard.next()
+        fixture.setWriteReply("malformed", false)
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        verify(!!win.importWizard.problem)
+        compare(fixture.createdResourceIds().length, 1)
+        return fixture.createdResourceIds()[0]
+    }
+
+    // The resource IDs that Folio must still delete from the library `key` (JOPL-0196).
+    function pendingDeletes(key) {
+        return String(fixture.settingsValues()["PendingDeletes/" + key] ?? "").split(" ").filter(id => id)
+    }
+
+    // JOPL-0196: quitting Folio with the wizard open after a failed save deletes the stored image
+    // before the window closes.
+    function test_quittingAfterAFailedSaveDeletesTheImages() {
+        const id = failServiceImport()
+        verify(win.importWizard.visible)
+
+        win.close()
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, true])
+        compare(fixture.createdResourceIds(), [])
+        tryCompare(win, "visible", false)
+        compare(pendingDeletes("service-" + fixture.port), [])
+    }
+
+    // JOPL-0196: a delete that fails stays in Folio's settings as a resource ID, and the next load
+    // of the same library tries it again. A note that links the resource by then keeps it.
+    function test_failedDeleteIsRetriedOnTheNextLoad_data() {
+        return [{tag: "unlinked", linked: false}, {tag: "linked", linked: true}]
+    }
+
+    function test_failedDeleteIsRetriedOnTheNextLoad(data) {
+        const id = failServiceImport()
+        const key = "service-" + fixture.port
+        fixture.setDeleteReply(500)
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, false])
+        compare(fixture.createdResourceIds(), [id])
+        compare(pendingDeletes(key), [id])
+
+        // Folio starts again and loads the same library.
+        win.destroy()
+        win = null
+        // destroy() deletes the window later; it must not answer the next load as well.
+        wait(0)
+        fixture.setDeleteReply(200)
+        if (data.linked)
+            fixture.editStoredNote({body: "![Red dot](:/" + id + ")"})
+        deletions.clear()
+        win = folio.createObject(test)
+        verify(win)
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "serviceLibrary", true)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, !data.linked])
+        compare(fixture.createdResourceIds(), data.linked ? [id] : [])
+        // The first delete was refused; a linked resource gets no second one.
+        compare(fixture.requests.filter(request => request.method === "DELETE").length, data.linked ? 1 : 2)
+        // One retry ends the entry, so a linked resource is not tried again.
+        tryVerify(() => pendingDeletes(key).length === 0)
+    }
+
     // JOPL-0194: through a sync folder, closing after a failed save removes the resource item and
     // its file. A retry before closing links the same resource, and closing keeps it.
     function test_syncFolderImportImagesAfterAFailedSave_data() {
@@ -529,6 +605,58 @@ TestCase {
         compare(deletion(0), [id, !data.landed])
         compare(fixture.pathExists(path + "/" + id + ".md"), data.landed)
         compare(fixture.pathExists(path + "/.resource/" + id), data.landed)
+    }
+
+    // JOPL-0196: a sync folder that is read-only when the wizard closes keeps the image. The next
+    // load of that folder deletes it, and the pending entry is keyed by the folder's path.
+    function test_syncFolderRetriesAFailedDeleteOnTheNextLoad() {
+        fixture.usePandoc(true)
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        const notebook = itemFile("Travel", {
+            id: travel, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            encryption_applied: 0, parent_id: "", deleted_time: 0, type_: 2
+        })
+        fixture.writeSyncFile(path, travel + ".md", notebook)
+        fixture.setSetting("Connection/syncFolder", path)
+        const key = "folder-" + encodeURIComponent(path)
+        win = folio.createObject(test)
+        tryVerify(() => win.books.length === 1)
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        win.importWizard.next()
+        chooseNotebook(travel)
+        win.importWizard.next()
+        fixture.writeSyncFile(path, travel + ".md", "Not a Joplin item")
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        verify(!!win.importWizard.problem)
+        compare(created.count, 1)
+        const id = created.signalArguments[0][1].id
+        fixture.writeSyncFile(path, travel + ".md", notebook)
+
+        lockAfterImage = path
+        fixture.setSyncFolderWritable(path, false)
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, false])
+        verify(fixture.pathExists(path + "/" + id + ".md"))
+        compare(pendingDeletes(key), [id])
+
+        fixture.setSyncFolderWritable(path, true)
+        lockAfterImage = ""
+        win.destroy()
+        win = null
+        // destroy() deletes the window later; it must not answer the next load as well.
+        wait(0)
+        deletions.clear()
+        win = folio.createObject(test)
+        tryVerify(() => win.books.length === 1)
+        tryCompare(deletions, "count", 1)
+        compare(deletion(0), [id, true])
+        verify(!fixture.pathExists(path + "/" + id + ".md"))
+        verify(!fixture.pathExists(path + "/.resource/" + id))
+        tryVerify(() => pendingDeletes(key).length === 0)
     }
 
     // JOPL-0194: the sample library deletes a stored image that no note links, and keeps a linked

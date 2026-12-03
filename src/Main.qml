@@ -124,6 +124,10 @@ C.ApplicationWindow {
     // The last-read note ID of each library, for Resume (JOPL-0188), read and written explicitly
     // like connectionPrefs. Only note IDs are stored, never note content. Restore defaults keeps them.
     Settings { id: resumePrefs; category: "Resume" }
+    // The resources that Folio stored and has not deleted yet, as space-separated resource IDs by
+    // the resumePrefs key of their library, read and written explicitly like connectionPrefs
+    // (JOPL-0196). Only IDs are stored, never content.
+    Settings { id: pendingDeletePrefs; category: "PendingDeletes" }
     // The resumePrefs key of a library: a sync folder by its path, the Joplin service by its port.
     // Other sources get "", so their Resume is not stored. The path is encoded because "/"
     // separates Settings groups.
@@ -1248,6 +1252,69 @@ C.ApplicationWindow {
     // a failed save uses them again instead of storing the images twice. Closing the wizard deletes
     // the ones that no imported note links (JOPL-0194).
     property var importedImages: ({})
+    // Deletes of stored resources that the library has not answered, by resource ID:
+    // {key, retry} (JOPL-0196).
+    property var deleteRequests: ({})
+    // The window waits for deleteRequests before it closes, up to closeDeadline.
+    property bool closingAfterDeletes: false
+    // The resource IDs that Folio still has to delete from the library `key`.
+    function pendingDeletes(key) {
+        return String(pendingDeletePrefs.value(key, "")).split(" ").filter(id => /^[0-9a-f]{32}$/.test(id))
+    }
+    function setPendingDeletes(key, ids) {
+        pendingDeletePrefs.setValue(key, ids.join(" "))
+    }
+    // Deletes resources that this library stored, unless a note links them. Each ID goes to the
+    // pending list before its request, so a delete that fails or never answers, as when Folio
+    // quits, is tried again on the next load of the library. `retry` marks that one retry.
+    function deleteStoredResources(ids, retry) {
+        if (!ids.length)
+            return
+        const key = resumeKey
+        const pendingIds = key ? pendingDeletes(key) : []
+        if (key && !retry)
+            setPendingDeletes(key, pendingIds.concat(ids.filter(id => !pendingIds.includes(id))))
+        const requests = Object.assign({}, deleteRequests)
+        for (const id of ids)
+            requests[id] = {key: key, retry: retry}
+        deleteRequests = requests
+        for (const id of ids) {
+            if (retry)
+                library.deletePendingResource(id)
+            else
+                library.deleteUnlinkedResource(id)
+        }
+    }
+    function finishDelete(id, deleted) {
+        const request = deleteRequests[id]
+        if (!request)
+            return
+        const requests = Object.assign({}, deleteRequests)
+        delete requests[id]
+        deleteRequests = requests
+        // A pending delete gets one retry, so a resource that a note links is not tried again.
+        if (request.key && (deleted || request.retry))
+            setPendingDeletes(request.key, pendingDeletes(request.key).filter(other => other !== id))
+        if (closingAfterDeletes && !Object.keys(requests).length)
+            Qt.callLater(finishClosing)
+    }
+    // Images stored for an import that ended without a note. Each source checks the unconfirmed
+    // note before discardCreateDraft forgets it (JOPL-0194).
+    function cleanUpImport() {
+        deleteStoredResources(Object.values(importedImages), false)
+        importedImages = {}
+        // A create that Folio could not confirm must not become the next import or new note.
+        if (importer.problem)
+            library.discardCreateDraft()
+    }
+    function finishClosing() {
+        if (!closingAfterDeletes)
+            return
+        closeDeadline.stop()
+        close()
+        closingAfterDeletes = false
+    }
+    Timer { id: closeDeadline; interval: 3000; onTriggered: win.finishClosing() }
     // Creates the imported note through the same create path as New note, in the chosen notebook.
     // A Word document's images become resources of the library first, and the note links them.
     function importNote(notebookId, title, body, images) {
@@ -1362,7 +1429,15 @@ C.ApplicationWindow {
     }
     onClosing: event=>{
         if(pending){event.accepted=false;return}
-        if(editing&&draftChanged){event.accepted=false;quitting=true;discard.open()}
+        if(editing&&draftChanged){event.accepted=false;quitting=true;discard.open();return}
+        // Quitting runs the import wizard's cleanup, and the window waits for the deletes up to
+        // closeDeadline (JOPL-0196). A delete that has not answered by then stays pending.
+        if(Object.keys(importedImages).length)cleanUpImport()
+        if(Object.keys(deleteRequests).length&&!closingAfterDeletes){
+            event.accepted=false
+            closingAfterDeletes=true
+            closeDeadline.start()
+        }
     }
     Connections {
         target: library
@@ -1382,6 +1457,8 @@ C.ApplicationWindow {
             win.books=win.sortedRows(f,win.notebookOrder)
             win.notes=win.sortedRows(n,win.noteOrder)
             win.restoreLastRead()
+            // Deletes that failed earlier get one retry when their library loads (JOPL-0196).
+            if(win.resumeKey)win.deleteStoredResources(win.pendingDeletes(win.resumeKey).filter(id => !(id in win.deleteRequests)), true)
             if(win.editing) {
                 win.book=win.byId.get(win.book.id)
             } else {
@@ -1402,6 +1479,9 @@ C.ApplicationWindow {
             win.reconcileSearchNotes(updated, removed)
         }
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
+        function onResourceDeleted(id, deleted) {
+            win.finishDelete(id, deleted)
+        }
         function onNotePreviewReady(requestId, note) {
             if (!win.searchActive || requestId !== win.searchPreviewRequest || note.id !== win.searchSelection?.id)
                 return
@@ -3233,14 +3313,7 @@ C.ApplicationWindow {
         }
         onImportRequested:(notebookId, title, body, images) => win.importNote(notebookId, title, body, images)
         onClosed: {
-            // Images stored for an import that ended without a note. Each source checks the
-            // unconfirmed note before discardCreateDraft forgets it.
-            for (const id of Object.values(win.importedImages))
-                library.deleteUnlinkedResource(id)
-            win.importedImages = {}
-            // A create that Folio could not confirm must not become the next import or new note.
-            if (importer.problem)
-                library.discardCreateDraft()
+            win.cleanUpImport()
             win.restoreFocus("view")
         }
     }

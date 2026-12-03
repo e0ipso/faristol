@@ -347,9 +347,21 @@ void Library::attachFile(const QUrl &file, int requestId)
 
 void Library::deleteUnlinkedResource(const QString &id)
 {
+    deleteResource(id, active && storedResources.remove(resourceKey(active, id)));
+}
+
+void Library::deletePendingResource(const QString &id)
+{
+    // QML keeps the IDs of failed deletes per library, so they are not in storedResources.
+    if (active)
+        storedResources.remove(resourceKey(active, id));
+    deleteResource(id, active != nullptr);
+}
+
+void Library::deleteResource(const QString &id, bool allowed)
+{
     // The sync folder may have changed since it was opened, as before an attach.
-    const bool stored = active && storedResources.remove(resourceKey(active, id));
-    if (!stored || syncFolderReadOnly() || (!syncFolder.isEmpty() && !SyncTarget::writeProblem(syncFolder).isEmpty())) {
+    if (!allowed || syncFolderReadOnly() || (!syncFolder.isEmpty() && !SyncTarget::writeProblem(syncFolder).isEmpty())) {
         QTimer::singleShot(0, this, [this, id]() {
             Q_EMIT resourceDeleted(id, false);
         });

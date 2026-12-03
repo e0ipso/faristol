@@ -254,6 +254,7 @@ public:
         setWriteReply({}, true);
         handoff.clear();
         resourceReply = 200;
+        deleteReply = 200;
         for (const auto &id : createdResourceData.keys())
             attachments.remove(id);
         createdResourceData.clear();
@@ -263,6 +264,12 @@ public:
     Q_INVOKABLE void setResourceReply(int status)
     {
         resourceReply = status;
+    }
+
+    // The status that DELETE /resources/:id answers with; 200 deletes the resource (JOPL-0196).
+    Q_INVOKABLE void setDeleteReply(int status)
+    {
+        deleteReply = status;
     }
 
     // A resource that POST /resources stored: its metadata with the size and the SHA-256 of its
@@ -1035,6 +1042,8 @@ private:
         if (!attachments.contains(id))
             return AttachmentReply{404, R"({"error":"Resource not found"})", "application/json"};
         if (deleting) {
+            if (deleteReply != 200)
+                return AttachmentReply{deleteReply, R"({"error":"Fixture failure"})", "application/json"};
             if (!createdResourceData.contains(id))
                 return AttachmentReply{403, R"({"error":"Only resources that the fixture stored can be deleted"})", "application/json"};
             attachments.remove(id);
@@ -1154,6 +1163,7 @@ private:
     // The bytes of the resources that POST /resources stored, by ID.
     QMap<QString, QByteArray> createdResourceData;
     int resourceReply = 200;
+    int deleteReply = 200;
     std::unique_ptr<QMimeData> dragData;
     // Large attachments for JOPL-0184, kept apart from the fixture manifest.
     QTemporaryDir largeFiles;
