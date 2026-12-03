@@ -70,3 +70,24 @@ if(DESKTOP_FILE_VALIDATE)
     add_test(NAME folio.desktop-entry COMMAND "${DESKTOP_FILE_VALIDATE}"
         "${PROJECT_SOURCE_DIR}/data/${folio_id}.desktop")
 endif()
+
+# The large library benchmark (JOPL-0207) generates a 2 GB sync folder and takes many minutes, so
+# the dev test preset leaves out the "benchmark" label. Run it with
+# `ctest --test-dir build/dev -L benchmark`, or a smaller library with
+# `FOLIO_BENCH_SCALE=0.2 ctest --test-dir build/dev -L benchmark`.
+qt_add_executable(folio-large-library-bench bench/largelibrarybench.cpp ../src/Api.cpp ../src/Api.h
+    ../src/FixtureSource.cpp ../src/FixtureSource.h ../src/Library.cpp ../src/Library.h
+    ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h
+    ../src/SyncTarget.cpp ../src/SyncTarget.h)
+target_include_directories(folio-large-library-bench PRIVATE ../src)
+target_link_libraries(folio-large-library-bench PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Network Qt6::Widgets
+    Qt6::DBus folio-markdownplugin)
+if(qt_library_type STREQUAL "SHARED_LIBRARY")
+    set_target_properties(folio-large-library-bench PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+endif()
+find_program(PYTHON3 python3)
+if(PYTHON3)
+    add_test(NAME folio.bench.large-library COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/bench/run-large-library.sh"
+        "$<TARGET_FILE:folio-large-library-bench>")
+    set_tests_properties(folio.bench.large-library PROPERTIES LABELS benchmark TIMEOUT 7200)
+endif()

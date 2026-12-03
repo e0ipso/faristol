@@ -1,0 +1,306 @@
+import QtQuick
+import QtTest
+import "../../src" as Folio
+
+// The large library benchmark (JOPL-0207). It opens Folio's window on the sync folder that
+// generate_library.py wrote, measures loading, search, scrolling and a 5 MB note, prints each
+// result against its budget in docs/research/large-library-budgets.md, and fails when one
+// budget fails. run-large-library.sh makes the folder in a temporary directory and runs this.
+TestCase {
+    id: test
+    name: "LargeLibrary"
+    when: windowShown
+
+    // largelibrarybench.cpp exposes the harness objects as context properties.
+    // qmllint disable unqualified
+    readonly property var lib: library
+    readonly property var bench: harnessBench
+    // qmllint enable unqualified
+
+    property var win
+    Component { id: folio; Folio.Main {} }
+
+    // The budgets, in ms and KiB.
+    readonly property int progressBudget: 200
+    readonly property int shelfBudget: 1000
+    readonly property int stallBudget: 50
+    readonly property int memoryBudget: 400 * 1024
+    readonly property int searchBudget: 200
+    // The longest wait for one step (FOLIO_BENCH_STEP_LIMIT seconds); a step that takes longer
+    // is reported as not reached.
+    readonly property int stepLimit: bench.stepLimit * 1000
+
+    // {metric, value, unit, budget, pass}; a null budget is reported without a limit.
+    property var results: []
+
+    // Each result is printed when it is measured too, so a run that the system stops, for
+    // example when it runs out of memory, still reports the steps it finished.
+    function record(metric, value, unit, budget) {
+        const pass = budget === null || (value !== null && value <= budget)
+        const result = {metric: metric, value: value, unit: unit, budget: budget, pass: pass}
+        results = results.concat([result])
+        bench.print(reportLine(result))
+    }
+
+    function reportLine(result) {
+        const value = result.value === null ? "not reached" : Math.round(result.value) + " " + result.unit
+        const budget = result.budget === null ? "no budget" : "budget <= " + result.budget + " " + result.unit
+        const verdict = result.budget === null ? "INFO" : result.pass ? "PASS" : "FAIL"
+        return verdict + "  " + result.metric.padEnd(60) + value.padStart(14) + "   " + budget
+    }
+
+    function printReport() {
+        bench.print("")
+        bench.print("Large library benchmark (JOPL-0207)")
+        for (const result of results)
+            bench.print(reportLine(result))
+    }
+
+    // The longest time in which the GUI thread ran no timer, between beginStalls and endStalls.
+    property real lastTick: 0
+    property real longestStall: 0
+    Timer { id: ticker; interval: 5; repeat: true; onTriggered: test.tick() }
+
+    function tick() {
+        const now = Date.now()
+        longestStall = Math.max(longestStall, now - lastTick)
+        lastTick = now
+    }
+
+    function beginStalls() {
+        lastTick = Date.now()
+        longestStall = 0
+        ticker.restart()
+    }
+
+    function endStalls() {
+        tick()
+        ticker.stop()
+        return longestStall
+    }
+
+    // Milestones: a condition, and the time of the first frame drawn while it held.
+    property var watched: ({})
+    property var reached: ({})
+    property int frames: 0
+
+    Connections {
+        target: test.win ?? null
+        ignoreUnknownSignals: true
+        function onFrameSwapped() { test.frame() }
+    }
+
+    function frame() {
+        ++frames
+        const now = Date.now()
+        for (const name of Object.keys(watched)) {
+            if (!(name in reached) && watched[name]())
+                reached = Object.assign({}, reached, {[name]: now})
+        }
+    }
+
+    function watch(name, condition) {
+        watched = Object.assign({}, watched, {[name]: condition})
+    }
+
+    // The time of the first frame with the milestone reached, or null after `limit` ms.
+    function waitFor(name, limit = stepLimit) {
+        const deadline = Date.now() + limit
+        let nudged = false
+        while (!(name in reached) && Date.now() < deadline) {
+            // A state change that draws nothing new still gets one frame.
+            if (!nudged && watched[name]()) {
+                win.requestUpdate()
+                nudged = true
+            }
+            wait(1)
+        }
+        return reached[name] ?? null
+    }
+
+    function since(start, time) {
+        return time === null ? null : time - start
+    }
+
+    // Scrolls a Flickable down in steps of one frame and returns the longest GUI stall.
+    function scroll(flickable, metric) {
+        const range = Math.max(0, flickable.contentHeight - flickable.height)
+        const firstFrame = frames
+        beginStalls()
+        for (let step = 0; step < 300 && flickable.contentY < range; ++step) {
+            flickable.contentY = Math.min(range, flickable.contentY + 120)
+            wait(16)
+        }
+        const stall = endStalls()
+        record(metric + " (" + Math.round(flickable.contentY) + " px, " + (frames - firstFrame) + " frames)",
+               stall, "ms", stallBudget)
+    }
+
+    property real readyAt: 0
+    Connections {
+        target: test.lib
+        function onLibraryReady() { test.readyAt = Date.now() }
+    }
+
+    property int bodyEdits: 0
+    Connections {
+        id: bodyWatch
+        target: null
+        ignoreUnknownSignals: true
+        function onTextChanged() { ++test.bodyEdits }
+    }
+
+    function cleanup() {
+        if (win)
+            win.destroy()
+        win = null
+    }
+
+    function test_largeLibrary() {
+        const manifest = bench.manifest
+        verify(manifest.syncFolder, "Set FOLIO_BENCH_LIBRARY to the directory that generate_library.py wrote")
+        bench.print("Library: " + manifest.notes + " notes, " + manifest.notebooks + " notebooks, "
+                    + Math.round(manifest.markdownBytes / 1e6) + " MB of Markdown, " + manifest.resources
+                    + " resources (scale " + manifest.scale + ", seed " + manifest.seed + ")")
+        try {
+            measure(manifest)
+        } finally {
+            printReport()
+        }
+        const failed = results.filter(result => !result.pass)
+        verify(failed.length === 0, failed.length + " of " + results.length + " results failed: "
+               + failed.map(result => result.metric).join("; "))
+    }
+
+    function measure(manifest) {
+        // The app starts with its QML compiled ahead of time. This harness compiles Main.qml
+        // from src, so one window opens and closes first and the measured start is warm.
+        bench.clearSettings()
+        const warmUp = folio.createObject(test)
+        verify(warmUp)
+        wait(100)
+        warmUp.destroy()
+        wait(100)
+        bench.setSetting("Connection/syncFolder", manifest.syncFolder)
+        if (!measureLoad())
+            return
+        measureSearch(manifest.queries)
+        if (!measureNotebook(manifest.largestNotebook.id))
+            return
+        measureLargeNote(manifest.largestNote.id)
+    }
+
+    function measureLoad() {
+        const resident = bench.resetPeakMemory()
+        readyAt = 0
+        beginStalls()
+        const started = Date.now()
+        win = folio.createObject(test)
+        verify(win)
+        const status = findChild(win.contentItem, "libraryLoading")
+        watch("progress", () => win.books.length > 0 || !!status?.visible)
+        watch("shelf", () => win.books.length > 0 && win.onShelf)
+        record("Progress or shelf shown after start", since(started, waitFor("progress")), "ms", progressBudget)
+        const shelf = waitFor("shelf")
+        bench.print("Window: " + win.width + " x " + win.height + (win.narrow ? " (narrow)" : ""))
+        record("First shelf paint after start", since(started, shelf), "ms", shelfBudget)
+        record("Library ready after start", readyAt ? readyAt - started : null, "ms", null)
+        if (shelf === null) {
+            record("Longest GUI stall during load", endStalls(), "ms", stallBudget)
+            return false
+        }
+        const deadline = Date.now() + stepLimit
+        // The index is warm when the source has sent every body and the window has built every
+        // search entry.
+        const indexed = () => win.searchState === "complete" && win.searchEntryQueue.length === 0
+        while (!indexed() && Date.now() < deadline)
+            wait(5)
+        record("Search index ready after start", indexed() ? Date.now() - started : null, "ms", null)
+        record("Longest GUI stall during load", endStalls(), "ms", stallBudget)
+        record("Peak resident memory growth during load", (bench.peakMemory() - resident) / 1024, "MB", null)
+        // Steady memory: the library open and idle.
+        wait(2000)
+        gc()
+        wait(1000)
+        record("Steady resident memory", bench.residentMemory() / 1024, "MB", memoryBudget / 1024)
+        return true
+    }
+
+    function measureSearch(queries) {
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        const field = findChild(win.contentItem, "searchField")
+        verify(field)
+        let longest = 0
+        for (const query of queries) {
+            field.text = ""
+            wait(100)
+            const name = "search " + query
+            watch(name, () => win.query === query && win.searchActive && win.searchResults.notes.length > 0)
+            beginStalls()
+            const started = Date.now()
+            field.text = query
+            const shown = waitFor(name)
+            longest = Math.max(longest, endStalls())
+            record("First search page for \"" + query + "\" (" + win.searchResults.notes.length + " notes)",
+                   since(started, shown), "ms", searchBudget)
+        }
+        record("Longest GUI stall during search", longest, "ms", stallBudget)
+        scroll(findChild(win.contentItem, "searchResultsScroll").contentItem, "Longest GUI stall scrolling search results")
+        win.closeSearch()
+        wait(100)
+    }
+
+    function measureNotebook(id) {
+        const book = win.books.find(row => row.id === id)
+        verify(book, "The largest notebook is on the shelf")
+        watch("notebook", () => win.book?.id === id && !win.pending && !!win.current)
+        beginStalls()
+        const started = Date.now()
+        win.openBook(book)
+        const shown = waitFor("notebook")
+        const stall = endStalls()
+        record("Open the largest notebook (" + win.children(book).length + " notes)", since(started, shown), "ms", null)
+        record("Longest GUI stall switching notebooks", stall, "ms", stallBudget)
+        if (shown === null)
+            return false
+        scroll(findChild(win.contentItem, "sidebarList"), "Longest GUI stall scrolling the largest notebook")
+        return true
+    }
+
+    function measureLargeNote(id) {
+        const note = win.notes.find(row => row.id === id)
+        verify(note, "The 5 MB note is in the library")
+        watch("open", () => win.current?.id === id && !win.pending)
+        beginStalls()
+        let started = Date.now()
+        win.openNote(note)
+        const opened = waitFor("open")
+        record("Open the 5 MB note", since(started, opened), "ms", null)
+        record("Longest GUI stall opening the 5 MB note", endStalls(), "ms", null)
+        if (opened === null)
+            return
+
+        const body = findChild(win.contentItem, "draftBody")
+        watch("edit", () => win.editing && !!body?.visible)
+        beginStalls()
+        started = Date.now()
+        win.edit(false)
+        const editing = waitFor("edit")
+        record("Edit the 5 MB note", since(started, editing), "ms", null)
+        record("Longest GUI stall starting to edit the 5 MB note", endStalls(), "ms", null)
+        if (editing === null)
+            return
+
+        bodyWatch.target = body
+        bodyEdits = 0
+        watch("typed", () => bodyEdits > 0)
+        beginStalls()
+        started = Date.now()
+        keyClick(Qt.Key_A)
+        record("Type one character in the 5 MB note", since(started, waitFor("typed", 60000)), "ms", null)
+        record("Longest GUI stall typing in the 5 MB note", endStalls(), "ms", null)
+        bodyWatch.target = null
+        win.discardDraft()
+    }
+}
