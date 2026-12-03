@@ -2210,6 +2210,12 @@ C.ApplicationWindow {
         readonly property bool placed:index === 0 || y > 0
         // The estimated height, not the height: laying the part out changes its height.
         readonly property bool near:placed && y + estimate >= owner.viewTop - owner.viewMargin && y <= owner.viewBottom + owner.viewMargin
+        // Follows near one event later. Unloading a part changes its height, which moves the scroll
+        // anchor and the view bounds that near reads, so a direct binding could loop.
+        property bool laidOut:false
+        onNearChanged:Qt.callLater(followNear)
+        Component.onCompleted:laidOut = near
+        function followNear() { laidOut = near }
         readonly property int paragraphs:(modelData.match(/\n[ \t]*\n/g) ?? []).length + 1
         readonly property real estimate:Math.ceil(modelData.length * characterWidth / Math.max(characterWidth, width || owner.width)) * lineHeight
             + paragraphs * (lineHeight + owner.noteStyle.paragraphSpacing)
@@ -2223,7 +2229,7 @@ C.ApplicationWindow {
         Loader {
             id:loader
             width:part.width
-            active:part.near || part.holdsFocus
+            active:part.laidOut || part.holdsFocus
             // Its sections build over several frames, so scrolling keeps drawing.
             asynchronous:true
             sourceComponent:NoteSectionList {
