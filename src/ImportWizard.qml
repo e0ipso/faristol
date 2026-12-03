@@ -35,6 +35,13 @@ C.Dialog {
     property bool refreshingIcons: false
 
     // 0: file, 1: notebook, 2: review.
+    // The notebooks that the user collapsed in the notebook step, as {id: true}.
+    property var collapsedNotebooks: ({})
+    // The notebook step's filter text. A filter shows each match with its parent notebooks.
+    readonly property string notebookFilter: notebookFilterField.text.trim().toLocaleLowerCase()
+    // The rows the notebook step shows, in tree order: {id, label, depth, hasChildren, expanded}.
+    readonly property var notebookRows: treeRows(notebooks, collapsedNotebooks, notebookFilter)
+
     property int step: 0
     // The chosen file as MarkdownFile.read() or WordFile.finished() gives it, or null.
     property var file: null
@@ -50,7 +57,7 @@ C.Dialog {
     // The preview shows the extracted images from their temporary files.
     readonly property var previewNote: fileReady ? {body: images.length ? wordFile.linkImages(file.text, imageFiles()) : file.text, markup_language: 1} : null
     readonly property string chosenTitle: titleField.text.trim()
-    readonly property bool canGoOn: !busy && (step === 0 ? fileReady : step === 1 ? !!notebookId : !!chosenTitle)
+    readonly property bool canGoOn: !busy && (step === 0 ? fileReady : step === 1 ? notebooks.some(row => row.id === notebookId) : !!chosenTitle)
 
     readonly property var stepTitles: [qsTr("Choose the file"), qsTr("Choose the notebook"), qsTr("Review the note")]
 
@@ -74,6 +81,106 @@ C.Dialog {
         return refreshingIcons ? "" : name
     }
 
+    // The rows of the notebook tree `rows` ({id, label, depth}, in tree order) that show: without
+    // a filter, the rows outside collapsed notebooks; with one, each match and its parents.
+    function treeRows(rows: var, collapsed: var, filter: string): var {
+        const shown = []
+        if (filter) {
+            const keep = rows.map(() => false)
+            const trail = []
+            rows.forEach((row, index) => {
+                trail.length = Math.min(trail.length, row.depth)
+                trail.push(index)
+                if (row.label.toLocaleLowerCase().includes(filter))
+                    trail.forEach(kept => keep[kept] = true)
+            })
+            rows.forEach((row, index) => {
+                if (keep[index])
+                    shown.push(treeRow(rows, index, true))
+            })
+            return shown
+        }
+        let hiddenBelow = -1
+        rows.forEach((row, index) => {
+            if (hiddenBelow >= 0 && row.depth > hiddenBelow)
+                return
+            hiddenBelow = collapsed[row.id] ? row.depth : -1
+            shown.push(treeRow(rows, index, !collapsed[row.id]))
+        })
+        return shown
+    }
+
+    function treeRow(rows: var, index: int, expanded: bool): var {
+        const row = rows[index]
+        const hasChildren = (rows[index + 1]?.depth ?? -1) > row.depth
+        return {id: row.id, label: row.label, depth: row.depth, hasChildren: hasChildren, expanded: hasChildren && expanded}
+    }
+
+    // True when the notebook `id` is inside the notebook `ancestorId`.
+    function insideNotebook(id: string, ancestorId: string): bool {
+        const start = notebooks.findIndex(row => row.id === ancestorId)
+        if (start < 0)
+            return false
+        for (let index = start + 1; index < notebooks.length && notebooks[index].depth > notebooks[start].depth; ++index) {
+            if (notebooks[index].id === id)
+                return true
+        }
+        return false
+    }
+
+    // Expands or collapses the notebook `id`. Collapsing the parent of the chosen notebook chooses
+    // the parent, as a tree view moves its current item.
+    function setNotebookExpanded(id: string, expanded: bool) {
+        if (busy || notebookFilter)
+            return
+        const collapsed = Object.assign({}, collapsedNotebooks)
+        if (expanded)
+            delete collapsed[id]
+        else
+            collapsed[id] = true
+        if (!expanded && insideNotebook(notebookId, id))
+            notebookId = id
+        collapsedNotebooks = collapsed
+    }
+
+    // Chooses the notebook `offset` rows away from the chosen one in the notebook step, within the
+    // rows that show.
+    function moveNotebook(offset: int) {
+        if (busy || !notebookRows.length)
+            return
+        const index = notebookRows.findIndex(row => row.id === notebookId)
+        const target = index < 0 ? 0 : Math.max(0, Math.min(notebookRows.length - 1, index + offset))
+        notebookId = notebookRows[target].id
+    }
+
+    // Right (Left in a right-to-left layout) expands the chosen notebook or goes to its first
+    // child; Left collapses it or goes to its parent.
+    function treeKey(event: KeyEvent) {
+        const index = notebookRows.findIndex(row => row.id === notebookId)
+        const row = notebookRows[index]
+        if (busy || !row)
+            return
+        event.accepted = true
+        const inward = (event.key === Qt.Key_Right) !== (notebookList.effectiveLayoutDirection === Qt.RightToLeft)
+        if (inward) {
+            if (row.hasChildren && !row.expanded)
+                setNotebookExpanded(row.id, true)
+            else if ((notebookRows[index + 1]?.depth ?? -1) > row.depth)
+                notebookId = notebookRows[index + 1].id
+            return
+        }
+        if (row.expanded && !notebookFilter) {
+            setNotebookExpanded(row.id, false)
+            return
+        }
+        for (let parent = index - 1; parent >= 0; --parent) {
+            if (notebookRows[parent].depth < row.depth) {
+                notebookId = notebookRows[parent].id
+                return
+            }
+        }
+    }
+
     // Starts the wizard again at the first step with nothing chosen.
     function start() {
         wordFile.cancel()
@@ -82,6 +189,8 @@ C.Dialog {
         file = null
         problem = ""
         titleField.text = ""
+        notebookFilterField.text = ""
+        collapsedNotebooks = {}
         notebookId = notebooks.some(notebook => notebook.id === defaultNotebookId) ? defaultNotebookId : (notebooks[0]?.id ?? "")
         open()
     }
@@ -381,33 +490,65 @@ C.Dialog {
                 wrapMode: Text.Wrap
                 text: qsTr("Choose the notebook for the new note.")
             }
+            K.SearchField {
+                id: notebookFilterField
+                objectName: "importNotebookFilter"
+                Layout.fillWidth: true
+                enabled: !wizard.busy
+                autoAccept: false
+                placeholderText: qsTr("Filter notebooks…")
+                Accessible.name: qsTr("Filter notebooks")
+                KeyNavigation.down: notebookList
+            }
+            // A framed tree, as the view of a KDE dialog shows a folder tree.
             C.ScrollView {
+                objectName: "importNotebookFrame"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 6 * K.Units.gridUnit
+                K.StyleHints.showFramedBackground: true
                 ListView {
                     id: notebookList
                     objectName: "importNotebookList"
                     clip: true
-                    model: wizard.notebooks
-                    currentIndex: wizard.notebooks.findIndex(notebook => notebook.id === wizard.notebookId)
-                    keyNavigationEnabled: true
+                    model: wizard.notebookRows
+                    // The chosen notebook drives the current row. A new model, after an expand,
+                    // a collapse or a filter, resets the current row, so the keys below move the
+                    // choice instead of the list's own key navigation.
+                    keyNavigationEnabled: false
                     activeFocusOnTab: true
                     Accessible.role: Accessible.List
                     Accessible.name: notebookLabel.text
-                    onCurrentIndexChanged: {
-                        if (currentIndex >= 0 && wizard.notebooks[currentIndex])
-                            wizard.notebookId = wizard.notebooks[currentIndex].id
+                    function showChosen() {
+                        currentIndex = wizard.notebookRows.findIndex(row => row.id === wizard.notebookId)
+                    }
+                    onModelChanged: showChosen()
+                    Component.onCompleted: showChosen()
+                    Connections {
+                        target: wizard
+                        function onNotebookIdChanged() {
+                            notebookList.showChosen()
+                        }
                     }
                     Keys.onReturnPressed: wizard.next()
                     Keys.onEnterPressed: wizard.next()
+                    Keys.onLeftPressed: event => wizard.treeKey(event)
+                    Keys.onRightPressed: event => wizard.treeKey(event)
+                    Keys.onUpPressed: wizard.moveNotebook(-1)
+                    Keys.onDownPressed: wizard.moveNotebook(1)
+                    Keys.onPressed: event => {
+                        if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                            event.accepted = true
+                            wizard.moveNotebook(event.key === Qt.Key_Home ? -wizard.notebookRows.length : wizard.notebookRows.length)
+                        }
+                    }
                     delegate: C.ItemDelegate {
                         id: notebookRow
                         required property var modelData
                         required property int index
                         objectName: "importNotebook"
                         width: ListView.view.width
-                        leftPadding: K.Units.largeSpacing + modelData.depth * K.Units.gridUnit
+                        leftPadding: K.Units.smallSpacing + modelData.depth * K.Units.gridUnit
                         text: modelData.label
                         highlighted: modelData.id === wizard.notebookId
                         focusPolicy: Qt.NoFocus
@@ -415,7 +556,48 @@ C.Dialog {
                         Accessible.role: Accessible.ListItem
                         Accessible.name: text
                         Accessible.selected: highlighted
+                        Accessible.description: !modelData.hasChildren ? "" : modelData.expanded ? qsTr("Expanded") : qsTr("Collapsed")
                         onClicked: wizard.notebookId = modelData.id
+                        contentItem: RowLayout {
+                            spacing: K.Units.smallSpacing
+                            // Expands or collapses a notebook with children. A filter keeps every
+                            // match's parents open.
+                            K.Icon {
+                                objectName: "importNotebookExpander"
+                                implicitWidth: K.Units.iconSizes.small
+                                implicitHeight: K.Units.iconSizes.small
+                                opacity: notebookRow.modelData.hasChildren ? (wizard.notebookFilter ? 0.4 : 1) : 0
+                                source: wizard.themedIcon(notebookRow.modelData.expanded ? "go-down-symbolic"
+                                    : notebookRow.mirrored ? "go-previous-symbolic" : "go-next-symbolic")
+                                TapHandler {
+                                    enabled: notebookRow.modelData.hasChildren && !wizard.notebookFilter
+                                    onTapped: wizard.setNotebookExpanded(notebookRow.modelData.id, !notebookRow.modelData.expanded)
+                                }
+                            }
+                            K.Icon {
+                                implicitWidth: K.Units.iconSizes.smallMedium
+                                implicitHeight: K.Units.iconSizes.smallMedium
+                                source: wizard.themedIcon(notebookRow.modelData.expanded ? "folder-open" : "folder")
+                            }
+                            C.Label {
+                                Layout.fillWidth: true
+                                text: notebookRow.text
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                color: notebookRow.highlighted ? K.Theme.highlightedTextColor : K.Theme.textColor
+                            }
+                        }
+                    }
+
+                    K.PlaceholderMessage {
+                        objectName: "importNotebookPlaceholder"
+                        anchors.centerIn: parent
+                        width: parent.width - 2 * K.Units.largeSpacing
+                        visible: notebookList.count === 0
+                        icon.name: wizard.themedIcon(wizard.notebookFilter ? "edit-none" : "folder")
+                        text: wizard.notebookFilter ? qsTr("No notebook matches the filter") : qsTr("No notebooks")
+                        explanation: wizard.notebookFilter ? qsTr("Check the spelling, or clear the filter to see every notebook.")
+                            : qsTr("Create a notebook in the library first, then import the file into it.")
                     }
                 }
             }

@@ -127,10 +127,10 @@ TestCase {
 
     function chooseNotebook(id) {
         const list = wizardControl("importNotebookList")
-        const index = win.importWizard.notebooks.findIndex(notebook => notebook.id === id)
+        const index = win.importWizard.notebookRows.findIndex(notebook => notebook.id === id)
         verify(index >= 0, id)
-        list.currentIndex = index
-        compare(win.importWizard.notebookId, id)
+        win.importWizard.notebookId = id
+        compare(list.currentIndex, index)
     }
 
     // Runs the wizard to the review step with `url` and the notebook `notebookId`.
@@ -687,6 +687,128 @@ TestCase {
         compare(win.current.body, body, "The note keeps the file's Markdown")
         compare(win.book.id, nested.id)
         compare(win.confirmation, "Imported “Edited trip plan”")
+    }
+
+    // The rows of the notebook step's list, by notebook ID.
+    function notebookRow(id) {
+        const list = wizardControl("importNotebookList")
+        for (const row of list.contentItem.children) {
+            if (row.objectName === "importNotebook" && row.modelData.id === id)
+                return row
+        }
+        return null
+    }
+
+    function shownNotebooks() {
+        return win.importWizard.notebookRows.map(row => row.id)
+    }
+
+    // Opens the wizard at the notebook step with a Markdown file chosen.
+    function openNotebookStep() {
+        openSample()
+        openWizardWithKeyboard()
+        win.importWizard.chooseFile(importFile("Tree.md", body))
+        win.importWizard.next()
+        compare(win.importWizard.step, 1)
+        verify(waitForPolish(win))
+    }
+
+    // JOPL-0171: the notebook step is a framed tree with folder icons. Notebooks with children
+    // expand and collapse with the mouse and with Right and Left.
+    function test_notebookTree() {
+        openNotebookStep()
+        const wizard = win.importWizard
+        const list = wizardControl("importNotebookList")
+        compare(list.Accessible.role, Accessible.List)
+        compare(list.Accessible.name, "Choose the notebook for the new note.")
+        compare(wizard.notebookRows.length, Sample.books.length, "Every notebook shows at first")
+        const work = wizard.notebookRows.find(row => row.id === "work")
+        verify(work.hasChildren)
+        verify(work.expanded)
+        compare(wizard.notebookRows.find(row => row.id === "bravo").depth, 1)
+        compare(wizard.notebookRows.find(row => row.id === "proc").depth, 2)
+        const workRow = notebookRow("work")
+        verify(workRow)
+        compare(workRow.Accessible.role, Accessible.ListItem)
+        compare(workRow.Accessible.description, "Expanded")
+        compare(findChild(workRow, "importNotebookExpander").source, "go-down-symbolic")
+        verify(findChild(workRow, "importNotebookExpander").opacity > 0)
+        compare(findChild(notebookRow("proc"), "importNotebookExpander").opacity, 0, "A notebook without children has no expander")
+
+        tryVerify(() => list.activeFocus)
+        chooseNotebook("proc")
+        keyClick(Qt.Key_Left)
+        compare(wizard.notebookId, "bravo", "Left goes to the parent")
+        keyClick(Qt.Key_Left)
+        compare(wizard.notebookId, "bravo")
+        verify(!shownNotebooks().includes("proc"), "Left collapses the notebook")
+        verify(!shownNotebooks().includes("tickets"))
+        verify(!wizard.notebookRows.find(row => row.id === "bravo").expanded)
+        keyClick(Qt.Key_Right)
+        verify(shownNotebooks().includes("proc"), "Right expands the notebook")
+        keyClick(Qt.Key_Right)
+        const firstChild = shownNotebooks()[shownNotebooks().indexOf("bravo") + 1]
+        compare(wizard.notebookId, firstChild, "Right goes to the first child")
+        compare(list.currentIndex, shownNotebooks().indexOf(firstChild))
+        verify(notebookRow(firstChild).highlighted)
+        compare(notebookRow(firstChild).Accessible.selected, true)
+
+        // Collapsing a parent of the chosen notebook chooses the parent.
+        wizard.setNotebookExpanded("work", false)
+        compare(wizard.notebookId, "work")
+        verify(!shownNotebooks().includes("bravo"))
+        verify(waitForPolish(win))
+        mouseClick(findChild(notebookRow("work"), "importNotebookExpander"))
+        verify(shownNotebooks().includes("bravo"), "Clicking the expander expands the notebook")
+
+        list.forceActiveFocus()
+        keyClick(Qt.Key_Down)
+        compare(wizard.notebookId, "bravo", "Down chooses the next row")
+        compare(list.currentIndex, shownNotebooks().indexOf("bravo"))
+        keyClick(Qt.Key_Up)
+        compare(wizard.notebookId, "work", "Up chooses the row before")
+        keyClick(Qt.Key_Home)
+        compare(wizard.notebookId, shownNotebooks()[0])
+        keyClick(Qt.Key_End)
+        compare(wizard.notebookId, shownNotebooks()[shownNotebooks().length - 1])
+        chooseNotebook("work")
+        keyClick(Qt.Key_Return)
+        compare(wizard.step, 2, "Return goes on from the tree")
+        compare(wizard.notebookId, "work")
+    }
+
+    // JOPL-0171: the filter narrows the tree to the matches and their parents, and an empty list
+    // or a filter without matches shows a placeholder.
+    function test_notebookFilterAndEmptyList() {
+        openNotebookStep()
+        const wizard = win.importWizard
+        const filter = wizardControl("importNotebookFilter")
+        const placeholder = wizardControl("importNotebookPlaceholder")
+        verify(!placeholder.visible)
+        filter.forceActiveFocus()
+        for (const key of "proc")
+            keyClick(key)
+        compare(filter.text, "proc")
+        compare(shownNotebooks(), ["work", "bravo", "proc"], "A match keeps its parent notebooks")
+        verify(!placeholder.visible)
+        chooseNotebook("proc")
+        keyClick(Qt.Key_Return)
+        compare(wizard.step, 2, "Return in the filter goes on")
+        compare(wizard.notebookId, "proc")
+        wizard.back()
+
+        filter.text = "nothing like this"
+        compare(shownNotebooks(), [])
+        verify(placeholder.visible)
+        compare(placeholder.text, "No notebook matches the filter")
+        filter.text = ""
+        compare(wizard.notebookRows.length, Sample.books.length)
+        verify(!placeholder.visible)
+
+        wizard.notebooks = []
+        verify(placeholder.visible)
+        compare(placeholder.text, "No notebooks")
+        verify(!wizardControl("importNext").enabled, "Next stays disabled without a notebook")
     }
 
     function test_titleFallsBackToTheFileName() {
