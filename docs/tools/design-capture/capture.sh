@@ -192,8 +192,8 @@ capture_session() {
         atspi wait-gone 'Web Clipper port' 10
     }
 
-    # The import wizard (JOPL-0169): open it with Ctrl+I, choose gate-a-video.md by typing its
-    # path in the file dialog, and capture each step. Escape closes it without importing. $1 is
+    # The import wizard (JOPL-0169): open it with Ctrl+I, choose a copy of gate-a-video.md by typing
+    # its path in the file dialog, and capture each step. Escape closes it without importing. $1 is
     # added to each image name, such as -dark for the dark colour scheme.
     capture_import_wizard() {
         local suffix=${1:-}
@@ -211,7 +211,10 @@ capture_session() {
             return 1
         fi
         sleep 0.5
-        type_keys "str $tools_path/gate-a-video.md" 'key Return'
+        # Import a copy in the private profile, so the summary shows no path from this machine.
+        mkdir -p "$HOME/Documents"
+        cp "$tools_path/gate-a-video.md" "$HOME/Documents/"
+        type_keys "str $HOME/Documents/gate-a-video.md" 'key Return'
         if ! atspi wait-name 'gate-a-video.md' 10 > /dev/null; then
             printf 'The import wizard did not read gate-a-video.md.\n' >&2
             import -window "$window" "$capture_dir/import-diagnostic.png"
@@ -282,9 +285,9 @@ capture_session() {
     open_found 'Keep these together' 'Warranty papers'
     click_client 1085 128
     screenshot attachments 1240x812 'Library fixture · Personal · Warranty papers · PDF and OpenDocument attachments'
-    find_text layout
+    find_text panel
     atspi wait-name 'Desktop tour recording' 10 > /dev/null
-    screenshot search 1240x812 'Library fixture · layout · Whiteboard photo and Desktop tour recording'
+    screenshot search 1240x812 'Library fixture · panel · Desktop tour recording with its video'
     close_app
 
     apply_theme BreezeDark 10 10
