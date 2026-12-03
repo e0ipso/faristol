@@ -228,8 +228,18 @@ capture_session() {
         atspi wait-gone 'Step 3 of 3: Review the note' 10
     }
 
+    # Ctrl+K after a note opened from a search returns to that search with its text, so select
+    # the text before typing over it.
     find_text() {
-        type_keys 'keydown Control_L' 'key k' 'keyup Control_L' "str $1"
+        type_keys 'keydown Control_L' 'key k' 'key a' 'keyup Control_L' "str $1"
+    }
+
+    # Search for $1 and open the result called $2. Service searches answer after a short delay
+    # (JOPL-0213), and an Escape before the results arrive cancels the open, so wait for the row.
+    open_found() {
+        find_text "$1"
+        atspi wait-name "$2" 10 > /dev/null
+        type_keys 'key Return' 'key Escape'
     }
 
     printf 'image\tscheme\tdesktop_font_pt\tfixed_font_pt\tdesktop_font_weight\tfixed_font_weight\tcontent_size_px\tscale\tstate\n' > "$capture_dir/native-states.tsv"
@@ -250,8 +260,7 @@ capture_session() {
     launch light
     first_run_label=first-run
     connect_fixture
-    find_text console
-    type_keys 'key Return' 'key Escape'
+    open_found 'console' 'Gate a video'
     click_client 1085 128
     screenshot reader 1240x812 'Library fixture · Work › Bravo › Procedures · Gate a video'
     type_keys 'key F2'
@@ -264,26 +273,24 @@ capture_session() {
     capture_import_wizard
     # README states outside the Work notebooks: an image note, its draft, a note with file
     # attachments and a search.
-    find_text 'planning session'
-    type_keys 'key Return' 'key Escape'
+    open_found 'planning session' 'Whiteboard photo'
     click_client 1085 128
     screenshot image-note 1240x812 'Library fixture · Digital Setup · Whiteboard photo'
     type_keys 'key F2'
     screenshot image-editor 1240x812 'Library fixture · Digital Setup · Whiteboard photo · unchanged Markdown draft'
     type_keys 'key Escape'
-    find_text 'Keep these together'
-    type_keys 'key Return' 'key Escape'
+    open_found 'Keep these together' 'Warranty papers'
     click_client 1085 128
     screenshot attachments 1240x812 'Library fixture · Personal · Warranty papers · PDF and OpenDocument attachments'
     find_text layout
+    atspi wait-name 'Desktop tour recording' 10 > /dev/null
     screenshot search 1240x812 'Library fixture · layout · Whiteboard photo and Desktop tour recording'
     close_app
 
     apply_theme BreezeDark 10 10
     launch dark
     connect_fixture
-    find_text console
-    type_keys 'key Return' 'key Escape'
+    open_found 'console' 'Gate a video'
     click_client 1085 128
     type_keys 'keydown Alt_L' 'key Up' 'keyup Alt_L'
     screenshot bravo-dark 1240x812 'Library fixture · Work › Bravo · dark sidebar with Procedures, Tickets and Project handoff'
@@ -291,8 +298,7 @@ capture_session() {
     screenshot shelf-dark 1240x812 'Library fixture · six covers · Resume Gate a video'
     capture_configure configure-dark 'Configure Folio · dark Library and Display groups'
     capture_import_wizard -dark
-    find_text 'planning session'
-    type_keys 'key Return' 'key Escape'
+    open_found 'planning session' 'Whiteboard photo'
     click_client 1085 128
     screenshot image-note-dark 1240x812 'Library fixture · Digital Setup · dark Whiteboard photo'
     close_app
@@ -305,6 +311,7 @@ capture_session() {
     python3 "$tools_path/resize.py" "$window" 720 812
     sleep 0.35
     find_text console
+    atspi wait-name 'Gate a video' 10 > /dev/null
     type_keys 'key Return'
     screenshot reader-narrow 720x812 'Library fixture · Procedures · Gate a video · note at full width'
     type_keys 'key F9'
@@ -322,6 +329,7 @@ capture_session() {
     launch wide-search
     connect_fixture
     find_text gate
+    atspi wait-name 'Release gates' 10 > /dev/null
     screenshot search-wide 1240x812 'Search fixture · gate · 3 notes, 1 notebook · Gate a video preview'
     close_app
 
@@ -329,6 +337,7 @@ capture_session() {
     launch wide-search-dark
     connect_fixture
     find_text gate
+    atspi wait-name 'Release gates' 10 > /dev/null
     screenshot search-wide-dark 1240x812 'Search fixture · gate · 3 notes, 1 notebook · dark Gate a video preview'
     close_app
 
@@ -336,6 +345,7 @@ capture_session() {
     launch narrow-search
     connect_fixture
     find_text gate
+    atspi wait-name 'Release gates' 10 > /dev/null
     python3 "$tools_path/resize.py" "$window" 720 812
     sleep 0.35
     screenshot search-narrow-results 720x812 'Search fixture · gate · 3 notes, 1 notebook · results pane'
