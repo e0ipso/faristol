@@ -437,6 +437,44 @@ TestCase {
         tryCompare(editor, "text", edited, 5000)
     }
 
+    function test_undoEndsAfterKeptRedo_data() {
+        return test_redoAfterWindowMove_data()
+    }
+
+    // JOPL-0231: after a step that a window move kept is redone and undone, Undo is at the bottom of
+    // the history, as in a short note. The editor's Undo action (the text area's context menu) reads
+    // canUndo, so it is disabled.
+    function test_undoEndsAfterKeptRedo(data) {
+        failOnWarning(/moving the window changed/)
+        const body = "# Start\n\n" + longFiller(600 * 1024) + "\n\nLast words here."
+        const edited = "# XStart" + body.slice("# Start".length)
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        editor.textArea.cursorPosition = 0
+        keyClick("X")
+        tryCompare(editor, "text", edited, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        moveWindowAway(data.how)
+        editor.textArea.redo()
+        tryCompare(editor, "text", edited, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        // Steps that only move the window run after the event loop turns.
+        wait(0)
+        wait(0)
+        compare(editor.text, body)
+        verify(!editor.textArea.canUndo, "Undo is at the bottom of the history")
+        verify(editor.textArea.canRedo)
+        editor.textArea.redo()
+        tryCompare(editor, "text", edited, 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        wait(0)
+        wait(0)
+        verify(!editor.textArea.canUndo, "Undo is at the bottom of the history after a second Redo")
+    }
+
     // JOPL-0228: Undo and Redo across several edits and window moves give the text that they give in
     // a short note, and a new edit ends Redo.
     function test_undoAndRedoAcrossWindowMoves() {

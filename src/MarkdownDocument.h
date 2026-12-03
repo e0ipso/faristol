@@ -203,7 +203,7 @@ private:
     std::shared_ptr<const QList<RedoStep>> keepRedo(QTextDocument *target);
     bool anchorRedoStep(QTextDocument *target, RedoStep *step) const;
     void placeRedo(QTextDocument *target, std::shared_ptr<const QList<RedoStep>> steps, qsizetype index);
-    void redoKeptStep(std::shared_ptr<const QList<RedoStep>> steps, qsizetype index);
+    void redoKeptStep(std::shared_ptr<const QList<RedoStep>> steps, qsizetype index, bool bottom);
     bool applyRedoStep(QTextDocument *target, const RedoStep &step);
     void passKeptRedo(bool undone);
     QString serializeWindow(const QList<std::pair<int, int>> *fresh, QList<MarkdownWindow::PartStart> *starts = nullptr) const;

@@ -785,14 +785,17 @@ struct MarkdownDocument::RedoStep {
 // A window move takes the steps of the document's redo stack before its edits drop them, and they
 // wait behind this item, which it leaves on the redo stack in their place (JOPL-0228). Redo of the
 // item applies the next step as a new edit after it. From then on the item changes nothing, so Undo
-// and Redo pass it as they pass a window move.
+// and Redo pass it as they pass a window move. An item placed with nothing to undo would stay as the
+// bottom of the history, where Undo would stop at it and change nothing, so its Redo drops it
+// (JOPL-0231).
 class MarkdownDocument::WindowRedo : public QAbstractUndoItem
 {
 public:
-    WindowRedo(MarkdownDocument *owner, std::shared_ptr<const QList<RedoStep>> steps, qsizetype index)
+    WindowRedo(MarkdownDocument *owner, std::shared_ptr<const QList<RedoStep>> steps, qsizetype index, bool bottom)
         : m_owner(owner)
         , m_steps(std::move(steps))
         , m_index(index)
+        , m_bottom(bottom)
     {
     }
     ~WindowRedo() override
@@ -819,7 +822,7 @@ public:
             return;
         m_applied = true;
         m_owner->m_waitingRedo = nullptr;
-        m_owner->redoKeptStep(m_steps, m_index);
+        m_owner->redoKeptStep(m_steps, m_index, m_bottom);
     }
     // The steps that wait behind the item, from the next one on.
     QList<RedoStep> waiting() const
@@ -831,6 +834,9 @@ private:
     QPointer<MarkdownDocument> m_owner;
     std::shared_ptr<const QList<RedoStep>> m_steps;
     qsizetype m_index;
+    // Whether nothing was left to undo when the item was placed. Redo reaches the item only when the
+    // undo stack is again as it was then.
+    bool m_bottom;
     bool m_applied = false;
 };
 
@@ -2624,7 +2630,7 @@ bool MarkdownDocument::anchorRedoStep(QTextDocument *target, RedoStep *step) con
 void MarkdownDocument::placeRedo(QTextDocument *target, std::shared_ptr<const QList<RedoStep>> steps, qsizetype index)
 {
     const bool modified = target->isModified();
-    auto *item = new WindowRedo(this, std::move(steps), index);
+    auto *item = new WindowRedo(this, std::move(steps), index, !target->isUndoAvailable());
     {
         const QScopedValueRollback keeping(m_keepingRedo, true);
         target->appendUndoItem(item);
@@ -2635,13 +2641,21 @@ void MarkdownDocument::placeRedo(QTextDocument *target, std::shared_ptr<const QL
 }
 
 // Redo reached a WindowRedo. Its step changes the document after the redo ends, as an edit of its own;
-// the steps after it wait behind a new WindowRedo.
-void MarkdownDocument::redoKeptStep(std::shared_ptr<const QList<RedoStep>> steps, qsizetype index)
+// the steps after it wait behind a new WindowRedo. A WindowRedo at the bottom of the history is then
+// the only undo step, and it changes no text, so it is dropped: Undo ends where it ends in a short note.
+void MarkdownDocument::redoKeptStep(std::shared_ptr<const QList<RedoStep>> steps, qsizetype index, bool bottom)
 {
     const int generation = m_loadGeneration;
-    QTimer::singleShot(0, this, [this, steps = std::move(steps), index, generation]() {
+    QTimer::singleShot(0, this, [this, steps = std::move(steps), index, bottom, generation]() {
         QTextDocument *target = editableDocument();
-        if (generation != m_loadGeneration || !target || !applyRedoStep(target, steps->at(index)))
+        if (generation != m_loadGeneration || !target)
+            return;
+        if (bottom && !target->isRedoAvailable()) {
+            const bool modified = target->isModified();
+            target->clearUndoRedoStacks(QTextDocument::UndoStack);
+            target->setModified(modified);
+        }
+        if (!applyRedoStep(target, steps->at(index)))
             return;
         if (index + 1 < steps->size())
             placeRedo(target, steps, index + 1);
