@@ -11,6 +11,7 @@
 #include <QMimeDatabase>
 #include <QPromise>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -25,6 +26,8 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     attach(service);
     attach(&fixture);
     attach(&folder);
+    const auto cacheRoot = indexDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : indexDirectory;
+    folder.setCacheDirectory(cacheRoot.isEmpty() ? QString() : cacheRoot + u"/library"_s);
     previewLineRows.setNoteHeading(false);
 }
 
@@ -40,19 +43,35 @@ void Library::relay(LibrarySource *source, void (LibrarySource::*from)(Args...),
 void Library::attach(LibrarySource *source)
 {
     connect(source, &LibrarySource::libraryReady, this, [this, source](const QVariantList &folders, const QVariantList &notes) {
-        activate(source);
-        // A reopened or reconnected library may now have the resources that failed to load. Its
-        // source drops the answers to loads that started before, so those loads start again.
-        loadingResources.clear();
-        resources.removeIf([](const auto &entry) {
-            return entry.value().value(u"state"_s) == u"failed"_s;
-        });
-        notebookModel.reset(folders);
-        noteModel.reset(notes);
+        start(source, folders, notes);
         // The index opens before the source reads its bodies, so the source can skip the
         // unchanged ones.
         openIndex(source, notes);
         Q_EMIT libraryReady(folders, notes);
+        Q_EMIT libraryListed();
+    });
+    // A library that arrives in parts shows its first rows at once (JOPL-0211, JOPL-0213). Its
+    // index opens once every row is listed, so it never drops the notes that are still to come.
+    connect(source, &LibrarySource::libraryStarted, this, [this, source](const QVariantList &folders, const QVariantList &notes) {
+        start(source, folders, notes);
+        Q_EMIT libraryReady(folders, notes);
+    });
+    connect(source, &LibrarySource::libraryChanged, this, [this, source](const QVariantList &folders, const QVariantList &notes, const QStringList &removed) {
+        if (source != active)
+            return;
+        notebookModel.upsertRows(folders);
+        noteModel.upsertRows(notes);
+        if (!removed.isEmpty()) {
+            notebookModel.remove(removed);
+            noteModel.remove(removed);
+            index.remove(removed);
+        }
+    });
+    connect(source, &LibrarySource::libraryListed, this, [this, source]() {
+        if (source != active)
+            return;
+        openIndex(source, noteModel.rows());
+        Q_EMIT libraryListed();
     });
     connect(source, &LibrarySource::failed, this, &Library::failed);
     connect(source, &LibrarySource::loadProgress, this, [this](bool loading, int loaded, int total) {
@@ -136,6 +155,19 @@ void Library::attach(LibrarySource *source)
     connect(source, &LibrarySource::resourceFailed, this, [this, source](const QString &id, const QString &title, const QString &reason) {
         settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, reason}});
     });
+}
+
+void Library::start(LibrarySource *source, const QVariantList &folders, const QVariantList &notes)
+{
+    activate(source);
+    // A reopened or reconnected library may now have the resources that failed to load. Its
+    // source drops the answers to loads that started before, so those loads start again.
+    loadingResources.clear();
+    resources.removeIf([](const auto &entry) {
+        return entry.value().value(u"state"_s) == u"failed"_s;
+    });
+    notebookModel.reset(folders);
+    noteModel.reset(notes);
 }
 
 void Library::reconcileNotes(const QVariantList &updated, const QStringList &removed)

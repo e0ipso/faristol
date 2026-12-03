@@ -55,7 +55,15 @@ public:
     static QString readOnlyReason(bool locked, qint64 markup, bool trashed, bool shared);
 
 Q_SIGNALS:
+    // The whole library: every notebook and note row.
     void libraryReady(QVariantList folders, QVariantList notes);
+    // A library that arrives in parts (JOPL-0211, JOPL-0213) starts with libraryStarted and the
+    // rows known so far, which may be none, instead of libraryReady. libraryChanged then adds or
+    // replaces rows by ID and removes the rows with the IDs `removed`, and libraryListed follows
+    // once the source has listed every row, before it reads the search bodies.
+    void libraryStarted(QVariantList folders, QVariantList notes);
+    void libraryChanged(QVariantList folders, QVariantList notes, QStringList removed);
+    void libraryListed();
     // A source that reads its library in the background reports the read: `loading` is true until
     // just before libraryReady or until the read is dropped. `total` is the number of items, or
     // 0 while it is not known; `loaded` is the number read so far.

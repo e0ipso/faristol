@@ -64,6 +64,9 @@ public:
         Last,
     };
     void upsert(const QVariantMap &row, Place place = Place::First);
+    // Replaces the rows with the same IDs and adds the others after the others, in one insert,
+    // so a library that arrives in parts (JOPL-0211) never sorts the views once per row.
+    void upsertRows(const QVariantList &rows);
     // Sets these fields of the row with this ID, if it exists.
     void update(const QString &id, const QVariantMap &fields);
     void remove(const QStringList &ids);

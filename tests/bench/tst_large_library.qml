@@ -154,7 +154,8 @@ TestCase {
     property real readyAt: 0
     Connections {
         target: test.lib
-        function onLibraryReady() { test.readyAt = Date.now() }
+        // Every row has arrived; a sync folder sends its rows in parts (JOPL-0211).
+        function onLibraryListed() { test.readyAt = Date.now() }
     }
 
     property int bodyEdits: 0
@@ -197,7 +198,13 @@ TestCase {
         warmUp.destroy()
         wait(100)
         bench.setSetting("Connection/syncFolder", manifest.syncFolder)
-        if (!measureLoad())
+        // The first start reads every file (a cold start); the metadata cache does not exist yet.
+        if (!measureLoad(""))
+            return
+        // A second start opens from the metadata cache that the first one wrote (JOPL-0211).
+        win.destroy()
+        wait(100)
+        if (!measureLoad(" (warm start)"))
             return
         measureSearch(manifest.queries)
         measureResourceDelete(manifest.unlinkedResource)
@@ -206,9 +213,12 @@ TestCase {
         measureLargeNote(manifest.largestNote.id)
     }
 
-    function measureLoad() {
+    function measureLoad(phase) {
         const resident = bench.resetPeakMemory()
         readyAt = 0
+        // Each start reaches its own milestones.
+        watched = {}
+        reached = {}
         beginStalls()
         const started = Date.now()
         win = folio.createObject(test)
@@ -216,33 +226,37 @@ TestCase {
         const status = findChild(win.contentItem, "libraryLoading")
         watch("progress", () => win.books.count > 0 || !!status?.visible)
         watch("shelf", () => win.books.count > 0 && win.onShelf)
-        record("Progress or shelf shown after start", since(started, waitFor("progress")), "ms", progressBudget)
+        record("Progress or shelf shown after start" + phase, since(started, waitFor("progress")), "ms", progressBudget)
         const shelf = waitFor("shelf")
         bench.print("Window: " + win.width + " x " + win.height + (win.narrow ? " (narrow)" : ""))
-        record("First shelf paint after start", since(started, shelf), "ms", shelfBudget)
-        record("Library ready after start", readyAt ? readyAt - started : null, "ms", null)
+        record("First shelf paint after start" + phase, since(started, shelf), "ms", shelfBudget)
         if (shelf === null) {
-            record("Longest GUI stall during load", endStalls(), "ms", stallBudget)
+            record("Every row listed after start" + phase, readyAt ? readyAt - started : null, "ms", null)
+            record("Longest GUI stall during load" + phase, endStalls(), "ms", stallBudget)
             return false
         }
         const deadline = Date.now() + stepLimit
+        // The shelf shows the first rows while the rest still arrive (JOPL-0211).
+        while (!readyAt && Date.now() < deadline)
+            wait(5)
+        record("Every row listed after start" + phase, readyAt ? readyAt - started : null, "ms", null)
         // The index is warm when the source has sent every body and the search index holds them
         // (JOPL-0209).
         const indexed = () => win.searchState === "complete"
         while (!indexed() && Date.now() < deadline)
             wait(5)
-        record("Search index ready after start", indexed() ? Date.now() - started : null, "ms", null)
-        record("Longest GUI stall during load", endStalls(), "ms", stallBudget)
+        record("Search index ready after start" + phase, indexed() ? Date.now() - started : null, "ms", null)
+        record("Longest GUI stall during load" + phase, endStalls(), "ms", stallBudget)
         // The shelf makes covers near its view only (JOPL-0214).
         record("Shelf cover delegates for " + win.shelfRows.count + " notebooks",
                countItems(findChild(win.contentItem, "shelf"), item => !!item.artwork && item.modelData !== undefined),
                "items", null)
-        record("Peak resident memory growth during load", (bench.peakMemory() - resident) / 1024, "MB", null)
+        record("Peak resident memory growth during load" + phase, (bench.peakMemory() - resident) / 1024, "MB", null)
         // Steady memory: the library open and idle.
         wait(2000)
         gc()
         wait(1000)
-        record("Steady resident memory", bench.residentMemory() / 1024, "MB", memoryBudget / 1024)
+        record("Steady resident memory" + phase, bench.residentMemory() / 1024, "MB", memoryBudget / 1024)
         return true
     }
 

@@ -1738,6 +1738,12 @@ C.ApplicationWindow {
             win.pending=false
             if(connected)connection.close()
         }
+        // A library that arrives in parts may list the last read note only after it shows
+        // (JOPL-0211, JOPL-0213).
+        function onLoadingChanged() {
+            if (!library.loading && !win.lastReadId && win.librarySource === library.source && win.librarySource !== "none")
+                win.restoreLastRead()
+        }
         function onSearchNotesReconciled(updated) {
             win.reconcileSearchNotes(updated)
         }

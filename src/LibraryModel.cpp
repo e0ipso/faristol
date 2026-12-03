@@ -168,6 +168,47 @@ void LibraryModel::upsert(const QVariantMap &data, Place place)
     changed(true);
 }
 
+void LibraryModel::upsertRows(const QVariantList &rows)
+{
+    std::vector<Row> added;
+    QHash<QString, qsizetype> addedAt;
+    bool replaced = false;
+    for (const auto &value : rows) {
+        auto row = makeRow(value.toMap());
+        const int at = rowOf(row.id);
+        if (at >= 0) {
+            if (entries[at].data == row.data)
+                continue;
+            if (entries[at].parentId != row.parentId) {
+                --children[entries[at].parentId];
+                ++children[row.parentId];
+            }
+            entries[at] = std::move(row);
+            const auto changedIndex = index(at);
+            Q_EMIT dataChanged(changedIndex, changedIndex);
+            replaced = true;
+        } else if (const auto earlier = addedAt.constFind(row.id); earlier != addedAt.cend()) {
+            added[*earlier] = std::move(row);
+        } else {
+            addedAt.insert(row.id, qsizetype(added.size()));
+            added.push_back(std::move(row));
+        }
+    }
+    if (!added.empty()) {
+        const int first = count();
+        beginInsertRows({}, first, first + int(added.size()) - 1);
+        entries.reserve(entries.size() + added.size());
+        for (auto &row : added) {
+            ++children[row.parentId];
+            positions.insert(row.id, count());
+            entries.push_back(std::move(row));
+        }
+        endInsertRows();
+    }
+    if (replaced || !added.empty())
+        changed(!added.empty());
+}
+
 void LibraryModel::update(const QString &id, const QVariantMap &fields)
 {
     const int at = rowOf(id);

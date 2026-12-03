@@ -15,7 +15,7 @@ set_tests_properties(folio.markdown-editor PROPERTIES FAIL_REGULAR_EXPRESSION "B
 qt_add_executable(folio-connected-tests connectedtest.cpp ../src/Api.cpp ../src/Api.h ../src/FixtureSource.cpp ../src/FixtureSource.h
     ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
     ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h
-    ../src/SearchIndex.cpp ../src/SearchIndex.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
+    ../src/SearchIndex.cpp ../src/SearchIndex.h ../src/SyncFolderCache.cpp ../src/SyncFolderCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
 target_include_directories(folio-connected-tests PRIVATE ../src)
 folio_add_sample_attachments(folio-connected-tests)
 folio_add_search_scripts(folio-connected-tests)
@@ -81,7 +81,7 @@ qt_add_executable(folio-large-library-bench bench/largelibrarybench.cpp ../src/A
     ../src/FixtureSource.cpp ../src/FixtureSource.h ../src/Library.cpp ../src/Library.h ../src/LibraryModel.cpp ../src/LibraryModel.h
     ../src/LibraryRows.cpp ../src/LibraryRows.h ../src/ShelfRows.cpp ../src/ShelfRows.h ../src/SidebarRows.cpp ../src/SidebarRows.h
     ../src/LibrarySource.cpp ../src/LibrarySource.h ../src/NoteCache.cpp ../src/NoteCache.h ../src/SearchIndex.cpp ../src/SearchIndex.h
-    ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
+    ../src/SyncFolderCache.cpp ../src/SyncFolderCache.h ../src/SyncFolderSource.cpp ../src/SyncFolderSource.h ../src/SyncTarget.cpp ../src/SyncTarget.h)
 folio_add_search_scripts(folio-large-library-bench)
 target_include_directories(folio-large-library-bench PRIVATE ../src)
 target_link_libraries(folio-large-library-bench PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Network Qt6::Widgets

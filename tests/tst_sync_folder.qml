@@ -36,6 +36,7 @@ TestCase {
     readonly property string resource: "6123456789abcdef0123456789abcdef"
 
     SignalSpy { id: ready; target: test.lib; signalName: "libraryReady" }
+    SignalSpy { id: listed; target: test.lib; signalName: "libraryListed" }
     SignalSpy { id: bodies; target: test.lib; signalName: "searchBodiesReady" }
     SignalSpy { id: searchDone; target: test.lib; signalName: "searchLoadFinished" }
     SignalSpy { id: reconciled; target: test.lib; signalName: "searchNotesReconciled" }
@@ -52,7 +53,7 @@ TestCase {
     Component { id: searchResults; SignalSpy {} }
 
     function init() {
-        for (const spy of [ready, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions])
+        for (const spy of [ready, listed, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions])
             spy.clear()
     }
 
@@ -139,11 +140,16 @@ TestCase {
         return path
     }
 
+    // The library once every row has arrived. The rows arrive in parts (JOPL-0211), so they are
+    // sorted here as the source sorts them: notebooks by title, notes newest first.
     function load(path) {
         compare(lib.openSyncFolder(path), "")
-        tryCompare(ready, "count", 1)
+        tryCompare(listed, "count", 1, 120000)
+        compare(ready.count, 1)
         compare(lib.source, "folder")
-        return {folders: ready.signalArguments[0][0], notes: ready.signalArguments[0][1]}
+        const folders = lib.notebooks.rows().sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        const notes = lib.notes.rows().sort((a, b) => b.updated_time - a.updated_time || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        return {folders: folders, notes: notes}
     }
 
     // Every search body of the finished body read. A worker reads the bodies after the library
@@ -429,6 +435,7 @@ TestCase {
 
     function reload(path) {
         ready.clear()
+        listed.clear()
         return load(path)
     }
 
@@ -704,7 +711,7 @@ TestCase {
     Timer { id: ticker; interval: 5; repeat: true; onTriggered: test.ticks.push(Date.now()) }
     Connections {
         target: test.lib
-        function onLibraryReady() { test.readyAt = Date.now() }
+        function onLibraryListed() { test.readyAt = Date.now() }
     }
 
     function test_largeFolderKeepsTheWindowResponsive() {
@@ -713,9 +720,10 @@ TestCase {
         const started = Date.now()
         compare(lib.openSyncFolder(path), "")
         ticker.start()
-        tryCompare(ready, "count", 1, 120000)
+        tryCompare(listed, "count", 1, 120000)
         ticker.stop()
-        // The longest time in which the GUI thread handled no event, from the open to the library.
+        // The longest time in which the GUI thread handled no event, from the open until every row
+        // has arrived.
         const times = [started].concat(ticks.filter(time => time < readyAt), [readyAt])
         let longest = 0
         for (let i = 1; i < times.length; ++i)
@@ -742,6 +750,125 @@ TestCase {
         const batch = searchBatches()
         compare(Object.keys(batch).length, largeCount)
         compare(batch[largeId("e", 7)].body, "Body 7 lighthouse")
+    }
+
+    // JOPL-0211: the metadata cache of the folder `path`, once the read that wrote it is done.
+    function cacheOf(count) {
+        tryVerify(() => fixture.metadataCaches().length === count, 5000, "The read writes the metadata cache")
+        return fixture.metadataCaches()
+    }
+
+    // Closes the open folder, as quitting Folio does, by opening an empty one.
+    function closeFolder() {
+        // The open folder's body read ends first, so each read reports its end once.
+        tryCompare(searchDone, "count", 1, 20000)
+        compare(lib.openSyncFolder(makeFolder({})), "")
+        tryCompare(listed, "count", 2)
+        tryCompare(searchDone, "count", 2, 20000)
+        init()
+    }
+
+    // JOPL-0211: a warm start shows the cached library at once, and the background check then
+    // applies the files that changed, arrived or went while Folio was closed.
+    function test_warmStartAppliesChangesMadeWhileClosed() {
+        fixture.clearSearchIndexes()
+        const path = libraryFolder()
+        const cold = load(path)
+        compare(ids(cold.notes), [packing, route, htmlNote, lockedNote])
+        cacheOf(1)
+        closeFolder()
+
+        const added = "7123456789abcdef0123456789abcdef"
+        fixture.writeSyncFile(path, packing + ".md", note(packing, travel, "Packing list, final", "Passport", "2026-11-06T10:00:00.000Z", {}))
+        fixture.setSyncFileTime(path, packing + ".md", Date.UTC(2026, 10, 6, 10))
+        fixture.writeSyncFile(path, added + ".md", note(added, archive, "Ferry", "Harbour times", "2026-11-07T10:00:00.000Z", {}))
+        fixture.removeSyncFile(path, route + ".md")
+
+        compare(lib.openSyncFolder(path), "")
+        tryCompare(ready, "count", 1)
+        // The first rows are the cached ones, before any file is checked.
+        const cachedNotes = ready.signalArguments[0][1]
+        compare(ids(cachedNotes).sort(), [packing, route, htmlNote, lockedNote].sort())
+        compare(cachedNotes.find(row => row.id === packing).title, "Packing list")
+        verify(!lib.loading, "The cached library shows without the loading status")
+        compare(lib.notes.count, 4)
+
+        tryCompare(listed, "count", 1, 20000)
+        compare(ids(lib.notes.rows()).sort(), [added, packing, htmlNote, lockedNote].sort())
+        compare(lib.notes.get(packing).title, "Packing list, final")
+        compare(lib.notes.get(added).parent_id, archive)
+        compare(lib.notes.get(route), undefined)
+        compare(failures.count, 0)
+        // The search index gets the changed and new notes, and loses the removed one.
+        const batch = searchBatches()
+        compare(batch[packing].body, "Passport")
+        compare(batch[added].body, "Harbour times")
+        compare(batch[route], undefined)
+        compare(loaded(packing).body, "Passport")
+    }
+
+    // JOPL-0211: an unchanged folder opens from the cache with the same rows as a full read, and
+    // Folio never writes to the sync folder for the cache.
+    function test_warmStartMatchesAFullRead() {
+        fixture.clearSearchIndexes()
+        const path = libraryFolder()
+        const cold = load(path)
+        const coldFailures = failures.count
+        cacheOf(1)
+        closeFolder()
+        failures.clear()
+        const before = fixture.syncFolderSnapshot(path)
+
+        compare(lib.openSyncFolder(path), "")
+        tryCompare(ready, "count", 1)
+        compare(ids(ready.signalArguments[0][0]), ids(cold.folders))
+        compare(ids(ready.signalArguments[0][1]), ids(cold.notes))
+        tryCompare(listed, "count", 1, 20000)
+        compare(lib.notes.count, cold.notes.length)
+        compare(lib.notebooks.count, cold.folders.length)
+        compare(lib.notebooks.get(lockedBook).title, "Encrypted notebook")
+        verify(!JSON.stringify(lib.notebooks.rows()).includes(secret), "Encrypted data stays out of the rows")
+        // The cache keeps the skipped files too, so the warning stays the same.
+        compare(failures.count, coldFailures)
+        compare(fixture.syncFolderSnapshot(path), before)
+    }
+
+    function test_damagedCacheFallsBackToAFullRead_data() {
+        return [{tag: "truncated"}, {tag: "flipped"}, {tag: "format"}, {tag: "garbage"}]
+    }
+
+    // JOPL-0211: a damaged or older cache reads the whole folder, with no message, and is
+    // written again.
+    function test_damagedCacheFallsBackToAFullRead(data) {
+        fixture.clearSearchIndexes()
+        const path = libraryFolder()
+        const cold = load(path)
+        const coldFailures = failures.count
+        const [cache] = cacheOf(1)
+        closeFolder()
+        verify(fixture.damageCache(cache, data.tag))
+        const damaged = fixture.fileModified(cache)
+        fixture.writeSyncFile(path, route + ".md", note(route, archive, "Route, revised", "Inland road", "2026-11-08T10:00:00.000Z", {}))
+        fixture.setSyncFileTime(path, route + ".md", Date.UTC(2026, 10, 8, 10))
+        failures.clear()
+
+        const library = reload(path)
+        compare(ids(library.notes), [route, packing, htmlNote, lockedNote])
+        compare(library.notes[0].title, "Route, revised")
+        compare(ids(library.folders), ids(cold.folders))
+        // No message tells of the cache; only the skipped files are reported, as on every read.
+        compare(failures.count, coldFailures)
+        for (const args of failures.signalArguments)
+            verify(args[0].startsWith("Folio skipped"), args[0])
+
+        // The read wrote a sound cache again: the next start shows every row at once.
+        tryVerify(() => fixture.fileModified(cache) !== damaged, 5000, "The read writes the cache again")
+        closeFolder()
+        compare(lib.openSyncFolder(path), "")
+        tryCompare(ready, "count", 1)
+        compare(ids(ready.signalArguments[0][1]), [route, packing, htmlNote, lockedNote])
+        compare(ready.signalArguments[0][1][0].title, "Route, revised")
+        tryCompare(listed, "count", 1, 20000)
     }
 
     // JOPL-0218: the check for links reads every note file on a worker thread. A resource that
@@ -879,7 +1006,8 @@ TestCase {
         statusTexts = []
         windowTicker.status = status
         windowTicker.start()
-        tryVerify(() => win.books.count > 0, 120000)
+        // The shelf fills while the worker reads (JOPL-0211); the status stays until the last row.
+        tryVerify(() => !lib.loading && win.books.count > 0, 120000)
         windowTicker.stop()
         const shownAt = Date.now()
         const times = [started].concat(windowTicks, [shownAt])

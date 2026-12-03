@@ -27,13 +27,22 @@ public:
     };
 
     // Reads the folder at `path`, which SyncTarget::inspect has accepted, on a worker thread, so a
-    // large folder does not freeze the window. Then emits libraryReady and, when it skipped files,
-    // failed with their count, on the GUI thread and never before control returns to the event
-    // loop. The read keeps only the notes' metadata (JOPL-0208): another worker then reads the
-    // bodies for search and emits them in batches, and loadNote and previewNote read a note's
-    // file again when it opens. A folder that is not `writable` (end-to-end encryption) opens
-    // read-only. loadProgress reports the read, and ends just before libraryReady.
+    // large folder does not freeze the window. Every signal comes on the GUI thread and never
+    // before control returns to the event loop.
+    //
+    // With a metadata cache of the folder (JOPL-0211), libraryStarted shows the cached library at
+    // once. The worker then checks every item file's size and modification time, parses only the
+    // changed and new files, and libraryChanged applies the differences. Without a usable cache,
+    // the worker reads every file and libraryStarted and libraryChanged bring the rows as it finds
+    // them, while loadProgress reports the read. Either way libraryListed follows, then failed with
+    // the number of skipped files, if any. The cache is written again after a read that changed it.
+    //
+    // The read keeps only the notes' metadata (JOPL-0208): another worker then reads the bodies for
+    // search and emits them in batches, and loadNote and previewNote read a note's file again when
+    // it opens. A folder that is not `writable` (end-to-end encryption) opens read-only.
     void open(const QString &path, bool writable);
+    // The folder of the metadata caches; empty keeps no cache.
+    void setCacheDirectory(const QString &directory);
     // Forgets the folder and drops a read that has not finished. Emits loadProgress(false) when it
     // drops a read.
     void close();
@@ -90,18 +99,38 @@ private:
     // same note again, so a retry never makes a second note.
     QString unconfirmedCreate;
 
-    // The item files of a folder, as the worker thread read them, and the rows that load emits:
-    // the sorted libraryReady lists. The worker lists them, so a large folder does not block the
-    // GUI thread (JOPL-0204).
-    struct Scan {
+    QString cacheDirectory;
+
+    // A part of a folder read, as the worker thread sends it (JOPL-0211). `folders` and `notes`
+    // hold item fields by ID: a folder as its row, a note without its body. `removed` holds the IDs
+    // whose file is gone or is no longer a notebook or a note.
+    struct ScanPart {
+        enum class Kind {
+            // The library as the metadata cache has it; the check follows.
+            Cached,
+            // Items that a read without a cache found.
+            Found,
+            // The last part: the read is done.
+            Done,
+        };
+        Kind kind = Kind::Found;
         QHash<QString, QVariantMap> folders;
         QHash<QString, QVariantMap> notes;
-        int skipped = 0;
+        QStringList removed;
+        // The rows that show, sorted as listFolders and listNotes sort them, and the IDs of the
+        // rows that no longer show: `removed`, and notebooks and notes now trashed.
         QVariantList folderRows;
         QVariantList noteRows;
+        QStringList hidden;
+        // The number of files that are not valid items, in a Cached or Done part.
+        int skipped = 0;
     };
     // The read of the open folder, or nothing when no read is running.
-    QFutureWatcher<Scan> *reading = nullptr;
+    QFutureWatcher<ScanPart> *reading = nullptr;
+    // The read has shown rows, so the views have the library.
+    bool started = false;
+    // The read showed the cached library, so it checks the folder without progress.
+    bool checking = false;
 
     // What the search body worker has read and the GUI thread has not emitted yet. The worker
     // adds to it and the GUI thread takes it, both under `mutex`.
@@ -123,14 +152,18 @@ private:
         std::optional<NoteCache::Stamp> stamp;
     };
 
-    // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
-    // Reports the number of item files as its progress range and the files read as its value.
-    // `canWrite` is whether the folder opened writable; the rows show it.
-    static Scan scan(const QString &folder, bool canWrite, QPromise<Scan> &promise);
-    // Runs on the GUI thread. Keeps the items of a finished read and emits the rows it listed.
-    void load(Scan items);
+    // Runs on a worker thread. Reads only `folder` and the cache file `cacheFile`, writes only the
+    // cache file, and stops early when `promise` is canceled. Sends ScanPart results. Reports the
+    // number of item files as its progress range and the files read as its value.
+    static void scan(const QString &folder, bool canWrite, const QString &cacheFile, QPromise<ScanPart> &promise);
+    // Runs on a worker thread. Sets the rows of `part` from its items.
+    static void listPart(ScanPart &part, bool canWrite);
+    // Runs on the GUI thread. Keeps the items of a part and shows its rows.
+    void apply(const ScanPart &part);
     // The listNotes rows of the notes `items`, newest first, for a folder that `canWrite` or not.
     static QVariantList noteRows(const QHash<QString, QVariantMap> &items, bool canWrite);
+    // Whether a note shows in its notebook: trashed notes and conflict copies do not.
+    static bool listed(const QVariantMap &note);
     // Reads the bodies of the notes `ids` on a worker thread for search, and drops a read that
     // is still running. Emits searchBodiesReady in batches, searchNotesReconciled for notes whose
     // file is gone, and searchLoadFinished last.

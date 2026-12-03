@@ -1,4 +1,4 @@
-qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibraryModel.cpp LibraryModel.h LibraryRows.cpp LibraryRows.h LibrarySource.cpp LibrarySource.h NoteCache.cpp NoteCache.h SearchIndex.cpp SearchIndex.h ShelfRows.cpp ShelfRows.h SidebarRows.cpp SidebarRows.h SyncFolderSource.cpp SyncFolderSource.h SyncTarget.cpp SyncTarget.h)
+qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibraryModel.cpp LibraryModel.h LibraryRows.cpp LibraryRows.h LibrarySource.cpp LibrarySource.h NoteCache.cpp NoteCache.h SearchIndex.cpp SearchIndex.h ShelfRows.cpp ShelfRows.h SidebarRows.cpp SidebarRows.h SyncFolderCache.cpp SyncFolderCache.h SyncFolderSource.cpp SyncFolderSource.h SyncTarget.cpp SyncTarget.h)
 # Markdown for the editor, the reader and the import wizard, shared with the QML tests. WordFile
 # runs pandoc as a separate program, so no conversion library is linked (JOPL-0139).
 qt_add_library(folio-markdown STATIC)

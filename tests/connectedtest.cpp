@@ -465,6 +465,49 @@ public:
         QDir().mkpath(searchIndexFolder);
     }
 
+    // The sync folders' metadata caches (JOPL-0211), which Library keeps in the "library" folder of
+    // the search index folder.
+    Q_INVOKABLE QStringList metadataCaches() const
+    {
+        const QDir folder(searchIndexFolder + u"/library"_s);
+        QStringList files;
+        for (const auto &name : folder.entryList(QDir::Files))
+            files.append(folder.filePath(name));
+        return files;
+    }
+
+    // The modification time of a file in ms, with its size, so a rewrite of the same size counts.
+    Q_INVOKABLE QString fileModified(const QString &path) const
+    {
+        const QFileInfo info(path);
+        return QString::number(info.lastModified().toMSecsSinceEpoch()) + u':' + QString::number(info.size()) + u':'
+            + QString::number(info.metadataChangeTime().toMSecsSinceEpoch());
+    }
+
+    // Damages a metadata cache file: "truncated" keeps its first half, "flipped" changes one byte
+    // in the middle, "format" sets an older format number and "garbage" replaces every byte.
+    Q_INVOKABLE bool damageCache(const QString &path, const QString &how)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return false;
+        auto bytes = file.readAll();
+        file.close();
+        if (bytes.size() < 16)
+            return false;
+        if (how == u"truncated"_s)
+            bytes.truncate(bytes.size() / 2);
+        else if (how == u"flipped"_s)
+            bytes[bytes.size() / 2] = char(bytes[bytes.size() / 2] ^ 0x5a);
+        else if (how == u"format"_s)
+            bytes.replace(4, 4, QByteArray(4, '\0'));
+        else if (how == u"garbage"_s)
+            bytes = QByteArray(bytes.size(), 'x');
+        else
+            return false;
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size();
+    }
+
     // Locks the search index folder, so an index that opens next cannot, as when the cache folder
     // is not writable, or unlocks it.
     Q_INVOKABLE bool lockSearchIndex(bool locked)

@@ -58,7 +58,9 @@ class Library : public QObject
     // The full-text search of the open library's notes (JOPL-0209).
     Q_PROPERTY(SearchIndex *searchIndex READ searchIndex CONSTANT)
 public:
-    // `indexDirectory` holds the search index of each library; empty means Folio's cache folder.
+    // `indexDirectory` holds the search index of each library, and its "library" folder the sync
+    // folders' metadata caches (JOPL-0211); empty means the "search" and "library" folders in
+    // Folio's cache folder.
     explicit Library(Api *service, QObject *parent = nullptr, const QString &indexDirectory = QString());
 
     QString source() const;
@@ -146,6 +148,10 @@ Q_SIGNALS:
     void syncFolderChanged();
     void loadingChanged();
     void libraryReady(QVariantList folders, QVariantList notes);
+    // The open library has every row now. A library that arrives in parts (JOPL-0211, JOPL-0213)
+    // emits libraryReady with its first rows and this once the rest have arrived; any other
+    // library emits it right after libraryReady.
+    void libraryListed();
     // The bodies that the active source read for the search index (see LibrarySource). The
     // window does not keep them (JOPL-0209); a source skips the notes the index holds unchanged.
     void searchBodiesReady(QVariantMap bodies);
@@ -203,6 +209,8 @@ private:
 
     void attach(LibrarySource *source);
     void activate(LibrarySource *source);
+    // Makes `source` the active library with these rows.
+    void start(LibrarySource *source, const QVariantList &folders, const QVariantList &notes);
     void setSyncFolder(const QString &path, bool encrypted);
     // Names the resource `id` of `source` with the library it belongs to, so two libraries that
     // use the same ID never share an entry.
