@@ -131,6 +131,14 @@ K.Page {
             page.portEdited(portBox.value)
     }
 
+    // Shows the stored port again. A typed port replaces the field's binding to the stored port,
+    // so a later change to the stored port, or Restore defaults, sets the field here (JOPL-0195).
+    function showStoredPort() {
+        portBox.value = page.port
+    }
+
+    onPortChanged: showStoredPort()
+
     ColumnLayout {
         id: form
         anchors.fill: parent

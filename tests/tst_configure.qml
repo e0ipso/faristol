@@ -159,6 +159,51 @@ TestCase {
         win.connectedPortChanged.disconnect(record)
     }
 
+    // JOPL-0195: typing a port ends the field's binding to the stored port, yet Restore defaults
+    // still shows the default port.
+    function test_restoreDefaultsShowsDefaultPortAfterTyping() {
+        openWindow()
+        const dialog = openWithShortcut()
+        const port = findChild(dialog.contentItem, "portPreference")
+        tryCompare(port, "activeFocus", true)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        for (const key of [Qt.Key_4, Qt.Key_1, Qt.Key_2, Qt.Key_0, Qt.Key_0])
+            keyClick(key)
+        keyClick(Qt.Key_Return)
+        compare(Number(fixture.settingsValues()["Connection/port"]), 41200)
+        compare(port.value, 41200)
+
+        dialog.reset()
+        compare(Number(fixture.settingsValues()["Connection/port"]), 41184)
+        compare(win.connectedPort, 41184)
+        compare(port.value, 41184)
+        compare(port.contentItem.text, "41184")
+
+        // The field still follows later port changes, and Return stores nothing new.
+        keyClick(Qt.Key_Return)
+        compare(Number(fixture.settingsValues()["Connection/port"]), 41184)
+        port.forceActiveFocus()
+        keyClick(Qt.Key_Up)
+        compare(Number(fixture.settingsValues()["Connection/port"]), 41185)
+        compare(port.value, 41185)
+
+        // Restore defaults also drops a typed port that is not stored yet, when the stored port
+        // is already the default. Closing the dialog then stores nothing new.
+        dialog.reset()
+        compare(port.value, 41184)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        for (const key of [Qt.Key_4, Qt.Key_1, Qt.Key_2])
+            keyClick(key)
+        compare(Number(fixture.settingsValues()["Connection/port"]), 41184)
+        dialog.reset()
+        compare(port.value, 41184)
+        compare(port.contentItem.text, "41184")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+        compare(Number(fixture.settingsValues()["Connection/port"]), 41184)
+        compare(win.connectedPort, 41184)
+    }
+
     function test_restoreDefaults() {
         const folder = fixture.makeSyncFolder(JSON.stringify({
             version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"

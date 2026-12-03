@@ -3184,7 +3184,12 @@ C.ApplicationWindow {
                 win.showSyncFolderDialog()
             }
         }
-        onReset:win.restoreDefaultPreferences()
+        // A typed port that is not stored yet goes too, even when the stored port is already the
+        // default (JOPL-0195).
+        onReset: {
+            win.restoreDefaultPreferences()
+            configurePage.showStoredPort()
+        }
         onAboutToShow:syncFolder=win.librarySource === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
         onOpened:configurePage.focusFirstField()
         // Closing the dialog ends a port edit, so a typed port is stored (JOPL-0193).
