@@ -23,15 +23,25 @@ RowLayout {
     property var matches: []
     // The index in `matches` of the selected match, or -1.
     property int current: -1
+    // For a long body that the editor shows in a window (JOPL-0216): an object with
+    // outsideMatches(term, caseSensitive), which returns {before, after}, the matches outside the
+    // window, and showMatch(term, caseSensitive, index, windowMatches), which moves the window to the
+    // match `index` of all of them. Null otherwise.
+    property var outside: null
+    property int matchesBefore: 0
+    property int matchesAfter: 0
+    // All the matches of the body, and the index among them of the selected match, or -1.
+    readonly property int total: bar.matchesBefore + bar.matches.length + bar.matchesAfter
+    readonly property int currentOfAll: bar.current >= 0 ? bar.matchesBefore + bar.current : -1
     // Where the search starts when the term changes: the caret or selection when the bar opened.
     property int origin: 0
     readonly property alias field: findField
     // The match from start to end is selected and should be scrolled into view.
     signal reveal(int start, int end)
     readonly property string status: !findField.text ? ""
-        : !bar.matches.length ? qsTr("No matches")
-        : bar.current >= 0 ? qsTr("%1 of %2").arg(bar.current + 1).arg(bar.matches.length)
-        : bar.matches.length === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(bar.matches.length)
+        : !bar.total ? qsTr("No matches")
+        : bar.current >= 0 ? qsTr("%1 of %2").arg(bar.currentOfAll + 1).arg(bar.total)
+        : bar.total === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(bar.total)
 
     visible: bar.opened
     spacing: K.Units.smallSpacing
@@ -56,6 +66,8 @@ RowLayout {
         const focused = bar.within(bar.Window.activeFocusItem)
         bar.opened = false
         bar.matches = []
+        bar.matchesBefore = 0
+        bar.matchesAfter = 0
         bar.current = -1
         if (focused)
             bar.area.forceActiveFocus()
@@ -113,14 +125,19 @@ RowLayout {
         if (!bar.opened)
             return
         bar.matches = findField.text ? bar.search(bar.area.text, findField.text, bar.caseSensitive) : []
+        const outside = bar.outside && findField.text ? bar.outside.outsideMatches(findField.text, bar.caseSensitive) : null
+        bar.matchesBefore = outside ? outside.before : 0
+        bar.matchesAfter = outside ? outside.after : 0
         if (!fromOrigin) {
             bar.current = bar.matches.findIndex(match => match.start === bar.area.selectionStart
                                                 && match.end === bar.area.selectionEnd)
             return
         }
         const index = bar.matches.findIndex(match => match.start >= bar.origin)
-        if (bar.matches.length)
-            bar.show(index >= 0 ? index : 0)
+        if (index >= 0)
+            bar.show(index)
+        else if (bar.total)
+            bar.showOfAll(bar.matchesAfter ? bar.matchesBefore + bar.matches.length : 0)
         else {
             bar.current = -1
             bar.area.cursorPosition = Math.min(bar.origin, bar.area.length)
@@ -128,22 +145,38 @@ RowLayout {
     }
     function step(direction: int) {
         const count = bar.matches.length
-        if (!count)
+        const total = bar.total
+        if (!total)
             return
-        let index = bar.current
+        let index = bar.currentOfAll
         if (index >= 0)
-            index = (index + direction + count) % count
+            index = (index + direction + total) % total
         else if (direction > 0) {
-            index = bar.matches.findIndex(match => match.start >= bar.area.selectionEnd)
-            index = index >= 0 ? index : 0
+            const next = bar.matches.findIndex(match => match.start >= bar.area.selectionEnd)
+            index = next >= 0 ? bar.matchesBefore + next : bar.matchesAfter ? bar.matchesBefore + count : 0
         } else {
-            index = count - 1
-            while (index > 0 && bar.matches[index].end > bar.area.selectionStart)
-                --index
-            if (bar.matches[index].end > bar.area.selectionStart)
-                index = count - 1
+            let previous = count - 1
+            while (previous >= 0 && bar.matches[previous].end > bar.area.selectionStart)
+                --previous
+            index = previous >= 0 ? bar.matchesBefore + previous : bar.matchesBefore ? bar.matchesBefore - 1 : total - 1
         }
-        bar.show(index)
+        bar.showOfAll(index)
+    }
+    // Selects the match `index` of all the body's matches, and moves the editor's window to it first
+    // when it is outside.
+    function showOfAll(index: int) {
+        const inWindow = index - bar.matchesBefore
+        if (inWindow >= 0 && inWindow < bar.matches.length) {
+            bar.show(inWindow)
+            return
+        }
+        if (!bar.outside || !bar.outside.showMatch(findField.text, bar.caseSensitive, index, bar.matches.length))
+            return
+        // The window's text changed, which found the matches again.
+        bar.refresh(false)
+        const moved = index - bar.matchesBefore
+        if (moved >= 0 && moved < bar.matches.length)
+            bar.show(moved)
     }
     function show(index: int) {
         const match = bar.matches[index]
@@ -210,7 +243,7 @@ RowLayout {
         visible: !!text
         text: bar.status
         textFormat: Text.PlainText
-        color: findField.text && !bar.matches.length ? K.Theme.negativeTextColor : K.Theme.textColor
+        color: findField.text && !bar.total ? K.Theme.negativeTextColor : K.Theme.textColor
         Accessible.role: Accessible.StatusBar
         Accessible.name: text
     }
@@ -222,7 +255,7 @@ RowLayout {
         text: qsTr("Previous match")
         iconName: "go-up-search"
         shortcut: previousShortcut
-        enabled: bar.matches.length > 0
+        enabled: bar.total > 0
         onClicked: bar.previous()
     }
     BarButton {
@@ -230,7 +263,7 @@ RowLayout {
         text: qsTr("Next match")
         iconName: "go-down-search"
         shortcut: nextShortcut
-        enabled: bar.matches.length > 0
+        enabled: bar.total > 0
         onClicked: bar.next()
     }
     BarButton {

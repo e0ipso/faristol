@@ -1,6 +1,7 @@
 #pragma once
 #include "MarkdownSource.h"
 #include "MarkdownStyle.h"
+#include "MarkdownWindow.h"
 #include <QHash>
 #include <QObject>
 #include <QPointer>
@@ -51,6 +52,12 @@ class MarkdownDocument : public QObject
     // A long body is still loading into the document, in runs of blocks between frames (JOPL-0212).
     // The document takes no edits or commands until it ends; markdown is the body meanwhile.
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    // A long body is edited in a window (JOPL-0216): the document holds the chunks of the body near the
+    // view, and the Markdown before and after them stays as it is. Positions are in the window.
+    Q_PROPERTY(bool windowed READ windowed NOTIFY windowChanged)
+    // The characters of Markdown before and after the window, 0 without one.
+    Q_PROPERTY(int charactersBefore READ charactersBefore NOTIFY windowChanged)
+    Q_PROPERTY(int charactersAfter READ charactersAfter NOTIFY windowChanged)
 
 public:
     explicit MarkdownDocument(QObject *parent = nullptr);
@@ -69,6 +76,30 @@ public:
     QVariantList codeBlocks() const;
     QStringList resourceImageIds() const;
     bool loading() const;
+    bool windowed() const;
+    int charactersBefore() const;
+    int charactersAfter() const;
+
+    // Moves the window of a long body so that the chunk with the body's Markdown offset is in its
+    // middle (JOPL-0216). Chunks that leave the window keep the Markdown they write; chunks that come in
+    // load from theirs, so the body does not change. When the document has edits to undo, the move is
+    // part of the undo history and Undo moves the window back. Returns {anchor, target, caret}: where
+    // the positions `anchor` and `caret` are now, or -1 when their text left the window, and where the
+    // chunk with the offset starts. Returns an empty map when the window did not move. A caret whose
+    // text left the window waits outside it; see restoreCaret().
+    Q_INVOKABLE QVariantMap moveWindow(int offset, int anchor, int caret = -1);
+    // Moves the window back to the caret that the last window move left outside it, as an editor
+    // shows the caret when a key is pressed after scrolling away from it. Returns the caret's position,
+    // or -1 when there is none.
+    Q_INVOKABLE int restoreCaret();
+    // Forgets the caret outside the window, after the editor placed a new one.
+    Q_INVOKABLE void forgetCaret();
+    // The matches of the term in the text that the body shows before and after the window, {before,
+    // after}, counted as the find bar counts them in the window.
+    Q_INVOKABLE QVariantMap outsideMatches(const QString &term, bool caseSensitive) const;
+    // Moves the window to the match `index` of all the body's matches of the term when the match is
+    // outside it; `windowMatches` is the number of matches in the window. Returns whether it moved.
+    Q_INVOKABLE bool showMatch(const QString &term, bool caseSensitive, int index, int windowMatches);
 
     // The formatting of the character at a text position, as the editor shows it: bold, italic,
     // strikethrough, underline, code and source (bool), link (the target or ""), heading and quote (levels),
@@ -142,9 +173,27 @@ Q_SIGNALS:
     void codeBlocksChanged();
     void resourceImageIdsChanged();
     void loadingChanged();
+    void windowChanged();
+    // Undo or redo moved the window back or forward (JOPL-0216). The move changed no text, so the
+    // editor undoes (`undone`) or redoes the next step as part of the same command.
+    void windowRestored(bool undone);
 
 private:
     struct StagedLoad;
+    struct WindowMove;
+    class WindowUndo;
+    struct WindowCut;
+    struct Prefetched;
+
+    WindowCut cutWindow() const;
+    int chunkOfSegment(int segment) const;
+    int chunkPosition(qsizetype chunk) const;
+    void linkWindowSegments();
+    QVariantMap moveWindowTo(qsizetype wanted, qsizetype offset, int anchor, int caret);
+    std::shared_ptr<QTextDocument> enterChunk(qsizetype index, QList<std::pair<int, int>> *fresh);
+    void prefetchChunks();
+    void replayWindowMove(const WindowMove &move, bool forward);
+    QString serializeWindow(const QList<std::pair<int, int>> *fresh, QList<MarkdownWindow::PartStart> *starts = nullptr) const;
 
     QTextDocument *document() const;
     QTextDocument *editableDocument() const;
@@ -194,6 +243,21 @@ private:
     int m_chunkBlocks = 64;
     // Each load() has its own number, so the work of a replaced load ends.
     int m_loadGeneration = 0;
+    // See windowed(): the body's chunks and the window, the link reference definitions of the whole
+    // body, and the segment that follows each segment of the window in the body, or -1.
+    MarkdownWindow m_window;
+    // Undo or redo is moving the window back or forward; see replayWindowMove().
+    bool m_replaying = false;
+    // Chunks next to the window, loaded or loading, by chunk; see prefetchChunks(). New segments are
+    // numbered from m_segmentReserve.
+    static constexpr qsizetype PrefetchChunks = 2;
+    QHash<qsizetype, std::shared_ptr<Prefetched>> m_prefetched;
+    int m_segmentReserve = 0;
+    // The caret outside the window: its chunk and its position in the text the chunk shows, or -1.
+    qsizetype m_caretChunk = -1;
+    int m_caretOffset = 0;
+    QString m_definitions;
+    QList<int> m_next;
     mutable MarkdownWriteCache m_cache;
     // The text that edits changed since the last restyle; see scheduleRestyle().
     QTextCursor m_restyleStart;

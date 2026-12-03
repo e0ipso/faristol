@@ -109,6 +109,7 @@ TestCase {
 
     function test_untouchedBodiesSaveByteForByte(data) {
         editor.text = data.body
+        verify(!editor.windowed, "a short body loads whole")
         compare(editor.text, data.body)
         touch(0)
         compare(editor.text, data.body, "a document whose text is unchanged writes the body unchanged")
@@ -171,11 +172,163 @@ TestCase {
         editor.textArea.insert(positionOf("second"), "the ")
         const item = heading.replace("2. second", "2. the second")
         tryCompare(editor, "text", item, 5000)
+        // The end of the body is outside the window until Ctrl+End moves the window there (JOPL-0216).
+        keyClick(Qt.Key_End, Qt.ControlModifier)
         editor.textArea.insert(positionOf("Last words"), "The ")
         tryCompare(editor, "text", item.replace("Last words", "The Last words"), 5000)
         editor.textArea.undo()
         editor.textArea.undo()
         tryCompare(editor, "text", heading, 5000)
+    }
+
+    function markdownDocument() {
+        const document = findChild(editor, "markdownDocument")
+        verify(document)
+        return document
+    }
+
+    // JOPL-0216: a long body is edited in a window of chunks near the view. The window follows the
+    // view, Ctrl+Home and Ctrl+End go to the ends of the body, and the text outside the window saves
+    // byte for byte.
+    function test_longBodyWindowFollowsTheView() {
+        failOnWarning(/moving the window changed/)
+        const body = "# Start\n\n" + longFiller(600 * 1024) + "\n\nLast words here."
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        const document = markdownDocument()
+        verify(editor.windowed)
+        compare(document.charactersBefore, 0)
+        verify(document.charactersAfter > 0)
+        verify(editor.textArea.length < body.length / 4, "the document holds a window of the body")
+        verify(!shown().includes("Last words"))
+        const bar = findChild(editor, "markdownEditorNoteBar")
+        tryVerify(() => editor.charHeight > 0 && bar.size < 0.25, 5000, "the scroll bar spans the whole body")
+
+        // Scrolling to the end of the window moves the window on, and the text in view stays.
+        const flickable = editor.textArea.parent.parent as Flickable
+        flickable.contentY = flickable.contentHeight - flickable.height
+        const before = editor.textArea.positionAt(editor.textArea.leftPadding, flickable.contentY)
+        const line = shown().slice(before, shown().indexOf("\n", before))
+        tryVerify(() => document.charactersBefore > 0, 5000, "the window moves with the view")
+        const now = editor.textArea.positionAt(editor.textArea.leftPadding, flickable.contentY + 1)
+        verify(shown().slice(now).startsWith(line) || shown().slice(now - line.length, now + line.length).includes(line),
+               "the line at the top of the view stays there: " + line)
+        verify(flickable.contentY + flickable.height < flickable.contentHeight - flickable.height, "the view can go on")
+        compare(editor.text, body)
+
+        keyClick(Qt.Key_End, Qt.ControlModifier)
+        compare(document.charactersAfter, 0)
+        verify(shown().endsWith("Last words here."))
+        compare(editor.textArea.cursorPosition, editor.textArea.length)
+        compare(editor.text, body)
+        keyClick("!")
+        tryCompare(editor, "text", body + "!", 5000)
+
+        keyClick(Qt.Key_Home, Qt.ControlModifier)
+        compare(document.charactersBefore, 0)
+        compare(editor.textArea.cursorPosition, 0)
+        compare(flickable.contentY, 0)
+        verify(shown().startsWith("Start"))
+        keyClick("X")
+        const edited = "# XStart" + body.slice("# Start".length) + "!"
+        tryCompare(editor, "text", edited, 5000)
+
+        // One Undo takes back an edit and the window move before it, so each Undo changes the text.
+        editor.textArea.undo()
+        tryCompare(editor, "text", body + "!", 5000)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        verify(shown().endsWith("Last words here."), "Undo moves the window back to the edit")
+        verify(!editor.textArea.canUndo)
+        editor.textArea.redo()
+        tryCompare(editor, "text", body + "!", 5000)
+        editor.textArea.redo()
+        tryCompare(editor, "text", edited, 5000)
+        verify(shown().startsWith("XStart"))
+
+        // The scroll bar reaches the middle of the body.
+        editor.scrollTo(0.5)
+        verify(document.charactersBefore > 0 && document.charactersAfter > 0)
+        compare(editor.text, edited)
+        touch(0)
+        touch(editor.textArea.length)
+        tryCompare(editor, "text", edited, 5000, "untouched chunks save byte for byte")
+    }
+
+    // JOPL-0216: scrolling can take the caret's text out of the window. The next key acts at the caret,
+    // as in a short note, and the window moves back to it.
+    function test_keyAfterScrollingGoesToTheCaret() {
+        failOnWarning(/moving the window changed/)
+        const body = "# Start\n\n" + longFiller(600 * 1024) + "\n\nLast words here."
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        const document = markdownDocument()
+        const flickable = editor.textArea.parent.parent as Flickable
+        editor.textArea.cursorPosition = positionOf("Paragraph 60 ")
+        for (let step = 0; step < 4; ++step) {
+            flickable.contentY = flickable.contentHeight - flickable.height
+            wait(0)
+            wait(0)
+        }
+        verify(document.charactersBefore > 20 * 1024, "the window moved on")
+        verify(!shown().includes("Paragraph 60 "))
+        compare(editor.text, body)
+        keyClick("Z")
+        // The edited paragraph is written again, so its emphasis uses the editor's markers.
+        tryCompare(editor, "text", body.replace("Paragraph 60 has **bold** and _emphasis_", "ZParagraph 60 has **bold** and *emphasis*"), 5000)
+        verify(shown().includes("ZParagraph 60 has"))
+        compare(editor.textArea.cursorPosition, positionOf("ZParagraph 60 ") + 1)
+
+        // A caret placed after the move stays where it was placed.
+        flickable.contentY = flickable.contentHeight - flickable.height
+        tryVerify(() => !shown().includes("ZParagraph 60 "), 5000)
+        for (let step = 0; step < 3; ++step) {
+            flickable.contentY = flickable.contentHeight - flickable.height
+            wait(0)
+            wait(0)
+        }
+        editor.textArea.cursorPosition = editor.textArea.length - 1
+        keyClick("Q")
+        tryVerify(() => editor.text.length === body.length + 2, 5000)
+        verify(editor.text.includes("ZParagraph 60 has"))
+        verify(shown().includes("Q"))
+    }
+
+    // JOPL-0216: find counts the matches outside the window, and going to one moves the window to it.
+    function test_findOutsideTheWindow() {
+        failOnWarning(/moving the window changed/)
+        const body = "A needle first.\n\n" + longFiller(400 * 1024) + "\n\nThe last needle."
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        const document = markdownDocument()
+        verify(!shown().includes("last needle"))
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        const bar = editor.findBar
+        typeText("needle")
+        compare(bar.matches.length, 1)
+        compare(bar.total, 2)
+        compare(findChild(bar, "findStatus").text, "1 of 2")
+        compare(editor.textArea.selectedText, "needle")
+
+        keyClick(Qt.Key_Return)
+        compare(findChild(bar, "findStatus").text, "2 of 2")
+        compare(editor.textArea.selectedText, "needle")
+        verify(document.charactersBefore > 0)
+        verify(shown().slice(editor.textArea.selectionStart - 9).startsWith("The last needle"))
+        keyClick(Qt.Key_Return)
+        compare(findChild(bar, "findStatus").text, "1 of 2", "next wraps to the first match")
+        compare(document.charactersBefore, 0)
+        keyClick(Qt.Key_Return, Qt.ShiftModifier)
+        compare(findChild(bar, "findStatus").text, "2 of 2", "previous wraps to the last match")
+
+        bar.field.selectAll()
+        typeText("Paragraph 1 has")
+        compare(bar.total, 1)
+        bar.field.selectAll()
+        typeText("missing words")
+        compare(findChild(bar, "findStatus").text, "No matches")
+        keyClick(Qt.Key_Escape)
+        compare(editor.text, body, "find leaves the body as it was")
     }
 
     // A body that starts with a table shows formatted, as it does after a paragraph, and so do the

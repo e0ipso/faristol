@@ -448,15 +448,27 @@ std::pair<int, bool> runRevision(const QTextDocument &document, const QList<Mark
     return {revision, true};
 }
 
+// How the document of a window of a long body joins the Markdown around it (JOPL-0216): the text
+// before its first part and after its last one, and the segment that follows each segment in the body.
+struct WindowEnds {
+    QString prefix;
+    QString trailing;
+    const QList<int> *next = nullptr;
+};
+
 // The document as Markdown. A segment whose first run still writes what it wrote when loaded
 // (`written`) saves as its source text. With a cache, a segment that the cache holds as clean is
-// not written again; see MarkdownWriteCache.
+// not written again; see MarkdownWriteCache. With a cache, a segment in one of the `fresh` ranges has
+// just loaded and writes its source. With `ends`, the document is a window of a body; `starts`
+// receives where each part starts.
 QString serializeDocument(const QTextDocument &source,
                           const Split &split,
                           const QStringList &written,
                           const QString &markdown,
                           MarkdownWriteCache *cache,
-                          bool loaded = false)
+                          const QList<std::pair<int, int>> *fresh = nullptr,
+                          const WindowEnds *ends = nullptr,
+                          QList<MarkdownWindow::PartStart> *starts = nullptr)
 {
     struct Part {
         int segment;
@@ -465,13 +477,15 @@ QString serializeDocument(const QTextDocument &source,
         // The lists of the first and the last item, for list items that a command joined.
         const QTextList *firstList;
         const QTextList *lastList;
+        qsizetype item;
     };
     const auto listOf = [](const MarkdownWriter::Item &item) -> const QTextList * {
         return item.frame ? nullptr : item.block.textList();
     };
     const qsizetype count = split.segments.size();
+    // A window's split grows as chunks come in; the entries of its other segments stay.
     if (cache && cache->entries.size() != count)
-        cache->entries = QList<MarkdownWriteCache::Entry>(count);
+        cache->entries.resize(count);
     QList<Part> parts;
     QList<bool> seen(count, false);
     const QList<MarkdownWriter::Item> items = MarkdownWriter::items(source);
@@ -494,7 +508,13 @@ QString serializeDocument(const QTextDocument &source,
         QString text;
         if (entry && entry->clean && entry->items == end - start && entry->revision == revision) {
             text = entry->text;
-        } else if (loaded && entry && segment < written.size()) {
+        } else if (fresh && entry && segment < written.size()
+                   && std::any_of(
+                       fresh->cbegin(),
+                       fresh->cend(),
+                       [segment](const std::pair<int, int> &range) {
+                           return segment >= range.first && segment < range.second;
+                       })) {
             // Each segment of a body that has just loaded writes what it wrote when it loaded.
             text = split.segments[segment].text;
             *entry = {true, end - start, revision, text};
@@ -506,18 +526,28 @@ QString serializeDocument(const QTextDocument &source,
         }
         const QTextList *firstList = listOf(items[start]);
         const QTextList *lastList = listOf(items[end - 1]);
+        const qsizetype item = start;
         start = end;
         if (!text.isEmpty())
-            parts.append({segment, first, text, firstList, lastList});
+            parts.append({segment, first, text, firstList, lastList, item});
     }
     if (parts.isEmpty())
-        return split.segments.isEmpty() ? split.prefix : QString();
+        return ends || !split.segments.isEmpty() ? QString() : split.prefix;
 
-    QString out = split.prefix;
+    QString out = ends ? ends->prefix : split.prefix;
     out.reserve(markdown.size() + markdown.size() / 16 + 64);
-    const QString trailing = split.segments.isEmpty() ? QString() : split.segments.last().separator;
+    const QString trailing = ends ? ends->trailing : split.segments.isEmpty() ? QString() : split.segments.last().separator;
+    const auto follows = [ends](const Part &part, const Part &next) {
+        if (part.segment < 0)
+            return false;
+        if (ends && ends->next)
+            return next.segment >= 0 && next.segment == ends->next->value(part.segment, -1);
+        return next.segment == part.segment + 1;
+    };
     for (qsizetype index = 0; index < parts.size(); ++index) {
         const Part &part = parts[index];
+        if (starts)
+            starts->append({out.size(), part.segment, part.item});
         out += part.text;
         if (index + 1 == parts.size()) {
             out += trailing;
@@ -529,7 +559,7 @@ QString serializeDocument(const QTextDocument &source,
         // before it. Neighbours from the source keep the text between them; other parts get a blank line.
         if (part.lastList && part.lastList == next.firstList)
             out += u'\n';
-        else if (part.first && next.first && part.segment >= 0 && next.segment == part.segment + 1)
+        else if (part.first && next.first && follows(part, next))
             out += separator;
         else
             out += hasBlankLine(separator) ? separator : u"\n\n"_s;
@@ -537,15 +567,15 @@ QString serializeDocument(const QTextDocument &source,
     return out;
 }
 
-// Loads the segments into the cleared document and sets `written` to what each one writes.
-// Returns whether the document writes the body unchanged.
-bool build(QTextDocument *target, const QString &markdown, const Split &split, QStringList *written)
+// Loads the segments into the cleared document and sets `written` to what each one writes. Rich
+// segments resolve the link reference `definitions` of the body. Returns whether the document writes
+// the body unchanged.
+bool build(QTextDocument *target, const QString &markdown, const Split &split, QStringList *written, const QString &definitions)
 {
     written->clear();
     target->clear();
     if (markdown.isEmpty())
         return true;
-    const QString definitions = MarkdownSource::referenceDefinitions(markdown);
     QTextCursor cursor(target);
     for (qsizetype index = 0; index < split.segments.size(); ++index) {
         // A position, not a block: removing the import placeholder can end the last block's
@@ -578,19 +608,99 @@ bool build(QTextDocument *target, const QString &markdown, const Split &split, Q
 // Loads the body into the document as build() does. A segment that shows nothing, such as an
 // unusual construct the importer drops, shows its source instead. If the body still does not
 // save unchanged, all of it shows as source. Sets `split` and `written` to what was loaded.
-void buildBody(QTextDocument *target, const QString &markdown, Split *split, QStringList *written)
+void buildBody(QTextDocument *target, const QString &markdown, Split *split, QStringList *written, const QString &definitions)
 {
     *split = MarkdownSource::split(markdown);
-    if (build(target, markdown, *split, written))
+    if (build(target, markdown, *split, written, definitions))
         return;
     for (qsizetype index = 0; index < split->segments.size(); ++index) {
         if (index >= written->size() || (*written)[index].isEmpty())
             split->segments[index].kind = Segment::Raw;
     }
-    if (build(target, markdown, *split, written))
+    if (build(target, markdown, *split, written, definitions))
         return;
     *split = {{}, {{Segment::Raw, markdown, {}}}};
-    build(target, markdown, *split, written);
+    build(target, markdown, *split, written, definitions);
+}
+
+// Moves the segment numbers of the document's blocks and tables up by `base`.
+void renumberSegments(QTextDocument *document, int base)
+{
+    if (base == 0)
+        return;
+    QSet<QTextTable *> tables;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        const QVariant segment = block.blockFormat().property(MarkdownWriter::SegmentProperty);
+        QTextCursor cursor(block);
+        if (segment.isValid()) {
+            QTextBlockFormat format;
+            format.setProperty(MarkdownWriter::SegmentProperty, segment.toInt() + base);
+            cursor.mergeBlockFormat(format);
+        }
+        QTextTable *table = cursor.currentTable();
+        if (!table || tables.contains(table))
+            continue;
+        tables.insert(table);
+        QTextTableFormat format = table->format();
+        if (format.hasProperty(MarkdownWriter::SegmentProperty)) {
+            format.setProperty(MarkdownWriter::SegmentProperty, format.intProperty(MarkdownWriter::SegmentProperty) + base);
+            table->setFormat(format);
+        }
+    }
+}
+
+// A chunk of a long body loaded into a document of its own, with its segments numbered from `base`
+// (JOPL-0216). The document starts with an empty placeholder paragraph, so a copy from the line break
+// before its first block keeps that block's format. `shown` is the text the chunk shows.
+struct LoadedChunk {
+    std::unique_ptr<QTextDocument> document;
+    Split split;
+    QStringList written;
+    QString shown;
+};
+
+LoadedChunk loadChunk(const QString &markdown, const QString &definitions, int base)
+{
+    LoadedChunk out;
+    out.document = std::make_unique<QTextDocument>();
+    QTextDocument *document = out.document.get();
+    document->setUndoRedoEnabled(false);
+    buildBody(document, markdown, &out.split, &out.written, definitions);
+    renumberSegments(document, base);
+    out.shown = document->toPlainText();
+    const QTextBlock first = document->firstBlock();
+    QTextCursor cursor(document);
+    cursor.insertBlock(first.blockFormat(), first.charFormat());
+    cursor.setPosition(0);
+    cursor.setBlockFormat(QTextBlockFormat());
+    cursor.setBlockCharFormat(QTextCharFormat());
+    return out;
+}
+
+// Copies the blocks of a loaded chunk, or of a document that starts with a placeholder paragraph as a
+// loaded chunk does, after the last block of `target`.
+void appendBlocks(QTextDocument *target, const QTextDocument &source)
+{
+    const QTextBlock first = source.firstBlock().next();
+    if (!first.isValid())
+        return;
+    QTextCursor selection(const_cast<QTextDocument *>(&source));
+    selection.setPosition(first.position() - 1);
+    selection.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+    QTextCursor cursor(target);
+    cursor.movePosition(QTextCursor::End);
+    cursor.insertFragment(QTextDocumentFragment(selection));
+}
+
+// Removes the empty block that a document starts with, unless a table follows it, as build() does.
+void removeLeadingEmptyBlock(QTextDocument *target)
+{
+    const QTextBlock leading = target->firstBlock();
+    if (!leading.text().isEmpty() || !leading.next().isValid() || QTextCursor(leading.next()).currentTable())
+        return;
+    QTextCursor remover(target);
+    remover.setPosition(leading.length(), QTextCursor::KeepAnchor);
+    remover.removeSelectedText();
 }
 
 // The first block of a run of blocks that loads on its own (JOPL-0212): it starts a segment, and
@@ -607,13 +717,76 @@ bool startsChunk(const QTextBlock &block)
 }
 }
 
-// A body that loads on a worker thread (JOPL-0212): the document it loaded into, with a placeholder
-// paragraph first, and what loading it found. MarkdownDocument copies it into the editor's document in
-// runs of blocks between frames.
+// A body that loads on a worker thread (JOPL-0212): the document that its window loaded into, with a
+// placeholder paragraph first, and what loading it found. MarkdownDocument copies it into the editor's
+// document in runs of blocks between frames. The body's chunks are its window's chunks and the rest
+// (JOPL-0216).
 struct MarkdownDocument::StagedLoad {
     std::unique_ptr<QTextDocument> document;
     Split split;
     QStringList written;
+    QList<MarkdownWindow::Chunk> chunks;
+    qsizetype windowEnd = 0;
+    QString definitions;
+};
+
+// What a window move changes, so undo and redo can apply it again (JOPL-0216): the chunks and the window
+// before and after the move.
+struct MarkdownDocument::WindowMove {
+    QList<MarkdownWindow::Chunk> beforeChunks;
+    qsizetype beforeFirst = 0;
+    qsizetype beforeLast = 0;
+    QList<MarkdownWindow::Chunk> afterChunks;
+    qsizetype afterFirst = 0;
+    qsizetype afterLast = 0;
+};
+
+// Two of these enclose the edits of a window move in the document's undo history. Undo reaches the
+// closing one first and redo the opening one, so each puts the window state in place before the text
+// of the move changes back or forward.
+class MarkdownDocument::WindowUndo : public QAbstractUndoItem
+{
+public:
+    WindowUndo(MarkdownDocument *owner, std::shared_ptr<const WindowMove> move, bool opening)
+        : m_owner(owner)
+        , m_move(std::move(move))
+        , m_opening(opening)
+    {
+    }
+    void undo() override
+    {
+        if (!m_opening && m_owner)
+            m_owner->replayWindowMove(*m_move, false);
+    }
+    void redo() override
+    {
+        if (m_opening && m_owner)
+            m_owner->replayWindowMove(*m_move, true);
+    }
+
+private:
+    QPointer<MarkdownDocument> m_owner;
+    std::shared_ptr<const WindowMove> m_move;
+    bool m_opening;
+};
+
+// The window's Markdown cut at its chunks (see cutWindow()): where each chunk of the window starts in
+// the Markdown and in the document. A position is -1 where the document cannot be cut.
+struct MarkdownDocument::WindowCut {
+    QString markdown;
+    QList<qsizetype> offsets;
+    QList<int> positions;
+};
+
+// A chunk loaded for the window (see prefetchChunks() and enterChunk()): the Markdown it loaded, the
+// first number of its segments, and what loading it made. A chunk still loading has no document.
+struct MarkdownDocument::Prefetched {
+    QString markdown;
+    int base = 0;
+    std::shared_ptr<QTextDocument> document;
+    Split split;
+    QStringList written;
+    QString shown;
 };
 
 MarkdownDocument::MarkdownDocument(QObject *parent)
@@ -1323,6 +1496,16 @@ void MarkdownDocument::load()
     m_typedLinkEnd = {};
     m_restyleStart = {};
     m_restyleEnd = {};
+    const bool wasWindowed = m_window.isActive();
+    m_replaying = false;
+    m_window.clear();
+    m_caretChunk = -1;
+    m_prefetched.clear();
+    m_segmentReserve = 0;
+    m_next.clear();
+    m_definitions.clear();
+    if (wasWindowed)
+        Q_EMIT windowChanged();
     if (m_markdown.size() >= StagedLoadSize) {
         startStagedLoad();
         return;
@@ -1330,7 +1513,7 @@ void MarkdownDocument::load()
     {
         const QScopedValueRollback loading(m_loading, true);
         target->setUndoRedoEnabled(false);
-        buildBody(target, m_markdown, &m_split, &m_written);
+        buildBody(target, m_markdown, &m_split, &m_written, MarkdownSource::referenceDefinitions(m_markdown));
         resetWriteCache();
         setStagedLoading(false);
         restyle(false);
@@ -1362,15 +1545,28 @@ void MarkdownDocument::startStagedLoad()
         auto staged = std::make_shared<StagedLoad>();
         staged->document = std::make_unique<QTextDocument>();
         QTextDocument *source = staged->document.get();
-        buildBody(source, markdown, &staged->split, &staged->written);
-        // An empty placeholder paragraph goes first, so each run copies from the line break before
-        // its first block and that block keeps its format.
-        const QTextBlock first = source->firstBlock();
-        QTextCursor cursor(source);
-        cursor.insertBlock(first.blockFormat(), first.charFormat());
-        cursor.setPosition(0);
-        cursor.setBlockFormat(QTextBlockFormat());
-        cursor.setBlockCharFormat(QTextCharFormat());
+        source->setUndoRedoEnabled(false);
+        // The window takes the first chunks of the body (JOPL-0216). Every chunk loads once here, for
+        // the text it shows, which find counts while the chunk is outside the window.
+        staged->definitions = MarkdownSource::referenceDefinitions(markdown);
+        const QStringList parts = MarkdownSource::chunks(markdown, MarkdownWindow::ChunkSize);
+        qsizetype windowSize = 0;
+        while (staged->windowEnd < parts.size() && (staged->windowEnd == 0 || windowSize < MarkdownWindow::WindowSize))
+            windowSize += parts[staged->windowEnd++].size();
+        for (qsizetype index = 0; index < parts.size(); ++index) {
+            const bool inWindow = index < staged->windowEnd;
+            const int base = int(staged->split.segments.size());
+            const LoadedChunk loaded = loadChunk(parts[index], staged->definitions, inWindow ? base : 0);
+            MarkdownWindow::Chunk chunk{parts[index], loaded.shown, loaded.split.prefix};
+            if (inWindow) {
+                chunk.firstSegment = base;
+                chunk.segmentCount = int(loaded.split.segments.size());
+                staged->split.segments += loaded.split.segments;
+                staged->written += loaded.written;
+                appendBlocks(source, *loaded.document);
+            }
+            staged->chunks.append(chunk);
+        }
         source->moveToThread(home);
         QMetaObject::invokeMethod(
             QCoreApplication::instance(),
@@ -1380,6 +1576,10 @@ void MarkdownDocument::startStagedLoad()
                 self->m_staged = staged;
                 self->m_split = staged->split;
                 self->m_written = staged->written;
+                self->m_definitions = staged->definitions;
+                self->m_window.reset(staged->chunks, 0, staged->windowEnd);
+                self->m_segmentReserve = int(staged->split.segments.size());
+                self->linkWindowSegments();
                 self->m_stagedPosition = staged->document->firstBlock().next().position();
                 self->transferStaged(generation);
             },
@@ -1442,10 +1642,13 @@ void MarkdownDocument::transferStaged(int generation)
     resetWriteCache();
     // The worker checked that the staged body writes the body unchanged, so the first edit need
     // not write every segment again.
-    serializeDocument(*target, m_split, m_written, m_markdown, &m_cache, true);
+    const QList<std::pair<int, int>> all{{0, int(m_split.segments.size())}};
+    serializeWindow(&all);
     updateCodeBlocks();
     updateResourceImageIds();
     setStagedLoading(false);
+    Q_EMIT windowChanged();
+    prefetchChunks();
 }
 
 bool MarkdownDocument::loading() const
@@ -1472,7 +1675,7 @@ void MarkdownDocument::resetWriteCache()
 void MarkdownDocument::markChanged(int position, int added)
 {
     QTextDocument *target = document();
-    if (m_loading || !target || m_cache.entries.isEmpty())
+    if (m_loading || m_replaying || !target || m_cache.entries.isEmpty())
         return;
     const auto mark = [this](const QVariant &segment) {
         if (segment.isValid() && segment.toInt() >= 0 && segment.toInt() < m_cache.entries.size())
@@ -1525,7 +1728,33 @@ void MarkdownDocument::updateResourceImageIds()
 QString MarkdownDocument::serialize() const
 {
     QTextDocument *source = document();
-    return source ? serializeDocument(*source, m_split, m_written, m_markdown, &m_cache) : m_markdown;
+    if (!source)
+        return m_markdown;
+    if (!m_window.isActive())
+        return serializeDocument(*source, m_split, m_written, m_markdown, &m_cache);
+    return m_window.before() + serializeWindow(nullptr) + m_window.after();
+}
+
+// The window's Markdown (JOPL-0216). See serializeDocument() for `fresh` and `starts`.
+QString MarkdownDocument::serializeWindow(const QList<std::pair<int, int>> *fresh, QList<MarkdownWindow::PartStart> *starts) const
+{
+    QTextDocument *source = document();
+    if (!source)
+        return {};
+    WindowEnds ends;
+    ends.next = &m_next;
+    int last = -1;
+    for (qsizetype index = m_window.first(); index < m_window.last(); ++index) {
+        const MarkdownWindow::Chunk &chunk = std::as_const(m_window).chunk(index);
+        if (index == m_window.first())
+            ends.prefix = chunk.prefix;
+        if (chunk.segmentCount > 0)
+            last = chunk.firstSegment + chunk.segmentCount - 1;
+    }
+    if (last >= 0 && last < m_split.segments.size())
+        ends.trailing = m_split.segments[last].separator;
+    // The body's size would reserve far more than the window needs.
+    return serializeDocument(*source, m_split, m_written, QString(), &m_cache, fresh, &ends, starts);
 }
 
 QStringList MarkdownDocument::writeSegments() const
@@ -1538,7 +1767,7 @@ QStringList MarkdownDocument::writeSegments() const
 // (JOPL-0212).
 void MarkdownDocument::scheduleUpdate()
 {
-    if (m_loading)
+    if (m_loading || m_replaying)
         return;
     if (m_markdown.size() < StagedLoadSize) {
         update();
@@ -1555,7 +1784,7 @@ void MarkdownDocument::scheduleUpdate()
 
 void MarkdownDocument::update()
 {
-    if (m_loading)
+    if (m_loading || m_replaying)
         return;
     const QString next = serialize();
     if (next == m_markdown)
@@ -1569,7 +1798,7 @@ void MarkdownDocument::update()
 void MarkdownDocument::endBlockFormatAfterBreak(int position, int added)
 {
     QTextDocument *target = document();
-    if (m_loading || m_commanding || !target || added <= 0)
+    if (m_loading || m_replaying || m_commanding || !target || added <= 0)
         return;
     QList<QTextCursor> blocks;
     for (QTextBlock block = target->findBlock(position).next(); block.isValid() && block.position() <= position + added; block = block.next()) {
@@ -1592,7 +1821,7 @@ void MarkdownDocument::endBlockFormatAfterBreak(int position, int added)
 // such as from an input method, and its link removal is an undo step of its own. Any other edit ends this.
 void MarkdownDocument::endTypedLink(int position, int removed, int added)
 {
-    if (m_typedLinkEnd.isNull() || m_loading || m_commanding || m_styling)
+    if (m_typedLinkEnd.isNull() || m_loading || m_replaying || m_commanding || m_styling)
         return;
     // The cursor moved past the typed text, so typing goes on where the text ends.
     if (removed != 0 || added <= 0 || m_typedLinkEnd.position() != position + added) {
@@ -1659,7 +1888,7 @@ void MarkdownDocument::markLinkEnd(int position)
 void MarkdownDocument::scheduleRestyle(int position, int added)
 {
     QTextDocument *target = document();
-    if (m_loading || m_styling || !target)
+    if (m_loading || m_replaying || m_styling || !target)
         return;
     // Cursors follow the edits that come before the restyle runs.
     if (m_restyleStart.isNull() || position < m_restyleStart.position()) {
@@ -1728,4 +1957,450 @@ void MarkdownDocument::updateCodeBlocks()
         return;
     m_codeBlocks = found;
     Q_EMIT codeBlocksChanged();
+}
+
+bool MarkdownDocument::windowed() const
+{
+    return m_window.isActive();
+}
+
+int MarkdownDocument::charactersBefore() const
+{
+    return int(m_window.before().size());
+}
+
+int MarkdownDocument::charactersAfter() const
+{
+    return int(m_window.after().size());
+}
+
+// Links each segment of the window to the one after it in the body, so the window's Markdown keeps the
+// source's text between neighbours that come from different chunks.
+void MarkdownDocument::linkWindowSegments()
+{
+    m_next = QList<int>(m_split.segments.size(), -1);
+    int previous = -1;
+    for (qsizetype index = m_window.first(); index < m_window.last(); ++index) {
+        const MarkdownWindow::Chunk &chunk = std::as_const(m_window).chunk(index);
+        for (int segment = std::max(chunk.firstSegment, 0); segment < chunk.firstSegment + chunk.segmentCount; ++segment) {
+            if (previous >= 0)
+                m_next[previous] = segment;
+            previous = segment;
+        }
+    }
+}
+
+// The chunk of the window that loaded the segment, or -1.
+int MarkdownDocument::chunkOfSegment(int segment) const
+{
+    if (segment < 0)
+        return -1;
+    for (qsizetype index = m_window.first(); index < m_window.last(); ++index) {
+        const MarkdownWindow::Chunk &chunk = std::as_const(m_window).chunk(index);
+        if (segment >= chunk.firstSegment && segment < chunk.firstSegment + chunk.segmentCount)
+            return int(index);
+    }
+    return -1;
+}
+
+// Where the first block of the window's chunk is, or 0 when none of its blocks is left.
+int MarkdownDocument::chunkPosition(qsizetype chunk) const
+{
+    QTextDocument *source = document();
+    for (QTextBlock block = source ? source->begin() : QTextBlock(); block.isValid(); block = block.next()) {
+        const QVariant segment = block.blockFormat().property(MarkdownWriter::SegmentProperty);
+        if (segment.isValid() && chunkOfSegment(segment.toInt()) == chunk)
+            return block.position();
+    }
+    return 0;
+}
+
+// The window's Markdown and where each of its chunks starts. A chunk starts at the first part whose
+// segment belongs to it or to a later chunk. The document cannot be cut next to a table, which would
+// lose the block around it, or between items of one list, which numbers its items from all of them.
+MarkdownDocument::WindowCut MarkdownDocument::cutWindow() const
+{
+    WindowCut cut;
+    QTextDocument *source = document();
+    QList<MarkdownWindow::PartStart> starts;
+    cut.markdown = serializeWindow(nullptr, &starts);
+    const QList<MarkdownWriter::Item> items = MarkdownWriter::items(*source);
+    const auto cutAt = [&items](qsizetype item) {
+        const MarkdownWriter::Item &here = items[item];
+        if (here.frame)
+            return -1;
+        if (item > 0) {
+            const MarkdownWriter::Item &previous = items[item - 1];
+            if (previous.frame || (here.block.textList() && here.block.textList() == previous.block.textList()))
+                return -1;
+        }
+        return here.block.position();
+    };
+    qsizetype part = 0;
+    for (qsizetype chunk = m_window.first(); chunk < m_window.last(); ++chunk) {
+        if (chunk == m_window.first()) {
+            cut.offsets.append(0);
+            cut.positions.append(0);
+            continue;
+        }
+        while (part < starts.size() && chunkOfSegment(starts[part].segment) < chunk)
+            ++part;
+        if (part == starts.size()) {
+            // The chunks from here on show nothing any more.
+            cut.offsets.append(cut.markdown.size());
+            cut.positions.append(source->characterCount());
+        } else {
+            cut.offsets.append(starts[part].offset);
+            cut.positions.append(cutAt(starts[part].item));
+        }
+    }
+    return cut;
+}
+
+QVariantMap MarkdownDocument::moveWindow(int offset, int anchor, int caret)
+{
+    return moveWindowTo(-1, offset, anchor, caret);
+}
+
+int MarkdownDocument::restoreCaret()
+{
+    const qsizetype chunk = m_caretChunk;
+    m_caretChunk = -1;
+    QTextDocument *target = editableDocument();
+    if (chunk < 0 || !target || !m_window.isActive())
+        return -1;
+    if (chunk < m_window.first() || chunk >= m_window.last())
+        moveWindowTo(chunk, 0, -1, -1);
+    if (chunk < m_window.first() || chunk >= m_window.last())
+        return -1;
+    return std::min(chunkPosition(chunk) + m_caretOffset, target->characterCount() - 1);
+}
+
+void MarkdownDocument::forgetCaret()
+{
+    m_caretChunk = -1;
+}
+
+// Moves the window so that `wanted`, or the chunk with the body's Markdown offset when wanted is -1,
+// is in it; see moveWindow() and MarkdownWindow::rangeFor().
+QVariantMap MarkdownDocument::moveWindowTo(qsizetype wanted, qsizetype offset, int anchor, int caret)
+{
+    QTextDocument *target = editableDocument();
+    if (!target || !m_window.isActive() || m_loading || m_replaying || !m_insertions.isEmpty())
+        return {};
+    if (wanted < 0)
+        wanted = m_window.chunkAt(offset);
+    qsizetype from = 0;
+    qsizetype to = 0;
+    std::tie(from, to) = m_window.rangeFor(wanted);
+    const qsizetype first = m_window.first();
+    const qsizetype last = m_window.last();
+    if (from == first && to == last)
+        return {};
+
+    // The window's chunks take the Markdown they write now, which those that leave keep. A chunk that
+    // still has the Markdown it came in with shows the text it showed then.
+    const WindowCut cut = cutWindow();
+    QList<bool> edited;
+    for (qsizetype index = first; index < last; ++index) {
+        const qsizetype start = cut.offsets[index - first];
+        const qsizetype end = index + 1 < last ? cut.offsets[index + 1 - first] : cut.markdown.size();
+        const QString markdown = cut.markdown.sliced(start, end - start);
+        edited.append(markdown != std::as_const(m_window).chunk(index).markdown);
+        if (edited.constLast())
+            m_window.chunk(index).markdown = markdown;
+    }
+    // Undo puts back the window as it is now.
+    auto move = std::make_shared<WindowMove>();
+    move->beforeChunks = m_window.chunks();
+    move->beforeFirst = first;
+    move->beforeLast = last;
+
+    // The document's end, as a cut where nothing follows.
+    const int end = target->characterCount();
+    const auto cutPosition = [&](qsizetype chunk) {
+        return chunk >= last ? end : cut.positions[chunk - first];
+    };
+    const bool overlap = from < last && to > first;
+    if (overlap) {
+        // Chunks that the document cannot be cut after or before stay in the window.
+        while (from > first && cutPosition(from) < 0)
+            --from;
+        while (to < last && cutPosition(to) < 0)
+            ++to;
+        if (from == first && to == last)
+            return {};
+    }
+    // The text before topCut and from bottomCut on leaves the document.
+    const int topCut = !overlap ? end : from > first ? cutPosition(from) : 0;
+    const int bottomCut = !overlap ? end : to < last ? cutPosition(to) : end;
+
+    // A leaving chunk that was edited takes the text it shows from the document, for find. A chunk
+    // after a cut that the document cannot make gives its text to the chunk before it.
+    for (qsizetype index = first; index < last; ++index) {
+        if (index >= from && index < to)
+            continue;
+        if (edited[index - first]) {
+            MarkdownWindow::Chunk &chunk = m_window.chunk(index);
+            const int start = cutPosition(index);
+            int stop = end;
+            for (qsizetype next = index + 1; next < last; ++next) {
+                if (cutPosition(next) >= 0) {
+                    stop = cutPosition(next);
+                    break;
+                }
+            }
+            chunk.shown.clear();
+            if (start >= 0 && stop > start) {
+                QTextCursor range(target);
+                range.setPosition(start);
+                range.setPosition(std::min(stop, end - 1), QTextCursor::KeepAnchor);
+                chunk.shown = QTextDocumentFragment(range).toPlainText();
+            }
+        }
+    }
+
+    // The chunks that come in, each loaded on its own or taken from prefetchChunks(), in a document for
+    // those before the window and one for those after it. Their segments have just loaded.
+    QList<std::pair<int, int>> fresh;
+    const auto stage = [this, &fresh](qsizetype begin, qsizetype stop) {
+        auto staged = std::make_unique<QTextDocument>();
+        staged->setUndoRedoEnabled(false);
+        for (qsizetype index = begin; index < stop; ++index)
+            appendBlocks(staged.get(), *enterChunk(index, &fresh));
+        return staged;
+    };
+    const std::unique_ptr<QTextDocument> above = overlap && from < first ? stage(from, first) : nullptr;
+    const std::unique_ptr<QTextDocument> below = stage(overlap ? std::max(last, from) : from, to);
+
+    const bool undoable = target->isUndoAvailable();
+    const auto follow = [&](int position) {
+        QTextCursor cursor;
+        if (position >= topCut && position < bottomCut) {
+            cursor = QTextCursor(target);
+            cursor.setPosition(position);
+        }
+        return cursor;
+    };
+    QTextCursor anchorCursor = follow(anchor);
+    QTextCursor caretCursor = follow(caret);
+    // A caret whose text leaves waits in its chunk, at the same place in the text the chunk shows.
+    if (caret >= 0 && caretCursor.isNull()) {
+        m_caretChunk = -1;
+        for (qsizetype index = first; index < last; ++index) {
+            if (cutPosition(index) >= 0 && cutPosition(index) <= caret) {
+                m_caretChunk = index;
+                m_caretOffset = caret - cutPosition(index);
+            }
+        }
+    }
+    {
+        const QScopedValueRollback loading(m_loading, true);
+        const bool modified = target->isModified();
+        // With nothing to undo, the move is part of how the body shows, as loading is.
+        if (!undoable)
+            target->setUndoRedoEnabled(false);
+        QTextCursor cursor(target);
+        cursor.beginEditBlock();
+        if (undoable)
+            target->appendUndoItem(new WindowUndo(this, move, true));
+        if (bottomCut < end) {
+            cursor.setPosition(std::max(bottomCut - 1, 0));
+            cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+        }
+        if (topCut > 0) {
+            cursor.setPosition(0);
+            if (topCut >= end)
+                cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+            else
+                cursor.setPosition(topCut, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+        }
+        if (above && above->firstBlock().next().isValid()) {
+            // A line break at the start keeps the first block's format and list; the chunks go in
+            // before it, and the empty block before them goes.
+            cursor.setPosition(0);
+            cursor.insertBlock();
+            QTextCursor selection(above.get());
+            selection.setPosition(above->firstBlock().next().position() - 1);
+            selection.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+            const int length = target->characterCount();
+            cursor.setPosition(0);
+            cursor.insertFragment(QTextDocumentFragment(selection));
+            removeLeadingEmptyBlock(target);
+            if (m_style)
+                m_style->apply(target, false, 0, target->characterCount() - length);
+        }
+        if (below && below->firstBlock().next().isValid()) {
+            const bool empty = target->characterCount() <= 1;
+            const int start = target->characterCount() - 1;
+            appendBlocks(target, *below);
+            if (empty)
+                removeLeadingEmptyBlock(target);
+            if (m_style)
+                m_style->apply(target, false, empty ? 0 : start, target->characterCount() - 1);
+        }
+        m_window.setRange(from, to);
+        linkWindowSegments();
+        // The window writes the Markdown of its chunks. Where the text between two parts that a move
+        // joined or cut is spelled differently, the window loads again from that Markdown.
+        QString expected;
+        for (qsizetype index = from; index < to; ++index)
+            expected += std::as_const(m_window).chunk(index).markdown;
+        if (serializeWindow(&fresh) != expected) {
+            anchorCursor = {};
+            caretCursor = {};
+            fresh.clear();
+            const std::unique_ptr<QTextDocument> all = stage(from, to);
+            cursor.setPosition(0);
+            cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
+            cursor.removeSelectedText();
+            appendBlocks(target, *all);
+            removeLeadingEmptyBlock(target);
+            if (m_style)
+                m_style->apply(target, false, 0, target->characterCount() - 1);
+            linkWindowSegments();
+            serializeWindow(&fresh);
+        }
+        move->afterChunks = m_window.chunks();
+        move->afterFirst = from;
+        move->afterLast = to;
+        if (undoable)
+            target->appendUndoItem(new WindowUndo(this, move, false));
+        cursor.endEditBlock();
+        if (!undoable)
+            target->setUndoRedoEnabled(true);
+        target->setModified(modified);
+    }
+    m_typedLinkEnd = {};
+    updateCodeBlocks();
+    updateResourceImageIds();
+    Q_EMIT windowChanged();
+    prefetchChunks();
+    return {
+        {u"anchor"_s, anchorCursor.isNull() ? -1 : anchorCursor.position()},
+        {u"target"_s, chunkPosition(std::clamp(wanted, from, to - 1))},
+        {u"caret"_s, caretCursor.isNull() ? -1 : caretCursor.position()},
+    };
+}
+
+// Puts the loaded chunk's segments in the split and returns its document: the one that
+// prefetchChunks() loaded for the chunk's Markdown, or one loaded now. Adds its segments to `fresh`.
+std::shared_ptr<QTextDocument> MarkdownDocument::enterChunk(qsizetype index, QList<std::pair<int, int>> *fresh)
+{
+    MarkdownWindow::Chunk &chunk = m_window.chunk(index);
+    std::shared_ptr<Prefetched> loaded = m_prefetched.take(index);
+    if (!loaded || !loaded->document || loaded->markdown != chunk.markdown) {
+        loaded = std::make_shared<Prefetched>();
+        loaded->markdown = chunk.markdown;
+        loaded->base = m_segmentReserve;
+        LoadedChunk now = loadChunk(chunk.markdown, m_definitions, loaded->base);
+        loaded->document = std::move(now.document);
+        loaded->split = std::move(now.split);
+        loaded->written = std::move(now.written);
+        loaded->shown = std::move(now.shown);
+        m_segmentReserve += int(loaded->split.segments.size());
+    }
+    const int base = loaded->base;
+    const int count = int(loaded->split.segments.size());
+    if (m_split.segments.size() < base + count)
+        m_split.segments.resize(base + count);
+    m_written.resize(m_split.segments.size());
+    for (int segment = 0; segment < count; ++segment) {
+        m_split.segments[base + segment] = loaded->split.segments[segment];
+        m_written[base + segment] = loaded->written.value(segment);
+    }
+    chunk.shown = loaded->shown;
+    chunk.prefix = loaded->split.prefix;
+    chunk.firstSegment = base;
+    chunk.segmentCount = count;
+    fresh->append({base, base + count});
+    return loaded->document;
+}
+
+// Loads the chunks next to the window on worker threads, so a window move while scrolling only copies
+// them in (JOPL-0216). Each one numbers its segments from a range kept for it: a segment ends at a line
+// break, so a chunk has at most one segment more than line breaks.
+void MarkdownDocument::prefetchChunks()
+{
+    if (!m_window.isActive())
+        return;
+    const qsizetype first = m_window.first();
+    const qsizetype last = m_window.last();
+    const qsizetype count = m_window.chunks().size();
+    const auto near = [first, last](qsizetype chunk) {
+        return (chunk >= first - PrefetchChunks && chunk < first) || (chunk >= last && chunk < last + PrefetchChunks);
+    };
+    for (auto it = m_prefetched.begin(); it != m_prefetched.end();)
+        it = near(it.key()) ? std::next(it) : m_prefetched.erase(it);
+    for (qsizetype chunk = std::max<qsizetype>(first - PrefetchChunks, 0); chunk < std::min(last + PrefetchChunks, count); ++chunk) {
+        const QString &markdown = std::as_const(m_window).chunk(chunk).markdown;
+        if (!near(chunk) || (m_prefetched.contains(chunk) && m_prefetched.value(chunk)->markdown == markdown))
+            continue;
+        auto entry = std::make_shared<Prefetched>();
+        entry->markdown = markdown;
+        entry->base = m_segmentReserve;
+        m_segmentReserve += int(markdown.count(u'\n')) + 2;
+        m_prefetched.insert(chunk, entry);
+        const QPointer<MarkdownDocument> self(this);
+        QThread *home = thread();
+        const QString definitions = m_definitions;
+        const int generation = m_loadGeneration;
+        QThreadPool::globalInstance()->start([self, home, entry, definitions, generation, chunk]() {
+            auto loaded = std::make_shared<LoadedChunk>(loadChunk(entry->markdown, definitions, entry->base));
+            loaded->document->moveToThread(home);
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, entry, loaded, generation, chunk]() {
+                    // The entry is still the one kept for the chunk, else a move took it or the body
+                    // changed.
+                    if (!self || self->m_loadGeneration != generation || self->m_prefetched.value(chunk) != entry)
+                        return;
+                    entry->document = std::move(loaded->document);
+                    entry->split = std::move(loaded->split);
+                    entry->written = std::move(loaded->written);
+                    entry->shown = std::move(loaded->shown);
+                },
+                Qt::QueuedConnection);
+        });
+    }
+}
+
+// Undo or redo of a window move puts the window state of its side in place (see WindowUndo). The
+// document is still changing, so the rest waits.
+void MarkdownDocument::replayWindowMove(const WindowMove &move, bool forward)
+{
+    if (forward)
+        m_window.reset(move.afterChunks, move.afterFirst, move.afterLast);
+    else
+        m_window.reset(move.beforeChunks, move.beforeFirst, move.beforeLast);
+    linkWindowSegments();
+    m_caretChunk = -1;
+    m_replaying = true;
+    m_typedLinkEnd = {};
+    const int generation = m_loadGeneration;
+    QTimer::singleShot(0, this, [this, forward, generation]() {
+        if (generation != m_loadGeneration)
+            return;
+        m_replaying = false;
+        updateCodeBlocks();
+        updateResourceImageIds();
+        update();
+        Q_EMIT windowChanged();
+        prefetchChunks();
+        Q_EMIT windowRestored(!forward);
+    });
+}
+
+QVariantMap MarkdownDocument::outsideMatches(const QString &term, bool caseSensitive) const
+{
+    const auto [before, after] = m_window.outsideMatches(term, caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive);
+    return {{u"before"_s, before}, {u"after"_s, after}};
+}
+
+bool MarkdownDocument::showMatch(const QString &term, bool caseSensitive, int index, int windowMatches)
+{
+    const qsizetype chunk = m_window.chunkOfMatch(term, caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive, index, windowMatches);
+    return chunk >= 0 && !moveWindowTo(chunk, 0, -1, -1).isEmpty();
 }

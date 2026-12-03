@@ -13,6 +13,7 @@ qt_add_qml_module(folio-markdown
         MarkdownText.cpp MarkdownText.h
         MarkdownSource.cpp MarkdownSource.h
         MarkdownStyle.cpp MarkdownStyle.h
+        MarkdownWindow.cpp MarkdownWindow.h
         MarkdownWriter.cpp MarkdownWriter.h
         NoteChunks.cpp NoteChunks.h
         WordFile.cpp WordFile.h

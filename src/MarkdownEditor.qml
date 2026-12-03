@@ -33,10 +33,116 @@ FocusScope {
             findBar.close()
     }
     function showStart() {
+        editor.forgetCaret()
+        if (markdownDocument.charactersBefore > 0)
+            markdownDocument.moveWindow(0, -1)
         area.cursorPosition = 0
         const flickable = scroll.contentItem as Flickable
         if (flickable)
             flickable.contentY = 0
+    }
+    // The end of the body, with the caret after its last character.
+    function showEnd() {
+        editor.forgetCaret()
+        if (markdownDocument.charactersAfter > 0)
+            markdownDocument.moveWindow(editor.text.length, -1)
+        area.cursorPosition = area.length
+        const flickable = scroll.contentItem as Flickable
+        if (flickable)
+            flickable.contentY = Math.max(0, flickable.contentHeight - flickable.height)
+    }
+
+    // A long body shows a window of its text, the chunks near the view (JOPL-0216). The window moves
+    // when the view comes within a view's height of its first or last line, and the note's scroll bar
+    // spans the whole body: the text outside the window counts at the window's height per character.
+    readonly property bool windowed: markdownDocument.windowed
+    property real charHeight: 0
+    readonly property real heightBefore: markdownDocument.charactersBefore * editor.charHeight
+    readonly property real heightAfter: markdownDocument.charactersAfter * editor.charHeight
+    readonly property int windowLength: editor.text.length - markdownDocument.charactersBefore - markdownDocument.charactersAfter
+    function measureWindow() {
+        editor.charHeight = markdownDocument.windowed && !markdownDocument.loading && editor.windowLength > 0
+            ? area.height / editor.windowLength : 0
+    }
+    // Where the caret stopped when its text left the window, or -1. While the caret is still there, the
+    // next key goes to the caret's own place, which the window moves back to.
+    property int parkedCaret: -1
+    function forgetCaret() {
+        if (editor.parkedCaret < 0)
+            return
+        editor.parkedCaret = -1
+        markdownDocument.forgetCaret()
+    }
+    function restoreCaret() {
+        if (editor.parkedCaret < 0)
+            return
+        const parked = editor.parkedCaret === area.cursorPosition && area.selectionStart === area.selectionEnd
+        editor.parkedCaret = -1
+        const position = parked ? markdownDocument.restoreCaret() : -1
+        if (position >= 0)
+            area.cursorPosition = position
+        else
+            markdownDocument.forgetCaret()
+    }
+    // The Markdown offset in the body of a text position in the window.
+    function offsetOf(position: int): int {
+        return markdownDocument.charactersBefore + Math.round(editor.windowLength * position / Math.max(1, area.length))
+    }
+    function followView() {
+        const flickable = scroll.contentItem as Flickable
+        if (!flickable || !markdownDocument.windowed || markdownDocument.loading || noteBar.pressed)
+            return
+        const top = flickable.contentY
+        const bottom = top + flickable.height
+        const up = markdownDocument.charactersBefore > 0 && top < flickable.height
+        const down = markdownDocument.charactersAfter > 0 && bottom > flickable.contentHeight - flickable.height
+        if (!up && !down)
+            return
+        // The window centres on the edge of the view that comes near its end, and the text at the top
+        // of the view stays where it is.
+        const edge = area.positionAt(area.width / 2, up ? top : bottom)
+        const anchor = area.positionAt(area.leftPadding, Math.max(0, top))
+        const shift = area.positionToRectangle(anchor).y - top
+        const caret = editor.parkedCaret < 0 ? area.cursorPosition : -1
+        const moved = markdownDocument.moveWindow(editor.offsetOf(edge), anchor, caret)
+        if (moved.anchor === undefined)
+            return
+        if (moved.anchor >= 0)
+            flickable.contentY = area.positionToRectangle(moved.anchor).y - shift
+        if (editor.parkedCaret >= 0 || moved.caret < 0)
+            editor.parkedCaret = area.cursorPosition
+    }
+    // Moves the window to the body's Markdown offset. A caret whose text leaves waits; see parkedCaret.
+    function moveWindowTo(offset: int): var {
+        const caret = editor.parkedCaret < 0 ? area.cursorPosition : -1
+        const moved = markdownDocument.moveWindow(offset, -1, caret)
+        if (moved.anchor !== undefined && (editor.parkedCaret >= 0 || moved.caret < 0))
+            editor.parkedCaret = area.cursorPosition
+        return moved
+    }
+    // Scrolls to the fraction of the whole body that the note's scroll bar shows. The caret stays.
+    function scrollTo(position: real) {
+        const flickable = scroll.contentItem as Flickable
+        if (!flickable || editor.charHeight <= 0)
+            return
+        const end = () => Math.max(0, flickable.contentHeight - flickable.height)
+        if (position <= 0 || position + noteBar.size >= 1) {
+            const top = position <= 0
+            if (top ? markdownDocument.charactersBefore > 0 : markdownDocument.charactersAfter > 0)
+                editor.moveWindowTo(top ? 0 : editor.text.length)
+            flickable.contentY = top ? 0 : end()
+            return
+        }
+        const y = position * noteBar.total - editor.heightBefore
+        if (y >= 0 && y <= end()) {
+            flickable.contentY = y
+            return
+        }
+        const offset = y < 0 ? (position * noteBar.total) / editor.charHeight
+            : markdownDocument.charactersBefore + editor.windowLength + (y - flickable.contentHeight) / editor.charHeight
+        const moved = editor.moveWindowTo(Math.round(offset))
+        flickable.contentY = moved.target !== undefined ? Math.min(area.positionToRectangle(moved.target).y, end())
+            : Math.max(0, Math.min(y, end()))
     }
     property alias placeholderText: area.placeholderText
     property alias leftPadding: area.leftPadding
@@ -223,6 +329,8 @@ FocusScope {
         anchors.top: parent.top
         anchors.bottom: findBar.opened ? findBar.top : parent.bottom
         anchors.bottomMargin: findBar.opened ? K.Units.smallSpacing : 0
+        // A long body scrolls with the note's scroll bar, which spans the whole body.
+        C.ScrollBar.vertical.policy: editor.windowed ? C.ScrollBar.AlwaysOff : C.ScrollBar.AsNeeded
         C.TextArea {
             id: area
             objectName: "markdownEditorArea"
@@ -239,6 +347,17 @@ FocusScope {
             // typed at the end of a new link is inserted plain by the document, in one undo step
             // with the text typed after it (JOPL-0199).
             Keys.onPressed: event => {
+                // Ctrl+Home and Ctrl+End go to the start and the end of the body, not of its window.
+                if (editor.windowed && event.modifiers === Qt.ControlModifier && (event.key === Qt.Key_Home || event.key === Qt.Key_End)) {
+                    if (event.key === Qt.Key_Home)
+                        editor.showStart()
+                    else
+                        editor.showEnd()
+                    event.accepted = true
+                    return
+                }
+                // A key after scrolling the caret's text out of the window acts at the caret.
+                editor.restoreCaret()
                 if (event.text === ")")
                     Qt.callLater(editor.linkTypedSyntax)
                 event.accepted = area.selectionStart === area.selectionEnd && !area.overwriteMode
@@ -276,7 +395,10 @@ FocusScope {
                     editor.showStart()
                 area.updateShownCodeBlocks()
             }
-            onWidthChanged: area.updateShownCodeBlocks()
+            onWidthChanged: {
+                area.updateShownCodeBlocks()
+                Qt.callLater(editor.measureWindow)
+            }
             Connections {
                 target: markdownDocument
                 function onCodeBlocksChanged() {
@@ -287,9 +409,13 @@ FocusScope {
                 target: scroll.contentItem as Flickable
                 function onContentYChanged() {
                     area.updateShownCodeBlocks()
+                    if (editor.windowed)
+                        Qt.callLater(editor.followView)
                 }
                 function onHeightChanged() {
                     area.updateShownCodeBlocks()
+                    if (editor.windowed)
+                        Qt.callLater(editor.followView)
                 }
             }
             // The fill, accent and label of each code block, behind its text, as in the reader.
@@ -338,9 +464,30 @@ FocusScope {
             }
         }
     }
+    // The scroll bar of a long body (JOPL-0216).
+    C.ScrollBar {
+        id: noteBar
+        objectName: "markdownEditorNoteBar"
+        readonly property Flickable flickable: scroll.contentItem as Flickable
+        readonly property real total: noteBar.flickable ? editor.heightBefore + noteBar.flickable.contentHeight + editor.heightAfter : 0
+        visible: editor.windowed && editor.charHeight > 0
+        orientation: Qt.Vertical
+        anchors.right: scroll.right
+        anchors.top: scroll.top
+        anchors.bottom: scroll.bottom
+        size: noteBar.total > 0 ? Math.min(1, noteBar.flickable.height / noteBar.total) : 1
+        position: noteBar.total > 0 ? (editor.heightBefore + noteBar.flickable.contentY) / noteBar.total : 0
+        // Dragging the bar or pressing its groove scrolls; scrolling the text moves the bar.
+        onPositionChanged: {
+            if (noteBar.pressed)
+                editor.scrollTo(noteBar.position)
+        }
+    }
     MarkdownFindBar {
         id: findBar
         objectName: "markdownFindBar"
+        // Matches outside the window of a long body (JOPL-0216).
+        outside: editor.windowed ? markdownDocument : null
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -421,6 +568,7 @@ FocusScope {
     }
     MarkdownDocument {
         id: markdownDocument
+        objectName: "markdownDocument"
         textDocument: area.textDocument
         style: noteStyle
         onMarkdownChanged: {
@@ -436,6 +584,15 @@ FocusScope {
             area.readOnly = loading
             if (!loading)
                 editor.showStart()
+            Qt.callLater(editor.measureWindow)
+        }
+        onWindowChanged: Qt.callLater(editor.measureWindow)
+        // Undo and redo take a window move back or forward with the edit next to it (JOPL-0216).
+        onWindowRestored: undone => {
+            if (undone && area.canUndo)
+                area.undo()
+            else if (!undone && area.canRedo)
+                area.redo()
         }
     }
 }
