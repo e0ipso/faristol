@@ -651,6 +651,20 @@ TestCase {
         function onLoadingChanged() { test.largestItemCount = Math.max(test.largestItemCount, test.lib.itemCount) }
     }
 
+    // The status texts that the window showed while it loaded the folder.
+    property var statusTexts: []
+    Timer {
+        id: statusSampler
+        property Item status
+        interval: 5
+        repeat: true
+        onTriggered: {
+            const texts = test.statusTexts
+            if (status?.visible && status.text !== texts[texts.length - 1])
+                texts.push(status.text)
+        }
+    }
+
     function test_largeFolderShowsLoadingStatus() {
         const path = largeFolder()
         largestItemCount = 0
@@ -664,9 +678,23 @@ TestCase {
         verify(lib.loading)
         verify(status.text.startsWith("Loading the sync folder…"), status.text)
         compare(status.Accessible.name, "Loading the sync folder…")
+        // The window keeps drawing the count while the worker thread reads the items (JOPL-0204).
+        statusTexts = []
+        statusSampler.status = status
+        statusSampler.start()
         tryVerify(() => win.books.length > 0, 120000)
+        statusSampler.stop()
+        const itemTotal = Number(largeCount + largeBooks).toLocaleString(Qt.locale(), "f", 0)
+        const counted = statusTexts.filter(text => text.endsWith(" of " + itemTotal + " items"))
+        verify(counted.length > 1, "The status counts the items as they are read: " + statusTexts.join(" | "))
         verify(!lib.loading)
         verify(!status.visible, "The status clears when the library is ready")
+        // The window lists every note, and the newest one opens.
+        compare(win.notes.length, largeCount)
+        const newest = win.notes.find(row => row.id === largeId("e", largeCount - 1))
+        verify(newest, "The window lists the newest note")
+        win.openNoteInNotebook(newest)
+        tryVerify(() => win.current?.id === newest.id && !win.pending, 20000, "The newest note opens")
         compare(lib.loadedItems, 0)
         compare(lib.itemCount, 0)
         compare(largestItemCount, largeCount + largeBooks, "The read reports the number of item files")
