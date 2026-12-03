@@ -22,7 +22,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # The pull request's commits, or the pushed ones. After a force push the old tip is gone,
+      # so only the last commit is linted.
+      - name: Lint commit messages
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TO: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if git cat-file -e "$FROM^{commit}" 2>/dev/null; then
+            npx --no -- commitlint --from "$FROM" --to "$TO" --verbose
+          else
+            npx --no -- commitlint --last --verbose
+          fi
+      - run: tools/test-commitlint.sh
 
       # The image changes only with its Dockerfile and the pinned tool lists.
       - name: Identify the CI image
