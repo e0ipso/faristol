@@ -15,6 +15,7 @@ TestCase {
     // qmllint disable unqualified
     readonly property var service: harnessService
     readonly property var fixture: harnessFixture
+    readonly property var folioLibrary: library
     // qmllint enable unqualified
 
     property var win
@@ -84,6 +85,18 @@ TestCase {
         compare(win.librarySource, "fixture")
     }
 
+    function openServiceLibrary() {
+        fixture.reset({
+            id: serviceNote, parent_id: serviceFolder, title: "Known title", body: "Existing",
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        win = folio.createObject(test)
+        verify(win)
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "serviceLibrary", true)
+    }
+
     function openWizardWithKeyboard() {
         verify(waitForPolish(win))
         verify(win.canImport)
@@ -140,6 +153,20 @@ TestCase {
         tryCompare(win.importWizard.wordFile, "converting", false)
     }
 
+    // The text that report.md gives, with its image linked as `target`.
+    function reportBody(target) {
+        return "# Quarterly report\n\nRead the [full plan](https://example.com/plan) before the meeting.\n\n"
+            + "## Goals\n\n- Ship the importer\n- Fix the sync\n\n1.  Draft\n2.  Review\n\n"
+            + "| Team  | Score |\n|-------|-------|\n| North | 12    |\n| South | 9     |\n\n"
+            + "<img src=\"" + target + "\" style=\"width:0.0209in;height:0.0209in\" alt=\"Red dot\" />\n"
+    }
+
+    // The resource ID that `body` links as the image source, or "".
+    function linkedImage(body) {
+        return (/<img src=":\/([0-9a-f]{32})"/.exec(body) ?? ["", ""])[1]
+    }
+
+    // JOPL-0139, JOPL-0179: the document's image becomes a resource that the new note links.
     function test_importsAWordDocument() {
         fixture.usePandoc(true)
         openSample()
@@ -151,24 +178,166 @@ TestCase {
         verify(win.importWizard.fileReady, win.importWizard.file?.reason ?? "")
         compare(win.importWizard.file.type, "word")
         compare(wizardControl("importDetectedType").text, "Folio converted the Word document to Markdown. Choose Next to import it.")
+        const media = win.importWizard.wordFile.mediaFolder
+        verify(fixture.pathExists(media + "/media/image1.png"), "pandoc extracted the image into the temporary folder")
+        compare(win.importWizard.images.length, 1)
+        compare(win.importWizard.images[0].link, "media/image1.png")
+        compare(win.importWizard.file.text, reportBody("media/image1.png"))
         win.importWizard.next()
         chooseNotebook(win.importWizard.notebookId)
         win.importWizard.next()
         compare(win.importWizard.step, 2)
         compare(wizardControl("importTitle").text, "Quarterly report")
-        const warning = wizardControl("importImageWarning")
-        verify(warning.visible)
-        compare(warning.text, "Folio skipped 1 image(s) in this Word document. The note gets the text only.")
+        verify(!wizardControl("importImageWarning").visible)
+        verify(win.importWizard.previewNote.body.includes("src=\"file://" + media + "/media/image1.png\""), "The preview shows the extracted image")
         win.importWizard.next()
 
         tryCompare(win.importWizard, "visible", false)
         tryCompare(win, "pending", false)
         compare(win.notes.length, before + 1)
-        // pandoc's headings, lists, table and link stay; the link to the image it did not extract goes.
-        compare(win.current.body, "# Quarterly report\n\nRead the [full plan](https://example.com/plan) before the meeting.\n\n"
-            + "## Goals\n\n- Ship the importer\n- Fix the sync\n\n1.  Draft\n2.  Review\n\n"
-            + "| Team  | Score |\n|-------|-------|\n| North | 12    |\n| South | 9     |\n\n")
+        // pandoc's headings, lists, table and link stay, and the image links the new resource.
+        const id = linkedImage(win.current.body)
+        verify(id, win.current.body)
+        compare(win.current.body, reportBody(":/" + id))
         compare(win.current.title, "Quarterly report")
+        compare(win.confirmation, "Imported “Quarterly report”")
+        tryVerify(() => folioLibrary.resource(id).state === "ready")
+        compare(folioLibrary.resource(id).kind, "image")
+        compare(folioLibrary.resource(id).mime, "image/png")
+        compare(win.importWizard.wordFile.mediaFolder, "")
+        verify(!fixture.pathExists(media), "The temporary folder is gone after the import")
+    }
+
+    // JOPL-0179: through the Joplin service, the image is stored with POST /resources.
+    function test_importsWordImagesThroughTheService() {
+        fixture.usePandoc(true)
+        openServiceLibrary()
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        const media = win.importWizard.wordFile.mediaFolder
+        win.importWizard.next()
+        chooseNotebook(serviceFolder)
+        win.importWizard.next()
+        win.importWizard.next()
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(win, "pending", false)
+        compare(fixture.createdNoteCount, 1)
+        const id = linkedImage(win.current.body)
+        compare(fixture.createdResourceIds(), [id])
+        const stored = fixture.createdResource(id)
+        compare(stored.sha256, fixture.wordImageHash())
+        compare(stored.mime, "image/png")
+        compare(stored.title, "image1.png")
+        compare(win.current.body, reportBody(":/" + id))
+        verify(!fixture.pathExists(media))
+    }
+
+    // JOPL-0179: an image the library cannot store loses its link, and the note still imports.
+    function test_skipsImagesTheLibraryRefuses() {
+        fixture.usePandoc(true)
+        openServiceLibrary()
+        fixture.setResourceReply(500)
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        const media = win.importWizard.wordFile.mediaFolder
+        win.importWizard.next()
+        chooseNotebook(serviceFolder)
+        win.importWizard.next()
+        win.importWizard.next()
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(win, "pending", false)
+        compare(fixture.createdNoteCount, 1)
+        compare(fixture.createdResourceIds(), [])
+        verify(!win.current.body.includes("<img"), win.current.body)
+        compare(win.current.body, reportBody("").replace(/<img[^\n]*\n$/, ""))
+        compare(win.confirmation, "Imported “Quarterly report” without 1 image(s)")
+        verify(!fixture.pathExists(media))
+    }
+
+    // JOPL-0179: links to files that are not images in the temporary folder are skipped with a
+    // warning: a link out of the folder, a folder and a missing file.
+    function test_warnsAboutImagesItCannotAttach() {
+        fixture.usePandoc(true)
+        openSample()
+        openWizardWithKeyboard()
+        convertWord(importFile("unusable.docx", "stub answers by name"))
+        verify(win.importWizard.fileReady, win.importWizard.file?.reason ?? "")
+        compare(win.importWizard.file.skippedImages, 3)
+        compare(win.importWizard.file.text, "# Unusable images\n\n![kept](media/image1.png)\n\n![spaced](media/two%20words.png)\n\nThe end.\n")
+        compare(win.importWizard.images.map(image => image.link), ["media/image1.png", "media/two%20words.png"])
+        win.importWizard.next()
+        win.importWizard.next()
+        const warning = wizardControl("importImageWarning")
+        verify(warning.visible)
+        compare(warning.text, "Folio skipped 3 image(s) in this Word document because they are not image files that it can attach.")
+        win.importWizard.next()
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(win, "pending", false)
+        verify(/^# Unusable images\n\n!\[kept\]\(:\/[0-9a-f]{32}\)\n\n!\[spaced\]\(:\/[0-9a-f]{32}\)\n\nThe end\.\n$/.test(win.current.body), win.current.body)
+    }
+
+    // JOPL-0179: cancelling the wizard after the conversion stores no image and removes the folder.
+    function test_cancelledWordImportLeavesNothing_data() {
+        return [{tag: "file", step: 0}, {tag: "notebook", step: 1}, {tag: "review", step: 2}]
+    }
+
+    function test_cancelledWordImportLeavesNothing(data) {
+        fixture.usePandoc(true)
+        openServiceLibrary()
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        const media = win.importWizard.wordFile.mediaFolder
+        verify(fixture.pathExists(media))
+        while (win.importWizard.step < data.step)
+            win.importWizard.next()
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
+        compare(fixture.createdNoteCount, 0)
+        compare(fixture.createdResourceIds(), [])
+        compare(win.importWizard.wordFile.mediaFolder, "")
+        verify(!fixture.pathExists(media), "Cancel removes the temporary folder")
+    }
+
+    // JOPL-0179: a retry after a failed save links the image stored the first time, not a copy.
+    function test_retryAfterAFailedSaveReusesTheImage() {
+        fixture.usePandoc(true)
+        openServiceLibrary()
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        const media = win.importWizard.wordFile.mediaFolder
+        win.importWizard.next()
+        chooseNotebook(serviceFolder)
+        win.importWizard.next()
+        fixture.setWriteReply("malformed", false)
+        win.importWizard.next()
+        tryCompare(win, "pending", false)
+        verify(win.importWizard.visible)
+        verify(!!win.importWizard.problem)
+        compare(fixture.createdNoteCount, 0)
+        compare(fixture.createdResourceIds().length, 1)
+        verify(fixture.pathExists(media), "The images stay for a retry")
+
+        fixture.setWriteReply("", true)
+        win.importWizard.next()
+        tryCompare(win.importWizard, "visible", false)
+        tryCompare(win, "pending", false)
+        compare(fixture.createdNoteCount, 1)
+        compare(fixture.createdResourceIds(), [linkedImage(win.current.body)])
+        verify(!fixture.pathExists(media))
+    }
+
+    // JOPL-0179: a document chosen after a Word document drops the first one's images.
+    function test_choosingAnotherFileRemovesTheImages() {
+        fixture.usePandoc(true)
+        openSample()
+        openWizardWithKeyboard()
+        convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
+        const media = win.importWizard.wordFile.mediaFolder
+        verify(fixture.pathExists(media))
+        win.importWizard.chooseFile(importFile("Plain.md", body))
+        verify(win.importWizard.fileReady)
+        compare(win.importWizard.images, [])
+        verify(!fixture.pathExists(media))
     }
 
     function test_withoutPandocExplainsHowToInstallIt() {
@@ -198,13 +367,21 @@ TestCase {
         openSample()
         const before = JSON.stringify(win.notes)
         openWizardWithKeyboard()
-        convertWord(importFile("broken.docx", "not a zip file"))
+        win.importWizard.chooseFile(importFile("broken.docx", "not a zip file"))
+        let media = win.importWizard.wordFile.mediaFolder
+        verify(media)
+        tryCompare(win.importWizard.wordFile, "converting", false)
         verify(!win.importWizard.fileReady)
+        verify(!fixture.pathExists(media), "A failed conversion removes the temporary folder")
         compare(wizardControl("importFileProblem").text, "pandoc could not convert this file: Couldn't parse docx file: Did not find end of central directory signature")
 
         win.importWizard.wordFile.timeout = 300
-        convertWord(importFile("slow.docx", "never ends"))
+        win.importWizard.chooseFile(importFile("slow.docx", "never ends"))
+        media = win.importWizard.wordFile.mediaFolder
+        tryVerify(() => fixture.pathExists(media + "/media/image1.png"))
+        tryCompare(win.importWizard.wordFile, "converting", false)
         verify(!win.importWizard.fileReady)
+        verify(!fixture.pathExists(media), "A timeout removes the temporary folder")
         compare(wizardControl("importFileProblem").text, "pandoc did not finish converting this file in 1 second(s), so Folio stopped it.")
         verify(!wizardControl("importNext").enabled)
         clickWizard("importCancel")
@@ -219,9 +396,12 @@ TestCase {
         openWizardWithKeyboard()
         win.importWizard.chooseFile(importFile("slow.docx", "never ends"))
         verify(win.importWizard.wordFile.converting)
+        const media = win.importWizard.wordFile.mediaFolder
+        tryVerify(() => fixture.pathExists(media + "/media/image1.png"))
         keyClick(Qt.Key_Escape)
         tryCompare(win.importWizard, "visible", false)
         verify(!win.importWizard.wordFile.converting)
+        verify(!fixture.pathExists(media), "Closing the wizard removes the temporary folder")
         compare(win.importWizard.file, null)
         compare(JSON.stringify(win.notes), before)
     }

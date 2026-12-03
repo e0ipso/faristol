@@ -269,6 +269,27 @@ public:
         return resource;
     }
 
+    // The IDs of the resources that POST /resources stored since the last reset.
+    Q_INVOKABLE QStringList createdResourceIds() const
+    {
+        return createdResourceData.keys();
+    }
+
+    // Whether a file or folder exists at `path`, such as a temporary folder that must be gone.
+    Q_INVOKABLE bool pathExists(const QString &path) const
+    {
+        return !path.isEmpty() && QFileInfo::exists(path);
+    }
+
+    // The SHA-256 of the Word import image fixture tests/data/word/media/image1.png (JOPL-0179).
+    Q_INVOKABLE QString wordImageHash() const
+    {
+        QFile file(QStringLiteral(FOLIO_WORD_DIR "/media/image1.png"));
+        if (!file.open(QIODevice::ReadOnly))
+            qFatal("Could not read the Word image fixture");
+        return QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
+    }
+
     // A file:// URL of a file in tests/data/attachments, as the file manager drags it.
     Q_INVOKABLE QUrl attachmentFileUrl(const QString &name) const
     {

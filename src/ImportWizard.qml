@@ -10,7 +10,8 @@ import "MarkdownSections.js" as MarkdownSections
 
 // Imports a Markdown file (JOPL-0138) or a Word document (JOPL-0139) as a new note in three steps:
 // choose the file and confirm its type, choose the notebook, then review the title and a preview.
-// pandoc converts a Word document to Markdown; without pandoc the wizard explains how to get it. The dialog only collects
+// pandoc converts a Word document to Markdown, and the window stores its images as resources
+// (JOPL-0179); without pandoc the wizard explains how to get it. The dialog only collects
 // the choices; it asks for the note with importRequested, and the window saves it. Closing the
 // dialog at any step creates nothing.
 C.Dialog {
@@ -41,14 +42,27 @@ C.Dialog {
     readonly property alias wordFile: wordFile
     readonly property bool fileReady: file?.type === "markdown" || file?.type === "word"
     readonly property int skippedImages: fileReady ? file.skippedImages ?? 0 : 0
+    // The images that pandoc extracted from a Word document, as WordFile.finished() lists them.
+    // The window stores each one as a resource when it imports the note (JOPL-0179).
+    readonly property var images: fileReady ? file.images ?? [] : []
     readonly property var resourceLinks: fileReady ? MarkdownSections.resourceLinks(file.text) : []
-    readonly property var previewNote: fileReady ? {body: file.text, markup_language: 1} : null
+    // The preview shows the extracted images from their temporary files.
+    readonly property var previewNote: fileReady ? {body: images.length ? wordFile.linkImages(file.text, imageFiles()) : file.text, markup_language: 1} : null
     readonly property string chosenTitle: titleField.text.trim()
     readonly property bool canGoOn: !busy && (step === 0 ? fileReady : step === 1 ? !!notebookId : !!chosenTitle)
 
     readonly property var stepTitles: [qsTr("Choose the file"), qsTr("Choose the notebook"), qsTr("Review the note")]
 
-    signal importRequested(string notebookId, string title, string body)
+    // `images` are the Word document's extracted images that `body` links, or [].
+    signal importRequested(string notebookId, string title, string body, var images)
+
+    // Maps each extracted image's link to its temporary file's URL.
+    function imageFiles() {
+        const files = {}
+        for (const image of images)
+            files[image.link] = String(image.url)
+        return files
+    }
 
     // A button's text with "&" accelerator marks removed, for its accessible name.
     function withoutMnemonic(text: string): string {
@@ -100,7 +114,7 @@ C.Dialog {
             return
         }
         problem = ""
-        importRequested(notebookId, chosenTitle, file.text)
+        importRequested(notebookId, chosenTitle, file.text, images)
     }
 
     // The desktop style's title-bar close button calls reject(), which ignores closePolicy. Like
@@ -313,7 +327,7 @@ C.Dialog {
                 Layout.fillWidth: true
                 visible: wizard.skippedImages > 0
                 type: K.MessageType.Warning
-                text: qsTr("Folio skipped %n image(s) in this Word document. The note gets the text only.", "", wizard.skippedImages)
+                text: qsTr("Folio skipped %n image(s) in this Word document because they are not image files that it can attach.", "", wizard.skippedImages)
             }
             C.ScrollView {
                 objectName: "importPreview"

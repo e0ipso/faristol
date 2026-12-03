@@ -1,8 +1,11 @@
 #include "WordFile.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStringDecoder>
+#include <optional>
 
 using namespace Qt::StringLiterals;
 
@@ -10,23 +13,50 @@ namespace
 {
 QVariantMap refused(const QString &fileName, const QString &reason)
 {
-    return {{u"fileName"_s, fileName}, {u"type"_s, QString()}, {u"text"_s, QString()}, {u"reason"_s, reason}, {u"skippedImages"_s, 0}};
+    return {{u"fileName"_s, fileName},
+            {u"type"_s, QString()},
+            {u"text"_s, QString()},
+            {u"reason"_s, reason},
+            {u"images"_s, QVariantList()},
+            {u"skippedImages"_s, 0}};
 }
 
-// pandoc writes an embedded image as a link to media/<name>, a file that Folio does not extract.
-// Removes those links and returns how many it removed.
-int removeImages(QString &text)
+// An image in pandoc's GitHub Markdown: ![alt](target "title") or <img src="target" ...>. The
+// first or second group is the target.
+const QRegularExpression &imagePattern()
 {
-    static const QRegularExpression images(uR"re(!\[[^\]]*\]\(media/[^)\s]*(?:\s+"[^"]*")?\)|<img\b[^>]*\bsrc\s*=\s*"media/[^"]*"[^>]*>)re"_s);
+    static const QRegularExpression images(uR"re(!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<img\b[^>]*\bsrc\s*=\s*"([^"]*)"[^>]*>)re"_s);
+    return images;
+}
+
+// Calls `replace` with the target of every image in `text` and puts its answer in the target's
+// place. An empty answer removes the whole image; no answer keeps it as it is.
+template<typename Replace>
+QString replaceImages(const QString &text, Replace replace)
+{
     static const QRegularExpression emptyLines(u"\\n[ \\t]*\\n(?:[ \\t]*\\n)+"_s);
-    int count = 0;
-    for (auto it = images.globalMatch(text); it.hasNext(); it.next())
-        ++count;
-    if (count) {
-        text.remove(images);
-        text.replace(emptyLines, u"\n\n"_s);
+    QString out;
+    qsizetype from = 0;
+    bool removed = false;
+    for (auto it = imagePattern().globalMatch(text); it.hasNext();) {
+        const auto match = it.next();
+        const int group = match.hasCaptured(1) ? 1 : 2;
+        const auto target = match.captured(group);
+        const std::optional<QString> answer = replace(target);
+        out += QStringView(text).sliced(from, match.capturedStart() - from);
+        if (!answer)
+            out += match.captured();
+        else if (answer->isEmpty())
+            removed = true;
+        else
+            out += QStringView(text).sliced(match.capturedStart(), match.capturedStart(group) - match.capturedStart()) + *answer
+                + QStringView(text).sliced(match.capturedEnd(group), match.capturedEnd() - match.capturedEnd(group));
+        from = match.capturedEnd();
     }
-    return count;
+    out += QStringView(text).sliced(from);
+    if (removed)
+        out.replace(emptyLines, u"\n\n"_s);
+    return out;
 }
 
 // The first line of pandoc's error output, short enough to show in the wizard.
@@ -76,6 +106,11 @@ void WordFile::setTimeout(int milliseconds)
     Q_EMIT timeoutChanged();
 }
 
+QString WordFile::mediaFolder() const
+{
+    return media ? media->path() : QString();
+}
+
 bool WordFile::accepts(const QUrl &url) const
 {
     return QFileInfo(url.path()).suffix().compare(u"docx"_s, Qt::CaseInsensitive) == 0;
@@ -109,11 +144,20 @@ void WordFile::convert(const QUrl &url)
         finish(refused(fileName, tr("Folio needs pandoc to import Word documents. Install pandoc, then choose the file again.")));
         return;
     }
+    // pandoc writes the images into a folder that only this user can read, named in the links.
+    media = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/folio-word-XXXXXX"_s);
+    if (!media->isValid()) {
+        media.reset();
+        finish(refused(fileName, tr("Folio could not make a temporary folder for this document's images.")));
+        return;
+    }
+    Q_EMIT mediaFolderChanged();
     output.clear();
     process = std::make_unique<QProcess>();
     process->setProgram(pandoc);
-    // An absolute path never starts with "-", so pandoc cannot read it as an option.
-    process->setArguments({u"--from=docx"_s, u"--to=gfm"_s, u"--wrap=none"_s, info.absoluteFilePath()});
+    process->setWorkingDirectory(media->path());
+    // Absolute paths never start with "-", so pandoc cannot read them as options.
+    process->setArguments({u"--from=docx"_s, u"--to=gfm"_s, u"--wrap=none"_s, u"--extract-media="_s + media->path(), info.absoluteFilePath()});
     process->setStandardInputFile(QProcess::nullDevice());
     connect(process.get(), &QProcess::readyReadStandardOutput, this, &WordFile::readOutput);
     connect(process.get(), &QProcess::finished, this, &WordFile::processEnded);
@@ -124,6 +168,21 @@ void WordFile::convert(const QUrl &url)
 }
 
 void WordFile::cancel()
+{
+    stop();
+    removeMedia();
+}
+
+QString WordFile::linkImages(const QString &text, const QVariantMap &targets) const
+{
+    return replaceImages(text, [&targets](const QString &target) -> std::optional<QString> {
+        if (!target.startsWith(u"media/"_s))
+            return std::nullopt;
+        return targets.value(target).toString();
+    });
+}
+
+void WordFile::stop()
 {
     timer.stop();
     if (!process)
@@ -138,10 +197,61 @@ void WordFile::cancel()
     Q_EMIT convertingChanged();
 }
 
+void WordFile::removeMedia()
+{
+    if (!media)
+        return;
+    // stop() has already sent SIGKILL to a running pandoc. QTemporaryDir removes the folder.
+    media.reset();
+    Q_EMIT mediaFolderChanged();
+}
+
 void WordFile::finish(const QVariantMap &result)
 {
-    cancel();
+    stop();
+    // Only a converted document keeps its images, until the import ends.
+    if (result.value(u"type"_s).toString().isEmpty())
+        removeMedia();
     Q_EMIT finished(result);
+}
+
+QVariantList WordFile::collectImages(QString &text, int &skipped) const
+{
+    const auto folder = media->path();
+    const QDir root(QFileInfo(folder).canonicalFilePath());
+    QVariantList images;
+    QSet<QString> listed;
+    text = replaceImages(text, [&](const QString &target) -> std::optional<QString> {
+        QString relative;
+        if (target.startsWith(folder + u'/'))
+            relative = target.mid(folder.size() + 1);
+        else if (target.startsWith(u"./media/"_s))
+            relative = target.mid(2);
+        else if (target.startsWith(u"media/"_s))
+            relative = target;
+        else
+            return std::nullopt;
+        // pandoc may percent-encode a file name in a Markdown link.
+        const QFileInfo file(folder + u'/' + QUrl::fromPercentEncoding(relative.toUtf8()));
+        const auto path = file.canonicalFilePath();
+        // Only a regular file inside the folder, not a link out of it, becomes a resource.
+        if (file.isSymLink() || !file.isFile() || path.isEmpty() || !path.startsWith(root.path() + u'/') || file.size() > maxImageSize) {
+            ++skipped;
+            return QString();
+        }
+        // The link stays percent-encoded, so a space or parenthesis cannot end it.
+        const auto link = QString::fromUtf8(QUrl::toPercentEncoding(root.relativeFilePath(path), "/"));
+        if (!link.startsWith(u"media/"_s)) {
+            ++skipped;
+            return QString();
+        }
+        if (!listed.contains(link)) {
+            listed.insert(link);
+            images.append(QVariantMap{{u"link"_s, link}, {u"url"_s, QUrl::fromLocalFile(path)}});
+        }
+        return link;
+    });
+    return images;
 }
 
 void WordFile::readOutput()
@@ -169,12 +279,14 @@ void WordFile::processEnded(int exitCode, QProcess::ExitStatus status)
         finish(refused(fileName, tr("pandoc did not return UTF-8 text, so Folio cannot import this file.")));
         return;
     }
-    const int skipped = removeImages(text);
+    int skipped = 0;
+    const auto images = collectImages(text, skipped);
     if (text.trimmed().isEmpty()) {
         finish(refused(fileName, tr("This Word document has no text to import.")));
         return;
     }
-    finish({{u"fileName"_s, fileName}, {u"type"_s, u"word"_s}, {u"text"_s, text}, {u"reason"_s, QString()}, {u"skippedImages"_s, skipped}});
+    finish(
+        {{u"fileName"_s, fileName}, {u"type"_s, u"word"_s}, {u"text"_s, text}, {u"reason"_s, QString()}, {u"images"_s, images}, {u"skippedImages"_s, skipped}});
 }
 
 void WordFile::processFailed(QProcess::ProcessError error)

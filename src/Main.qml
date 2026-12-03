@@ -1209,15 +1209,58 @@ C.ApplicationWindow {
         importer.defaultNotebookId = book?.id ?? ""
         importer.start()
     }
+    // The import that is storing images or saving its note: {notebookId, title, body, links,
+    // waiting, total}. `links` maps an image link of `body` to its resource link, and `waiting`
+    // lists the images the library has not stored yet as {requestId, link, url} (JOPL-0179).
+    property var importRequest: null
+    // The resource IDs of images that this wizard session stored, by image file URL. A retry after
+    // a failed save uses them again instead of storing the images twice.
+    property var importedImages: ({})
     // Creates the imported note through the same create path as New note, in the chosen notebook.
-    function importNote(notebookId, title, body) {
+    // A Word document's images become resources of the library first, and the note links them.
+    function importNote(notebookId, title, body, images) {
         if (pending || !canSaveNotes || !byId.has(notebookId))
             return
         importing = true
         pending = true
-        library.saveNote(notebookId, {}, {title: title, body: body})
+        const links = {}, waiting = []
+        for (const image of images ?? []) {
+            const stored = importedImages[String(image.url)]
+            if (stored)
+                links[image.link] = ":/" + stored
+            else
+                waiting.push({requestId: ++attachRequestId, link: image.link, url: image.url})
+        }
+        importRequest = {notebookId: notebookId, title: title, body: body, links: links, waiting: waiting, total: images?.length ?? 0}
+        if (!waiting.length)
+            saveImport()
+        for (const entry of waiting)
+            library.attachFile(entry.url, entry.requestId)
+    }
+    // Records a stored or failed image of the running import and saves the note after the last
+    // one. Returns false when `requestId` is not an image of the import.
+    function finishImportImage(requestId, resource) {
+        const entry = importRequest?.waiting.find(item => item.requestId === requestId)
+        if (!entry)
+            return false
+        importRequest.waiting = importRequest.waiting.filter(item => item !== entry)
+        if (resource) {
+            importedImages[String(entry.url)] = resource.id
+            importRequest.links[entry.link] = ":/" + resource.id
+        }
+        if (!importRequest.waiting.length)
+            saveImport()
+        return true
+    }
+    // An image the library could not store loses its link, as the wizard's skipped images do.
+    function saveImport() {
+        const request = importRequest
+        const body = request.total ? importer.wordFile.linkImages(request.body, request.links) : request.body
+        library.saveNote(request.notebookId, {}, {title: request.title, body: body})
     }
     function finishImport(n) {
+        const skipped = importRequest ? importRequest.total - Object.keys(importRequest.links).length : 0
+        importRequest = null
         importing = false
         pending = false
         notes = sortedRows([n].concat(notes.filter(row => row.id !== n.id)), noteOrder)
@@ -1225,9 +1268,10 @@ C.ApplicationWindow {
         importer.close()
         showBook(byId.get(n.parent_id) ?? null)
         readNote(n)
-        confirm(qsTr("Imported “%1”").arg(n.title))
+        confirm(skipped ? qsTr("Imported “%1” without %n image(s)", "", skipped).arg(n.title) : qsTr("Imported “%1”").arg(n.title))
     }
     function failImport(reason) {
+        importRequest = null
         importing = false
         pending = false
         importer.problem = reason
@@ -1389,10 +1433,12 @@ C.ApplicationWindow {
             win.problem=reason
         }
         function onResourceCreated(requestId, resource) {
-            win.finishAttach(requestId, resource, "")
+            if (!win.finishImportImage(requestId, resource))
+                win.finishAttach(requestId, resource, "")
         }
         function onResourceCreateFailed(requestId, reason) {
-            win.finishAttach(requestId, null, reason)
+            if (!win.finishImportImage(requestId, null))
+                win.finishAttach(requestId, null, reason)
         }
         function onFailed(reason){
             if(win.importing){win.failImport(reason);return}
@@ -3125,8 +3171,9 @@ C.ApplicationWindow {
             copyable:false
             bodyName:"importPreviewBody"
         }
-        onImportRequested:(notebookId, title, body) => win.importNote(notebookId, title, body)
+        onImportRequested:(notebookId, title, body, images) => win.importNote(notebookId, title, body, images)
         onClosed: {
+            win.importedImages = {}
             // A create that Folio could not confirm must not become the next import or new note.
             if (importer.problem)
                 library.discardCreateDraft()
