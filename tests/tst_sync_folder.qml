@@ -643,22 +643,25 @@ TestCase {
         compare(lib.source, "fixture")
     }
 
-    // JOPL-0155: a large folder shows a loading status with its item count until the library is
-    // ready. Screen readers hear it once.
+    // JOPL-0155, JOPL-0204, JOPL-0205: a large folder shows a loading status with its item count
+    // until the library is ready, and the window stays responsive. Screen readers hear it once.
     property int largestItemCount: 0
     Connections {
         target: test.lib
         function onLoadingChanged() { test.largestItemCount = Math.max(test.largestItemCount, test.lib.itemCount) }
     }
 
-    // The status texts that the window showed while it loaded the folder.
+    // The times at which the GUI thread ran a timer while the window loaded the folder, and the
+    // status texts that the window showed then.
+    property var windowTicks: []
     property var statusTexts: []
     Timer {
-        id: statusSampler
+        id: windowTicker
         property Item status
         interval: 5
         repeat: true
         onTriggered: {
+            test.windowTicks.push(Date.now())
             const texts = test.statusTexts
             if (status?.visible && status.text !== texts[texts.length - 1])
                 texts.push(status.text)
@@ -678,17 +681,38 @@ TestCase {
         verify(lib.loading)
         verify(status.text.startsWith("Loading the sync folder…"), status.text)
         compare(status.Accessible.name, "Loading the sync folder…")
-        // The window keeps drawing the count while the worker thread reads the items (JOPL-0204).
+        // The window stays responsive and counts the items while the worker reads them (JOPL-0204).
+        const started = Date.now()
+        windowTicks = []
         statusTexts = []
-        statusSampler.status = status
-        statusSampler.start()
+        windowTicker.status = status
+        windowTicker.start()
         tryVerify(() => win.books.length > 0, 120000)
-        statusSampler.stop()
+        windowTicker.stop()
+        const shownAt = Date.now()
+        const times = [started].concat(windowTicks, [shownAt])
+        let longest = 0
+        for (let i = 1; i < times.length; ++i)
+            longest = Math.max(longest, times[i] - times[i - 1])
+        const total = shownAt - started
+        verify(longest < total / 2, "The window was blocked for " + longest + " ms of " + total + " ms")
         const itemTotal = Number(largeCount + largeBooks).toLocaleString(Qt.locale(), "f", 0)
         const counted = statusTexts.filter(text => text.endsWith(" of " + itemTotal + " items"))
         verify(counted.length > 1, "The status counts the items as they are read: " + statusTexts.join(" | "))
         verify(!lib.loading)
         verify(!status.visible, "The status clears when the library is ready")
+        // A search finds every body while the window still builds the search entries (JOPL-0205).
+        verify(win.searchEntryQueue.length > 0, "The window builds the search entries after the library is ready")
+        const field = findChild(win.contentItem, "searchField")
+        // Bodies "Body 99 lighthouse", "Body 199 lighthouse" and so on hold the phrase.
+        const phrase = "99 lighthouse"
+        field.text = phrase
+        tryCompare(win, "query", phrase)
+        const early = JSON.stringify(win.searchResults)
+        compare(win.searchResults.notes.length, largeCount / 100)
+        tryVerify(() => win.searchEntryQueue.length === 0, 20000, "The window builds every search entry")
+        compare(JSON.stringify(win.buildSearchResults(phrase)), early)
+        field.text = ""
         // The window lists every note, and the newest one opens.
         compare(win.notes.length, largeCount)
         const newest = win.notes.find(row => row.id === largeId("e", largeCount - 1))
@@ -790,7 +814,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
         verify(win)
-        tryVerify(() => win.searchBodies.has(packing) && win.searchBodies.has(htmlNote))
+        tryVerify(() => (packing in win.searchBodies) && (htmlNote in win.searchBodies))
         const field = findChild(win.contentItem, "searchField")
         verify(field)
         // "charger" appears only in the body of "Packing list"; "Ferry" only in the HTML note body.
@@ -855,7 +879,7 @@ TestCase {
         files[gearbox + ".md"] = note(gearbox, travel, "Car", "Check the #gearbox oil.", "2026-11-01T10:00:00.000Z", {})
         fixture.handoff = ""
         openFolderWindow(makeFolder(files))
-        tryVerify(() => [tagged, pouch, gearbox].every(id => win.searchBodies.has(id)))
+        tryVerify(() => [tagged, pouch, gearbox].every(id => (id in win.searchBodies)))
 
         win.openNoteInNotebook(win.notes.find(row => row.id === tagged))
         tryVerify(() => win.current?.id === tagged && !win.pending)

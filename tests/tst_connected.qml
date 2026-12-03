@@ -2352,7 +2352,7 @@ TestCase {
         tryCompare(win, "searchState", "complete")
 
         verify(!win.notes.some(note => note.id === deletedId))
-        verify(!win.searchBodies.has(deletedId))
+        verify(!(deletedId in win.searchBodies))
         findChild(win.contentItem, "searchField").text = "okapi"
         compare(win.searchResults.notes.map(result => result.id), [noteId])
         compare(findChild(win.contentItem, "searchLoadMessage").visible, false)

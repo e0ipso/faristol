@@ -103,8 +103,12 @@ C.ApplicationWindow {
     property bool searchPreviewLoading: false
     property string searchPreviewError: ""
     property string searchState: "complete"
-    property var searchBodies: new Map()
+    // The search entry of each note by ID. It is an object without a prototype, not a Map: the
+    // QML engine's Map gets slow with thousands of notes (JOPL-0205).
+    property var searchBodies: Object.create(null)
     property int searchLoadGeneration: 0
+    // The IDs of the search bodies that arrived without their entry yet (JOPL-0205).
+    property var searchEntryQueue: []
     // Notebook lookups for search rows that moved into a notebook missing from the library list.
     // Their request IDs are negative so they never match a note-open request.
     property var searchNotebookRequests: new Map()
@@ -379,19 +383,23 @@ C.ApplicationWindow {
             const value = Number(row[field])
             return Number.isFinite(value) && value > 0 ? value : null
         }
-        const byTitle = (a, b) => String(a.title ?? "").localeCompare(String(b.title ?? ""))
-        return rows.map((row, index) => ({row: row, index: index})).sort((a, b) => {
+        const byTitle = (a, b) => a.title.localeCompare(b.title)
+        // Each row's keys are read once: a large library sorts thousands of rows (JOPL-0205).
+        const entries = rows.map((row, index) => ({
+            row: row, index: index, title: String(row.title ?? ""), time: key === "title" ? null : time(row)
+        }))
+        return entries.sort((a, b) => {
             let order = 0
             if (key === "title") {
-                order = sign * byTitle(a.row, b.row)
+                order = sign * byTitle(a, b)
             } else {
-                const left = time(a.row), right = time(b.row)
+                const left = a.time, right = b.time
                 if (left === null || right === null)
                     order = left === right ? 0 : left === null ? 1 : -1
                 else
                     order = sign * (left - right)
                 if (!order)
-                    order = byTitle(a.row, b.row)
+                    order = byTitle(a, b)
             }
             return order || a.index - b.index
         }).map(entry => entry.row)
@@ -771,7 +779,7 @@ C.ApplicationWindow {
             const title = note.title || ""
             // A tag search lists the notes whose prose holds the whole tag; titles hold no tags.
             const titleRanges = search.tag ? [] : matchRanges(title, matcher)
-            const entry = canSearchBodies ? searchBodies.get(note.id) : undefined
+            const entry = canSearchBodies ? searchBodyAt(note.id) : undefined
             const passage = typeof entry?.text === "string" ? entry.text : ""
             const tagged = !search.tag || !!entry?.tags?.includes(search.tag)
             const firstHit = passage && tagged ? firstSearchHit(passage, matcher, entry) : undefined
@@ -832,9 +840,55 @@ C.ApplicationWindow {
         return {body: body, text: text, folded: foldSearchText(text), tags: tags, code: code, generation: generation}
     }
 
+    // A copy of searchBodies to change and assign back, so the search results update.
+    function copiedSearchBodies() {
+        return Object.assign(Object.create(null), searchBodies)
+    }
+
+    // A large library sends thousands of search bodies at once, and building all their entries
+    // blocks the window for a long time (JOPL-0205). So a body is stored as it arrives, and its
+    // entry is built when a search reads it, or a few at a time between frames until none is left.
+    function queueSearchBodies(batch) {
+        const bodies = copiedSearchBodies()
+        const queued = []
+        for (const id of Object.keys(batch)) {
+            if (bodies[id]?.generation !== searchLoadGeneration) {
+                bodies[id] = {queued: batch}
+                queued.push(id)
+            }
+        }
+        searchBodies = bodies
+        searchEntryQueue = searchEntryQueue.concat(queued)
+        if (queued.length)
+            searchEntryTimer.start()
+    }
+
+    // The search entry of a note, built now if its body is still queued. The built entry replaces
+    // the queued body in place: a search gets the same entry either way, so nothing has to update.
+    function searchBodyAt(id) {
+        const entry = searchBodies[id]
+        if (!entry?.queued)
+            return entry
+        const body = entry.queued[id]
+        const built = searchBodyEntry(body.body, Number(body.markup_language))
+        searchBodies[id] = built
+        return built
+    }
+
+    // Builds queued entries for one short slice of time, so the window keeps drawing.
+    function buildQueuedSearchEntries() {
+        const started = Date.now()
+        const queue = searchEntryQueue
+        while (queue.length && Date.now() - started < 8)
+            searchBodyAt(queue.pop())
+        if (!queue.length)
+            searchEntryTimer.stop()
+    }
+    Timer { id: searchEntryTimer; interval: 1; repeat: true; onTriggered: win.buildQueuedSearchEntries() }
+
     function recordSearchBody(note) {
-        const bodies = new Map(searchBodies)
-        bodies.set(note.id, searchBodyEntry(note.deleted_time ? undefined : note.body, note.markup_language, searchLoadGeneration))
+        const bodies = copiedSearchBodies()
+        bodies[note.id] = searchBodyEntry(note.deleted_time ? undefined : note.body, note.markup_language, searchLoadGeneration)
         searchBodies = bodies
     }
 
@@ -847,9 +901,9 @@ C.ApplicationWindow {
             return row && row.updated_time >= note.updated_time ? Object.assign({}, note, row) : note
         })
         if (gone.size) {
-            const bodies = new Map(searchBodies)
+            const bodies = copiedSearchBodies()
             for (const id of gone)
-                bodies.delete(id)
+                delete bodies[id]
             searchBodies = bodies
         }
         for (const row of updated)
@@ -1598,7 +1652,8 @@ C.ApplicationWindow {
             discardDraft()
         library.disconnectService()
         closeSearch()
-        searchBodies = new Map()
+        searchBodies = Object.create(null)
+        searchEntryQueue = []
         searchNotebookRequests = new Map()
         searchState = "complete"
         openingNote = null
@@ -1636,7 +1691,8 @@ C.ApplicationWindow {
         function onLibraryReady(f,n){
             const connected = library.source === "service"
             win.closeSearch()
-            win.searchBodies=new Map()
+            win.searchBodies=Object.create(null)
+            win.searchEntryQueue=[]
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
@@ -1660,12 +1716,7 @@ C.ApplicationWindow {
             if(connected)connection.close()
         }
         function onSearchBodiesReady(batch){
-            const bodies = new Map(win.searchBodies)
-            for (const id of Object.keys(batch)) {
-                if (bodies.get(id)?.generation !== win.searchLoadGeneration)
-                    bodies.set(id, win.searchBodyEntry(batch[id].body, Number(batch[id].markup_language)))
-            }
-            win.searchBodies = bodies
+            win.queueSearchBodies(batch)
         }
         function onSearchNotesReconciled(updated, removed) {
             win.reconcileSearchNotes(updated, removed)
