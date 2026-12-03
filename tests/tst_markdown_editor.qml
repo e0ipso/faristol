@@ -625,6 +625,40 @@ TestCase {
         compare(editor.text, data.before)
     }
 
+    // JOPL-0199 follow-up: with the event loop running between keys, as for a person typing, each
+    // deferred restyle joins the edit before it. No Undo of the typing is an empty step, and Undo
+    // goes back to the text before the typing.
+    function test_everyUndoOfSlowTypingChangesTheText_data() {
+        return [
+            {tag: "plain text", body: "Start", typed: " plain words"},
+            {tag: "link syntax", body: "Start", typed: " [a](https://example.org)"},
+            {tag: "link syntax then text", body: "Start", typed: " [a](https://example.org) more"},
+            {tag: "emphasis syntax", body: "Start", typed: " **bold** end"}
+        ]
+    }
+
+    function test_everyUndoOfSlowTypingChangesTheText(data) {
+        editor.text = data.body
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = editor.textArea.length
+        for (const character of data.typed) {
+            keyClick(character)
+            wait(0)
+        }
+        verify(editor.text !== data.body)
+        const steps = []
+        let before = editor.text
+        for (let step = 0; step < 100 && editor.textArea.canUndo; ++step) {
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            wait(0)
+            steps.push(editor.text)
+            verify(editor.text !== before, "Undo " + (step + 1) + " changes the text: " + JSON.stringify(steps))
+            before = editor.text
+        }
+        verify(!editor.textArea.canUndo, "Undo comes to an end")
+        compare(editor.text, data.body, "Undo returns to the text before the typing")
+    }
+
     // Link syntax stays literal in code, as image syntax, with a destination that is not a web URL
     // or a note, and when it arrives as pasted text.
     function test_typedLinkSyntaxStaysLiteral_data() {
