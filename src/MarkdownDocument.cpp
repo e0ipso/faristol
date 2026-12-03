@@ -693,18 +693,23 @@ QVariantMap MarkdownDocument::setLink(int start, int end, const QString &href)
         if (from == to)
             std::tie(from, to) = wordAt(from);
     }
-    if (from == to) {
-        if (target.isEmpty())
-            return {};
-        const QVariantMap done = insertFormatted(from, target, u"link"_s, target);
-        if (!done.isEmpty())
-            markLinkEnd(from + int(target.size()));
-        return done;
-    }
+    if (from == to)
+        return insertLink(from, target, target);
     const QVariantMap done = formatInline(u"link"_s, !target.isEmpty(), from, to, target);
     if (!done.isEmpty() && !target.isEmpty())
         markLinkEnd(to);
     return done.isEmpty() || !caret ? done : selection(start, start);
+}
+
+QVariantMap MarkdownDocument::insertLink(int position, const QString &label, const QString &href)
+{
+    const QString target = href.trimmed();
+    if (!document() || target.isEmpty() || position < 0 || position >= document()->characterCount())
+        return {};
+    const QVariantMap done = insertFormatted(position, label, u"link"_s, target);
+    if (!done.isEmpty())
+        markLinkEnd(position + int(label.size()));
+    return done;
 }
 
 QVariantMap MarkdownDocument::linkTypedSyntax(int position)

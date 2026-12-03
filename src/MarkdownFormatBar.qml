@@ -12,6 +12,12 @@ import org.kde.kirigami as K
 Item {
     id: bar
     required property MarkdownEditor editor
+    // The link picker's note search (JOPL-0189). While searchesNotes is true the picker shows a note
+    // search: the owner answers its noteQuery with noteMatches, the matching notes as {id, title,
+    // path}, best first, as the main search lists them. Otherwise the picker takes link targets only.
+    property bool searchesNotes: false
+    readonly property string noteQuery: bar.searchesNotes && linkDialog.visible ? noteSearchField.text.trim() : ""
+    property var noteMatches: []
     // Main clears icon names for a moment to reload them after a theme change.
     property bool hideIcons: false
     // A menu or dialog of the bar is open, so Escape belongs to it.
@@ -51,6 +57,7 @@ Item {
     }
     function openLinkDialog() {
         linkField.text = bar.current.link ?? ""
+        noteSearchField.text = ""
         linkDialog.hadLink = !!linkField.text
         linkDialog.open()
     }
@@ -275,6 +282,20 @@ Item {
             linkDialog.close()
             bar.editor.setLink(href)
         }
+        // The notes that match the note search, at most 50.
+        readonly property var noteMatches: bar.noteQuery ? (bar.noteMatches ?? []).slice(0, 50) : []
+        readonly property var selectedNote: linkDialog.noteMatches[noteResults.currentIndex] ?? null
+        function linkNote(note: var) {
+            if (!note)
+                return
+            linkDialog.close()
+            bar.editor.linkNote(note.id, note.title)
+        }
+        function moveNoteSelection(step: int) {
+            const count = linkDialog.noteMatches.length
+            if (count)
+                noteResults.currentIndex = Math.max(0, Math.min(count - 1, noteResults.currentIndex + step))
+        }
         contentItem: ColumnLayout {
             spacing: K.Units.mediumSpacing
             C.Label {
@@ -289,6 +310,82 @@ Item {
                 inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
                 Accessible.name: linkLabel.text
                 onAccepted: linkDialog.apply(linkField.text)
+            }
+            // Finds a note to link by its title or text, with the main search's matching. Up and Down
+            // choose a result while the focus stays here; Enter links it. A result can also be
+            // clicked or dragged into the text.
+            C.Label {
+                id: noteSearchLabel
+                visible: bar.searchesNotes
+                text: qsTr("Link to a note")
+            }
+            C.TextField {
+                id: noteSearchField
+                objectName: "linkNoteSearch"
+                visible: bar.searchesNotes
+                Layout.fillWidth: true
+                placeholderText: qsTr("Search notes")
+                Accessible.name: noteSearchLabel.text
+                Accessible.description: linkDialog.selectedNote
+                    ? [linkDialog.selectedNote.title || qsTr("Untitled note"), linkDialog.selectedNote.path,
+                       qsTr("%1 of %2").arg(noteResults.currentIndex + 1).arg(linkDialog.noteMatches.length)]
+                        .filter(part => !!part).join(", ")
+                    : noteSearchField.text.trim() ? qsTr("No notes found") : ""
+                onTextChanged: noteResults.currentIndex = 0
+                Keys.onUpPressed: linkDialog.moveNoteSelection(-1)
+                Keys.onDownPressed: linkDialog.moveNoteSelection(1)
+                onAccepted: linkDialog.linkNote(linkDialog.selectedNote)
+            }
+            ListView {
+                id: noteResults
+                objectName: "linkNoteResults"
+                visible: noteResults.count > 0
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(noteResults.contentHeight, K.Units.gridUnit * 10)
+                clip: true
+                // A mouse drag on a result drags the note; the wheel and the scroll bar scroll.
+                acceptedButtons: Qt.NoButton
+                model: linkDialog.noteMatches
+                // The search field keeps the focus and describes the chosen result.
+                Accessible.ignored: true
+                C.ScrollBar.vertical: C.ScrollBar {}
+                delegate: C.ItemDelegate {
+                    id: noteResult
+                    objectName: "linkNoteResult"
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    text: noteResult.modelData.title || qsTr("Untitled note")
+                    highlighted: noteResult.ListView.isCurrentItem
+                    focusPolicy: Qt.NoFocus
+                    onClicked: linkDialog.linkNote(noteResult.modelData)
+                    contentItem: ColumnLayout {
+                        spacing: 0
+                        C.Label {
+                            Layout.fillWidth: true
+                            text: noteResult.text
+                            elide: Text.ElideRight
+                            color: noteResult.highlighted ? K.Theme.highlightedTextColor : K.Theme.textColor
+                        }
+                        C.Label {
+                            Layout.fillWidth: true
+                            visible: !!noteResult.modelData.path
+                            text: noteResult.modelData.path ?? ""
+                            elide: Text.ElideMiddle
+                            font: K.Theme.smallFont
+                            color: noteResult.highlighted ? K.Theme.highlightedTextColor : K.Theme.disabledTextColor
+                        }
+                    }
+                    // Drag the result into the text to link it there. It sits under the result, so
+                    // the result takes presses and clicks first.
+                    NoteDragSource {
+                        objectName: "linkNoteDrag"
+                        anchors.fill: parent
+                        z: -1
+                        noteId: noteResult.modelData.id
+                        noteTitle: noteResult.modelData.title ?? ""
+                    }
+                }
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -313,5 +410,13 @@ Item {
         }
         onOpened: linkField.forceActiveFocus()
         onClosed: bar.editor.forceActiveFocus()
+        // A note dragged from the results into the text is linked there, so the picker is done.
+        Connections {
+            target: bar.editor
+            enabled: linkDialog.visible
+            function onNoteDropped() {
+                linkDialog.close()
+            }
+        }
     }
 }

@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls as C
 import org.kde.kirigami as K
 import com.canpicasoft.folio.markdown
+import "NoteLink.js" as NoteLink
 
 // Edits a Markdown note body as formatted text: headings, emphasis, lists, links, code and tables
 // show as the reader shows them. Video and HTML show as their source (JOPL-0132). An image dropped
@@ -107,8 +108,32 @@ FocusScope {
     // Files dropped on the editor (JOPL-0133): the local file URLs and the text position under the
     // drop. The receiver stores each file and inserts its link with insertResource().
     signal filesDropped(var urls, int position)
-    // A file is being dragged over the editor.
+    // A note dragged into the editor was linked where it was dropped.
+    signal noteDropped()
+    // A file or a note is being dragged over the editor.
     readonly property bool dropActive: dropArea.containsDrag
+    // The text position where a dragged note goes, or -1 when no note is dragged over the editor.
+    readonly property alias noteDropPosition: dropArea.notePosition
+    // Inserts the note's title linked to the note at the position, as one undo step, and puts the
+    // caret after it (JOPL-0189). Text typed next is not part of the link. Returns whether it did.
+    function insertNoteLink(position: int, id: string, title: string): bool {
+        if (!NoteLink.isNoteId(id))
+            return false
+        const done = markdownDocument.insertLink(position, title || qsTr("Untitled note"), NoteLink.href(id))
+        if (done.start === undefined)
+            return false
+        area.cursorPosition = done.end
+        area.forceActiveFocus()
+        return true
+    }
+    // Links the selection to the note, or inserts the note's title linked to it at the caret: the
+    // link picker's note search (JOPL-0189).
+    function linkNote(id: string, title: string): bool {
+        if (area.selectionStart === area.selectionEnd)
+            return editor.insertNoteLink(area.cursorPosition, id, title)
+        editor.setLink(NoteLink.href(id))
+        return true
+    }
     // See MarkdownDocument.reserveInsertion(), releaseInsertion() and insertResource().
     function reserveInsertion(position: int): int {
         return markdownDocument.reserveInsertion(position)
@@ -276,27 +301,64 @@ FocusScope {
         enabled: editor.enabled
         onReveal: (start, end) => editor.reveal(start, end)
     }
-    // Takes files from the file manager. Text and other data keep the text area's own handling.
+    // Takes files from the file manager, and notes from Folio's note lists (NoteDragSource), which
+    // become links. Text and other data keep the text area's own handling.
     DropArea {
         id: dropArea
         objectName: "markdownEditorDrop"
+        property int notePosition: -1
         anchors.fill: parent
         enabled: editor.enabled
-        keys: ["text/uri-list"]
-        onEntered: drag => {
-            if (drag.hasUrls)
-                drag.accept(Qt.CopyAction)
-            else
-                drag.accepted = false
+        keys: ["text/uri-list", NoteLink.mimeType]
+        function positionAt(x: real, y: real): int {
+            const point = dropArea.mapToItem(area, x, y)
+            return area.positionAt(point.x, point.y)
         }
+        onEntered: drag => {
+            if (drag.formats.includes(NoteLink.mimeType)) {
+                drag.accept(Qt.CopyAction)
+                dropArea.notePosition = dropArea.positionAt(drag.x, drag.y)
+            } else if (drag.hasUrls) {
+                drag.accept(Qt.CopyAction)
+            } else {
+                drag.accepted = false
+            }
+        }
+        onPositionChanged: drag => {
+            if (dropArea.notePosition >= 0)
+                dropArea.notePosition = dropArea.positionAt(drag.x, drag.y)
+        }
+        onExited: dropArea.notePosition = -1
         onDropped: drop => {
+            dropArea.notePosition = -1
+            if (drop.formats.includes(NoteLink.mimeType)) {
+                const note = NoteLink.parse(drop.getDataAsString(NoteLink.mimeType))
+                if (note && editor.insertNoteLink(dropArea.positionAt(drop.x, drop.y), note.id, note.title)) {
+                    drop.accept(Qt.CopyAction)
+                    editor.noteDropped()
+                }
+                return
+            }
             const files = drop.urls.filter(file => String(file).startsWith("file:"))
             if (!files.length)
                 return
             drop.accept(Qt.CopyAction)
-            const point = dropArea.mapToItem(area, drop.x, drop.y)
-            editor.filesDropped(files, area.positionAt(point.x, point.y))
+            editor.filesDropped(files, dropArea.positionAt(drop.x, drop.y))
         }
+    }
+    // Where a dragged note goes in the text.
+    Rectangle {
+        id: dropCaret
+        objectName: "noteDropCaret"
+        readonly property rect place: dropArea.notePosition >= 0 ? area.positionToRectangle(dropArea.notePosition) : Qt.rect(0, 0, 0, 0)
+        readonly property point origin: area.mapToItem(editor, dropCaret.place.x, dropCaret.place.y)
+        visible: dropArea.notePosition >= 0
+        x: dropCaret.origin.x
+        y: dropCaret.origin.y
+        width: Math.max(2, K.Units.smallSpacing / 2)
+        height: dropCaret.place.height
+        color: K.Theme.textColor
+        Accessible.ignored: true
     }
     // Marks the editor while a file is dragged over it.
     Rectangle {

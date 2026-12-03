@@ -2239,6 +2239,8 @@ C.ApplicationWindow {
                         Layout.fillHeight:true;Layout.fillWidth:true;clip:true
                         bottomMargin:sidebar.inset
                         model:win.sidebarRows
+                        // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
+                        acceptedButtons:Qt.NoButton
                         C.ScrollBar.vertical:C.ScrollBar {}
                         delegate:Loader {
                             required property var modelData
@@ -2246,6 +2248,15 @@ C.ApplicationWindow {
                             id:sidebarRow
                             width:ListView.view.width
                             sourceComponent:modelData.heading ? sidebarHeading : sidebarEntry
+                            // Drag a note row into the editor to link the note (JOPL-0189), also while
+                            // the row is disabled because a draft is open. It sits under the row, so
+                            // the row takes presses and clicks first.
+                            NoteDragSource {
+                                objectName:"sidebarNoteDrag"
+                                anchors.fill:parent;z:-1
+                                noteId:sidebarRow.modelData.note?.id ?? ""
+                                noteTitle:sidebarRow.modelData.note?.title ?? ""
+                            }
                             Component {
                                 id:sidebarHeading
                                 RowLayout {
@@ -2625,6 +2636,9 @@ C.ApplicationWindow {
                             id:formatBar;objectName:"formatBar"
                             Layout.fillWidth:true
                             editor:bodyInput;enabled:!win.pending;hideIcons:win.refreshingIcons
+                            // The link picker finds notes as the main search does (JOPL-0189).
+                            searchesNotes:true
+                            noteMatches:formatBar.noteQuery ? win.buildSearchResults(formatBar.noteQuery).notes : []
                         }
                     }
                     // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).

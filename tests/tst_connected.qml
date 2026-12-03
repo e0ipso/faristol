@@ -759,6 +759,200 @@ TestCase {
         compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + missingId)
     }
 
+    // JOPL-0189: a notebook with the open note and a note to link, with a draft of the open note.
+    readonly property string linkedNoteId: "44444444444444444444444444444444"
+    function editWithNoteToLink(text) {
+        resetFixture(text)
+        fixture.setSecondNote(Object.assign(fixture.storedNote(), {
+            id: linkedNoteId, parent_id: folderId, title: "Referenced note", body: "Target content",
+            updated_time: detailTime - 1
+        }))
+        connectFixture()
+        clickVisibleText("Fixture notebook")
+        tryVerify(() => !win.pending && !!win.current)
+        if (win.current.id !== noteId)
+            win.openNote(win.notes.find(note => note.id === noteId))
+        tryVerify(() => !win.pending && win.current?.id === noteId)
+        win.edit(false)
+        verify(win.editing)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        return body
+    }
+
+    function sidebarNoteDrag(id) {
+        let source
+        tryVerify(() => !!(source = findVisibleItem(win.contentItem, item =>
+            item.objectName === "sidebarNoteDrag" && item.noteId === id)), 5000, "the sidebar lists note " + id)
+        return source
+    }
+
+    // The point of a text position in the editor, for a drop there.
+    function textPoint(area, position) {
+        const place = area.positionToRectangle(position)
+        return {x: place.x + 1, y: place.y + place.height / 2}
+    }
+
+    // JOPL-0189: a note row dragged from the sidebar into the draft inserts the note's title as a link
+    // at the drop point. One Undo removes it, the draft saves the Joplin link, and the reader opens it.
+    function test_dragNoteFromSidebarLinksIt() {
+        const body = editWithNoteToLink("See here")
+        const area = findChild(body, "markdownEditorArea")
+        // The main search stays hidden while a draft is open.
+        win.startSearch()
+        verify(!win.searchActive)
+
+        const source = sidebarNoteDrag(linkedNoteId)
+        verify(source.enabled, "the drag works while the row is disabled for the draft")
+        verify(!source.parent.item.enabled)
+        const link = "[Referenced note](:/" + linkedNoteId + ")"
+        compare(source.mimeData["text/plain"], link)
+        const position = area.text.indexOf("here")
+        verify(waitForPolish(win))
+        const point = textPoint(area, position)
+
+        // The editor shows where the note goes while it is dragged over the text.
+        verify(fixture.dragMimeData(area, point.x, point.y, source.mimeData, false))
+        compare(body.noteDropPosition, position)
+        verify(findChild(body, "noteDropCaret").visible)
+        fixture.leaveDrag(area)
+        compare(body.noteDropPosition, -1)
+        compare(body.text, "See here")
+
+        verify(fixture.dragMimeData(area, point.x, point.y, source.mimeData, true))
+        compare(body.noteDropPosition, -1)
+        compare(body.text, "See " + link + "here")
+        compare(area.cursorPosition, position + "Referenced note".length)
+        tryCompare(area, "activeFocus", true)
+        wait(0)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(body.text, "See here", "one Undo removes the dropped link")
+
+        verify(fixture.dragMimeData(area, point.x, point.y, source.mimeData, true))
+        compare(body.text, "See " + link + "here")
+        wait(0)
+        // Text typed after the link is not part of it.
+        keyClick(Qt.Key_Space)
+        wait(0)
+        compare(body.text, "See " + link + " here")
+        compare(body.formatAt(position + "Referenced note".length).link, "")
+        win.save()
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite.body, "See " + link + " here")
+        clickNoteLink("Referenced note")
+        tryVerify(() => !win.pending && win.current?.id === linkedNoteId)
+    }
+
+    // JOPL-0189: a drag past the platform drag distance starts the note drag; a short click on a
+    // row opens the note as before.
+    function test_sidebarRowClickIsNotADrag() {
+        resetFixture("Text")
+        fixture.setSecondNote(Object.assign(fixture.storedNote(), {
+            id: linkedNoteId, parent_id: folderId, title: "Referenced note", body: "Target content"
+        }))
+        connectFixture()
+        clickVisibleText("Fixture notebook")
+        tryVerify(() => !win.pending && !!win.current)
+        const target = win.current.id === noteId ? linkedNoteId : noteId
+        const source = sidebarNoteDrag(target)
+        const row = source.parent.item
+        verify(row.enabled)
+        verify(waitForPolish(win))
+        mousePress(row, row.width / 2, row.height / 2)
+        mouseMove(row, row.width / 2 + 1, row.height / 2 + 1, -1, Qt.LeftButton)
+        verify(!source.dragging, "a move under the drag distance is no drag")
+        mouseRelease(row, row.width / 2 + 1, row.height / 2 + 1)
+        tryVerify(() => !win.pending && win.current?.id === target)
+        verify(!source.dragging)
+
+        // Past the drag distance the row's note is dragged instead, and the row is not clicked. The
+        // offscreen platform drops nowhere; test_dragNoteFromSidebarLinksIt sends the drop.
+        const other = sidebarNoteDrag(target === noteId ? linkedNoteId : noteId)
+        const otherRow = other.parent.item
+        verify(waitForPolish(win))
+        mousePress(otherRow, 10, otherRow.height / 2)
+        mouseMove(otherRow, 40, otherRow.height / 2, -1, Qt.LeftButton)
+        mouseMove(otherRow, 80, otherRow.height / 2, -1, Qt.LeftButton)
+        verify(other.dragging, "a move past the drag distance drags the note")
+        mouseRelease(otherRow, 80, otherRow.height / 2)
+        tryVerify(() => !other.dragging)
+        wait(50)
+        compare(win.current.id, target, "the drag did not click the row")
+    }
+
+    // JOPL-0189: the link picker finds notes as the main search does. Without a mouse, Enter on a
+    // result inserts its link at the caret; a result dragged into the text links it there.
+    function test_linkPickerFindsNotes() {
+        const body = editWithNoteToLink("Start")
+        const area = findChild(body, "markdownEditorArea")
+        const bar = findChild(win.contentItem, "formatBar")
+        const dialog = findChild(bar, "linkDialog")
+        const search = findChild(bar, "linkNoteSearch")
+        const results = findChild(bar, "linkNoteResults")
+        const link = "[Referenced note](:/" + linkedNoteId + ")"
+        function pickByKeyboard() {
+            area.cursorPosition = area.length
+            keyClick(Qt.Key_K, Qt.ControlModifier)
+            tryCompare(dialog, "opened", true)
+            tryCompare(findChild(bar, "linkTarget"), "activeFocus", true)
+            keyClick(Qt.Key_Tab)
+            tryCompare(search, "activeFocus", true)
+            for (const character of "referenced")
+                keyClick(character)
+            tryCompare(results, "count", 1)
+            compare(search.Accessible.description, "Referenced note, Fixture notebook, 1 of 1")
+            keyClick(Qt.Key_Return)
+            tryCompare(dialog, "visible", false)
+            compare(body.text, "Start" + link)
+            tryCompare(area, "activeFocus", true)
+            wait(0)
+        }
+        pickByKeyboard()
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(body.text, "Start", "one Undo removes the picked link")
+        pickByKeyboard()
+        for (const character of " more")
+            keyClick(character)
+        wait(0)
+        compare(body.text, "Start" + link + " more")
+        compare(body.formatAt(area.length - 1).link, "")
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(body.text, "Start" + link)
+
+        // A result dragged from the picker into the text.
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        tryCompare(dialog, "opened", true)
+        search.forceActiveFocus()
+        search.text = "Target content"
+        tryCompare(results, "count", 1)
+        let source
+        tryVerify(() => !!(source = findChild(results, "linkNoteDrag")))
+        compare(source.noteId, linkedNoteId)
+        verify(waitForPolish(win))
+        const point = textPoint(area, 0)
+        verify(fixture.dragMimeData(area, point.x, point.y, source.mimeData, true))
+        compare(body.text, link + "Start" + link)
+        tryCompare(dialog, "visible", false)
+        tryCompare(area, "activeFocus", true)
+
+        // A click on a result links the selection to the note.
+        area.select(area.text.indexOf("tar"), area.text.indexOf("tar") + 3)
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        tryCompare(dialog, "opened", true)
+        search.text = "referenced"
+        tryCompare(results, "count", 1)
+        let result
+        tryVerify(() => !!(result = findChild(results, "linkNoteResult")))
+        verify(waitForPolish(win))
+        mouseClick(result)
+        tryCompare(dialog, "visible", false)
+        const linkedStart = "S[tar](:/" + linkedNoteId + ")t"
+        compare(body.text, link + linkedStart + link)
+        win.save()
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite.body, link + linkedStart + link)
+    }
+
     // Shared with the search preview test: each key scrolls the focused reading area.
     function checkKeyboardScroll(scroll, description) {
         const ring = findChild(scroll, "readingFocus")

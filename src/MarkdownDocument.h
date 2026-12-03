@@ -66,6 +66,10 @@ public:
     // Links the text to href, or removes the link when href is empty. With no selection, a link at the
     // caret is changed as a whole, and where there is no word the link inserts its target as text.
     Q_INVOKABLE QVariantMap setLink(int start, int end, const QString &href);
+    // Inserts the label linked to href at the position, as one undo step, such as a link to a note
+    // dropped on the editor (JOPL-0189). Text typed right after it is plain, as after setLink().
+    // Returns the inserted label, {start, end}, or an empty map when the position takes no link.
+    Q_INVOKABLE QVariantMap insertLink(int position, const QString &label, const QString &href);
     // Turns Markdown link syntax typed in front of the position, [label](destination), into the label
     // linked to the destination, as one undo step that one Undo reverses (JOPL-0187). The destination
     // is a web URL or a Joplin internal link, :/<id>. Image syntax, code and source text stay as

@@ -64,8 +64,10 @@ qt_add_qml_module(joplin-folio
         MarkdownFormatBar.qml
         NoteAttachment.qml
         NoteCodeFrame.qml
+        NoteDragSource.qml
         NoteStyle.qml
         NoteVideo.qml
         MarkdownSections.js
+        NoteLink.js
         NotebookArtwork.js
 )

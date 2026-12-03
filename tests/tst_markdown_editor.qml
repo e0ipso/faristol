@@ -3,6 +3,7 @@ import QtTest
 import org.kde.kirigami as Kirigami
 import "../src" as Folio
 import "../src/MarkdownSections.js" as MarkdownSections
+import "../src/NoteLink.js" as NoteLink
 
 // The WYSIWYG Markdown editor (JOPL-0132): formatted display, byte-for-byte saves of untouched
 // text, the Markdown it writes for edited text, and video shown as its source. Dropped attachments
@@ -550,6 +551,20 @@ TestCase {
         typeText("XY")
         wait(0)
         compare(editor.text, "See [doXYcs](https://example.org)")
+    }
+
+    // JOPL-0189: the drag data of a note, and drag data that is not a note.
+    function test_noteLinkData() {
+        const id = "0123456789abcdef0123456789abcdef"
+        const data = NoteLink.mimeData(id, "A [b] \\c")
+        compare(data["text/plain"], "[A \\[b\\] \\\\c](:/" + id + ")")
+        compare(NoteLink.parse(data[NoteLink.mimeType]), {id: id, title: "A [b] \\c"})
+        compare(NoteLink.parse(JSON.stringify({id: "../" + id, title: "x"})), null)
+        compare(NoteLink.parse("not JSON"), null)
+        verify(!editor.insertNoteLink(0, "../" + id, "x"))
+        compare(editor.text, "")
+        verify(editor.insertNoteLink(0, id, ""))
+        compare(editor.text, "[Untitled note](:/" + id + ")")
     }
 
     // One Undo after the link returns the typed characters as plain text.
