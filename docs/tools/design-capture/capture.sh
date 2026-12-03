@@ -177,6 +177,40 @@ capture_session() {
         atspi wait-gone 'Web Clipper port' 10
     }
 
+    # The import wizard (JOPL-0169): open it with Ctrl+I, choose gate-a-video.md by typing its
+    # path in the file dialog, and capture each step. Escape closes it without importing.
+    capture_import_wizard() {
+        type_keys 'keydown Control_L' 'key i' 'keyup Control_L'
+        if ! atspi wait-name 'Step 1 of 3: Choose the file' 10 > /dev/null; then
+            printf 'The import wizard did not open with Ctrl+I.\n' >&2
+            import -window "$window" "$capture_dir/import-diagnostic.png"
+            return 1
+        fi
+        screenshot import-file 1240x812 'Library fixture · Import wizard · step 1, no file chosen'
+        atspi press 'Choose file…'
+        if ! atspi wait-name 'Choose a Markdown file to import' 10 > /dev/null; then
+            printf 'The file dialog did not open from Choose file.\n' >&2
+            import -window "$window" "$capture_dir/import-diagnostic.png"
+            return 1
+        fi
+        sleep 0.5
+        type_keys "str $tools_path/gate-a-video.md" 'key Return'
+        if ! atspi wait-name 'gate-a-video.md' 10 > /dev/null; then
+            printf 'The import wizard did not read gate-a-video.md.\n' >&2
+            import -window "$window" "$capture_dir/import-diagnostic.png"
+            return 1
+        fi
+        screenshot import-file-chosen 1240x812 'Library fixture · Import wizard · step 1, gate-a-video.md detected as Markdown'
+        atspi press 'Next'
+        atspi wait-name 'Step 2 of 3: Choose the notebook' 10 > /dev/null
+        screenshot import-notebook 1240x812 'Library fixture · Import wizard · step 2, notebook tree'
+        atspi press 'Next'
+        atspi wait-name 'Step 3 of 3: Review the note' 10 > /dev/null
+        screenshot import-review 1240x812 'Library fixture · Import wizard · step 3, title and preview'
+        type_keys 'key Escape'
+        atspi wait-gone 'Step 3 of 3: Review the note' 10
+    }
+
     find_text() {
         type_keys 'keydown Control_L' 'key k' 'keyup Control_L' "str $1"
     }
@@ -209,6 +243,7 @@ capture_session() {
     type_keys 'key Escape'
     screenshot shelf-light 1240x812 'Library fixture · six covers · Resume Gate a video'
     capture_configure configure-light 'Configure Folio · Library and Display groups'
+    capture_import_wizard
     close_app
 
     apply_theme BreezeDark 10 10

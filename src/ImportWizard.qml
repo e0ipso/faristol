@@ -29,6 +29,8 @@ C.Dialog {
     property string problem: ""
     // Draws the preview in the review step, such as a NoteSections that shows `previewNote`.
     property Component previewComponent: null
+    // True for the moment Main.refreshIcons() clears icons, so they load again from a new theme.
+    property bool refreshingIcons: false
 
     // 0: file, 1: notebook, 2: review.
     property int step: 0
@@ -44,7 +46,18 @@ C.Dialog {
     readonly property string chosenTitle: titleField.text.trim()
     readonly property bool canGoOn: !busy && (step === 0 ? fileReady : step === 1 ? !!notebookId : !!chosenTitle)
 
+    readonly property var stepTitles: [qsTr("Choose the file"), qsTr("Choose the notebook"), qsTr("Review the note")]
+
     signal importRequested(string notebookId, string title, string body)
+
+    // A button's text with "&" accelerator marks removed, for its accessible name.
+    function withoutMnemonic(text: string): string {
+        return text.replace(/&(&?)/g, "$1")
+    }
+
+    function themedIcon(name: string): string {
+        return refreshingIcons ? "" : name
+    }
 
     // Starts the wizard again at the first step with nothing chosen.
     function start() {
@@ -130,213 +143,275 @@ C.Dialog {
         onRejected: wizard.focusStep()
     }
 
+    // Enter activates Next or Import from anywhere in a step, as the default button of a KDE
+    // assistant does. A focused button that handles Enter itself takes it first.
     contentItem: ColumnLayout {
         spacing: K.Units.largeSpacing
+        Keys.onReturnPressed: wizard.next()
+        Keys.onEnterPressed: wizard.next()
 
-        C.Label {
+        K.Heading {
             objectName: "importStep"
             Layout.fillWidth: true
+            level: 2
             wrapMode: Text.Wrap
-            font.bold: true
-            text: [qsTr("Step 1 of 3: Choose the file"), qsTr("Step 2 of 3: Choose the notebook"), qsTr("Step 3 of 3: Review the note")][wizard.step]
+            text: wizard.stepTitles[wizard.step]
             Accessible.role: Accessible.Heading
-            Accessible.name: text
+            Accessible.name: [qsTr("Step 1 of 3: Choose the file"), qsTr("Step 2 of 3: Choose the notebook"), qsTr("Step 3 of 3: Review the note")][wizard.step]
         }
 
-        StackLayout {
-            id: steps
+        // Only the step that shows takes part in the layout, so the dialog fits that step.
+        ColumnLayout {
+            objectName: "importFileStep"
+            visible: wizard.step === 0
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: wizard.step
-
-            ColumnLayout {
-                spacing: K.Units.mediumSpacing
-                C.Label {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: wordFile.available ? qsTr("Folio imports a Markdown file or a Word document as a new note. The file stays as it is.") : qsTr("Folio imports a Markdown file as a new note. The file stays as it is.")
-                }
-                K.InlineMessage {
-                    objectName: "importPandocHint"
-                    Layout.fillWidth: true
-                    visible: !wordFile.available
-                    type: K.MessageType.Information
-                    text: qsTr("To import Word documents, install pandoc with Discover or your distribution's package manager. The package is usually named “pandoc”. Then open this dialog again.")
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    C.Button {
-                        id: chooseButton
-                        objectName: "importChooseFile"
-                        text: qsTr("Choose file…")
-                        icon.name: "document-open"
-                        enabled: !wizard.busy
-                        onClicked: fileDialog.open()
-                    }
-                    C.Label {
-                        objectName: "importFileName"
-                        Layout.fillWidth: true
-                        elide: Text.ElideMiddle
-                        text: wizard.file?.fileName ?? qsTr("No file chosen")
-                    }
-                }
-                K.InlineMessage {
-                    objectName: "importConverting"
-                    Layout.fillWidth: true
-                    visible: wordFile.converting
-                    type: K.MessageType.Information
-                    text: qsTr("Converting the Word document with pandoc…")
-                }
-                K.InlineMessage {
-                    objectName: "importDetectedType"
-                    Layout.fillWidth: true
-                    visible: wizard.fileReady
-                    type: K.MessageType.Information
-                    text: wizard.file?.type === "word" ? qsTr("Folio converted the Word document to Markdown. Choose Next to import it.") : qsTr("Folio detected a Markdown document. Choose Next to import it as Markdown.")
-                }
-                K.InlineMessage {
-                    objectName: "importFileProblem"
-                    Layout.fillWidth: true
-                    visible: !!wizard.file && !wizard.fileReady
-                    type: K.MessageType.Error
-                    text: wizard.file?.reason ?? ""
-                    Accessible.role: Accessible.AlertMessage
-                    Accessible.name: text
-                }
-                Item { Layout.fillHeight: true }
+            spacing: K.Units.mediumSpacing
+            C.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: wordFile.available ? qsTr("Folio imports a Markdown file or a Word document as a new note. The file stays as it is.") : qsTr("Folio imports a Markdown file as a new note. The file stays as it is.")
             }
-
-            ColumnLayout {
-                spacing: K.Units.mediumSpacing
-                C.Label {
-                    id: notebookLabel
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("Choose the notebook for the new note.")
-                }
-                C.ScrollView {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: 6 * K.Units.gridUnit
-                    ListView {
-                        id: notebookList
-                        objectName: "importNotebookList"
-                        clip: true
-                        model: wizard.notebooks
-                        currentIndex: wizard.notebooks.findIndex(notebook => notebook.id === wizard.notebookId)
-                        keyNavigationEnabled: true
-                        activeFocusOnTab: true
-                        Accessible.role: Accessible.List
-                        Accessible.name: notebookLabel.text
-                        onCurrentIndexChanged: {
-                            if (currentIndex >= 0 && wizard.notebooks[currentIndex])
-                                wizard.notebookId = wizard.notebooks[currentIndex].id
-                        }
-                        Keys.onReturnPressed: wizard.next()
-                        Keys.onEnterPressed: wizard.next()
-                        delegate: C.ItemDelegate {
-                            id: notebookRow
-                            required property var modelData
-                            required property int index
-                            objectName: "importNotebook"
-                            width: ListView.view.width
-                            leftPadding: K.Units.largeSpacing + modelData.depth * K.Units.gridUnit
-                            text: modelData.label
-                            highlighted: modelData.id === wizard.notebookId
-                            focusPolicy: Qt.NoFocus
-                            enabled: !wizard.busy
-                            Accessible.role: Accessible.ListItem
-                            Accessible.name: text
-                            Accessible.selected: highlighted
-                            onClicked: wizard.notebookId = modelData.id
-                        }
-                    }
-                }
+            K.InlineMessage {
+                objectName: "importPandocHint"
+                Layout.fillWidth: true
+                visible: !wordFile.available
+                type: K.MessageType.Information
+                text: qsTr("To import Word documents, install pandoc with Discover or your distribution's package manager. The package is usually named “pandoc”. Then open this dialog again.")
             }
-
-            ColumnLayout {
-                spacing: K.Units.mediumSpacing
-                C.Label {
-                    id: titleLabel
-                    text: qsTr("Title")
-                }
-                C.TextField {
-                    id: titleField
-                    objectName: "importTitle"
-                    Layout.fillWidth: true
+            RowLayout {
+                Layout.fillWidth: true
+                C.Button {
+                    id: chooseButton
+                    objectName: "importChooseFile"
+                    text: qsTr("Choose &file…")
+                    Accessible.name: wizard.withoutMnemonic(text)
+                    icon.name: wizard.themedIcon("document-open")
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
                     enabled: !wizard.busy
-                    placeholderText: qsTr("Add a title to import")
-                    Accessible.name: titleLabel.text
-                    onAccepted: wizard.next()
+                    onClicked: fileDialog.open()
                 }
                 C.Label {
-                    objectName: "importDestination"
+                    objectName: "importFileName"
                     Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("New note in %1").arg(wizard.notebooks.find(notebook => notebook.id === wizard.notebookId)?.label ?? "")
-                }
-                K.InlineMessage {
-                    objectName: "importResourceWarning"
-                    Layout.fillWidth: true
-                    visible: wizard.resourceLinks.length > 0
-                    type: K.MessageType.Warning
-                    text: qsTr("This file links %n Joplin attachment(s) that Folio does not import. The links stay in the note, but they open only where Joplin has those attachments.", "", wizard.resourceLinks.length)
-                }
-                K.InlineMessage {
-                    objectName: "importImageWarning"
-                    Layout.fillWidth: true
-                    visible: wizard.skippedImages > 0
-                    type: K.MessageType.Warning
-                    text: qsTr("Folio skipped %n image(s) in this Word document. The note gets the text only.", "", wizard.skippedImages)
-                }
-                C.ScrollView {
-                    objectName: "importPreview"
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: 6 * K.Units.gridUnit
-                    contentWidth: availableWidth
-                    Accessible.name: qsTr("Preview")
-                    Loader {
-                        width: parent.width
-                        active: wizard.step === 2 && !!wizard.previewNote
-                        sourceComponent: wizard.previewComponent
-                    }
-                }
-                K.InlineMessage {
-                    objectName: "importProblem"
-                    Layout.fillWidth: true
-                    visible: !!wizard.problem
-                    type: K.MessageType.Error
-                    text: wizard.problem
-                    Accessible.role: Accessible.AlertMessage
-                    Accessible.name: text
+                    elide: Text.ElideMiddle
+                    text: wizard.file?.fileName ?? qsTr("No file chosen")
                 }
             }
+            K.InlineMessage {
+                objectName: "importConverting"
+                Layout.fillWidth: true
+                visible: wordFile.converting
+                type: K.MessageType.Information
+                text: qsTr("Converting the Word document with pandoc…")
+            }
+            K.InlineMessage {
+                objectName: "importDetectedType"
+                Layout.fillWidth: true
+                visible: wizard.fileReady
+                type: K.MessageType.Information
+                text: wizard.file?.type === "word" ? qsTr("Folio converted the Word document to Markdown. Choose Next to import it.") : qsTr("Folio detected a Markdown document. Choose Next to import it as Markdown.")
+            }
+            K.InlineMessage {
+                objectName: "importFileProblem"
+                Layout.fillWidth: true
+                visible: !!wizard.file && !wizard.fileReady
+                type: K.MessageType.Error
+                text: wizard.file?.reason ?? ""
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+            }
+        }
+
+        ColumnLayout {
+            objectName: "importNotebookStep"
+            visible: wizard.step === 1
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: K.Units.mediumSpacing
+            C.Label {
+                id: notebookLabel
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Choose the notebook for the new note.")
+            }
+            C.ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 6 * K.Units.gridUnit
+                ListView {
+                    id: notebookList
+                    objectName: "importNotebookList"
+                    clip: true
+                    model: wizard.notebooks
+                    currentIndex: wizard.notebooks.findIndex(notebook => notebook.id === wizard.notebookId)
+                    keyNavigationEnabled: true
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.List
+                    Accessible.name: notebookLabel.text
+                    onCurrentIndexChanged: {
+                        if (currentIndex >= 0 && wizard.notebooks[currentIndex])
+                            wizard.notebookId = wizard.notebooks[currentIndex].id
+                    }
+                    Keys.onReturnPressed: wizard.next()
+                    Keys.onEnterPressed: wizard.next()
+                    delegate: C.ItemDelegate {
+                        id: notebookRow
+                        required property var modelData
+                        required property int index
+                        objectName: "importNotebook"
+                        width: ListView.view.width
+                        leftPadding: K.Units.largeSpacing + modelData.depth * K.Units.gridUnit
+                        text: modelData.label
+                        highlighted: modelData.id === wizard.notebookId
+                        focusPolicy: Qt.NoFocus
+                        enabled: !wizard.busy
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: text
+                        Accessible.selected: highlighted
+                        onClicked: wizard.notebookId = modelData.id
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            objectName: "importReviewStep"
+            visible: wizard.step === 2
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: K.Units.mediumSpacing
+            C.Label {
+                id: titleLabel
+                text: qsTr("Title")
+            }
+            C.TextField {
+                id: titleField
+                objectName: "importTitle"
+                Layout.fillWidth: true
+                enabled: !wizard.busy
+                placeholderText: qsTr("Add a title to import")
+                Accessible.name: titleLabel.text
+                onAccepted: wizard.next()
+            }
+            C.Label {
+                objectName: "importDestination"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("New note in %1").arg(wizard.notebooks.find(notebook => notebook.id === wizard.notebookId)?.label ?? "")
+            }
+            K.InlineMessage {
+                objectName: "importResourceWarning"
+                Layout.fillWidth: true
+                visible: wizard.resourceLinks.length > 0
+                type: K.MessageType.Warning
+                text: qsTr("This file links %n Joplin attachment(s) that Folio does not import. The links stay in the note, but they open only where Joplin has those attachments.", "", wizard.resourceLinks.length)
+            }
+            K.InlineMessage {
+                objectName: "importImageWarning"
+                Layout.fillWidth: true
+                visible: wizard.skippedImages > 0
+                type: K.MessageType.Warning
+                text: qsTr("Folio skipped %n image(s) in this Word document. The note gets the text only.", "", wizard.skippedImages)
+            }
+            C.ScrollView {
+                objectName: "importPreview"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 6 * K.Units.gridUnit
+                contentWidth: availableWidth
+                Accessible.name: qsTr("Preview")
+                Loader {
+                    width: parent.width
+                    active: wizard.step === 2 && !!wizard.previewNote
+                    sourceComponent: wizard.previewComponent
+                }
+            }
+            K.InlineMessage {
+                objectName: "importProblem"
+                Layout.fillWidth: true
+                visible: !!wizard.problem
+                type: K.MessageType.Error
+                text: wizard.problem
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+            }
+        }
+    }
+
+    // The assistant footer of KDE (KAssistantDialog, Plasma Welcome): Back stays at the left on
+    // every step, the step indicator in the middle, and Cancel and the default Next or Import at
+    // the right.
+    footer: ColumnLayout {
+        spacing: 0
+
+        K.Separator {
+            Layout.fillWidth: true
         }
 
         RowLayout {
-            Layout.alignment: Qt.AlignRight
-            C.Button {
-                objectName: "importCancel"
-                text: qsTr("Cancel")
-                icon.name: "dialog-cancel"
-                enabled: !wizard.busy
-                onClicked: wizard.close()
-            }
+            Layout.fillWidth: true
+            Layout.margins: K.Units.largeSpacing
+            spacing: K.Units.mediumSpacing
+
             C.Button {
                 objectName: "importBack"
-                visible: wizard.step > 0
-                text: qsTr("Back")
-                icon.name: "go-previous"
-                enabled: !wizard.busy
+                text: qsTr("&Back")
+                Accessible.name: wizard.withoutMnemonic(text)
+                icon.name: wizard.themedIcon("go-previous")
+                enabled: !wizard.busy && wizard.step > 0
                 onClicked: wizard.back()
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
             }
+
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: indicator.implicitHeight
+
+                C.PageIndicator {
+                    id: indicator
+                    objectName: "importStepIndicator"
+                    anchors.centerIn: parent
+                    count: wizard.stepTitles.length
+                    currentIndex: wizard.step
+                    interactive: false
+                    Accessible.role: Accessible.Indicator
+                    Accessible.name: qsTr("Step %1 of %2").arg(wizard.step + 1).arg(count)
+                }
+            }
+
+            C.BusyIndicator {
+                objectName: "importBusy"
+                visible: wizard.busy
+                running: wizard.busy
+                Layout.preferredWidth: K.Units.iconSizes.smallMedium
+                Layout.preferredHeight: K.Units.iconSizes.smallMedium
+                Accessible.name: qsTr("Importing the note")
+            }
+
+            C.Button {
+                objectName: "importCancel"
+                text: qsTr("&Cancel")
+                Accessible.name: wizard.withoutMnemonic(text)
+                icon.name: wizard.themedIcon("dialog-cancel")
+                enabled: !wizard.busy
+                onClicked: wizard.close()
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+            }
+
             C.Button {
                 objectName: "importNext"
-                text: wizard.step < 2 ? qsTr("Next") : wizard.busy ? qsTr("Importing…") : qsTr("Import")
-                icon.name: wizard.step < 2 ? "go-next" : "document-import"
+                text: wizard.step < 2 ? qsTr("&Next") : wizard.busy ? qsTr("Importing…") : qsTr("&Import")
+                Accessible.name: wizard.withoutMnemonic(text)
+                icon.name: wizard.themedIcon(wizard.step < 2 ? "go-next" : "dialog-ok-apply")
+                highlighted: true
                 enabled: wizard.canGoOn
                 onClicked: wizard.next()
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
             }
         }
     }

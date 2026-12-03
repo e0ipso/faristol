@@ -3116,8 +3116,10 @@ C.ApplicationWindow {
         id:importer
         anchors.centerIn:parent
         width:Math.min(36*win.u,win.width-2*K.Units.largeSpacing)
-        height:Math.min(30*win.u,win.height-2*K.Units.largeSpacing)
+        // Each step sets the height it needs, up to a bound that keeps the window around it visible.
+        height:Math.min(implicitHeight,32*win.u,win.height-2*K.Units.largeSpacing)
         busy:win.importing
+        refreshingIcons:win.refreshingIcons
         previewComponent:NoteSections {
             note:importer.previewNote
             copyable:false

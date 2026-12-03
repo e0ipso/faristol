@@ -53,8 +53,9 @@ TestCase {
         return null
     }
 
+    // The wizard's controls: the step in contentItem, or the buttons in the footer (JOPL-0169).
     function wizardControl(name) {
-        const item = findChild(win.importWizard.contentItem, name)
+        const item = findChild(win.importWizard.contentItem, name) ?? findChild(win.importWizard.footer, name)
         verify(item, name)
         return item
     }
@@ -451,5 +452,123 @@ TestCase {
         clickWizard("importCancel")
         tryCompare(win.importWizard, "visible", false)
         compare(win.notes.length, 0)
+    }
+
+    // JOPL-0169: the KDE assistant frame. Each step has a heading and a step indicator, Back keeps
+    // its place, and Next or Import is the default button that Enter activates.
+    function test_assistantFrame() {
+        openSample()
+        openWizardWithKeyboard()
+        const wizard = win.importWizard
+        const heading = wizardControl("importStep")
+        const indicator = wizardControl("importStepIndicator")
+        const back = wizardControl("importBack")
+        const next = wizardControl("importNext")
+        const cancel = wizardControl("importCancel")
+        verify(waitForPolish(win))
+        const backPlace = back.mapToItem(wizard.footer, 0, 0)
+        const titles = ["Choose the file", "Choose the notebook", "Review the note"]
+
+        wizard.chooseFile(importFile("Frame.md", body))
+        verify(wizard.fileReady)
+        for (let step = 0; step < 3; ++step) {
+            compare(wizard.step, step)
+            compare(heading.text, titles[step])
+            compare(heading.Accessible.name, "Step " + (step + 1) + " of 3: " + titles[step])
+            compare(indicator.count, 3)
+            compare(indicator.currentIndex, step)
+            compare(indicator.Accessible.name, "Step " + (step + 1) + " of 3")
+            verify(back.visible, "Back shows on every step")
+            compare(back.enabled, step > 0, "Back is disabled on the first step only")
+            verify(waitForPolish(win))
+            compare(back.mapToItem(wizard.footer, 0, 0), backPlace, "Back keeps its place")
+            verify(next.highlighted, "Next or Import is the default button")
+            verify(next.x > cancel.x, "The default button is at the right")
+            compare(next.icon.name, step < 2 ? "go-next" : "dialog-ok-apply")
+            if (step < 2) {
+                // Enter goes on from a control that does not use Enter itself.
+                tryVerify(() => wizard.contentItem.activeFocus || findChild(wizard.contentItem, "importNotebookList").activeFocus
+                    || findChild(wizard.contentItem, "importChooseFile").activeFocus)
+                wizard.contentItem.forceActiveFocus()
+                keyClick(Qt.Key_Return)
+                tryCompare(wizard, "step", step + 1)
+            }
+        }
+        compare(back.icon.name, "go-previous")
+        // Screen readers get the button names without the accelerator marks.
+        compare([back, cancel, next, wizardControl("importChooseFile")].map(button => button.Accessible.name), ["Back", "Cancel", "Import", "Choose file…"])
+        const names = fixture.accessibleChildren(wizard.footer.parent).map(child => child.name)
+        for (const name of ["Back", "Cancel", "Import", "Step 3 of 3"])
+            verify(names.includes(name), name + " in " + JSON.stringify(names))
+        mouseClick(back)
+        compare(wizard.step, 1)
+        clickWizard("importCancel")
+        tryCompare(wizard, "visible", false)
+    }
+
+    // JOPL-0169: the dialog fits each step's content instead of a fixed size with empty space.
+    function test_wizardFitsEachStep() {
+        openSample()
+        openWizardWithKeyboard()
+        const wizard = win.importWizard
+        verify(waitForPolish(win))
+        const fileHeight = wizard.height
+        verify(wizard.height <= wizard.implicitHeight + 1, "The dialog is no taller than step 1 needs")
+        verify(wizard.height <= 32 * win.u)
+        const step = wizardControl("importFileStep")
+        // Below the step's last control, only the dialog's padding remains.
+        const footerTop = wizard.footer.mapToItem(wizard.contentItem, 0, 0).y
+        verify(footerTop - (step.y + step.height) <= 3 * win.textHeight, "No large empty area below step 1")
+
+        wizard.chooseFile(importFile("Fit.md", body))
+        wizard.next()
+        verify(waitForPolish(win))
+        const list = wizardControl("importNotebookList")
+        verify(list.contentHeight > 0)
+        verify(list.height >= Math.min(list.contentHeight, wizard.height / 2) - 1, "The notebook list uses the height it needs")
+        verify(wizard.height !== fileHeight || list.contentHeight < 6 * win.u, "The dialog resizes for the notebook step")
+        clickWizard("importCancel")
+        tryCompare(wizard, "visible", false)
+    }
+
+    // JOPL-0169: a busy indicator shows while the window saves the note.
+    function test_busyIndicatorDuringTheSave() {
+        fixture.reset({
+            id: serviceNote, parent_id: serviceFolder, title: "Known title", body: "Existing",
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        win = folio.createObject(test)
+        verify(win)
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "serviceLibrary", true)
+        openWizardWithKeyboard()
+        reviewImport(importFile("Busy.md", body), serviceFolder)
+        const busy = wizardControl("importBusy")
+        verify(!busy.visible)
+        tryVerify(() => wizardControl("importTitle").activeFocus)
+        keyClick(Qt.Key_Return)
+        verify(win.importing, "Enter in the title field starts the import")
+        verify(busy.visible)
+        verify(busy.running)
+        compare(wizardControl("importNext").text, "Importing…")
+        verify(!wizardControl("importBack").enabled)
+        verify(!wizardControl("importCancel").enabled)
+        tryCompare(win.importWizard, "visible", false)
+        verify(!busy.running)
+    }
+
+    // JOPL-0169: the wizard's icons load again after a colour scheme switch, like the window's.
+    function test_iconsFollowTheColourScheme() {
+        openSample()
+        openWizardWithKeyboard()
+        const names = ["importBack", "importCancel", "importNext", "importChooseFile"]
+        const before = names.map(name => wizardControl(name).icon.name)
+        compare(before, ["go-previous", "dialog-cancel", "go-next", "document-open"])
+        // Main.refreshIcons() clears every themed icon for a moment, then sets it again.
+        win.refreshingIcons = true
+        compare(names.map(name => wizardControl(name).icon.name), ["", "", "", ""])
+        win.refreshingIcons = false
+        compare(names.map(name => wizardControl(name).icon.name), before)
     }
 }
