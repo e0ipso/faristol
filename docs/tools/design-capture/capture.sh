@@ -102,6 +102,17 @@ capture_session() {
         printf '%s %s %s\n' "$label" "$size" "$state"
     }
 
+    # The first-run page, captured before connect_fixture connects (README screenshot).
+    screenshot_first_run() {
+        local label=$1
+        xte 'mousemove 1500 900'
+        sleep 0.5
+        import -window "$window" "$capture_dir/$label.png"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$label.png" "$(cat "$XDG_RUNTIME_DIR/theme.tsv")" \
+            "$(identify -format '%wx%h' "$capture_dir/$label.png")" 1 'Fresh profile · first-run page' >> "$capture_dir/native-states.tsv"
+        printf '%s first-run\n' "$label"
+    }
+
     atspi() { python3 "$tools_path/../orca-check/atspi.py" "$@"; }
 
     click_client() {
@@ -132,6 +143,10 @@ capture_session() {
             printf 'Folio did not open on its first-run page.\n' >&2
             import -window "$window" "$capture_dir/connection-diagnostic.png"
             return 1
+        fi
+        if [[ -n ${first_run_label:-} ]]; then
+            screenshot_first_run "$first_run_label"
+            first_run_label=
         fi
         # Press the action through AT-SPI, so a new toolbar action cannot move the target.
         if ! atspi press 'Connect Joplin' \
@@ -231,6 +246,7 @@ capture_session() {
 
     apply_theme BreezeLight 10 10
     launch light
+    first_run_label=first-run
     connect_fixture
     find_text console
     type_keys 'key Return' 'key Escape'
@@ -244,6 +260,21 @@ capture_session() {
     screenshot shelf-light 1240x812 'Library fixture · six covers · Resume Gate a video'
     capture_configure configure-light 'Configure Folio · Library and Display groups'
     capture_import_wizard
+    # README states outside the Work notebooks: an image note, its draft, a note with file
+    # attachments and a search.
+    find_text 'planning session'
+    type_keys 'key Return' 'key Escape'
+    click_client 1085 128
+    screenshot image-note 1240x812 'Library fixture · Digital Setup · Whiteboard photo'
+    type_keys 'key F2'
+    screenshot image-editor 1240x812 'Library fixture · Digital Setup · Whiteboard photo · unchanged Markdown draft'
+    type_keys 'key Escape'
+    find_text 'Keep these together'
+    type_keys 'key Return' 'key Escape'
+    click_client 1085 128
+    screenshot attachments 1240x812 'Library fixture · Personal · Warranty papers · PDF and OpenDocument attachments'
+    find_text layout
+    screenshot search 1240x812 'Library fixture · layout · Whiteboard photo and Desktop tour recording'
     close_app
 
     apply_theme BreezeDark 10 10
@@ -257,6 +288,10 @@ capture_session() {
     type_keys 'key Escape'
     screenshot shelf-dark 1240x812 'Library fixture · six covers · Resume Gate a video'
     capture_configure configure-dark 'Configure Folio · dark Library and Display groups'
+    find_text 'planning session'
+    type_keys 'key Return' 'key Escape'
+    click_client 1085 128
+    screenshot image-note-dark 1240x812 'Library fixture · Digital Setup · dark Whiteboard photo'
     close_app
     stop_fixture
 
