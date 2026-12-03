@@ -46,9 +46,12 @@ C.ApplicationWindow {
     property int noteOpenRequestId: 0
     readonly property bool noteOpenFailed: openingNote?.failed === true
     readonly property var readerNote: current ?? openingNote?.summary ?? null
-    // The note last read in the open library, for Resume. It lasts until another library loads
-    // and is never stored.
+    // The note last read in the open library, for Resume. A sync folder or Joplin service library
+    // keeps it in resumePrefs under resumeKey, so Resume survives a restart (JOPL-0188); a fixture
+    // library keeps it for the session only.
     property string lastReadId: ""
+    // The resumePrefs key of the open library, or "" when its Resume is not stored.
+    property string resumeKey: ""
     // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
     // service), or "fixture" (rows that only tests inject).
     // `library` routes loading, search indexing and saving to the active source.
@@ -118,6 +121,30 @@ C.ApplicationWindow {
     // The window's size and maximized state, read and written explicitly like connectionPrefs.
     // The size is the windowed size, so a maximized window keeps the size it restores to.
     Settings { id: windowPrefs; category: "Window" }
+    // The last-read note ID of each library, for Resume (JOPL-0188), read and written explicitly
+    // like connectionPrefs. Only note IDs are stored, never note content. Restore defaults keeps them.
+    Settings { id: resumePrefs; category: "Resume" }
+    // The resumePrefs key of a library: a sync folder by its path, the Joplin service by its port.
+    // Other sources get "", so their Resume is not stored. The path is encoded because "/"
+    // separates Settings groups.
+    function resumeKeyFor(source) {
+        if (source === "folder") {
+            const folder = String(connectionPrefs.value("syncFolder", ""))
+            return folder ? "folder-" + encodeURIComponent(folder) : ""
+        }
+        if (source === "service") {
+            const port = library.servicePort()
+            return validPort(port) ? "service-" + port : ""
+        }
+        return ""
+    }
+    // Restores Resume for the library that just loaded. A stored note that is no longer in the
+    // library is ignored.
+    function restoreLastRead() {
+        resumeKey = resumeKeyFor(librarySource)
+        const id = resumeKey ? String(resumePrefs.value(resumeKey, "")) : ""
+        lastReadId = id && notes.some(note => note.id === id) ? id : ""
+    }
     // App-wide preferences that Restore defaults on the Configure Folio page resets (JOPL-0065).
     // Each entry names its Settings object, key and default, and applies the default to the window.
     // Notebook card size (JOPL-0134) and sort order (JOPL-0135) add their entries here. Restore
@@ -323,6 +350,8 @@ C.ApplicationWindow {
         librarySource = reason ? "none" : "folder"
         books = []
         notes = []
+        lastReadId = ""
+        resumeKey = ""
         book = null
         current = null
         problem = reason
@@ -988,6 +1017,7 @@ C.ApplicationWindow {
     function readNote(n){
         showNote(n)
         lastReadId=n.id
+        if(resumeKey)resumePrefs.setValue(resumeKey,n.id)
     }
     // Hands a loaded attachment to the desktop's default application (JOPL-0129).
     function openAttachment(id){
@@ -1306,6 +1336,7 @@ C.ApplicationWindow {
         searchState = "complete"
         openingNote = null
         lastReadId = ""
+        resumeKey = ""
         problem = ""
         // Disconnect returns to the configured sync folder, read again from disk (JOPL-0111).
         // With no folder, or one that no longer opens, the first-run state shows (JOPL-0104).
@@ -1334,7 +1365,6 @@ C.ApplicationWindow {
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
-            win.lastReadId=""
             win.librarySource=library.source;win.problem=""
             if(connected){
                 win.connectedPort=library.servicePort()
@@ -1343,6 +1373,7 @@ C.ApplicationWindow {
             // Every source uses the chosen sort orders (JOPL-0135).
             win.books=win.sortedRows(f,win.notebookOrder)
             win.notes=win.sortedRows(n,win.noteOrder)
+            win.restoreLastRead()
             if(win.editing) {
                 win.book=win.byId.get(win.book.id)
             } else {

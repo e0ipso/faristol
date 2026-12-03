@@ -1870,6 +1870,79 @@ TestCase {
         compare(win.current.body, olderBody)
     }
 
+    // JOPL-0188: Resume survives a restart, separately for the sync folder and the Joplin service.
+    // The folder also holds a note with the service note's ID, so a note read in one library never
+    // shows Resume in the other. A stored ID whose note is gone shows no Resume.
+    function test_resumeSurvivesRestartPerLibrary() {
+        resetFixture("Service body")
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, folderBook + ".md", syncItem("Field notes", "", {
+            id: folderBook, parent_id: "", created_time: "2026-11-01T09:00:00.000Z",
+            updated_time: "2026-11-01T09:00:00.000Z", deleted_time: 0, encryption_applied: 0, type_: 2
+        }))
+        for (const [id, title] of [[folderNote, "Trail log"], [noteId, "Same ID"]]) {
+            fixture.writeSyncFile(path, id + ".md", syncItem(title, "Folder body", {
+                id: id, parent_id: folderBook, created_time: "2026-11-01T09:00:00.000Z",
+                updated_time: "2026-11-02T09:00:00.000Z", is_conflict: 0, is_todo: 0, markup_language: 1,
+                encryption_applied: 0, deleted_time: 0, type_: 1
+            }))
+        }
+        fixture.setSetting("Connection/syncFolder", path)
+        // A restart: a new window on the same disposable settings opens the stored folder.
+        const restart = () => {
+            if (win) {
+                const old = win
+                win = null
+                old.destroy()
+                wait(0)
+            }
+            win = folio.createObject(test)
+            verify(win)
+            tryVerify(() => win.librarySource === "folder" && win.notes.length === 2, 5000, "The sync folder library loads")
+        }
+        const connect = () => {
+            service.connectLibrary("fixture", fixture.port)
+            tryVerify(() => win.serviceLibrary && !win.pending, 5000, "The service library loads")
+        }
+        const read = id => {
+            win.openNoteInNotebook(win.notes.find(note => note.id === id))
+            tryVerify(() => !win.pending && win.current?.id === id, 5000, "Reads " + id)
+        }
+        const storedResume = () => {
+            const stored = fixture.settingsValues()
+            return Object.keys(stored).filter(key => key.startsWith("Resume/")).sort().map(key => ({key: key, id: stored[key]}))
+        }
+
+        restart()
+        compare(win.resumeNote, null, "Nothing read yet")
+        read(folderNote)
+        restart()
+        compare(win.resumeNote?.id, folderNote, "Folder Resume after a restart")
+
+        connect()
+        compare(win.resumeNote, null, "The folder's note is not the service's Resume")
+        read(noteId)
+        restart()
+        compare(win.resumeNote?.id, folderNote, "The service's note is not the folder's Resume")
+        connect()
+        compare(win.resumeNote?.id, noteId, "Service Resume after a restart")
+
+        // One note ID per library, and nothing else, is stored.
+        const resume = storedResume()
+        compare(resume.length, 2)
+        compare(resume.map(entry => entry.id).sort(), [folderNote, noteId].sort())
+
+        // A stored note that is gone is ignored.
+        const serviceKey = resume.find(entry => entry.key.includes("service")).key
+        fixture.setSetting(serviceKey, "99999999999999999999999999999999")
+        restart()
+        compare(win.resumeNote?.id, folderNote)
+        connect()
+        compare(win.resumeNote, null, "A missing note shows no Resume")
+        compare(win.lastReadId, "")
+        verify(!findVisibleItem(win.contentItem, item => item.resumeLabel !== undefined))
+    }
+
     function test_noteOpenRetry() {
         const body = "Recovered fixture content"
         resetFixture(body, {}, [], true)

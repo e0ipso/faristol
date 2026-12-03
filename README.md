@@ -26,7 +26,7 @@ Folio keeps the token only for the current session, so after a restart you enter
 
 ## What Folio remembers
 
-Across restarts, Folio keeps the sync folder and the last successful service port, the window size and whether it is maximized, the notebook card size, the notebook and note sort orders, and the cover chosen for each notebook. It never stores the token.
+Across restarts, Folio keeps the sync folder and the last successful service port, the window size and whether it is maximized, the notebook card size, the notebook and note sort orders, the cover chosen for each notebook, and the ID of the note last read in the sync folder and in the service, for **Resume**. It never stores the token or note content.
 
 ## Build and run
 
