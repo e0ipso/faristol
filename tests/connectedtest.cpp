@@ -26,11 +26,13 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSemaphore>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QTimeZone>
 #include <QTimer>
 #include <QUrlQuery>
@@ -268,6 +270,29 @@ public:
             if (held.socket && held.socket->state() == QAbstractSocket::ConnectedState)
                 sendResponse(held.socket, held.status, held.body);
         }
+    }
+
+    // Fills every thread of the global pool with a task that waits for releaseWorkers, so work
+    // that Folio queues after this call waits too: the sync folder's search body read and its
+    // note and preview reads (JOPL-0230). The harness only occupies the pool; Folio's code
+    // paths do not change.
+    Q_INVOKABLE void holdWorkers()
+    {
+        if (workerGate)
+            return;
+        auto *pool = QThreadPool::globalInstance();
+        workerGate = std::make_shared<QSemaphore>();
+        heldWorkers = pool->maxThreadCount();
+        for (int i = 0; i < heldWorkers; ++i)
+            pool->start([gate = workerGate]() {
+                gate->acquire();
+            });
+    }
+
+    Q_INVOKABLE void releaseWorkers()
+    {
+        if (const auto gate = std::exchange(workerGate, {}))
+            gate->release(std::exchange(heldWorkers, 0));
     }
 
     Q_INVOKABLE void holdNoteDetails(const QString &noteId)
@@ -858,6 +883,7 @@ public:
     ~ConnectedFixture() override
     {
         stopWatchingSyncCreations();
+        releaseWorkers();
     }
 
     // Records the names of the files that are created in a directory of a disposable sync folder
@@ -1475,6 +1501,8 @@ private:
     QJsonObject written;
     QString heldDetailPath;
     QList<DetailReply> heldDetails;
+    std::shared_ptr<QSemaphore> workerGate;
+    int heldWorkers = 0;
     struct HeldSearch {
         QPointer<QTcpSocket> socket;
         int status;

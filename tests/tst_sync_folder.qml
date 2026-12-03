@@ -51,6 +51,16 @@ TestCase {
     SignalSpy { id: createFailures; target: test.lib; signalName: "resourceCreateFailed" }
     SignalSpy { id: deletions; target: test.lib; signalName: "resourceDeleted" }
     Component { id: searchResults; SignalSpy {} }
+    // Holds the worker threads as soon as the folder's rows are listed, before the source queues
+    // its search body read (JOPL-0230).
+    Connections {
+        id: workerHold
+        target: test.lib
+        enabled: false
+        function onLibraryListed() {
+            test.fixture.holdWorkers()
+        }
+    }
 
     function init() {
         for (const spy of [ready, listed, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions])
@@ -58,6 +68,8 @@ TestCase {
     }
 
     function cleanup() {
+        workerHold.enabled = false
+        fixture.releaseWorkers()
         fixture.recordAnnouncements(false)
         if (win)
             win.destroy()
@@ -1152,6 +1164,48 @@ TestCase {
         tryCompare(win, "query", "route")
         compare(win.searchResults.notes.map(result => result.id), [route])
         compare(win.searchResults.notes[0].titleMatch, true)
+        fixture.clearSettings()
+    }
+
+    // JOPL-0200 in the window (JOPL-0230): a search whose selected result and note contents both
+    // still load shows both messages in one turn. Orca 49.7 dropped the second of two separate
+    // announcements, so Folio speaks them as one. Since JOPL-0213 only a sync folder loads note
+    // contents for search.
+    function test_searchPreviewAndContentsLoadingAreSpokenAsOne() {
+        const path = libraryFolder()
+        fixture.clearSettings()
+        fixture.setSetting("Connection/syncFolder", path)
+        workerHold.enabled = true
+        win = folio.createObject(test)
+        verify(win)
+        tryCompare(listed, "count", 1)
+        workerHold.enabled = false
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        // The body read waits for the held workers, so the note contents keep loading.
+        wait(50)
+        compare(win.searchState, "loading")
+        compare(bodies.count, 0)
+        fixture.recordAnnouncements(true)
+
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        const field = control("searchField")
+        tryCompare(field, "activeFocus", true)
+        field.text = "route"
+        tryCompare(win, "query", "route")
+        compare(win.selectedSearchResult.id, route)
+        verify(control("searchLoadMessage").visible)
+        verify(control("searchPreviewLoading").visible)
+        tryVerify(() => fixture.announcements().length > 0, 2000, "The loading messages are spoken")
+        // Separate announcements would follow within the queue's gap.
+        wait(AnnouncementQueue.gap + 50)
+        compare(fixture.announcements().map(entry => entry.message + (entry.assertive ? " (assertive)" : "")),
+                ["Loading note preview… Loading note contents…"])
+
+        fixture.releaseWorkers()
+        tryCompare(win, "searchState", "complete")
+        tryVerify(() => !control("searchPreviewLoading").visible, 5000, "The preview loads")
+        verify(!control("searchLoadMessage").visible)
         fixture.clearSettings()
     }
 
