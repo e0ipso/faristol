@@ -86,7 +86,8 @@ def spoken_status(speech, phases, phase, text):
 
 def received(log_text, text):
     """Return the roles Orca reported for objects called text, in order of first report."""
-    roles = re.findall(r"\[([a-z ]+): '" + re.escape(text) + r"'\]", log_text)
+    # Orca 49 and later add the object's address after the name: [status bar: 'Working…' (0x5d2e)].
+    roles = re.findall(r"\[([a-z ]+): '" + re.escape(text) + r"'(?: \(0x[0-9a-f]+\))?\]", log_text)
     return list(dict.fromkeys(roles))
 
 
@@ -109,7 +110,7 @@ def check_selection(speech, phases):
 
 
 def check_headings(output, speech, phases):
-    """Record what H and Shift+H reach. The PRD does not require heading navigation, so it never fails."""
+    """Record what Orca+Z, H and Shift+H speak. The PRD does not require heading navigation, so it never fails."""
     headings = {row.split("\t")[2] for row in (output / "headings.tsv").read_text(encoding="utf-8").splitlines() if row}
     heard = spoken(speech, phases, "headings")
     reached = sorted({line for line in heard if line in headings or line.removesuffix(" heading") in headings})
@@ -118,7 +119,10 @@ def check_headings(output, speech, phases):
         f"headings on screen: {', '.join(sorted(headings))}; H and Shift+H spoke: {' | '.join(heard) or 'nothing'}"
     )
     flat = spoken(speech, phases, "flat-review")
+    # Orca 49 and later speak the structural navigation mode for each Orca+Z (JOPL-0153).
+    mode = [*spoken(speech, phases, "structural-mode"), *spoken(speech, phases, "structural-off")]
     return [
+        ("structural-mode", "info", " | ".join(mode) or "nothing spoken"),
         ("heading-navigation", "not-required", detail),
         ("flat-review", "info", " | ".join(flat) or "nothing spoken"),
     ]

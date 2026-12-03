@@ -99,10 +99,18 @@ orca_session() {
     press 'key Escape'
     press 'key Escape'
     atspi headings > "$out/headings.tsv"
+    # Orca 49 and later cycle structural navigation off, document mode and GUI mode with Orca+Z.
+    # Orca 46 has no structural navigation in Qt applications, so these keys only record what it speaks.
+    mark structural-mode
+    press 'keydown Insert' 'key z' 'keyup Insert'
+    press 'keydown Insert' 'key z' 'keyup Insert'
     mark headings
     press 'key h'
     press 'key h'
     press 'keydown Shift_L' 'key h' 'keyup Shift_L'
+    # Turn structural navigation off again, so the later phases type into the search field.
+    mark structural-off
+    press 'keydown Insert' 'key z' 'keyup Insert'
     mark flat-review
     press 'key KP_Up'
     press 'key KP_Home'
@@ -161,7 +169,8 @@ printf 'default_driver=null\n' > "$profile/.libao"
 
 {
     printf 'Commit: %s\n' "$(git -C "$root" rev-parse HEAD)"
-    printf 'Orca: %s\n' "$(orca --version)"
+    # Orca names the session type of this shell, not of the private X session, so leave it out.
+    printf 'Orca: %s\n' "$(orca --version | sed 's/, Session: .*//')"
     printf 'Qt: %s\n' "$(qtpaths6 --qt-version)"
     printf 'speech-dispatcher: %s\n' "$(speech-dispatcher --version | head -n 1)"
     printf 'AT-SPI: %s\n' "$(dpkg-query -W -f '${Version}' at-spi2-core 2> /dev/null || printf unknown)"

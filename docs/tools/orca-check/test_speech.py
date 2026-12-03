@@ -78,5 +78,16 @@ class StatusSpeechTest(unittest.TestCase):
         self.assertEqual(verdicts(lines)["status-note-open-error"], "pass")
 
 
+class ReceivedRolesTest(unittest.TestCase):
+    def test_orca_46_event_format(self):
+        log = "object:announcement for [status bar: 'Working…']  in Joplin Folio"
+        self.assertEqual(speech.received(log, "Working…"), ["status bar"])
+
+    def test_orca_49_event_format_with_address(self):
+        # Orca 49.7 debug log, JOPL-0153 run.
+        log = "object:announcement for [status bar: 'Loading note contents…' (0x75df2e3c3900)]  in Joplin Folio"
+        self.assertEqual(speech.received(log, "Loading note contents…"), ["status bar"])
+
+
 if __name__ == "__main__":
     unittest.main()

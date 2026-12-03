@@ -1,5 +1,50 @@
 # Orca screen-reader check
 
+## Heading navigation with Orca 49.7
+
+On 3 December 2026 the check ran with Orca 49.7 (JOPL-0153). Folio has no
+heading navigation with Orca 49.7 either. The check now presses Orca+Z
+twice before H, H and Shift+H, and once after them. Three consecutive runs
+on `34b17356e64c9ecde3d0e5f29754dc20c7c3a9a2` gave the same speech:
+
+| Keys | Orca 49.7 spoke |
+| --- | --- |
+| Orca+Z | **Document mode**, then **Not supported for this location.** |
+| Orca+Z | **GUI mode**, then **Not supported for this location.** |
+| H, H, Shift+H | The key name, then **No more headings.**, for each key |
+| Orca+Z | **Structural navigation disabled** |
+
+AT-SPI showed the headings **Notebooks** and **2 notebooks** on screen.
+Orca's debug log gives the cause. In GUI mode Orca uses the Folio window as
+the root, and then logs `AXCollection: [frame: 'Notebooks — Joplin Folio']
+does not implement this interface.` Orca 49 finds headings only through the
+AT-SPI Collection interface (`ax_collection.py`). Orca 51.2 and the current
+source at `fbd855e0795dfc5107d82b5bcb08941206152413` do the same and have
+no other search. Qt 6.10.2, which this machine has, does not implement
+Collection. Qt added it in commit `7a478ff96f27` ("a11y atspi: Support
+AT-SPI Collection interface"), first released in Qt 6.11.0. So heading
+navigation in Folio probably needs Orca 49 or later and Qt 6.11 or later.
+That combination was not tested: this machine has only Qt 6.10.2.
+
+The same runs found a second difference. With Orca 49.7, **Loading note
+contents…** was not spoken, so `status-loading` failed in all three runs.
+Folio announces **Loading note preview…** and **Loading note contents…**
+less than 1 ms apart. Orca 49.7 ignores an `object:announcement` that comes
+less than 0.1 seconds after another one from the same application
+(`_ignore` in `event_manager.py`, also in Orca 51.2), and logged `Ignoring
+object:announcement due to multiple instances in short time`. Every other
+status check and `search-selection` passed. With Orca 46.1 the changed
+check still passed every check, and Orca+Z spoke nothing.
+
+Orca 49.7 was built from its source tag `49.7` (`81e6c3339`) into a
+temporary prefix, without its help pages, as
+[the Orca check](../tools/orca-check/README.md) describes. Orca 50 and later
+need AT-SPI 2.56 or later, and this machine has 2.52. The runs used Qt
+6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2 and KWin 6.6.4 (X11).
+
+The PRD's Orca row was not changed. The owner's answer on a minimum Orca
+version is not recorded yet.
+
 ## Late speech under load
 
 On 2 December 2026 the status checks were changed to also count late speech
@@ -49,8 +94,8 @@ structural navigation is now available in all applications, toggled with
 Orca+Z. The current Orca source (`52.alpha`, after the 51.2 release of 21
 November 2026) has a GUI mode in `structural_navigator.py` that searches the
 active window when the focus is not in a document. So an upstream proposal
-for heading navigation in Qt is not necessary. Folio was not tested with Orca
-49 or later; this machine has Orca 46.1.
+for heading navigation in Qt is not necessary. The first section records the
+result with Orca 49.7.
 
 ## Connection, preview and note-open errors
 
@@ -136,7 +181,8 @@ Heading navigation. In Orca 46, structural navigation, which includes the
 H and Shift+H heading keys, works only in scripts that enable it: the web,
 WebKitGTK and Evince scripts. The Qt toolkit script enables no structural
 navigation types, so Orca has no heading navigation in any Qt
-application. Folio cannot change this. Newer Orca versions were not tested.
+application. Folio cannot change this. The first section records the
+result with Orca 49.7.
 
 Flat review read visible lines such as **Notebook path** and **Folio
 notebook library Search Joplin connection**. It does not identify headings,

@@ -33,6 +33,23 @@ in the log.
 To test these rules without Orca, run
 `python3 -B -m unittest discover -s docs/tools/orca-check`.
 
+## Another Orca version
+
+The check runs the first `orca` on `PATH`. To test another version, put its
+`bin` directory first, for example
+`PATH="$prefix/bin:$PATH" bash docs/tools/orca-check/check.sh "$(mktemp -d)/orca"`.
+`versions.txt` records the version that ran.
+
+Orca 49.7 needs AT-SPI 2.52 or later, the Python module `dasbus` and Meson;
+Orca 50 and later need AT-SPI 2.56 or later. To build 49.7 without root,
+make a virtual environment with the system site packages and install
+`meson`, `ninja`, `dasbus` and `pkgconf` in it. Without the AT-SPI and
+PyGObject development packages, give Meson small `.pc` files that state the
+installed `atspi-2`, `atk-bridge-2.0` and `pygobject-3.0` versions. Without
+`itstool`, remove `subdir('help')` from Orca's `meson.build`. Then run
+`meson setup` with `--prefix` set to a new temporary directory, and
+`meson install`.
+
 ## Session
 
 `check.sh` starts a private 1600 × 1000 Xvfb display, a private D-Bus session
@@ -67,7 +84,9 @@ screen. Key presses go through XTest, so Orca receives them as a user's keys.
 | `progress` | Select the wrong token, type the token and press Return | `status-progress`: Orca speaks **Working…** once. |
 | `loading` | Ctrl+K, type `gate`, wait for the load error | `status-loading` and `status-error`: Orca speaks **Loading note contents…** once and **Some note contents could not be loaded.** once. |
 | `selection` | Down, Down, Up | `search-selection`: Orca speaks title, path and position for each move: **Gate a release, FOSS Dev › Procedures, 2 of 3**, then **Release gates, FOSS Dev, 3 of 3**, then the first again. |
-| `headings` | Escape twice, then H, H, Shift+H | `heading-navigation`: not required. It records the headings that AT-SPI shows on screen and what H and Shift+H speak. Orca 46 has no heading navigation in Qt applications, so the PRD does not require it. |
+| `structural-mode` | Escape twice, then Orca+Z twice | `structural-mode`: information only. It records what Orca+Z speaks here and in `structural-off`. Orca 49 and later cycle structural navigation from off to document mode to GUI mode. Orca 46 speaks nothing. |
+| `headings` | H, H, Shift+H | `heading-navigation`: not required. It records the headings that AT-SPI shows on screen and what H and Shift+H speak. Orca 46 has no heading navigation in Qt applications, and Orca 49.7 has none in Folio with Qt 6.10, so the PRD does not require it. |
+| `structural-off` | Orca+Z | Turns structural navigation off again, so the later phases type into the search field. |
 | `flat-review` | Keypad 8, then keypad 7 three times | `flat-review`: information only. It records the lines that Orca's flat review reads. |
 | `preview-error` | Ctrl+K, select the query, type `checklist`, wait for the preview error | `status-preview-error`: Orca speaks **Joplin returned HTTP 500. Check Joplin and try again.** once. |
 | `note-open-error` | Return to open **Publishing checklist**, wait for the note error | `status-note-open-error`: Orca speaks the same HTTP 500 message once, from the reader's alert. |
