@@ -77,6 +77,35 @@ TestCase {
             verify(paintedMarks(motif) > 0, "Jacket.qml has no artwork for motif " + motif)
     }
 
+    function test_resizedJacketCropsArtwork_data() {
+        return [
+            {tag: "wide card", width: 400, height: 80},
+            {tag: "tall card", width: 160, height: 160}
+        ]
+    }
+
+    function test_resizedJacketCropsArtwork(data) {
+        const jacket = createTemporaryObject(jacketComponent, test, {motif: 7, width: 400, height: 160})
+        verify(jacket)
+        const canvas = jacket.children.find(child => child instanceof Canvas)
+        const spy = createTemporaryObject(paintSpy, test, {target: canvas})
+        spy.wait(5000)
+        const x = (jacket.width - data.width) / 2
+        const y = (jacket.height - data.height) / 2
+        const context = canvas.getContext("2d")
+        const expected = context.getImageData(x, y, data.width, data.height).data
+
+        jacket.width = data.width
+        jacket.height = data.height
+        spy.wait(5000)
+        const actual = context.getImageData(0, 0, data.width, data.height).data
+        compare(actual.length, expected.length)
+        for (let i = 0; i < actual.length; ++i) {
+            if (actual[i] !== expected[i])
+                fail("The resized artwork differs from the centered crop at byte " + i)
+        }
+    }
+
     function test_idAllocationIsDeterministic() {
         for (const id of ["22222222222222222222222222222222", "33333333333333333333333333333333", "work", ""]) {
             const first = NotebookArtwork.forNotebookId(id)

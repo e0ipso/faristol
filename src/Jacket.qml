@@ -1,6 +1,6 @@
 import QtQuick
 
-// Artwork is drawn in normalized cover coordinates so the same plate fits a small jacket or a full contents page.
+// Crop the same artwork to each plate without changing its proportions.
 Item {
     id: plate
     property int motif: 0
@@ -15,12 +15,18 @@ Item {
     Canvas {
         id: art
         anchors.fill: parent
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
         onPaint: {
             const c = getContext("2d")
             c.reset()
-            c.scale(width/400,height/160)
             c.fillStyle = plate.paper
-            c.fillRect(0,0,400,160)
+            c.fillRect(0, 0, width, height)
+            const artworkWidth = 400
+            const artworkHeight = 160
+            const scale = Math.max(width / artworkWidth, height / artworkHeight)
+            c.translate((width - artworkWidth * scale) / 2, (height - artworkHeight * scale) / 2)
+            c.scale(scale, scale)
             function poly(points, color) {
                 c.beginPath(); c.moveTo(points[0],points[1])
                 for(let i=2;i<points.length;i+=2)c.lineTo(points[i],points[i+1])
