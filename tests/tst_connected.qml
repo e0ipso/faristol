@@ -936,8 +936,27 @@ TestCase {
         tryVerify(() => !!(source = findChild(results, "linkNoteDrag")))
         compare(source.noteId, linkedNoteId)
         verify(waitForPolish(win))
+        const row = source.parent
+        const rowY = row.height / 2
+        function startPickerDrag() {
+            verify(dialog.modal)
+            mousePress(row, 10, rowY)
+            mouseMove(row, 40, rowY, -1, Qt.LeftButton)
+            mouseMove(row, 80, rowY, -1, Qt.LeftButton)
+            verify(source.dragging, "the picker row starts a drag")
+            verify(!dialog.modal && dialog.dim, "the editor can receive the drag")
+        }
+        startPickerDrag()
+        mouseRelease(row, 80, rowY)
+        tryCompare(dialog, "modal", true)
+        verify(dialog.opened, "a cancelled drag leaves the picker open")
+        tryCompare(search, "activeFocus", true)
+
+        startPickerDrag()
         const point = textPoint(area, 0)
-        verify(fixture.dragMimeData(area, point.x, point.y, source.mimeData, true))
+        const accepted = fixture.dragMimeData(area, point.x, point.y, source.mimeData, true)
+        mouseRelease(area, point.x, point.y)
+        verify(accepted, "the editor accepts the picker drop")
         compare(body.text, link + "Start" + link)
         tryCompare(dialog, "visible", false)
         tryCompare(area, "activeFocus", true)

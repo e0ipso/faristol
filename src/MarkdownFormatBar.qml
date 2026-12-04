@@ -270,12 +270,16 @@ Item {
         id: linkDialog
         objectName: "linkDialog"
         property bool hadLink: false
+        property NoteDragSource noteDragSource: null
         parent: C.Overlay.overlay
         // Centred in the window. Anchors do not apply inside a Flow.
         x: Math.round(((parent?.width ?? 0) - width) / 2)
         y: Math.round(((parent?.height ?? 0) - height) / 2)
         width: Math.min(K.Units.gridUnit * 25, (parent?.width ?? 0) - 2 * K.Units.largeSpacing)
-        modal: true
+        // Qt blocks drag events behind modal popups. Let a picker result reach the editor
+        // while its drag is active and keep the backdrop dimmed.
+        modal: !linkDialog.noteDragSource?.dragging
+        dim: true
         title: linkDialog.hadLink ? qsTr("Edit link") : qsTr("Add link")
         closePolicy: C.Popup.CloseOnEscape
         function apply(href: string) {
@@ -379,11 +383,16 @@ Item {
                     // Drag the result into the text to link it there. It sits under the result, so
                     // the result takes presses and clicks first.
                     NoteDragSource {
+                        id: linkNoteDrag
                         objectName: "linkNoteDrag"
                         anchors.fill: parent
                         z: -1
                         noteId: noteResult.modelData.id
                         noteTitle: noteResult.modelData.title ?? ""
+                        onDraggingChanged: {
+                            if (linkNoteDrag.dragging)
+                                linkDialog.noteDragSource = linkNoteDrag
+                        }
                     }
                 }
             }
