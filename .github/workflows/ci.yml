@@ -88,40 +88,53 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
 
-  # One package leg per row of packaging/formats.tsv, built with the package.json version that
-  # semantic-release keeps.
-  formats:
+  # On a release push, build the candidate version. PRs and non-release pushes
+  # still check each format using the version in package.json.
+  select:
+    needs: analyze-release
+    if: "!cancelled() && (needs.analyze-release.result == 'success' || (github.event_name == 'pull_request' && needs.analyze-release.result == 'skipped'))"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      matrix: ${{ steps.formats.outputs.matrix }}
-      version: ${{ steps.formats.outputs.version }}
+      matrix: ${{ steps.candidate.outputs.matrix }}
+      version: ${{ steps.candidate.outputs.version }}
+      publish: ${{ steps.candidate.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: formats
+      - id: candidate
+        env:
+          ANALYZED_VERSION: ${{ needs.analyze-release.outputs.version }}
         run: |
-          echo "matrix=$(packaging/scripts/formats.sh matrix)" >> "$GITHUB_OUTPUT"
-          echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+          if [ -n "$ANALYZED_VERSION" ]; then
+            version="$ANALYZED_VERSION"
+            publish=true
+          else
+            version="$(jq -er .version package.json)"
+            publish=false
+          fi
+          packaging/scripts/native-version.sh "$version" >/dev/null
+          matrix="$(packaging/scripts/formats.sh matrix)"
+          printf 'matrix=%s\nversion=%s\npublish=%s\n' "$matrix" "$version" "$publish" >> "$GITHUB_OUTPUT"
 
   # Builds the native package in a container of its distribution, runs the full ctest there,
   # and installs and starts the package in a clean container (packaging/scripts/container-check.sh).
   package:
     name: package (${{ matrix.target }})
-    needs: formats
+    needs: select
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
       contents: read
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.formats.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     env:
       FORMAT: ${{ matrix.format }}
-      VERSION: ${{ needs.formats.outputs.version }}
+      VERSION: ${{ needs.select.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -160,6 +173,28 @@ jobs:
           path: ${{ runner.temp }}/package-images.tar.zst
           key: folio-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
 
+      - if: needs.select.outputs.publish == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Record the checked package
+        if: needs.select.outputs.publish == 'true'
+        run: |
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$GITHUB_SHA"
+          filename="$(packaging/scripts/formats.sh info "$FORMAT" "$VERSION" | jq -er .filename)"
+          node packaging/ci/packages.mjs record --format "$FORMAT" --version "$VERSION" \
+            --file "$RUNNER_TEMP/packages/$filename" --revision "$revision" --run-id "$GITHUB_RUN_ID" \
+            > "$RUNNER_TEMP/packages/$FORMAT.json"
+      - if: needs.select.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: folio-release-${{ matrix.format }}
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
   # The next release version, from the commit-analyzer rules in .releaserc.json and the vX.Y.Z
   # tags. It needs no token: semantic-release runs only in the release job.
   analyze-release:
@@ -189,10 +224,10 @@ jobs:
   # Only a main push whose tests and package legs all pass, and whose commits call for a release,
   # gets here. It is the only job with write access. semantic-release tags vX.Y.Z, commits
   # CHANGELOG.md and the package.json version as chore(release), and publishes a GitHub release
-  # with the notes.
+  # with the notes, checked packages and their checksums.
   release:
-    needs: [test, formats, package, analyze-release]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.analyze-release.outputs.version != ''
+    needs: [test, select, package]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.select.outputs.publish == 'true' && needs.package.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -210,8 +245,21 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: folio-release-*
+          merge-multiple: true
+          path: out/release
+      - name: Verify the packages from this run
+        env:
+          VERSION: ${{ needs.select.outputs.version }}
+        run: |
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$GITHUB_SHA"
+          node packaging/ci/packages.mjs verify --dir out/release --version "$VERSION" \
+            --revision "$revision" --run-id "$GITHUB_RUN_ID"
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FOLIO_RELEASE_VERSION: ${{ needs.analyze-release.outputs.version }}
+          FOLIO_RELEASE_VERSION: ${{ needs.select.outputs.version }}
         run: npx --no -- semantic-release

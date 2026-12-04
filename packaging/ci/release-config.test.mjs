@@ -29,9 +29,14 @@ describe('.releaserc.json', () => {
     assert.deepEqual(git.assets, ['CHANGELOG.md', 'package.json', 'package-lock.json']);
     assert.equal(git.message, 'chore(release): ${nextRelease.version} [skip ci]');
   });
-  it('publishes notes-only GitHub releases without comments or labels', () => {
+  it('publishes the three labeled packages and checksums without posting comments or applying PR labels', () => {
     const [, github] = plugin('@semantic-release/github');
-    assert.equal(github.assets, undefined);
+    assert.deepEqual(github.assets, [
+      { path: 'out/release/*.deb', label: 'Joplin Folio DEB for Kubuntu 26.04 (amd64)' },
+      { path: 'out/release/*.rpm', label: 'Joplin Folio RPM for Fedora 44 (x86_64)' },
+      { path: 'out/release/*.pkg.tar.zst', label: 'Joplin Folio package for Arch Linux (x86_64)' },
+      { path: 'out/release/SHA256SUMS', label: 'SHA-256 checksums' },
+    ]);
     assert.equal(github.successComment, false);
     assert.equal(github.failComment, false);
     assert.equal(github.releasedLabels, false);
@@ -56,14 +61,14 @@ describe('CI release jobs', () => {
     assert.equal(jobs['analyze-release'].if, MAIN_PUSH);
     assert.deepEqual(jobs['analyze-release'].permissions, { contents: 'read' });
   });
-  it('releases main pushes only, after every test job, one at a time', () => {
+  it('releases selected main pushes after every test job and a successful package matrix', () => {
     const { release } = jobs;
-    assert.equal(release.if, `${MAIN_PUSH} && needs.analyze-release.outputs.version != ''`);
+    assert.equal(release.if, `${MAIN_PUSH} && needs.select.outputs.publish == 'true' && needs.package.result == 'success'`);
     const testJobs = Object.keys(jobs).filter(name => !['analyze-release', 'release'].includes(name));
-    assert.deepEqual([...release.needs].sort(), [...testJobs, 'analyze-release'].sort());
+    assert.deepEqual([...release.needs].sort(), testJobs.sort());
     assert.deepEqual(release.concurrency, { group: 'release', 'cancel-in-progress': false });
     assert.equal(release.steps.find(step => step.name === 'Release').env.FOLIO_RELEASE_VERSION,
-      '${{ needs.analyze-release.outputs.version }}');
+      '${{ needs.select.outputs.version }}');
   });
   it('checks out without persisted credentials', () => {
     for (const job of Object.values(jobs)) {

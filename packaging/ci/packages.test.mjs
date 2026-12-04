@@ -1,0 +1,125 @@
+// Tests packaging/ci/packages.mjs, which ties release packages to the run and commit that
+// checked them.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { CHECKSUMS, identities, record, sha256, verify, writeChecksums } from './packages.mjs';
+
+const cwd = fileURLToPath(new URL('../..', import.meta.url));
+const VERSION = '0.2.0';
+const REVISION = 'a'.repeat(40);
+const RUN_ID = '12345';
+const info = identities(VERSION, cwd);
+
+let dir;
+/** Writes a fake package and its record for every format, as the package legs do. */
+function stage() {
+  for (const item of info) {
+    const file = join(dir, item.filename);
+    writeFileSync(file, `package ${item.format}\n`);
+    const stored = record({ format: item.format, version: VERSION, file, revision: REVISION, runId: RUN_ID, cwd });
+    writeFileSync(join(dir, `${item.format}.json`), JSON.stringify(stored));
+  }
+}
+const check = (overrides = {}) => verify({ dir, version: VERSION, revision: REVISION, runId: RUN_ID, cwd, ...overrides });
+const recordFile = format => join(dir, `${format}.json`);
+const edit = (format, change) => writeFileSync(recordFile(format), JSON.stringify({ ...JSON.parse(readFileSync(recordFile(format), 'utf8')), ...change }));
+
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'folio-packages-')); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe('record', () => {
+  it('names the package, its identity, the commit, the run and the digest', () => {
+    stage();
+    const deb = info.find(item => item.format === 'kubuntu-deb');
+    assert.deepEqual(JSON.parse(readFileSync(recordFile('kubuntu-deb'), 'utf8')), {
+      format: 'kubuntu-deb', version: VERSION, nativeVersion: '0.2.0', architecture: 'amd64', label: deb.label,
+      package: deb.filename, revision: REVISION, runId: RUN_ID, sha256: sha256(join(dir, deb.filename)),
+    });
+  });
+  it('refuses a file that is not the format package, a short commit or a missing run', () => {
+    const file = join(dir, 'other.deb');
+    writeFileSync(file, '');
+    assert.throws(() => record({ format: 'kubuntu-deb', version: VERSION, file, revision: REVISION, runId: RUN_ID, cwd }), /is not joplin-folio_0.2.0/);
+    const deb = join(dir, info[0].filename);
+    writeFileSync(deb, '');
+    assert.throws(() => record({ format: 'kubuntu-deb', version: VERSION, file: deb, revision: 'abc', runId: RUN_ID, cwd }), /full commit hash/);
+    assert.throws(() => record({ format: 'kubuntu-deb', version: VERSION, file: deb, revision: REVISION, runId: '', cwd }), /run ID/);
+  });
+});
+
+describe('verify', () => {
+  it('accepts the packages of this run and writes SHA256SUMS', () => {
+    stage();
+    const packages = check();
+    writeChecksums(dir, packages);
+    const sums = readFileSync(join(dir, CHECKSUMS), 'utf8');
+    const expected = info.map(item => item.filename).sort().map(name => `${sha256(join(dir, name))}  ${name}`);
+    assert.deepEqual(sums.trimEnd().split('\n'), expected);
+    const result = spawnSync('sha256sum', ['--check', '--strict', CHECKSUMS], { cwd: dir, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  });
+  it('stops a package whose digest differs from its record', () => {
+    stage();
+    writeFileSync(join(dir, info[1].filename), 'a different package\n');
+    assert.throws(() => check(), new RegExp(`${info[1].format}.json has sha256 .*, but the release needs`));
+  });
+  it('stops a package built from another commit', () => {
+    stage();
+    edit('arch-pkg', { revision: 'b'.repeat(40) });
+    assert.throws(() => check(), /arch-pkg.json has revision "b{40}", but the release needs "a{40}"/);
+  });
+  it('stops a release whose commit is not a full hash', () => {
+    stage();
+    assert.throws(() => check({ revision: '' }), /not a full commit hash/);
+  });
+  it('stops packages of another run, version or label', () => {
+    stage();
+    assert.throws(() => check({ runId: '999' }), /has runId "12345", but the release needs "999"/);
+    assert.throws(() => check({ version: '0.3.0' }), /Expected .*0.3.0/);
+    edit('fedora-rpm', { label: 'Something else' });
+    assert.throws(() => check(), /fedora-rpm.json has label/);
+  });
+  it('stops a missing package or record, and anything extra', () => {
+    assert.throws(() => check(), /found: nothing/);
+    stage();
+    rmSync(join(dir, info[2].filename));
+    assert.throws(() => check(), /Expected .* found: /);
+    stage();
+    writeFileSync(join(dir, 'extra.deb'), '');
+    assert.throws(() => check(), /extra.deb/);
+  });
+  it('stops a record that is not JSON, and a package that is a link', () => {
+    stage();
+    writeFileSync(recordFile('kubuntu-deb'), '{');
+    assert.throws(() => check(), /kubuntu-deb.json is not valid JSON/);
+    stage();
+    rmSync(join(dir, info[0].filename));
+    symlinkSync(join(dir, info[1].filename), join(dir, info[0].filename));
+    assert.throws(() => check(), /is not a regular file/);
+  });
+});
+
+describe('the command line', () => {
+  const cli = args => spawnSync(process.execPath, [join(cwd, 'packaging/ci/packages.mjs'), ...args], { cwd, encoding: 'utf8' });
+  it('verifies and writes SHA256SUMS, or exits 1', () => {
+    stage();
+    const args = ['verify', '--dir', dir, '--version', VERSION, '--revision', REVISION, '--run-id', RUN_ID];
+    assert.equal(cli(args).status, 0);
+    assert.match(readFileSync(join(dir, CHECKSUMS), 'utf8'), /^[0-9a-f]{64} {2}joplin-folio/);
+    rmSync(join(dir, CHECKSUMS));
+    edit('kubuntu-deb', { sha256: '0'.repeat(64) });
+    const failed = cli(args);
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /^error: .*kubuntu-deb.json has sha256/);
+  });
+  it('exits 2 on a usage error', () => {
+    assert.equal(cli(['verify', '--dir', dir]).status, 2);
+    assert.equal(cli(['bogus']).status, 2);
+    assert.equal(cli(['verify', '--nope', 'x']).status, 2);
+  });
+});
