@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCryptographicHash>
+#include <QCursor>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDateTime>
@@ -418,6 +419,11 @@ public:
         if (!file.open(QIODevice::ReadOnly))
             qFatal("Could not read a fixture attachment");
         return QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
+    }
+
+    Q_INVOKABLE int windowCursorShape(QQuickWindow *window) const
+    {
+        return window->cursor().shape();
     }
 
     // Drags `urls` from another program, such as the file manager, to the point (x, y) of `item`:

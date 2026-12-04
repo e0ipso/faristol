@@ -2058,6 +2058,12 @@ C.ApplicationWindow {
         property var links:[]
         signal linkFocused(rect area)
 
+        // TextEdit enables its native link cursor when something listens to linkHovered.
+        Connections {
+            target:noteText.keyboardLinks ? noteText : null
+            function onLinkHovered() {}
+        }
+
         // Read the link ranges from the text's formats in one pass, not by hit-testing each character,
         // which stalled long notes (JOPL-0212). A link that wraps stays whole (JOPL-0146).
         function findLinks() {

@@ -1102,6 +1102,33 @@ TestCase {
         return findVisibleItem(win.contentItem, item => item.objectName === "noteBody")
     }
 
+    function test_linkHoverCursor_data() {
+        return [
+            {tag: "Markdown", markup: 1, body: "Plain text and a [project link](https://example.test/)."},
+            {tag: "HTML", markup: 2, body: '<p>Plain text and a <a href="https://example.test/">project link</a>.</p>'}
+        ]
+    }
+
+    function test_linkHoverCursor(data) {
+        open(data.body, {markup_language: data.markup})
+        const reader = readerText()
+        verify(reader)
+        verify(waitForPolish(win))
+        const start = reader.getText(0, reader.length).indexOf("project link")
+        verify(start >= 0)
+        const link = reader.positionToRectangle(start + 1)
+        const linkY = link.y + link.height / 2
+        compare(reader.linkAt(link.x, linkY), "https://example.test/")
+        mouseMove(reader, link.x, linkY)
+        tryVerify(() => fixture.windowCursorShape(win) === Qt.PointingHandCursor, 5000,
+                  "Hovering over the link shows the hand cursor")
+
+        const plain = reader.positionToRectangle(1)
+        mouseMove(reader, plain.x, plain.y + plain.height / 2)
+        tryVerify(() => fixture.windowCursorShape(win) === Qt.IBeamCursor, 5000,
+                  "Moving back onto plain text restores the text cursor")
+    }
+
     function expectFocusedLink(reader, label, description) {
         tryVerify(() => win.activeFocusItem?.objectName === "readerLink", 5000,
                   description + ": focus is on " + win.activeFocusItem)

@@ -615,6 +615,13 @@ TestCase {
         compare(body.links.length, 0)
         verify(!findChild(body, "readerLink"), "Preview links take no keyboard focus")
         verify(!body.activeFocusOnTab)
+        verify(waitForPolish(win))
+        const start = body.getText(0, body.length).indexOf("the guide")
+        const link = body.positionToRectangle(start + 1)
+        const linkY = link.y + link.height / 2
+        compare(body.linkAt(link.x, linkY), "https://example.test/guide")
+        mouseMove(body, link.x, linkY)
+        compare(fixture.windowCursorShape(win), Qt.IBeamCursor, "Preview links keep the text cursor")
     }
 
     // The code block treatment and the gaps between sections, as the reader or the preview draws them.
