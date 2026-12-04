@@ -778,11 +778,20 @@ TestCase {
         const notes = Array.from({length: 3000}, (_, index) => sampleNote("bulk-" + index, "Bulk note " + index, "Body"))
         openWindow({fixtureBooks: [{id: "foss-procedures", title: "Procedures"}], fixtureNotes: notes})
         startSearch()
+        // Layout can request the next page before enterQuery() returns.
+        let firstPageIds
+        const recordFirstPage = () => {
+            if (firstPageIds === undefined && win.resultsQuery === "bulk")
+                firstPageIds = win.searchResults.notes.map(hit => hit.id)
+        }
+        win.searchResultsChanged.connect(recordFirstPage)
         enterQuery("bulk")
+        win.searchResultsChanged.disconnect(recordFirstPage)
+
         const list = control("searchResultsList")
         expectCountText("3000 results")
-        compare(list.count, win.searchPageSize, "The first page comes first")
-        compare(win.searchHits[0].id, "bulk-0")
+        const expectedIds = notes.map(note => note.id)
+        compare(firstPageIds, expectedIds.slice(0, win.searchPageSize), "The first delivery contains one page in order")
         const delegates = () => list.contentItem.children.filter(item => item.objectName !== undefined
                                                                  && item.modelData !== undefined).length
         verify(delegates() > 0 && delegates() < 100, "The results made " + delegates() + " rows for 3000")
@@ -790,7 +799,7 @@ TestCase {
             list.positionViewAtEnd()
             return list.count === 3000
         }, 30000, "Scrolling loads every page")
-        compare(win.searchHits[2999].id, "bulk-2999")
+        compare(win.searchHits.map(hit => hit.id), expectedIds, "Results stay in order as pages load")
         list.positionViewAtEnd()
         verify(waitForPolish(win))
         verify(delegates() < 100, "The results made " + delegates() + " rows after scrolling")
