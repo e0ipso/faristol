@@ -180,6 +180,28 @@ bool validTitle(const QString &title)
     return !title.contains(u'\n') && !title.contains(u'\r');
 }
 
+QByteArray newFolderContent(const QString &id, const QString &parent, const QString &title, qint64 time)
+{
+    const auto stamp = joplinTime(time);
+    return serializeItem({title,
+                          {},
+                          {u"id: "_s + id,
+                           u"created_time: "_s + stamp,
+                           u"updated_time: "_s + stamp,
+                           u"user_created_time: "_s + stamp,
+                           u"user_updated_time: "_s + stamp,
+                           u"encryption_cipher_text: "_s,
+                           u"encryption_applied: 0"_s,
+                           u"parent_id: "_s + parent,
+                           u"is_shared: 0"_s,
+                           u"share_id: "_s,
+                           u"master_key_id: "_s,
+                           u"icon: "_s,
+                           u"user_data: "_s,
+                           u"deleted_time: 0"_s,
+                           u"type_: 2"_s}});
+}
+
 QVariantList sortedFolders(const QHash<QString, QVariantMap> &folders)
 {
     QVariantList rows;
@@ -894,6 +916,72 @@ bool SyncFolderSource::supportsApiWrites() const
     return true;
 }
 
+QByteArray SyncFolderSource::mutationIdentity() const
+{
+    const auto folder = path.isEmpty() ? QString() : QFileInfo(path).canonicalFilePath();
+    return folder.isEmpty() ? QByteArray() : "folder:" + QFile::encodeName(folder);
+}
+
+void SyncFolderSource::readNoteForWrite(const QString &id, StillCurrent current, WriteDone done)
+{
+    const auto note = current() ? readTarget(id) : std::nullopt;
+    if (note && note->item.type == noteType)
+        done({WriteStatus::Confirmed, forReader(note->item.fields), {}});
+    else if (!current())
+        done({WriteStatus::LibraryChanged, {}, tr("The selected sync folder changed.")});
+    else if (const QFileInfo file(QDir(path).filePath(id + u".md"_s)); file.exists() || file.isSymLink())
+        done({WriteStatus::BackendUnavailable, {}, tr("The note could not be verified in the sync folder.")});
+    else
+        done({WriteStatus::ItemNotFound, {}, tr("The note is unavailable.")});
+}
+
+void SyncFolderSource::writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done)
+{
+    if (!current()) {
+        done({WriteStatus::LibraryChanged, {}, tr("The selected sync folder changed.")});
+        return;
+    }
+    const auto problem = SyncTarget::writeProblem(path);
+    if (!problem.isEmpty())
+        done({WriteStatus::BackendUnavailable, {}, problem});
+    else if (!writable)
+        done({WriteStatus::ReadOnly, {}, tr("Folio cannot write to this sync folder.")});
+    else if (!validTitle(plan.title))
+        done({WriteStatus::InvalidRequest, {}, tr("An item title cannot contain a line break.")});
+    else if (plan.kind == CreateKind::Attachment)
+        done(storePlannedResource(plan, confirmOnly));
+    else
+        done(storePlannedItem(plan));
+}
+
+SyncFolderSource::WriteResult SyncFolderSource::storePlannedItem(const PlannedCreate &plan)
+{
+    const bool notebook = plan.kind == CreateKind::Notebook;
+    const auto type = notebook ? folderType : noteType;
+    const QFileInfo file(QDir(path).filePath(plan.id + u".md"_s));
+    if (file.exists() || file.isSymLink()) {
+        const auto existing = readTarget(plan.id);
+        if (existing && existing->item.type == type) {
+            const auto &fields = existing->item.fields;
+            const bool matches = fields.value(u"parent_id"_s).toString() == plan.parent && fields.value(u"title"_s).toString() == plan.title
+                && !flag(fields, u"deleted_time"_s) && !flag(fields, u"encryption_applied"_s) && fields.value(u"share_id"_s).toString().isEmpty()
+                && (notebook || (forReader(fields).value(u"editable"_s).toBool() && fields.value(u"body"_s).toString() == plan.body));
+            if (matches)
+                return acceptStoredItem(plan.id, existing->item);
+        }
+        return {WriteStatus::RecoveryRequired, {}, tr("The planned item ID is occupied by a different sync item.")};
+    }
+
+    if ((!notebook || !plan.parent.isEmpty()) && !writableNotebook(plan.parent))
+        return {WriteStatus::InvalidParent, {}, tr("The destination notebook could not be verified in the sync folder.")};
+    const auto time = QDateTime::currentMSecsSinceEpoch();
+    const auto content =
+        notebook ? newFolderContent(plan.id, plan.parent, plan.title, time) : newNoteContent(plan.id, plan.parent, plan.title, plan.body, time);
+    if (content.size() > maxItemSize)
+        return {WriteStatus::PayloadTooLarge, {}, tr("The item is too large for the sync folder.")};
+    return commitItem(plan.id, content, file, {}, type);
+}
+
 void SyncFolderSource::writeNote(NoteWrite write, StillCurrent, WriteDone done)
 {
     // Joplin may have changed the target since it was opened.
@@ -1035,6 +1123,12 @@ bool SyncFolderSource::replaceFile(const QString &name, const QByteArray &conten
 
 SyncFolderSource::WriteResult SyncFolderSource::commitNote(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before)
 {
+    return commitItem(id, content, previous, before, noteType);
+}
+
+SyncFolderSource::WriteResult
+SyncFolderSource::commitItem(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before, int type)
+{
     const bool replacing = previous.exists();
     const auto previousTime = replacing ? previous.lastModified().toMSecsSinceEpoch() : 0;
     bool changed = false;
@@ -1057,19 +1151,28 @@ SyncFolderSource::WriteResult SyncFolderSource::commitNote(const QString &id, co
     const QFileInfo result(QDir(path).filePath(id + u".md"_s));
     const auto readBack = readItemFile(result);
     const auto item = readBack && *readBack == content ? parseItem(*readBack, id) : std::nullopt;
-    if (!item || item->type != noteType || result.lastModified().toMSecsSinceEpoch() <= previousTime) {
+    if (!item || item->type != type || result.lastModified().toMSecsSinceEpoch() <= previousTime) {
         return {WriteStatus::WriteUnconfirmed,
                 {},
                 tr("Folio could not confirm the save in the sync folder. Your draft stays available. Check the note in Joplin Desktop before you save again.")};
     }
+    return acceptStoredItem(id, *item);
+}
+
+SyncFolderSource::WriteResult SyncFolderSource::acceptStoredItem(const QString &id, const Item &item)
+{
+    if (item.type == folderType) {
+        folders.insert(id, item.fields);
+        return {WriteStatus::Confirmed, item.fields, {}};
+    }
     // The library keeps only metadata; the next open reads the saved file again.
-    auto fields = item->fields;
+    auto fields = item.fields;
     fields.remove(u"body"_s);
     notes.insert(id, fields);
     opened.remove(id);
     if (searching)
         writtenDuringSearch.insert(id);
-    return {WriteStatus::Confirmed, forReader(item->fields), {}};
+    return {WriteStatus::Confirmed, forReader(item.fields), {}};
 }
 
 void SyncFolderSource::createResource(QByteArray data, QVariantMap file, int requestId)
@@ -1124,6 +1227,77 @@ QVariantMap SyncFolderSource::writeResource(const QByteArray &data, const QVaria
         return failure(unsaved);
     }
     return {{u"id"_s, id}, {u"title"_s, parsed->fields.value(u"title"_s)}, {u"mime"_s, mime}};
+}
+
+SyncFolderSource::WriteResult SyncFolderSource::storePlannedResource(const PlannedCreate &plan, bool confirmOnly) const
+{
+    const WriteResult unconfirmed{WriteStatus::WriteUnconfirmed, {}, tr("The sync folder did not confirm the planned attachment.")};
+    const WriteResult mismatch{WriteStatus::RecoveryRequired, {}, tr("The planned attachment does not match the stored sync item.")};
+    const QDir root(path);
+    const QFileInfo blobDir(root.filePath(resourceDirName));
+    if (blobDir.isSymLink() || (blobDir.exists() && !blobDir.isDir()))
+        return mismatch;
+    if (!blobDir.exists() && (confirmOnly || !root.mkdir(resourceDirName)))
+        return unconfirmed;
+    const QString blobName = resourceDirName + u'/' + plan.id;
+    const QString itemName = plan.id + u".md"_s;
+    const auto absent = [&root](const QString &name) {
+        const QFileInfo file(root.filePath(name));
+        return !file.exists() && !file.isSymLink();
+    };
+    const auto readMetadata = [&]() {
+        const auto bytes = readItemFile(QFileInfo(root.filePath(itemName)));
+        return bytes ? parseItem(*bytes, plan.id) : std::nullopt;
+    };
+    const auto matches = [&plan](const std::optional<Item> &item) {
+        if (!item || item->type != resourceType)
+            return false;
+        const auto &fields = item->fields;
+        return fields.value(u"title"_s).toString() == plan.title && fields.value(u"mime"_s).toString() == plan.mime
+            && fields.value(u"file_extension"_s).toString() == plan.extension && fields.value(u"size"_s).toLongLong() == plan.data.size()
+            && !flag(fields, u"encryption_applied"_s) && !flag(fields, u"encryption_blob_encrypted"_s) && !flag(fields, u"is_locked"_s)
+            && fields.value(u"share_id"_s).toString().isEmpty();
+    };
+
+    // Both files can independently survive a crash. Verify surviving bytes before filling in a
+    // missing item, and never replace a file whose content has changed.
+    const bool itemExists = !absent(itemName);
+    if (itemExists && !matches(readMetadata()))
+        return mismatch;
+    if (absent(blobName)) {
+        if (confirmOnly || itemExists)
+            return mismatch;
+        if (!replaceFile(blobName, plan.data, {}, [&]() {
+                return absent(blobName) && absent(itemName);
+            }))
+            return unconfirmed;
+    }
+    const QFileInfo blob(root.filePath(blobName));
+    if (blob.isSymLink() || !blob.isFile() || blob.size() != plan.data.size())
+        return mismatch;
+    QFile contents(blob.filePath());
+    if (!contents.open(QIODevice::ReadOnly))
+        return unconfirmed;
+    constexpr qsizetype chunkSize = 64 * 1024;
+    for (qsizetype offset = 0; offset < plan.data.size(); offset += chunkSize) {
+        const auto count = std::min(chunkSize, plan.data.size() - offset);
+        const auto bytes = contents.read(count);
+        if (QByteArrayView(bytes) != QByteArrayView(plan.data).sliced(offset, count))
+            return mismatch;
+    }
+    if (!itemExists) {
+        if (confirmOnly)
+            return mismatch;
+        const auto content = newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.data.size(), QDateTime::currentMSecsSinceEpoch());
+        if (!replaceFile(itemName, content, {}, [&]() {
+                return absent(itemName);
+            }))
+            return unconfirmed;
+    }
+    const auto verified = readMetadata();
+    if (!matches(verified))
+        return unconfirmed;
+    return {WriteStatus::Confirmed, {{u"id"_s, plan.id}, {u"title"_s, plan.title}, {u"mime"_s, plan.mime}}, {}};
 }
 
 void SyncFolderSource::deleteUnlinkedResource(QString id, QString earlierNote)

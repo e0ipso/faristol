@@ -5,6 +5,7 @@
 #include <QQueue>
 
 class RemoteSearch;
+class ApiCreateJournal;
 
 // The active library's metadata, search and note operations. Hosts choose and open the
 // source. All calls and source signals belong to the owning thread's event loop.
@@ -20,6 +21,7 @@ public:
                       const QString &indexName,
                       RemoteSearch *remote = nullptr,
                       QObject *parent = nullptr);
+    ~LibraryOperations() override;
 
     LibrarySource *activeSource() const;
     LibraryModel *notes();
@@ -57,6 +59,38 @@ public:
     // Edits use Joplin field names. The API's notebookId is passed as parent_id.
     quint64 mutationLibraryId() const;
     quint64 updateNoteFromApi(quint64 libraryId, const QString &id, const QByteArray &ifMatch, const QVariantMap &edits, ApiWriteDone done);
+
+    struct ApiCreateRequest {
+        LibrarySource::CreateKind kind;
+        // Destination notebook on creates, or the note ID on an upload. Empty means root for a notebook.
+        QString target;
+        QString title;
+        QString markdown;
+        QByteArray ifMatch;
+        QString mediaType;
+        QByteArray fileBytes;
+    };
+    struct ApiCreateResult {
+        quint64 operationId;
+        LibrarySource::WriteStatus status;
+        QVariantMap item;
+        QByteArray etag;
+        QByteArray noteEtag;
+        QString location;
+        QString reason;
+    };
+    // Use the registration ID returned by authenticateBearer. Authorization must check the
+    // request and active grant each time it is called. On a successful replay it must also
+    // check current access to the returned item (the resource is scoped through the upload note).
+    // An empty item ID asks for authorization of the original request alone.
+    using CreateAuthorization = std::function<bool(const QString &itemId)>;
+    using ApiCreateDone = std::function<void(ApiCreateResult)>;
+    quint64 createFromApi(quint64 libraryId,
+                          const QString &clientId,
+                          const QByteArray &key,
+                          ApiCreateRequest request,
+                          CreateAuthorization authorize,
+                          ApiCreateDone done);
     Q_INVOKABLE void discardCreateDraft();
     // The ID of the open library's new note whose save was not confirmed, or an empty string.
     // Folio keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
@@ -98,6 +132,8 @@ protected:
     void enqueueMutation(quint64 libraryId, RunMutation run, MutationDone dropped);
 
 private:
+    class ApiCreate;
+    std::unique_ptr<ApiCreateJournal> createJournal;
     LibraryModel noteModel{LibraryModel::Kind::Notes, this};
     LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};
     SearchIndex index;

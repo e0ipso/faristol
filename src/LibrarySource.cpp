@@ -28,6 +28,21 @@ bool LibrarySource::supportsApiWrites() const
     return false;
 }
 
+QByteArray LibrarySource::mutationIdentity() const
+{
+    return {};
+}
+
+void LibrarySource::writePlannedCreate(PlannedCreate, bool, StillCurrent, WriteDone done)
+{
+    done({WriteStatus::BackendUnavailable, {}, tr("The selected library does not support this write.")});
+}
+
+void LibrarySource::readNoteForWrite(const QString &, StillCurrent, WriteDone done)
+{
+    done({WriteStatus::BackendUnavailable, {}, tr("The selected library does not support this write.")});
+}
+
 bool LibrarySource::collectingLocalSave() const
 {
     return collectingSave;

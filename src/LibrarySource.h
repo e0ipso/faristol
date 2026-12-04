@@ -38,6 +38,11 @@ public:
         BackendUnavailable,
         WriteUnconfirmed,
         LibraryChanged,
+        PermissionDenied,
+        IdempotencyKeyReused,
+        OperationInProgress,
+        RecoveryRequired,
+        PayloadTooLarge,
     };
     Q_ENUM(WriteStatus)
     struct WriteResult {
@@ -57,6 +62,25 @@ public:
     using StillCurrent = std::function<bool()>;
     virtual void writeNote(NoteWrite write, StillCurrent current, WriteDone done);
     virtual bool supportsApiWrites() const;
+    // The persistent backend identity complements the in-process library generation.
+    virtual QByteArray mutationIdentity() const;
+    enum class CreateKind {
+        Note,
+        Notebook,
+        Attachment
+    };
+    struct PlannedCreate {
+        CreateKind kind;
+        QString id;
+        QString parent;
+        QString title;
+        QString body;
+        QString mime;
+        QString extension;
+        QByteArray data;
+    };
+    virtual void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done);
+    virtual void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done);
     // The sample library and Scratchpad complete their legacy saves synchronously.
     bool collectingLocalSave() const;
     static QByteArray noteETag(const QVariantMap &note);

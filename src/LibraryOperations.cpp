@@ -1,4 +1,5 @@
 #include "LibraryOperations.h"
+#include "ApiCreateJournal.h"
 #include <QPointer>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
@@ -8,9 +9,12 @@ using namespace Qt::StringLiterals;
 
 LibraryOperations::LibraryOperations(const QString &indexDirectory, QObject *parent)
     : QObject(parent)
+    , createJournal(std::make_unique<ApiCreateJournal>(indexDirectory))
     , index(&noteModel, indexDirectory, this)
 {
 }
+
+LibraryOperations::~LibraryOperations() = default;
 
 LibraryOperations::LibraryOperations(LibrarySource &source, const QString &indexDirectory, const QString &indexName, RemoteSearch *remote, QObject *parent)
     : LibraryOperations(indexDirectory, parent)

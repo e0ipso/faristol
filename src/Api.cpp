@@ -1,4 +1,5 @@
 #include "Api.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QHttpMultiPart>
 #include <QJsonArray>
@@ -67,6 +68,27 @@ QVariantMap noteForReader(const QJsonObject &note)
     result.insert(u"editable"_s, reason.isEmpty());
     result.insert(u"read_only_reason"_s, reason);
     return result;
+}
+
+QHttpMultiPart *resourceForm(const QByteArray &data, const QString &title, const QString &mime, const QString &extension, const QString &id = {})
+{
+    auto *form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+    auto metadata = QJsonObject{{u"title"_s, title}};
+    if (!id.isEmpty())
+        metadata.insert(u"id"_s, id);
+    QHttpPart props;
+    props.setHeader(QNetworkRequest::ContentDispositionHeader, u"form-data; name=\"props\""_s);
+    props.setBody(QJsonDocument(metadata).toJson(QJsonDocument::Compact));
+    form->append(props);
+    QHttpPart content;
+    // The Data API takes the file extension from this name and the title from the props.
+    static const QRegularExpression asciiExtension(u"^[A-Za-z0-9]{1,16}$"_s);
+    const auto name = asciiExtension.match(extension).hasMatch() ? u"attachment."_s + extension : u"attachment"_s;
+    content.setHeader(QNetworkRequest::ContentDispositionHeader, QString(u"form-data; name=\"data\"; filename=\""_s + name + u'"'));
+    content.setHeader(QNetworkRequest::ContentTypeHeader, mime.isEmpty() ? u"application/octet-stream"_s : mime);
+    content.setBody(data);
+    form->append(content);
+    return form;
 }
 }
 
@@ -300,23 +322,7 @@ void Api::loadResource(QString id)
 void Api::createResource(QByteArray data, QVariantMap file, int requestId)
 {
     const auto revision = libraryRevision;
-    const auto title = file.value(u"title"_s).toString();
-    const auto mime = file.value(u"mime"_s).toString();
-    auto *form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
-    QHttpPart props;
-    props.setHeader(QNetworkRequest::ContentDispositionHeader, u"form-data; name=\"props\""_s);
-    props.setBody(QJsonDocument(QJsonObject{{u"title"_s, title}}).toJson(QJsonDocument::Compact));
-    form->append(props);
-    QHttpPart content;
-    // The Data API takes the file extension from this name and the title from the props. The
-    // name is plain ASCII, so header encoding never changes it.
-    static const QRegularExpression asciiExtension(u"^[A-Za-z0-9]{1,16}$"_s);
-    const auto extension = file.value(u"extension"_s).toString();
-    const auto name = asciiExtension.match(extension).hasMatch() ? u"attachment."_s + extension : u"attachment"_s;
-    content.setHeader(QNetworkRequest::ContentDispositionHeader, QString(u"form-data; name=\"data\"; filename=\""_s + name + u'"'));
-    content.setHeader(QNetworkRequest::ContentTypeHeader, mime.isEmpty() ? u"application/octet-stream"_s : mime);
-    content.setBody(data);
-    form->append(content);
+    auto *form = resourceForm(data, file.value(u"title"_s).toString(), file.value(u"mime"_s).toString(), file.value(u"extension"_s).toString());
     auto *reply = network.post(serviceRequest(credentials, u"resources"_s, {}, 0), form);
     form->setParent(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, requestId, revision]() {
@@ -843,6 +849,178 @@ void Api::saveNote(QString folder, QVariantMap original, QVariantMap edits)
 bool Api::supportsApiWrites() const
 {
     return true;
+}
+
+QByteArray Api::mutationIdentity() const
+{
+    // The Clipper token belongs to the Joplin profile. The listening port can change.
+    return credentials.token.isEmpty() ? QByteArray() : "clipper:" + QCryptographicHash::hash(credentials.token.toUtf8(), QCryptographicHash::Sha256);
+}
+
+void Api::readNoteForWrite(const QString &id, StillCurrent current, WriteDone done)
+{
+    const auto revision = libraryRevision;
+    request(
+        credentials,
+        u"notes/"_s + id,
+        noteFields,
+        0,
+        "GET",
+        {},
+        [=, this](QJsonObject note) {
+            if (current() && libraryRevision == revision && validNoteDetails(note) && note[u"id"_s].toString() == id)
+                done({WriteStatus::Confirmed, noteForReader(note), {}});
+            else
+                done({WriteStatus::BackendUnavailable, {}, tr("The note could not be verified in Joplin.")});
+        },
+        [done](int status) {
+            done({status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, requestFailureMessage(status)});
+        });
+}
+
+void Api::writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done)
+{
+    const auto connection = credentials;
+    const auto revision = libraryRevision;
+    const auto stillCurrent = [this, current, revision]() {
+        return current() && libraryRevision == revision;
+    };
+    if (plan.kind == CreateKind::Attachment) {
+        storePlannedResource(std::move(plan), confirmOnly, stillCurrent, std::move(done));
+        return;
+    }
+
+    const bool notebook = plan.kind == CreateKind::Notebook;
+    const auto collection = notebook ? u"folders"_s : u"notes"_s;
+    const QString path = collection + u'/' + plan.id;
+    const QString fields = notebook ? notebookFields + u",deleted_time,encryption_applied,share_id"_s : noteFields;
+    QJsonObject draft{{u"id"_s, plan.id}, {u"parent_id"_s, plan.parent}, {u"title"_s, plan.title}};
+    if (!notebook)
+        draft.insert(u"body"_s, plan.body);
+    const auto unconfirmed = [done](int) {
+        done({WriteStatus::WriteUnconfirmed, {}, tr("Joplin did not confirm the planned item.")});
+    };
+    const auto verify = [=](QJsonObject item) {
+        const bool matches = notebook ? item[u"id"_s] == draft[u"id"_s] && item[u"title"_s] == draft[u"title"_s]
+                && item[u"parent_id"_s] == draft[u"parent_id"_s] && item[u"updated_time"_s].toInteger() > 0 && item[u"deleted_time"_s].toInteger(-1) == 0
+                && item[u"encryption_applied"_s].toInteger(-1) == 0 && item[u"share_id"_s].isString() && item[u"share_id"_s].toString().isEmpty()
+                                      : matchesSavedNote(item, draft);
+        if (!stillCurrent())
+            unconfirmed(0);
+        else if (matches)
+            done({WriteStatus::Confirmed, notebook ? item.toVariantMap() : noteForReader(item), {}});
+        else
+            done({WriteStatus::RecoveryRequired, {}, tr("The planned item ID is occupied by a different Joplin item.")});
+    };
+    const auto post = [=, this]() {
+        const auto readBack = [=, this](int writeStatus) {
+            request(connection, path, fields, 0, "GET", {}, verify, [=](int readStatus) {
+                if (readStatus == 404 && stillCurrent() && (writeStatus == 400 || writeStatus == 413 || writeStatus == 422)) {
+                    done({writeStatus == 413 ? WriteStatus::PayloadTooLarge : WriteStatus::InvalidRequest, {}, requestFailureMessage(writeStatus)});
+                } else {
+                    unconfirmed(readStatus);
+                }
+            });
+        };
+        request(
+            connection,
+            collection,
+            {},
+            0,
+            "POST",
+            draft,
+            [readBack](QJsonObject) {
+                readBack(0);
+            },
+            readBack);
+    };
+    request(connection, path, fields, 0, "GET", {}, verify, [=, this](int status) {
+        // Only a definitive absence permits another POST to the planned ID.
+        if (status != 404 || !stillCurrent())
+            unconfirmed(status);
+        else if (notebook && plan.parent.isEmpty())
+            post();
+        else
+            verifyNotebook(connection, plan.parent, stillCurrent, post, done);
+    });
+}
+
+void Api::storePlannedResource(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done)
+{
+    const auto connection = credentials;
+    const QString path = u"resources/"_s + plan.id;
+    const auto fields = u"id,title,mime,size,encryption_applied,encryption_blob_encrypted,share_id"_s;
+    const WriteResult unconfirmed{WriteStatus::WriteUnconfirmed, {}, tr("Joplin did not confirm the planned attachment.")};
+    const auto verify = [=, this](QJsonObject item) {
+        if (!current()) {
+            done(unconfirmed);
+            return;
+        }
+        if (item[u"id"_s].toString() != plan.id || item[u"title"_s].toString() != plan.title || item[u"size"_s].toInteger(-1) != plan.data.size()
+            || item[u"encryption_applied"_s].toInteger(-1) != 0 || item[u"encryption_blob_encrypted"_s].toInteger(-1) != 0 || !item[u"share_id"_s].isString()
+            || !item[u"share_id"_s].toString().isEmpty()) {
+            done({WriteStatus::RecoveryRequired, {}, tr("The planned attachment does not match the stored Joplin item.")});
+            return;
+        }
+        // Joplin infers its MIME type from the file. The API response retains the original part type.
+        verifyResourceBytes(connection, plan, {{u"id"_s, plan.id}, {u"title"_s, plan.title}, {u"mime"_s, plan.mime}}, current, done);
+    };
+    request(connection, path, fields, 0, "GET", {}, verify, [=, this](int status) {
+        if (status != 404 || confirmOnly || !current()) {
+            done(unconfirmed);
+            return;
+        }
+        auto *form = resourceForm(plan.data, plan.title, plan.mime, plan.extension, plan.id);
+        auto *reply = network.post(serviceRequest(connection, u"resources"_s, {}, 0), form);
+        form->setParent(reply);
+        connect(reply, &QNetworkReply::finished, this, [=, this]() {
+            reply->deleteLater();
+            if (!current()) {
+                done(unconfirmed);
+                return;
+            }
+            request(connection, path, fields, 0, "GET", {}, verify, [done, unconfirmed](int) {
+                done(unconfirmed);
+            });
+        });
+    });
+}
+
+void Api::verifyResourceBytes(const Credentials &connection, const PlannedCreate &plan, QVariantMap metadata, StillCurrent current, WriteDone done)
+{
+    auto *reply = network.get(serviceRequest(connection, u"resources/"_s + plan.id + u"/file"_s, {}, 0));
+    reply->setReadBufferSize(64 * 1024);
+    struct Comparison {
+        qsizetype offset = 0;
+        bool mismatch = false;
+    };
+    const auto comparison = std::make_shared<Comparison>();
+    const auto consume = [reply, comparison, expected = plan.data]() {
+        while (!comparison->mismatch && reply->bytesAvailable()) {
+            const auto chunk = reply->read(64 * 1024);
+            if (chunk.isEmpty())
+                break;
+            comparison->mismatch = chunk.size() > expected.size() - comparison->offset
+                || QByteArrayView(chunk) != QByteArrayView(expected).sliced(comparison->offset, chunk.size());
+            comparison->offset += chunk.size();
+        }
+    };
+    connect(reply, &QIODevice::readyRead, reply, [=]() {
+        consume();
+        if (comparison->mismatch)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [=]() {
+        reply->deleteLater();
+        consume();
+        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (!current() || status / 100 != 2 || (reply->error() && !comparison->mismatch))
+            done({WriteStatus::WriteUnconfirmed, {}, tr("Joplin did not confirm the attachment bytes.")});
+        else if (comparison->mismatch || comparison->offset != plan.data.size())
+            done({WriteStatus::RecoveryRequired, {}, tr("The planned attachment has different bytes in Joplin.")});
+        else
+            done({WriteStatus::Confirmed, metadata, {}});
+    });
 }
 
 void Api::writeNote(NoteWrite write, StillCurrent current, WriteDone done)

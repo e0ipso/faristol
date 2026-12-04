@@ -35,6 +35,9 @@ public:
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
+    QByteArray mutationIdentity() const override;
+    void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
+    void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done) override;
     void discardCreateDraft() override;
     QString unconfirmedNote() const override;
     // Joplin's REST rows carry the `editable` flag that noteForReader sets.
@@ -110,6 +113,8 @@ private:
     std::array<QList<CallHandle>, 2> searches;
     QJsonObject submittedCreate;
     void createNote(const QString &folder, QJsonObject draft, StillCurrent current, WriteDone done);
+    void storePlannedResource(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done);
+    void verifyResourceBytes(const Credentials &connection, const PlannedCreate &plan, QVariantMap metadata, StillCurrent current, WriteDone done);
     void
     pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page, std::shared_ptr<QVariantList> rows, RowsReady ready, Failure failure);
     void verifyNotebook(const Credentials &connection, const QString &folder, StillCurrent current, std::function<void()> proceed, WriteDone done);

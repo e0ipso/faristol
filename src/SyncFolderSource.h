@@ -55,6 +55,9 @@ public:
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
+    QByteArray mutationIdentity() const override;
+    void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
+    void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done) override;
     void discardCreateDraft() override;
     QString unconfirmedNote() const override;
     bool editable(const QVariantMap &note) const override;
@@ -208,8 +211,12 @@ private:
     bool writableNotebook(const QString &id) const;
     WriteResult updateNote(const NoteWrite &write);
     WriteResult createNote(const QString &folder, const QString &title, const QString &body);
+    WriteResult storePlannedItem(const PlannedCreate &plan);
+    WriteResult storePlannedResource(const PlannedCreate &plan, bool confirmOnly) const;
+    WriteResult acceptStoredItem(const QString &id, const Item &item);
     // Checks the preflight bytes again before replacing the file, then verifies the saved bytes.
     WriteResult commitNote(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before);
+    WriteResult commitItem(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before, int type);
     // Writes `content` as the file `name`, a path in the folder, through temp/ in one rename. When
     // the file exists, `previous` describes it: the new file keeps its permissions and gets a later
     // mtime. Returns false, and removes the temporary file, when a step fails.
