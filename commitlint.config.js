@@ -12,7 +12,8 @@ const attributionPatterns = [
   /^Co-authored-by:/im,
   new RegExp(`^(?:Assisted-by|Generated-by|Made-with|Signed-off-by):.*${tool}`, 'imu'),
   new RegExp(`^${tool}-[\\w-]+:`, 'imu'),
-  new RegExp(`(?:Generated|Made) (?:with|by|using)\\b.*${tool}`, 'iu'),
+  new RegExp(`^[\\t ]*(?:🤖[\\t ]*|[-*>][\\t ]+)*(?:\\*{1,2}|_{1,2})?`
+    + `(?:Generated|Made) (?:with|by|using)\\b[^\\r\\n]*${tool}`, 'imu'),
 ];
 const ticketId = /\bJOPL-\d+\b/i;
 const hasAttribution = message => attributionPatterns.some(pattern => pattern.test(message));
