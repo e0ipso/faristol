@@ -35,6 +35,9 @@ TestCase {
     readonly property int progressBudget: 200
     readonly property int shelfBudget: 1000
     readonly property int stallBudget: 50
+    // Building Main stalls the progress window once (JOPL-0229): the owner accepted up to 200 ms
+    // during load instead of splitting Main into separately built parts.
+    readonly property int loadStallBudget: 200
     readonly property int memoryBudget: 400 * 1024
     readonly property int searchBudget: 200
     // The longest wait for one step (FOLIO_BENCH_STEP_LIMIT seconds); a step that takes longer
@@ -258,7 +261,7 @@ TestCase {
         record("First shelf paint after start" + phase, since(started, shelf), "ms", shelfBudget)
         if (shelf === null) {
             record("Every row listed after start" + phase, readyAt ? readyAt - started : null, "ms", null)
-            record("Longest GUI stall during load" + phase, endStalls(), "ms", stallBudget)
+            record("Longest GUI stall during load" + phase, endStalls(), "ms", loadStallBudget)
             return false
         }
         const deadline = Date.now() + stepLimit
@@ -272,7 +275,7 @@ TestCase {
         while (!indexed() && Date.now() < deadline)
             wait(5)
         record("Search index ready after start" + phase, indexed() ? Date.now() - started : null, "ms", null)
-        record("Longest GUI stall during load" + phase, endStalls(), "ms", stallBudget)
+        record("Longest GUI stall during load" + phase, endStalls(), "ms", loadStallBudget)
         // The shelf makes covers near its view only (JOPL-0214).
         record("Shelf cover delegates for " + win.shelfRows.count + " notebooks",
                countItems(findChild(win.contentItem, "shelf"), item => !!item.artwork && item.modelData !== undefined),

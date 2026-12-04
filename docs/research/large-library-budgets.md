@@ -11,7 +11,8 @@ to show their progress. Change a budget only with the product owner.
 | --- | --- |
 | First shelf paint, warm file cache | within 1 s of the start |
 | Progress shown, cold file cache | within 200 ms of the start |
-| GUI-thread stall during load, search, scrolling, or switching notebooks | no stall above 50 ms |
+| GUI-thread stall during search, scrolling, or switching notebooks | no stall above 50 ms |
+| GUI-thread stall during load | no stall above 200 ms (JOPL-0229) |
 | Steady resident memory with the 100,000-note library open | below 400 MB |
 | First page of search results, warm search index | within 200 ms |
 
