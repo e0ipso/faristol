@@ -73,7 +73,12 @@ expect_range() { # name event ref from to expected-base expected-status
     git log --format=%s "$6..$5" > "$dir/expected-subjects"
     GITHUB_EVENT_NAME=$2 GITHUB_REF=$3 FROM=$4 TO=$5 \
         bash -e "$dir/lint-commit-messages.sh" > "$dir/out" 2>&1 || status=$?
-    awk '/--- input ---$/ {getline; print}' "$dir/out" > "$dir/linted-subjects"
+    # Strip ANSI formatting from the subjects while keeping the raw diagnostics.
+    awk '/--- input ---$/ {
+        getline
+        gsub(/\033\[[0-9;]*m/, "")
+        print
+    }' "$dir/out" > "$dir/linted-subjects"
     if [ "$status" -eq "$7" ] && diff -u "$dir/expected-subjects" "$dir/linted-subjects"; then
         echo "ok - $1"
     else
