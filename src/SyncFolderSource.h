@@ -54,6 +54,9 @@ public:
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
+    void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
+    void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
+    void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
     QByteArray mutationIdentity() const override;
     void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
@@ -209,7 +212,7 @@ private:
         Item item;
     };
     std::optional<ItemFile> readTarget(const QString &id) const;
-    bool writableNotebook(const QString &id) const;
+    bool writableNotebook(const QString &id, bool notebookWrite = false) const;
     WriteResult updateNote(const NoteWrite &write);
     WriteResult createNote(const QString &folder, const QString &title, const QString &body);
     WriteResult storePlannedItem(const PlannedCreate &plan);

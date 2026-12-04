@@ -31,10 +31,50 @@ bool writable(const QVariantMap &item)
         && item.value(u"share_id"_s).toString().isEmpty();
 }
 
+template<typename Lookup>
+bool visibleNotebookUsing(const QString &root, QString id, Lookup lookup)
+{
+    bool granted = root.isEmpty();
+    QSet<QString> ancestors;
+    while (!id.isEmpty()) {
+        const auto item = lookup(id);
+        if (!live(item) || !item.contains(parentKey) || ancestors.contains(id))
+            return false;
+        ancestors.insert(id);
+        granted |= id == root;
+        id = item.value(parentKey).toString();
+    }
+    return granted && !ancestors.isEmpty();
+}
+
 void addSnapshotParents(QStringList &parents, const QVariantMap &path)
 {
     for (const auto &entry : path.value(u"entries"_s).toList())
         parents.append(entry.toMap().value(idKey).toString());
+}
+
+QVariantMap notebookWritePath(const LibrarySource::NotebookTree &tree, const QString &root, const QVariantMap &item)
+{
+    QHash<QString, QVariantMap> folders;
+    for (const auto &value : tree.folders) {
+        const auto folder = value.toMap();
+        folders.insert(folder.value(idKey).toString(), folder);
+    }
+    QVariantList entries;
+    auto current = item;
+    QSet<QString> seen;
+    while (!current.isEmpty()) {
+        const auto id = current.value(idKey).toString();
+        if (seen.contains(id))
+            return {};
+        seen.insert(id);
+        entries.prepend(QVariantMap{{idKey, id}, {u"title"_s, current.value(u"title"_s)}});
+        const auto parent = current.value(parentKey).toString();
+        if (id == root || parent.isEmpty())
+            return {{u"entries"_s, entries}, {u"complete"_s, parent.isEmpty()}};
+        current = folders.value(parent);
+    }
+    return {};
 }
 
 bool hasResource(const QVariantMap &note, const QString &id)
@@ -111,17 +151,9 @@ FolioApiAccess::Status FolioApiAccess::status() const
 
 bool FolioApiAccess::visibleNotebook(const FolioClientCredentials::Grant &grant, QString id) const
 {
-    bool granted = grant.root.isEmpty();
-    QSet<QString> ancestors;
-    while (!id.isEmpty()) {
-        const auto item = row(library->notebooks(), id);
-        if (!live(item) || !item.contains(parentKey) || ancestors.contains(id))
-            return false;
-        ancestors.insert(id);
-        granted |= id == grant.root;
-        id = item.value(parentKey).toString();
-    }
-    return granted && !ancestors.isEmpty();
+    return visibleNotebookUsing(grant.root, std::move(id), [this](const QString &id) {
+        return row(library->notebooks(), id);
+    });
 }
 
 bool FolioApiAccess::visibleNote(const FolioClientCredentials::Grant &grant, const QVariantMap &note) const
@@ -181,9 +213,9 @@ QVariantMap FolioApiAccess::projectNotebook(const FolioClientCredentials::Grant 
     return notebook;
 }
 
-void FolioApiAccess::readNotebook(const QString &id, ReadDone done) const
+void FolioApiAccess::readNotebook(const QString &id, ReadDone done, bool withRevision) const
 {
-    verifyPaths({id}, [request = *this, id, done = std::move(done)](Status checked) {
+    verifyPaths({id}, [request = *this, id, withRevision, done = std::move(done)](Status checked) {
         if (checked != Status::Confirmed) {
             done({checked, {}, {}});
             return;
@@ -193,8 +225,35 @@ void FolioApiAccess::readNotebook(const QString &id, ReadDone done) const
             done({access.status, {}, {}});
             return;
         }
-        auto item = request.projectNotebook(access.grant, row(request.library->notebooks(), id));
-        done({item.isEmpty() ? Status::ItemNotFound : Status::Confirmed, std::move(item), {}});
+        const auto summary = row(request.library->notebooks(), id);
+        if (!withRevision) {
+            auto item = request.projectNotebook(access.grant, summary);
+            done({item.isEmpty() ? Status::ItemNotFound : Status::Confirmed, std::move(item), {}});
+            return;
+        }
+        const auto parent = summary.value(parentKey).toString();
+        request.library->activeSource()->readNotebookForWrite(
+            id,
+            [request] {
+                return request.status() == Status::Confirmed;
+            },
+            [request, id, parent, done](LibrarySource::WriteResult result) {
+                const auto access = request.scope();
+                if (access.status != Status::Confirmed) {
+                    done({access.status, {}, {}});
+                    return;
+                }
+                if (result.status == Status::Confirmed) {
+                    result.etag = LibrarySource::noteETag(result.note);
+                    if (result.note.value(parentKey).toString() != parent || row(request.library->notebooks(), id).value(parentKey).toString() != parent)
+                        result.note.clear();
+                    else
+                        result.note = request.projectNotebook(access.grant, std::move(result.note));
+                    if (result.note.isEmpty())
+                        result = {Status::ItemNotFound, {}, {}};
+                }
+                done(std::move(result));
+            });
     });
 }
 
@@ -323,12 +382,37 @@ FolioApiAccess::Status FolioApiAccess::noteWrite(const Scope &access, const QVar
     return destination ? writableParent(access.grant, *destination, false) : Status::Confirmed;
 }
 
-FolioApiAccess::Status FolioApiAccess::notebookMutationScope(const QString &id, const std::optional<QString> &destination, QStringList &affected) const
+FolioApiAccess::Status FolioApiAccess::notebookMutationScope(const Scope &access,
+                                                             const QString &id,
+                                                             const std::optional<QString> &destination,
+                                                             const LibrarySource::NotebookTree &tree,
+                                                             const QStringList &paths)
 {
-    const auto access = scope();
     if (access.status != Status::Confirmed)
         return access.status;
-    if (!visibleNotebook(access.grant, id))
+
+    QHash<QString, QVariantMap> folders;
+    QMultiHash<QString, QString> children;
+    for (const auto &value : tree.folders) {
+        auto item = value.toMap();
+        const auto id = item.value(idKey).toString();
+        if (!live(item))
+            continue;
+        if (folders.contains(id))
+            return Status::BackendUnavailable;
+        children.insert(item.value(parentKey).toString(), id);
+        folders.insert(id, std::move(item));
+    }
+    const auto lookup = [&folders](const QString &id) {
+        return folders.value(id);
+    };
+    const auto visible = [&](const QString &id) {
+        return visibleNotebookUsing(access.grant.root, id, lookup);
+    };
+    const auto canWrite = [](const QVariantMap &item) {
+        return writable(item) && !item.value(u"is_shared"_s).toBool();
+    };
+    if (!visible(id))
         return Status::ItemNotFound;
     if (!access.grant.notebooksWrite)
         return Status::PermissionDenied;
@@ -337,64 +421,115 @@ FolioApiAccess::Status FolioApiAccess::notebookMutationScope(const QString &id, 
         // even if the caller supplies another notebook it can read.
         if (id == access.grant.root)
             return Status::PermissionDenied;
-        if (const auto allowed = writableParent(access.grant, *destination, true); allowed != Status::Confirmed)
-            return allowed;
-        for (auto parent = *destination; !parent.isEmpty(); parent = row(library->notebooks(), parent).value(parentKey).toString()) {
+        if (destination->isEmpty() && !access.grant.root.isEmpty())
+            return Status::PermissionDenied;
+        if (!destination->isEmpty() && !visible(*destination))
+            return Status::ItemNotFound;
+        if (!destination->isEmpty() && !canWrite(lookup(*destination)))
+            return Status::PermissionDenied;
+        for (auto parent = *destination; !parent.isEmpty(); parent = lookup(parent).value(parentKey).toString()) {
             if (parent == id)
                 return Status::InvalidParent;
         }
-        if (!destination->isEmpty())
-            affected.append(*destination);
+    }
+    for (const auto &parent : paths) {
+        if (parent.isEmpty() && !access.grant.root.isEmpty())
+            return Status::PermissionDenied;
+        if (!parent.isEmpty() && !visible(parent))
+            return Status::ItemNotFound;
     }
 
-    QMultiHash<QString, QVariantMap> children;
-    QMultiHash<QString, QVariantMap> notes;
-    for (const auto &value : library->notebooks()->rows()) {
-        auto item = value.toMap();
-        children.insert(item.value(parentKey).toString(), item);
-    }
-    for (const auto &value : library->notes()->rows()) {
-        auto item = value.toMap();
-        notes.insert(item.value(parentKey).toString(), item);
-    }
-    QList<QVariantMap> pending{row(library->notebooks(), id)};
+    QStringList pending{id};
     QSet<QString> seen;
     while (!pending.isEmpty()) {
-        const auto item = pending.takeLast();
-        const auto id = item.value(idKey).toString();
-        if (seen.contains(id) || !visibleNotebook(access.grant, id) || !writable(item))
+        const auto id = pending.takeLast();
+        if (seen.contains(id) || !canWrite(lookup(id)))
             return Status::PermissionDenied;
         seen.insert(id);
-        affected.append(id);
-        for (const auto &note : notes.values(id)) {
-            if (!visibleNote(access.grant, note) || !writable(note))
-                return Status::PermissionDenied;
-        }
         pending.append(children.values(id));
+    }
+    for (const auto &value : tree.notes) {
+        const auto note = value.toMap();
+        if (live(note) && seen.contains(note.value(parentKey).toString()) && !canWrite(note))
+            return Status::PermissionDenied;
     }
     return Status::Confirmed;
 }
 
 void FolioApiAccess::manageNotebook(const QString &id, std::optional<QString> destination, Checked done) const
 {
-    QStringList affected;
-    if (const auto allowed = notebookMutationScope(id, destination, affected); allowed != Status::Confirmed) {
-        done(allowed);
+    verifyNotebookMutation(id, destination, {}, [done = std::move(done)](Status status, LibrarySource::NotebookTree) {
+        done(status);
+    });
+}
+
+void FolioApiAccess::verifyNotebookMutation(const QString &id,
+                                            const std::optional<QString> &destination,
+                                            const QStringList &paths,
+                                            LibrarySource::NotebookTreeDone done) const
+{
+    if (const auto allowed = scope().status; allowed != Status::Confirmed) {
+        done(allowed, {});
         return;
     }
-    verifyPaths(affected, [request = *this, id, destination, affected, done = std::move(done)](Status verified) {
-        if (verified == Status::ItemNotFound) {
-            // Report the requested operation, without identifying a descendant.
-            done(Status::PermissionDenied);
-            return;
-        }
+    library->activeSource()->readNotebookTree(
+        [request = *this] {
+            return request.status() == Status::Confirmed;
+        },
+        [request = *this, id, destination, paths, done = std::move(done)](Status status, LibrarySource::NotebookTree tree) {
+            const auto access = request.scope();
+            if (access.status != Status::Confirmed)
+                status = access.status;
+            else if (status == Status::Confirmed)
+                status = notebookMutationScope(access, id, destination, tree, paths);
+            done(status, std::move(tree));
+        });
+}
+
+void FolioApiAccess::patchNotebook(const QString &id,
+                                   const QByteArray &key,
+                                   const QByteArray &ifMatch,
+                                   const QVariantMap &edits,
+                                   LibraryOperations::ApiWriteDone done) const
+{
+    const auto access = scope();
+    if (access.status != Status::Confirmed) {
+        done({0, access.status, {}, {}, {}});
+        return;
+    }
+    const auto destination = edits.contains(parentKey) ? std::optional(edits.value(parentKey).toString()) : std::nullopt;
+    const auto authorize = [request = *this, root = access.grant.root](const QVariantMap &) {
+        const auto latest = request.scope();
+        if (latest.status != Status::Confirmed)
+            return latest.status;
+        return latest.grant.notebooksWrite && latest.grant.root == root ? Status::Confirmed : Status::PermissionDenied;
+    };
+    // Admission leaves denied requests uncached. Check again in the shared queue,
+    // where earlier writes or Joplin itself may have changed the affected subtree.
+    manageNotebook(id, destination, [request = *this, id, key, ifMatch, edits, destination, authorize, root = access.grant.root, done](Status verified) {
+        if (verified == Status::Confirmed)
+            verified = authorize({});
         if (verified != Status::Confirmed) {
-            done(verified);
+            done({0, verified, {}, {}, {}});
             return;
         }
-        QStringList latest;
-        const auto allowed = request.notebookMutationScope(id, destination, latest);
-        done(allowed == Status::Confirmed && affected != latest ? Status::PermissionDenied : allowed);
+        const auto verifiedTree = std::make_shared<LibrarySource::NotebookTree>();
+        request.library->patchFromApi(
+            request.generation,
+            request.clientId,
+            key,
+            {true, id, edits, ifMatch, authorize},
+            [request, id, destination, verifiedTree](const QStringList &paths, Checked checked) {
+                request.verifyNotebookMutation(id, destination, paths, [verifiedTree, checked](Status status, LibrarySource::NotebookTree tree) {
+                    if (status == Status::Confirmed)
+                        *verifiedTree = std::move(tree);
+                    checked(status);
+                });
+            },
+            [verifiedTree, root](const QVariantMap &item) {
+                return notebookWritePath(*verifiedTree, root, item);
+            },
+            done);
     });
 }
 
@@ -486,11 +621,11 @@ void FolioApiAccess::patchNote(const QString &id,
                    done({0, checked, {}, {}, {}});
                    return;
                }
-               request.library->patchNoteFromApi(
+               request.library->patchFromApi(
                    request.generation,
                    request.clientId,
                    key,
-                   {{}, id, {}, edits, ifMatch, true, authorize},
+                   {false, id, edits, ifMatch, authorize},
                    verify,
                    snapshotPath,
                    [request, id, authorize, verify, done](LibraryOperations::ApiWriteResult result) {
@@ -560,9 +695,11 @@ void FolioApiAccess::create(const QByteArray &key,
                         return;
                     }
                     LibraryOperations::VerifyNoteParents verify;
-                    if (target.kind == Kind::Note) {
+                    if (target.kind != Kind::Attachment) {
                         verify = [scope](const QStringList &parents, Checked done) {
-                            scope.verifyPaths(parents, std::move(done));
+                            auto paths = parents;
+                            paths.removeAll(QString());
+                            scope.verifyPaths(paths, std::move(done));
                         };
                     }
                     scope.library->createFromApi(
@@ -582,9 +719,10 @@ void FolioApiAccess::create(const QByteArray &key,
                             QStringList paths;
                             if (!parent.isEmpty())
                                 paths.append(parent);
-                            if (target.kind == Kind::Notebook)
+                            if (target.kind == Kind::Notebook) {
                                 paths.append(id);
-                            else if (target.kind == Kind::Note) {
+                                addSnapshotParents(paths, result.notebookPath);
+                            } else if (target.kind == Kind::Note) {
                                 paths.append(row(scope.library->notes(), id).value(parentKey).toString());
                                 addSnapshotParents(paths, result.notebookPath);
                             }

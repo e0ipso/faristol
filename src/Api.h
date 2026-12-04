@@ -34,6 +34,9 @@ public:
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
     void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
+    void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
+    void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
+    void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
     QByteArray mutationIdentity() const override;
     void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
@@ -118,7 +121,13 @@ private:
     void verifyResourceBytes(const Credentials &connection, const PlannedCreate &plan, QVariantMap metadata, StillCurrent current, WriteDone done);
     void
     pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page, std::shared_ptr<QVariantList> rows, RowsReady ready, Failure failure);
-    void verifyNotebook(const Credentials &connection, const QString &folder, StillCurrent current, std::function<void()> proceed, WriteDone done);
+    void readTreePage(bool folders, int page, std::shared_ptr<NotebookTree> tree, StillCurrent current, NotebookTreeDone done);
+    void verifyNotebook(const Credentials &connection,
+                        const QString &folder,
+                        StillCurrent current,
+                        std::function<void()> proceed,
+                        WriteDone done,
+                        bool notebookWrite = false);
     // Checks that the draft's note is still in the draft's notebook, then activates the library.
     void verifyDraft(const std::shared_ptr<LibraryLoad> &library, const QVariantList &folders);
     void activateLibrary(const LibraryLoad &library, const QVariantList &folders);

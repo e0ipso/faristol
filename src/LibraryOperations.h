@@ -70,13 +70,20 @@ public:
 
     using SnapshotNotePath = std::function<QVariantMap(const QVariantMap &)>;
     using VerifyNoteParents = std::function<void(const QStringList &, std::function<void(LibrarySource::WriteStatus)>)>;
-    void patchNoteFromApi(quint64 libraryId,
-                          const QString &clientId,
-                          const QByteArray &key,
-                          LibrarySource::NoteWrite write,
-                          VerifyNoteParents verifyParents,
-                          SnapshotNotePath snapshotPath,
-                          ApiWriteDone done);
+    struct ApiPatchRequest {
+        bool notebook;
+        QString id;
+        QVariantMap edits;
+        QByteArray ifMatch;
+        LibrarySource::NoteAuthorization authorize;
+    };
+    void patchFromApi(quint64 libraryId,
+                      const QString &clientId,
+                      const QByteArray &key,
+                      ApiPatchRequest write,
+                      VerifyNoteParents verifyParents,
+                      SnapshotNotePath snapshotPath,
+                      ApiWriteDone done);
 
     struct ApiCreateRequest {
         LibrarySource::CreateKind kind;
@@ -156,7 +163,7 @@ protected:
 
 private:
     class ApiCreate;
-    class ApiNotePatch;
+    class ApiPatch;
     std::unique_ptr<ApiCreateJournal> createJournal;
     LibraryModel noteModel{LibraryModel::Kind::Notes, this};
     LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};

@@ -140,7 +140,7 @@ struct WriteFailure {
     Outcome outcome;
 };
 
-WriteFailure writeFailure(Status status)
+WriteFailure writeFailure(Status status, bool notebook)
 {
     switch (status) {
     case Status::AuthenticationRequired:
@@ -152,11 +152,17 @@ WriteFailure writeFailure(Status status)
     case Status::PermissionDenied:
         return {HttpStatus::Forbidden, u"permission_denied"_s, u"The client cannot write to this item."_s, Outcome::Denied};
     case Status::InvalidParent:
-        return {HttpStatus::UnprocessableEntity, u"invalid_move"_s, u"The destination notebook cannot accept this note."_s, Outcome::Denied};
+        return {HttpStatus::UnprocessableEntity,
+                u"invalid_move"_s,
+                notebook ? u"The destination notebook cannot accept this notebook."_s : u"The destination notebook cannot accept this note."_s,
+                Outcome::Denied};
     case Status::PreconditionRequired:
         return {HttpStatus::PreconditionRequired, u"precondition_required"_s, u"A current If-Match revision is required."_s, Outcome::Denied};
     case Status::StaleRevision:
-        return {HttpStatus::PreconditionFailed, u"stale_revision"_s, u"Read the note again before making changes."_s, Outcome::Conflict};
+        return {HttpStatus::PreconditionFailed,
+                u"stale_revision"_s,
+                notebook ? u"Read the notebook again before making changes."_s : u"Read the note again before making changes."_s,
+                Outcome::Conflict};
     case Status::IdempotencyKeyReused:
         return {HttpStatus::Conflict, u"idempotency_key_reused"_s, u"This key belongs to a different mutation."_s, Outcome::Conflict};
     case Status::OperationInProgress:
@@ -166,19 +172,26 @@ WriteFailure writeFailure(Status status)
     case Status::WriteUnconfirmed:
         return {HttpStatus::ServiceUnavailable, u"write_unconfirmed"_s, u"Retry the same request with the same key."_s, Outcome::Failed};
     case Status::PayloadTooLarge:
-        return {HttpStatus::PayloadTooLarge, u"payload_too_large"_s, u"The note exceeds the library's size limit."_s, Outcome::Denied};
+        return {HttpStatus::PayloadTooLarge,
+                u"payload_too_large"_s,
+                notebook ? u"The notebook exceeds the library's size limit."_s : u"The note exceeds the library's size limit."_s,
+                Outcome::Denied};
     case Status::InvalidRequest:
-        return {HttpStatus::BadRequest, u"invalid_request"_s, u"The note mutation request is invalid."_s, Outcome::Denied};
+        return {HttpStatus::BadRequest,
+                u"invalid_request"_s,
+                notebook ? u"The notebook mutation request is invalid."_s : u"The note mutation request is invalid."_s,
+                Outcome::Denied};
     default:
         return {HttpStatus::ServiceUnavailable, u"backend_unavailable"_s, u"The selected library cannot service this request."_s, Outcome::Failed};
     }
 }
 
-QFuture<Response> mutateNote(LibraryOperations &library,
+QFuture<Response> mutateItem(LibraryOperations &library,
                              const FolioApiAccess &access,
                              const QString &clientId,
                              const FolioHttpsListener::MutationSink &sink,
                              const QHttpServerRequest &request,
+                             bool notebook,
                              std::optional<QString> id)
 {
     auto promise = std::make_shared<QPromise<Response>>();
@@ -200,9 +213,10 @@ QFuture<Response> mutateNote(LibraryOperations &library,
                            failure.status));
     };
 
-    const auto initialOperation = id ? Operation::UpdateNote : Operation::CreateNote;
+    const auto initialOperation =
+        notebook ? (id ? Operation::UpdateNotebook : Operation::CreateNotebook) : (id ? Operation::UpdateNote : Operation::CreateNote);
     const auto itemId = id && validItemId(*id) ? *id : QString();
-    const auto invalid = writeFailure(Status::InvalidRequest);
+    const auto invalid = writeFailure(Status::InvalidRequest, notebook);
     const auto headers = request.headers();
     const auto contentTypes = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
     const auto keys = headers.values("Idempotency-Key");
@@ -212,11 +226,11 @@ QFuture<Response> mutateNote(LibraryOperations &library,
 
     const auto process = [&] {
         if (const auto status = access.status(); status != Status::Confirmed) {
-            reject(writeFailure(status), initialOperation, itemId);
+            reject(writeFailure(status, notebook), initialOperation, itemId);
             return;
         }
         if (id && itemId.isEmpty()) {
-            reject(writeFailure(Status::ItemNotFound), initialOperation, {});
+            reject(writeFailure(Status::ItemNotFound, notebook), initialOperation, {});
             return;
         }
         if (contentTypes.size() != 1 || contentTypes.constFirst().split(';').constFirst().trimmed().toLower() != "application/json") {
@@ -228,24 +242,27 @@ QFuture<Response> mutateNote(LibraryOperations &library,
 
         const auto json = QJsonDocument::fromJson(request.body());
         const auto object = json.object();
-        const auto notebookKey = u"notebookId"_s;
-        const auto operation = id && object.contains(notebookKey) ? Operation::MoveNote : initialOperation;
-        if (request.url().hasQuery() || object.isEmpty() || (!id && object.size() != 3)) {
+        const auto destinationKey = notebook ? u"parentId"_s : u"notebookId"_s;
+        const auto operation = id && object.contains(destinationKey) ? (notebook ? Operation::MoveNotebook : Operation::MoveNote) : initialOperation;
+        if (request.url().hasQuery() || object.isEmpty() || (!id && object.size() != (notebook ? 2 : 3))) {
             reject(invalid, operation, itemId);
             return;
         }
         QVariantMap edits;
         for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
             const auto value = it.value().toString();
-            if (!it.value().isString() || (it.key() != titleKey && it.key() != bodyKey && it.key() != notebookKey)
-                || (it.key() == titleKey && (value.contains(u'\n') || value.contains(u'\r'))) || (it.key() == notebookKey && !validItemId(value))) {
+            const bool destination = it.key() == destinationKey;
+            const bool root = notebook && destination && it.value().isNull();
+            if ((!root && !it.value().isString()) || (it.key() != titleKey && !destination && (notebook || it.key() != bodyKey))
+                || (it.key() == titleKey && ((notebook && value.isEmpty()) || value.contains(u'\n') || value.contains(u'\r')))
+                || (destination && !root && !validItemId(value))) {
                 reject(invalid, operation, itemId);
                 return;
             }
-            edits.insert(it.key() == notebookKey ? parentKey : it.key(), value);
+            edits.insert(destination ? parentKey : it.key(), value);
         }
         if (id && conditions.isEmpty()) {
-            reject(writeFailure(Status::PreconditionRequired), operation, itemId);
+            reject(writeFailure(Status::PreconditionRequired, notebook), operation, itemId);
             return;
         }
         if (keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch()
@@ -254,42 +271,49 @@ QFuture<Response> mutateNote(LibraryOperations &library,
             return;
         }
 
-        const auto done =
-            [library = QPointer<LibraryOperations>(&library), access, finish, reject, report, requestId, operation, itemId](Status status,
-                                                                                                                            const QVariantMap &note,
-                                                                                                                            const QByteArray &etag,
-                                                                                                                            const QVariantMap &path,
-                                                                                                                            const QString &location = {}) {
-                if (status != Status::Confirmed || !library) {
-                    reject(writeFailure(library ? status : Status::LibraryChanged), operation, itemId);
-                    return;
-                }
-                report(operation, note.value(idKey).toString(), Outcome::Succeeded);
-                auto response = projectItem(*library, notebookCatalog(access), note, false);
-                if (!path.isEmpty())
-                    response.insert(u"notebookPath"_s, QJsonObject::fromVariantMap(path));
-                response.insert(bodyKey, note.value(bodyKey).toString());
-                finish(apiResponse(std::move(response), requestId, location.isEmpty() ? HttpStatus::Ok : HttpStatus::Created, etag, location));
-            };
-        const auto snapshotPath = [library = QPointer<LibraryOperations>(&library), access](const QVariantMap &note) -> QVariantMap {
-            const auto parent = note.value(parentKey).toString();
+        const auto done = [library = QPointer<LibraryOperations>(&library), access, finish, reject, report, requestId, operation, itemId, notebook](
+                              Status status,
+                              const QVariantMap &item,
+                              const QByteArray &etag,
+                              const QVariantMap &path,
+                              const QString &location = {}) {
+            if (status != Status::Confirmed || !library) {
+                reject(writeFailure(library ? status : Status::LibraryChanged, notebook), operation, itemId);
+                return;
+            }
             const auto catalog = notebookCatalog(access);
-            return library && catalog.contains(parent) ? notebookPath(*library, catalog, parent).toVariantMap() : QVariantMap();
+            auto projected = item;
+            if (notebook) {
+                if (path.isEmpty())
+                    projected.insert(parentKey, catalog.value(item.value(idKey).toString()).value(parentKey));
+                else if (path.value(u"entries"_s).toList().size() <= 1)
+                    projected.insert(parentKey, QString());
+            }
+            auto response = projectItem(*library, catalog, projected, notebook);
+            if (!path.isEmpty())
+                response.insert(notebook ? u"path"_s : u"notebookPath"_s, QJsonObject::fromVariantMap(path));
+            if (!notebook)
+                response.insert(bodyKey, item.value(bodyKey).toString());
+            report(operation, item.value(idKey).toString(), Outcome::Succeeded);
+            finish(apiResponse(std::move(response), requestId, location.isEmpty() ? HttpStatus::Ok : HttpStatus::Created, etag, location));
+        };
+        const auto snapshotPath = [library = QPointer<LibraryOperations>(&library), access, notebook](const QVariantMap &item) -> QVariantMap {
+            const auto anchor = item.value(notebook ? idKey : parentKey).toString();
+            const auto catalog = notebookCatalog(access);
+            return library && catalog.contains(anchor) ? notebookPath(*library, catalog, anchor).toVariantMap() : QVariantMap();
         };
         if (id) {
-            access.patchNote(
-                *id,
-                keys.constFirst(),
-                conditions.constFirst(),
-                edits,
-                [done](const LibraryOperations::ApiWriteResult &result) {
-                    done(result.status, result.note, result.etag, result.notebookPath);
-                },
-                snapshotPath);
+            const auto patched = [done](const LibraryOperations::ApiWriteResult &result) {
+                done(result.status, result.note, result.etag, result.notebookPath);
+            };
+            if (notebook)
+                access.patchNotebook(*id, keys.constFirst(), conditions.constFirst(), edits, patched);
+            else
+                access.patchNote(*id, keys.constFirst(), conditions.constFirst(), edits, patched, snapshotPath);
         } else {
             access.create(
                 keys.constFirst(),
-                {LibrarySource::CreateKind::Note,
+                {notebook ? LibrarySource::CreateKind::Notebook : LibrarySource::CreateKind::Note,
                  edits.value(parentKey).toString(),
                  edits.value(titleKey).toString(),
                  edits.value(bodyKey).toString(),
@@ -377,12 +401,15 @@ public:
                     self->directRead(std::move(result), false);
                 });
             else
-                access.readNotebook(id, [self = shared_from_this()](LibrarySource::WriteResult result) {
-                    if (self->route == ReadRoute::Contents && result.status == Status::Confirmed)
-                        self->startPage();
-                    else
-                        self->directRead(std::move(result), true);
-                });
+                access.readNotebook(
+                    id,
+                    [self = shared_from_this()](LibrarySource::WriteResult result) {
+                        if (self->route == ReadRoute::Contents && result.status == Status::Confirmed)
+                            self->startPage();
+                        else
+                            self->directRead(std::move(result), true);
+                    },
+                    route == ReadRoute::Notebook);
         } else {
             startPage();
         }
@@ -481,14 +508,12 @@ private:
             return reject(Status::ReadOnly);
 
         loadNotebooks();
+        if (notebook)
+            notebooks.insert(id, result.note);
         auto item = project(result.note, notebook);
         if (!notebook)
             item.insert(bodyKey, result.note.value(bodyKey).toString());
-        // Note mutations compare the revision of the same backend representation.
-        auto revision = result.note;
-        if (notebook)
-            revision = library->notebooks()->get(id).toMap();
-        finish(std::move(item), HttpStatus::Ok, LibrarySource::noteETag(revision));
+        finish(std::move(item), HttpStatus::Ok, notebook ? result.etag : LibrarySource::noteETag(result.note));
     }
 
     QByteArray cursorSignature(QByteArrayView position) const
@@ -800,20 +825,33 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
            })) {
         return QCoreApplication::translate("FolioServer", "Could not register the HTTPS library read endpoints.");
     }
-    const auto write = [&library, &credentials, sink = mutationSink](const QHttpServerRequest &request, std::optional<QString> id = std::nullopt) {
-        const FolioApiAccess access(library, credentials, request.headers());
-        return mutateNote(library, access, access.clientId, sink, request, std::move(id));
-    };
+    const auto write =
+        [&library, &credentials, sink = mutationSink](const QHttpServerRequest &request, bool notebook, std::optional<QString> id = std::nullopt) {
+            const FolioApiAccess access(library, credentials, request.headers());
+            return mutateItem(library, access, access.clientId, sink, request, notebook, std::move(id));
+        };
     if (!http->route(u"/v1/notes"_s,
                      QHttpServerRequest::Method::Post,
                      context,
                      [write](const QHttpServerRequest &request) {
-                         return write(request);
+                         return write(request, false);
                      })
-        || !http->route(u"/v1/notes/<arg>"_s, QHttpServerRequest::Method::Patch, context, [write](const QString &id, const QHttpServerRequest &request) {
-               return write(request, id);
+        || !http->route(u"/v1/notes/<arg>"_s,
+                        QHttpServerRequest::Method::Patch,
+                        context,
+                        [write](const QString &id, const QHttpServerRequest &request) {
+                            return write(request, false, id);
+                        })
+        || !http->route(u"/v1/notebooks"_s,
+                        QHttpServerRequest::Method::Post,
+                        context,
+                        [write](const QHttpServerRequest &request) {
+                            return write(request, true);
+                        })
+        || !http->route(u"/v1/notebooks/<arg>"_s, QHttpServerRequest::Method::Patch, context, [write](const QString &id, const QHttpServerRequest &request) {
+               return write(request, true, id);
            })) {
-        return QCoreApplication::translate("FolioServer", "Could not register the HTTPS note write endpoints.");
+        return QCoreApplication::translate("FolioServer", "Could not register the HTTPS write endpoints.");
     }
     auto socket = std::make_unique<QSslServer>();
     socket->setProxy(QNetworkProxy::NoProxy);

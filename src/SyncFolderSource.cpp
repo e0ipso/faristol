@@ -891,10 +891,11 @@ std::optional<SyncFolderSource::ItemFile> SyncFolderSource::readTarget(const QSt
     return std::nullopt;
 }
 
-bool SyncFolderSource::writableNotebook(const QString &id) const
+bool SyncFolderSource::writableNotebook(const QString &id, bool notebookWrite) const
 {
     const auto found = readTarget(id);
     return found && found->item.type == folderType && !flag(found->item.fields, u"deleted_time"_s) && !flag(found->item.fields, u"encryption_applied"_s)
+        && (!notebookWrite || (!flag(found->item.fields, u"is_shared"_s) && !flag(found->item.fields, u"is_locked"_s)))
         && found->item.fields.value(u"share_id"_s).toString().isEmpty();
 }
 
@@ -952,6 +953,114 @@ void SyncFolderSource::readNoteForWrite(const QString &id, StillCurrent current,
         done({WriteStatus::ItemNotFound, {}, tr("The note is unavailable.")});
 }
 
+void SyncFolderSource::readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done)
+{
+    if (!current()) {
+        done({WriteStatus::LibraryChanged, {}, {}});
+        return;
+    }
+    const auto item = readTarget(id);
+    if (!item || item->item.type != folderType || flag(item->item.fields, u"deleted_time"_s))
+        done({WriteStatus::ItemNotFound, {}, {}});
+    else
+        done({WriteStatus::Confirmed, item->item.fields, {}});
+}
+
+void SyncFolderSource::readNotebookTree(StillCurrent current, NotebookTreeDone done)
+{
+    auto promise = std::make_shared<QPromise<std::optional<NotebookTree>>>();
+    auto *watcher = new QFutureWatcher<std::optional<NotebookTree>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, current, done, expected = generation] {
+        auto tree = watcher->result();
+        watcher->deleteLater();
+        if (!current() || expected != generation)
+            done(WriteStatus::LibraryChanged, {});
+        else if (!tree)
+            done(WriteStatus::BackendUnavailable, {});
+        else
+            done(WriteStatus::Confirmed, std::move(*tree));
+    });
+    watcher->setFuture(promise->future());
+    QThreadPool::globalInstance()->start([promise, folder = path] {
+        promise->start();
+        NotebookTree tree;
+        const QDir root(folder);
+        const auto files = root.entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::NoSort);
+        if (!root.exists() || !root.isReadable()) {
+            promise->addResult(std::nullopt);
+            promise->finish();
+            return;
+        }
+        for (const auto &file : files) {
+            if (!itemFileName().match(file.fileName()).hasMatch())
+                continue;
+            auto item = readItemMetadata(file, file.completeBaseName());
+            if (!item) {
+                promise->addResult(std::nullopt);
+                promise->finish();
+                return;
+            }
+            if (flag(item->fields, u"deleted_time"_s))
+                continue;
+            if (item->type == folderType)
+                tree.folders.append(std::move(item->fields));
+            else if (item->type == noteType)
+                tree.notes.append(std::move(item->fields));
+        }
+        promise->addResult(std::optional(std::move(tree)));
+        promise->finish();
+    });
+}
+
+void SyncFolderSource::writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done)
+{
+    if (!current()) {
+        done({WriteStatus::LibraryChanged, {}, {}});
+        return;
+    }
+    if (const auto problem = SyncTarget::writeProblem(path); !problem.isEmpty()) {
+        done({WriteStatus::BackendUnavailable, {}, problem});
+        return;
+    }
+    if (!writable) {
+        done({WriteStatus::ReadOnly, {}, {}});
+        return;
+    }
+    const auto before = readTarget(id);
+    if (!before || before->item.type != folderType) {
+        done({WriteStatus::ItemNotFound, {}, {}});
+        return;
+    }
+    if (noteETag(before->item.fields) != ifMatch) {
+        done({WriteStatus::StaleRevision, {}, {}});
+        return;
+    }
+    auto item = splitItem(before->content);
+    const auto title = edits.value(u"title"_s, before->item.fields.value(u"title"_s)).toString();
+    if (!item || title.isEmpty() || !validTitle(title)) {
+        done({WriteStatus::InvalidRequest, {}, {}});
+        return;
+    }
+    item->title = title;
+    const auto parent = edits.constFind(u"parent_id"_s);
+    if (parent != edits.cend()) {
+        if (!parent->toString().isEmpty() && !writableNotebook(parent->toString(), true)) {
+            done({WriteStatus::InvalidParent, {}, {}});
+            return;
+        }
+        setItemProperty(item->properties, u"parent_id"_s, parent->toString());
+    }
+    const auto stamp = joplinTime(nextTime(before->item.fields));
+    setItemProperty(item->properties, u"updated_time"_s, stamp);
+    setItemProperty(item->properties, u"user_updated_time"_s, stamp);
+    const auto content = serializeItem(*item);
+    if (content.size() > maxItemSize) {
+        done({WriteStatus::PayloadTooLarge, {}, {}});
+        return;
+    }
+    done(commitItem(id, content, before->file, before->content, folderType));
+}
+
 void SyncFolderSource::writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done)
 {
     if (!current()) {
@@ -982,14 +1091,15 @@ SyncFolderSource::WriteResult SyncFolderSource::storePlannedItem(const PlannedCr
             const auto &fields = existing->item.fields;
             const bool matches = fields.value(u"parent_id"_s).toString() == plan.parent && fields.value(u"title"_s).toString() == plan.title
                 && !flag(fields, u"deleted_time"_s) && !flag(fields, u"encryption_applied"_s) && fields.value(u"share_id"_s).toString().isEmpty()
-                && (notebook || (forReader(fields).value(u"editable"_s).toBool() && fields.value(u"body"_s).toString() == plan.body));
+                && (notebook ? !flag(fields, u"is_shared"_s) && !flag(fields, u"is_locked"_s)
+                             : forReader(fields).value(u"editable"_s).toBool() && fields.value(u"body"_s).toString() == plan.body);
             if (matches)
                 return acceptStoredItem(plan.id, existing->item);
         }
         return {WriteStatus::RecoveryRequired, {}, tr("The planned item ID is occupied by a different sync item.")};
     }
 
-    if ((!notebook || !plan.parent.isEmpty()) && !writableNotebook(plan.parent))
+    if ((!notebook || !plan.parent.isEmpty()) && !writableNotebook(plan.parent, notebook))
         return {WriteStatus::InvalidParent, {}, tr("The destination notebook could not be verified in the sync folder.")};
     const auto time = QDateTime::currentMSecsSinceEpoch();
     const auto content =

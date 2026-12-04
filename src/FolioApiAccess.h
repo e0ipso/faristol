@@ -24,7 +24,7 @@ public:
     // from visible candidates and pass details through the guarded reads.
     QVariantList notebooks() const;
     QVariantList noteSummaries() const;
-    void readNotebook(const QString &id, ReadDone done) const;
+    void readNotebook(const QString &id, ReadDone done, bool withRevision = false) const;
     void readNote(const QString &id, ReadDone done) const;
     // The injected reader is called only after the current note proves the reference.
     void readAttachment(const QString &noteId, const QString &resourceId, ResourceReader read, ReadDone done) const;
@@ -32,6 +32,8 @@ public:
     // An empty destination selects the library root. A missing destination leaves
     // the parent unchanged. Use for notebook updates and other subtree mutations.
     void manageNotebook(const QString &id, std::optional<QString> destination, Checked done) const;
+    void
+    patchNotebook(const QString &id, const QByteArray &key, const QByteArray &ifMatch, const QVariantMap &edits, LibraryOperations::ApiWriteDone done) const;
     void updateNote(const QString &id, const QByteArray &ifMatch, const QVariantMap &edits, LibraryOperations::ApiWriteDone done) const;
     void patchNote(const QString &id,
                    const QByteArray &key,
@@ -58,7 +60,13 @@ private:
     bool visibleNotebook(const FolioClientCredentials::Grant &grant, QString id) const;
     bool visibleNote(const FolioClientCredentials::Grant &grant, const QVariantMap &row) const;
     void verifyPaths(const QStringList &notebookIds, Checked done) const;
-    Status notebookMutationScope(const QString &id, const std::optional<QString> &destination, QStringList &affected) const;
+    static Status notebookMutationScope(const Scope &scope,
+                                        const QString &id,
+                                        const std::optional<QString> &destination,
+                                        const LibrarySource::NotebookTree &tree,
+                                        const QStringList &paths = {});
+    void
+    verifyNotebookMutation(const QString &id, const std::optional<QString> &destination, const QStringList &paths, LibrarySource::NotebookTreeDone done) const;
     Status writableParent(const FolioClientCredentials::Grant &grant, const QString &id, bool rootAllowed) const;
     Status noteWrite(const Scope &scope, const QVariantMap &row, std::optional<QString> destination) const;
     Status createPermission(const LibraryOperations::ApiCreateRequest &request, const QString &resultId) const;

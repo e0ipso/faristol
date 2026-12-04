@@ -22,6 +22,9 @@ namespace
 const auto noteFields = u"id,parent_id,title,body,created_time,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time,share_id"_s;
 // The notebook and note sort orders need the times of every listed notebook and note (JOPL-0156).
 const auto notebookFields = u"id,parent_id,title,icon,created_time,updated_time,encryption_applied,share_id,deleted_time"_s;
+const QString notebookWriteFields = notebookFields + u",user_created_time,user_updated_time,is_shared,master_key_id,user_data"_s;
+const auto notebookTreeFields = u"id,parent_id,title,deleted_time,encryption_applied,is_shared,share_id"_s;
+const auto notebookTreeNoteFields = u"id,parent_id,deleted_time,encryption_applied,is_locked,is_shared,share_id"_s;
 const QStringList noteListFields{u"id"_s,
                                  u"parent_id"_s,
                                  u"title"_s,
@@ -919,6 +922,130 @@ void Api::readNoteForWrite(const QString &id, StillCurrent current, WriteDone do
         });
 }
 
+void Api::readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done)
+{
+    const auto revision = libraryRevision;
+    request(
+        credentials,
+        u"folders/"_s + id,
+        notebookWriteFields,
+        0,
+        "GET",
+        {},
+        [this, revision, id, current, done](QJsonObject folder) {
+            if (!current() || libraryRevision != revision)
+                done({WriteStatus::LibraryChanged, {}, {}});
+            else if (folder.value(u"id"_s).toString() != id || !folder.value(u"title"_s).isString() || !folder.value(u"parent_id"_s).isString())
+                done({WriteStatus::BackendUnavailable, {}, {}});
+            else if (folder.value(u"deleted_time"_s).toInteger())
+                done({WriteStatus::ItemNotFound, {}, {}});
+            else
+                done({WriteStatus::Confirmed, folder.toVariantMap(), {}});
+        },
+        [done](int status) {
+            done({status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, {}});
+        });
+}
+
+void Api::readNotebookTree(StillCurrent current, NotebookTreeDone done)
+{
+    readTreePage(
+        true,
+        1,
+        std::make_shared<NotebookTree>(),
+        [this, current, revision = libraryRevision] {
+            return current() && libraryRevision == revision;
+        },
+        std::move(done));
+}
+
+void Api::readTreePage(bool folders, int page, std::shared_ptr<NotebookTree> tree, StillCurrent current, NotebookTreeDone done)
+{
+    request(
+        credentials,
+        folders ? u"folders"_s : u"notes"_s,
+        folders ? notebookTreeFields : notebookTreeNoteFields,
+        page,
+        "GET",
+        {},
+        [this, folders, page, tree, current, done](QJsonObject response) {
+            if (!current()) {
+                done(WriteStatus::LibraryChanged, {});
+                return;
+            }
+            if (!response.value(u"items"_s).isArray() || !response.value(u"has_more"_s).isBool()) {
+                done(WriteStatus::BackendUnavailable, {});
+                return;
+            }
+            auto &rows = folders ? tree->folders : tree->notes;
+            const auto items = response.value(u"items"_s).toArray();
+            for (const auto &value : items) {
+                auto item = value.toObject();
+                if (!validResourceId(item.value(u"id"_s).toString()) || !item.value(u"parent_id"_s).isString()) {
+                    done(WriteStatus::BackendUnavailable, {});
+                    return;
+                }
+                if (!item.value(u"deleted_time"_s).toInteger()) {
+                    item.remove(u"body"_s);
+                    rows.append(item.toVariantMap());
+                }
+            }
+            if (response.value(u"has_more"_s).toBool())
+                readTreePage(folders, page + 1, tree, current, done);
+            else if (folders)
+                readTreePage(false, 1, tree, current, done);
+            else
+                done(WriteStatus::Confirmed, std::move(*tree));
+        },
+        [done](int) {
+            done(WriteStatus::BackendUnavailable, {});
+        });
+}
+
+void Api::writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done)
+{
+    readNotebookForWrite(id, current, [this, id, edits, ifMatch, current, done](WriteResult head) {
+        if (head.status != WriteStatus::Confirmed) {
+            done(std::move(head));
+            return;
+        }
+        if (noteETag(head.note) != ifMatch) {
+            done({WriteStatus::StaleRevision, {}, {}});
+            return;
+        }
+        auto expected = head.note;
+        for (auto it = edits.cbegin(); it != edits.cend(); ++it)
+            expected.insert(it.key(), it.value());
+        expected.remove(u"updated_time"_s);
+        expected.remove(u"user_updated_time"_s);
+        const auto readBack = [this, id, current, done, expected, time = head.note.value(u"updated_time"_s).toLongLong()] {
+            readNotebookForWrite(id, current, [done, expected, time](WriteResult saved) {
+                auto actual = saved.note;
+                const auto updated = actual.value(u"updated_time"_s).toLongLong();
+                actual.remove(u"updated_time"_s);
+                actual.remove(u"user_updated_time"_s);
+                if (saved.status == WriteStatus::Confirmed && updated > time && actual == expected)
+                    done(std::move(saved));
+                else
+                    done({WriteStatus::WriteUnconfirmed, {}, {}});
+            });
+        };
+        request(
+            credentials,
+            u"folders/"_s + id,
+            {},
+            0,
+            "PUT",
+            QJsonObject::fromVariantMap(edits),
+            [readBack](QJsonObject) {
+                readBack();
+            },
+            [readBack](int) {
+                readBack();
+            });
+    });
+}
+
 void Api::writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done)
 {
     const auto connection = credentials;
@@ -934,18 +1061,19 @@ void Api::writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent 
     const bool notebook = plan.kind == CreateKind::Notebook;
     const auto collection = notebook ? u"folders"_s : u"notes"_s;
     const QString path = collection + u'/' + plan.id;
-    const QString fields = notebook ? notebookFields + u",deleted_time,encryption_applied,share_id"_s : noteFields;
+    const auto &fields = notebook ? notebookWriteFields : noteFields;
     QJsonObject draft{{u"id"_s, plan.id}, {u"parent_id"_s, plan.parent}, {u"title"_s, plan.title}};
     if (!notebook)
         draft.insert(u"body"_s, plan.body);
     const auto unconfirmed = [done](int) {
         done({WriteStatus::WriteUnconfirmed, {}, tr("Joplin did not confirm the planned item.")});
     };
-    const auto verify = [=](QJsonObject item) {
-        const bool matches = notebook ? item[u"id"_s] == draft[u"id"_s] && item[u"title"_s] == draft[u"title"_s]
-                && item[u"parent_id"_s] == draft[u"parent_id"_s] && item[u"updated_time"_s].toInteger() > 0 && item[u"deleted_time"_s].toInteger(-1) == 0
-                && item[u"encryption_applied"_s].toInteger(-1) == 0 && item[u"share_id"_s].isString() && item[u"share_id"_s].toString().isEmpty()
-                                      : matchesSavedNote(item, draft);
+    const auto verify = [=](const QJsonObject &item) {
+        const bool matches = notebook
+            ? item[u"id"_s] == draft[u"id"_s] && item[u"title"_s] == draft[u"title"_s] && item[u"parent_id"_s] == draft[u"parent_id"_s]
+                && item[u"updated_time"_s].toInteger() > 0 && item[u"deleted_time"_s].toInteger(-1) == 0 && item[u"encryption_applied"_s].toInteger(-1) == 0
+                && item[u"is_shared"_s].toInteger() == 0 && item[u"share_id"_s].isString() && item[u"share_id"_s].toString().isEmpty()
+            : matchesSavedNote(item, draft);
         if (!stillCurrent())
             unconfirmed(0);
         else if (matches)
@@ -982,7 +1110,7 @@ void Api::writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent 
         else if (notebook && plan.parent.isEmpty())
             post();
         else
-            verifyNotebook(connection, plan.parent, stillCurrent, post, done);
+            verifyNotebook(connection, plan.parent, stillCurrent, post, done, notebook);
     });
 }
 
@@ -1189,12 +1317,18 @@ void Api::writeNote(NoteWrite write, StillCurrent current, WriteDone done)
         verifyNotebook(connection, destination, stillCurrent, preflight, done);
 }
 
-void Api::verifyNotebook(const Credentials &connection, const QString &folder, StillCurrent current, std::function<void()> proceed, WriteDone done)
+void Api::verifyNotebook(const Credentials &connection,
+                         const QString &folder,
+                         StillCurrent current,
+                         std::function<void()> proceed,
+                         WriteDone done,
+                         bool notebookWrite)
 {
+    const auto fields = u"id,deleted_time,encryption_applied,share_id"_s;
     request(
         connection,
         u"folders/"_s + folder,
-        u"id,deleted_time,encryption_applied,share_id"_s,
+        notebookWrite ? QString(fields + u",is_shared"_s) : fields,
         0,
         "GET",
         {},
@@ -1202,7 +1336,8 @@ void Api::verifyNotebook(const Credentials &connection, const QString &folder, S
             if (!current()) {
                 done({WriteStatus::LibraryChanged, {}, tr("The Joplin library changed before Folio could save this note.")});
             } else if (folder.isEmpty() || head[u"id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0
-                       || head[u"encryption_applied"_s].toInteger() != 0 || !head[u"share_id"_s].toString().isEmpty()) {
+                       || head[u"encryption_applied"_s].toInteger() != 0 || (notebookWrite && head[u"is_shared"_s].toInteger() != 0)
+                       || !head[u"share_id"_s].toString().isEmpty()) {
                 done({WriteStatus::InvalidParent, {}, tr("The draft’s notebook could not be verified in Joplin.")});
             } else {
                 proceed();

@@ -262,6 +262,8 @@ private:
                 owner->addNotebook(item);
                 location = u"/v1/notebooks/"_s + plan.id;
                 etag = LibrarySource::noteETag(item);
+                if (owner && snapshotPath)
+                    notebookPath = snapshotPath(item);
             } else {
                 const bool upload = request.kind == Kind::Attachment;
                 const auto &note = upload ? linkedNote : item;
@@ -414,16 +416,16 @@ private:
     }
 };
 
-class LibraryOperations::ApiNotePatch : public std::enable_shared_from_this<ApiNotePatch>
+class LibraryOperations::ApiPatch : public std::enable_shared_from_this<ApiPatch>
 {
 public:
-    ApiNotePatch(LibraryOperations *owner,
-                 quint64 operationId,
-                 LibrarySource::NoteWrite write,
-                 VerifyNoteParents verifyParents,
-                 SnapshotNotePath snapshotPath,
-                 ApiWriteDone done,
-                 JournalRequest request)
+    ApiPatch(LibraryOperations *owner,
+             quint64 operationId,
+             ApiPatchRequest write,
+             VerifyNoteParents verifyParents,
+             SnapshotNotePath snapshotPath,
+             ApiWriteDone done,
+             JournalRequest request)
         : owner(owner)
         , operationId(operationId)
         , write(std::move(write))
@@ -444,7 +446,8 @@ public:
             reply(allowed);
             return;
         }
-        source->readNoteForWrite(write.id, this->current, [self](LibrarySource::WriteResult result) {
+        const auto read = write.notebook ? &LibrarySource::readNotebookForWrite : &LibrarySource::readNoteForWrite;
+        (source->*read)(write.id, this->current, [self](LibrarySource::WriteResult result) {
             if (self->owner)
                 self->checkParents(std::move(result));
         });
@@ -461,7 +464,7 @@ public:
 private:
     QPointer<LibraryOperations> owner;
     const quint64 operationId;
-    const LibrarySource::NoteWrite write;
+    const ApiPatchRequest write;
     const VerifyNoteParents verifyParents;
     const SnapshotNotePath snapshotPath;
     const ApiWriteDone done;
@@ -498,19 +501,28 @@ private:
             return;
         }
         const auto parent = result.note.value(u"parent_id"_s).toString();
-        QStringList parents{parent};
-        if (write.edits.contains(u"parent_id"_s))
+        const bool moving = write.edits.contains(u"parent_id"_s);
+        QStringList parents;
+        if (!write.notebook || moving)
+            parents.append(parent);
+        if (moving)
             parents.append(write.edits.value(u"parent_id"_s).toString());
         if (request.record.writeStarted) {
             const auto planned = proof();
-            if (planned.size() != 3 || !LibrarySource::validResourceId(planned.at(0).toString())) {
+            if (planned.size() != 3 || (!(write.notebook && planned.at(0).toString().isEmpty()) && !LibrarySource::validResourceId(planned.at(0).toString()))) {
                 reply(Status::RecoveryRequired);
                 return;
             }
             originalParent = planned.at(0).toString();
-            parents.append(originalParent);
+            if (!write.notebook || moving)
+                parents.append(originalParent);
         } else {
             originalParent = parent;
+        }
+        if (write.notebook) {
+            const auto path = request.record.outcome.value(u"notebook_path"_s).toMap().value(u"entries"_s).toList();
+            for (const auto &entry : path)
+                parents.append(entry.toMap().value(u"id"_s).toString());
         }
         const auto self = shared_from_this();
         verifyParents(parents, [self, note = std::move(result.note)](Status checked) {
@@ -533,7 +545,7 @@ private:
             reply(allowed);
             return;
         }
-        if (!source->editable(note)) {
+        if (!write.notebook && !source->editable(note)) {
             finish(Status::ReadOnly);
             return;
         }
@@ -562,6 +574,10 @@ private:
             auto expected = note;
             for (auto it = write.edits.cbegin(); it != write.edits.cend(); ++it)
                 expected.insert(it.key(), it.value());
+            if (write.notebook && expected == note) {
+                finish(Status::Confirmed, note);
+                return;
+            }
             request.record.writeStarted = true;
             request.record.writeProof =
                 QCborValue::fromVariant(QVariantList{originalParent, stateHash(expected), note.value(u"updated_time"_s).toLongLong()}).toCbor();
@@ -571,17 +587,28 @@ private:
             }
         }
         const auto self = shared_from_this();
-        auto guarded = write;
-        guarded.authorize = [authorize = write.authorize, expected = note.value(u"parent_id"_s).toString()](const QVariantMap &head) {
+        const auto written = [self](LibrarySource::WriteResult result) {
+            if (self->owner)
+                self->finish(result.status, result.note);
+        };
+        if (write.notebook) {
+            source->writeNotebook(
+                write.id,
+                write.edits,
+                write.ifMatch,
+                [self] {
+                    return self->current() && self->write.authorize({}) == Status::Confirmed;
+                },
+                written);
+            return;
+        }
+        const auto guard = [authorize = write.authorize, expected = note.value(u"parent_id"_s).toString()](const QVariantMap &head) {
             const auto allowed = authorize(head);
             if (allowed == Status::Confirmed && !head.isEmpty() && head.value(u"parent_id"_s).toString() != expected)
                 return Status::StaleRevision;
             return allowed;
         };
-        source->writeNote(std::move(guarded), current, [self](LibrarySource::WriteResult result) {
-            if (self->owner)
-                self->finish(result.status, result.note);
-        });
+        source->writeNote({{}, write.id, {}, write.edits, write.ifMatch, true, guard}, current, written);
     }
 
     void finish(Status status, const QVariantMap &note = {})
@@ -592,8 +619,12 @@ private:
         }
         const bool confirmed = status == Status::Confirmed;
         const auto etag = confirmed ? LibrarySource::noteETag(note) : QByteArray();
+        if (confirmed && write.notebook)
+            owner->notebookModel.upsert(note, LibraryModel::Place::Last);
+        if (!owner)
+            return;
         const auto notebookPath = confirmed && snapshotPath ? snapshotPath(note) : QVariantMap();
-        if (confirmed)
+        if (confirmed && !write.notebook)
             owner->reconcileSavedNote(note, true);
         if (!owner)
             return;
@@ -603,7 +634,11 @@ private:
             reply(Status::WriteUnconfirmed);
             return;
         }
-        reply(status, note, etag, notebookPath);
+        const auto authorized = write.notebook ? write.authorize(note) : Status::Confirmed;
+        if (authorized == Status::Confirmed)
+            reply(status, note, etag, notebookPath);
+        else
+            reply(authorized);
     }
 };
 
@@ -692,13 +727,13 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
     return id;
 }
 
-void LibraryOperations::patchNoteFromApi(quint64 expectedLibrary,
-                                         const QString &clientId,
-                                         const QByteArray &key,
-                                         LibrarySource::NoteWrite write,
-                                         VerifyNoteParents verifyParents,
-                                         SnapshotNotePath snapshotPath,
-                                         ApiWriteDone done)
+void LibraryOperations::patchFromApi(quint64 expectedLibrary,
+                                     const QString &clientId,
+                                     const QByteArray &key,
+                                     ApiPatchRequest write,
+                                     VerifyNoteParents verifyParents,
+                                     SnapshotNotePath snapshotPath,
+                                     ApiWriteDone done)
 {
     const auto id = ++nextApiOperation;
     const auto identity = active ? active->mutationIdentity() : QByteArray();
@@ -706,14 +741,15 @@ void LibraryOperations::patchNoteFromApi(quint64 expectedLibrary,
         done({id, Status::BackendUnavailable, {}, {}, {}});
         return;
     }
-    const auto hash = digest(QCborValue::fromVariant(QVariantList{u"PATCH"_s, write.id, write.ifMatch, write.edits}).toCbor());
+    const auto route = write.notebook ? u"PATCH /v1/notebooks"_s : u"PATCH"_s;
+    const auto hash = digest(QCborValue::fromVariant(QVariantList{route, write.id, write.ifMatch, write.edits}).toCbor());
     auto admission = reserveRequest(*createJournal, clientId, identity, key, hash, write.id);
     if (admission.status != Status::Confirmed) {
         done({id, admission.status, {}, {}, admission.reason});
         return;
     }
     auto operation =
-        std::make_shared<ApiNotePatch>(this, id, std::move(write), std::move(verifyParents), std::move(snapshotPath), std::move(done), std::move(admission));
+        std::make_shared<ApiPatch>(this, id, std::move(write), std::move(verifyParents), std::move(snapshotPath), std::move(done), std::move(admission));
     enqueueMutation(
         expectedLibrary,
         [this, operation, identity](LibrarySource *source, LibrarySource::StillCurrent current, MutationDone settled) {

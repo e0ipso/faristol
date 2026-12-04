@@ -50,6 +50,7 @@ public:
         WriteStatus status;
         QVariantMap note;
         QString reason;
+        QByteArray etag{};
     };
     using NoteAuthorization = std::function<WriteStatus(const QVariantMap &)>;
     struct NoteWrite {
@@ -65,7 +66,15 @@ public:
     using StillCurrent = std::function<bool()>;
     using NotebookPath = QList<QPair<QString, QString>>;
     using PathVerified = std::function<void(bool)>;
+    struct NotebookTree {
+        QVariantList folders;
+        QVariantList notes;
+    };
+    using NotebookTreeDone = std::function<void(WriteStatus, NotebookTree)>;
     virtual void writeNote(NoteWrite write, StillCurrent current, WriteDone done);
+    virtual void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done);
+    virtual void readNotebookTree(StillCurrent current, NotebookTreeDone done);
+    virtual void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done);
     virtual bool supportsApiWrites() const;
     // The persistent backend identity complements the in-process library generation.
     virtual QByteArray mutationIdentity() const;

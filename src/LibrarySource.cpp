@@ -43,6 +43,21 @@ void LibrarySource::readNoteForWrite(const QString &, StillCurrent, WriteDone do
     done({WriteStatus::BackendUnavailable, {}, tr("The selected library does not support this write.")});
 }
 
+void LibrarySource::readNotebookForWrite(const QString &, StillCurrent, WriteDone done)
+{
+    done({WriteStatus::BackendUnavailable, {}, {}});
+}
+
+void LibrarySource::readNotebookTree(StillCurrent, NotebookTreeDone done)
+{
+    done(WriteStatus::BackendUnavailable, {});
+}
+
+void LibrarySource::writeNotebook(const QString &, const QVariantMap &, const QByteArray &, StillCurrent, WriteDone done)
+{
+    done({WriteStatus::BackendUnavailable, {}, {}});
+}
+
 void LibrarySource::verifyApiNotebookPath(NotebookPath, StillCurrent, PathVerified done)
 {
     done(false);
