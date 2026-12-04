@@ -620,6 +620,36 @@ TestCase {
         return textEdit.positionToRectangle(index).height
     }
 
+    function test_readerKeepsTextAfterAngleBracketPlaceholders() {
+        const markdown = "# File setup\n\n1. Choose <local folder> and continue.\n2. Select the file.\n" +
+            "3. Use <file-name> to label it.\n4. Confirm the choice.\n\n" +
+            "## Next steps\n\n- Review the result.\n- Keep a copy.\n\n" +
+            "Use <strong>this label</strong> here.\n\nLine before<br>Line after\n\n" +
+            "Keep `<local folder>` in code, \\<file-name> as escaped text, and [the manual](<manual>) as a link.\n\n" +
+            "    Example <file-name>\n\n>     Quoted example <file-name>\n\n" +
+            "```text\n<file-name>\n```\n\nFinished."
+        open(markdown)
+        const parts = findVisibleItems(findChild(win.contentItem, "readerScroll"), item => item.objectName === "noteBody")
+        const rendered = parts.map(part => part.getText(0, part.length)).join("\n")
+        for (const text of ["Choose <local folder> and continue.", "Select the file.", "Use <file-name> to label it.",
+                            "Confirm the choice.", "Next steps", "Review the result.", "Keep a copy.",
+                            "Use this label here.", "Line before", "Line after",
+                            "Keep <local folder> in code, <file-name> as escaped text, and the manual as a link.",
+                            "Example <file-name>", "Quoted example <file-name>", "Finished."])
+            verify(rendered.includes(text), text + " is visible in the reader: " + JSON.stringify(rendered))
+        verify(readerPresentation("Select the file.").listIndent > 0)
+        verify(readerPresentation("Review the result.").listIndent > 0)
+        const reader = parts[0]
+        verify(reader.getFormattedText(0, reader.length).includes("**this label**"), "paired HTML keeps its formatting")
+        tryVerify(() => reader.links.some(link =>
+            link.href === "manual" && reader.getText(link.start, link.end) === "the manual"))
+
+        keyClick(Qt.Key_F2)
+        const editor = findChild(win.contentItem, "draftBody")
+        tryCompare(editor, "activeFocus", true)
+        compare(editor.text, markdown, "The original Markdown is preserved")
+    }
+
     // The reader and the editor apply one note style (JOPL-0165): every element has the same
     // block margins, list indent, fonts, colours and table borders, and code blocks have the same
     // fill, accent, label and inset. The style changes no saved Markdown.
@@ -1341,7 +1371,8 @@ TestCase {
         tryCompare(title, "activeFocus", true)
         compare(findChild(win.contentItem, "draftContext").text, "New note in Fixture notebook")
         compare(state.text, "Add a title to save")
-        verify(!findVisibleItem(win.contentItem, item => item instanceof Controls.ItemDelegate && item.highlighted))
+        const sidebarNotes = findChild(win.contentItem, "sidebarList")
+        verify(!findVisibleItem(sidebarNotes, item => item instanceof Controls.ItemDelegate && item.highlighted))
         title.text = "Draft title"
         compare(state.text, "Not saved yet")
         verify(save.enabled)

@@ -1,5 +1,6 @@
 #include "MarkdownText.h"
 #include "MarkdownImport.h"
+#include "MarkdownSource.h"
 #include "MarkdownStyle.h"
 #include <QImage>
 #include <QPixmap>
@@ -105,7 +106,7 @@ void MarkdownText::load(const QString &markdown)
     // TextEdit shapes and lays it out once, not after the import and again after the style. A part
     // of a long note then takes less of a frame (JOPL-0217).
     QTextDocument staging;
-    staging.setMarkdown(markdown, MarkdownImport::features);
+    staging.setMarkdown(MarkdownSource::escapeUnmatchedHtml(markdown), MarkdownImport::features);
     if (m_style)
         m_style->apply(&staging);
     replaceContent(document, &staging);

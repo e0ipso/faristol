@@ -40,6 +40,9 @@ QString referenceDefinitions(const QString &body);
 // indented block or an HTML block that runs across blank lines.
 QStringList chunks(const QString &body, qsizetype size);
 
+// Keeps unmatched HTML-like text visible when importing a Markdown section for display.
+QString escapeUnmatchedHtml(const QString &text);
+
 // Source spans in a rich segment that load as source text: images (a video shows as its
 // Markdown image syntax), inline HTML, footnote references and inline math. Each span becomes
 // one Private Use Area character; spans holds the replaced source in order. Returns false when

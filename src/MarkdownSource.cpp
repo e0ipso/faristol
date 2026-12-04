@@ -1,4 +1,5 @@
 #include "MarkdownSource.h"
+#include <QHash>
 #include <QRegularExpression>
 #include <algorithm>
 
@@ -240,6 +241,97 @@ QStringList chunks(const QString &body, qsizetype size)
     if (!current.isEmpty() || out.isEmpty())
         out.append(current);
     return out;
+}
+
+QString escapeUnmatchedHtml(const QString &text)
+{
+    if (!text.contains(u'<'))
+        return text;
+
+    // Ignore angle brackets inside code, escapes, HTML comments and Markdown link destinations.
+    // NoteSections already extracts standalone fenced blocks, but containers can still hold them.
+    static const QRegularExpression tokens(
+        uR"rx(
+            ^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?<fence>~{3,})[^\r\n]*\R
+                [\s\S]*?(?:^[ \t>]*\k<fence>~*[ \t]*\r?$|\z)
+          | (?:\A|^[ \t]*\r?\n)(?:(?:[ ]{4}|\t)[^\r\n]*(?:\r?\n|\z))+
+          | ^[ ]{0,3}(?:>[ \t]?+[ ]{0,3})*>[ \t]?+(?:[ ]{4}|\t)[^\r\n]*
+          | (?<!`)(?<ticks>`+)(?!`)[\s\S]*?(?<!`)\k<ticks>(?!`)
+          | \\[^\r\n]
+          | <!--[\s\S]*?(?:-->|\z)
+          | \]\([ \t\r\n]*<[^<>\r\n]*>
+          | ^[ ]{0,3}\[[^\]\r\n]+\]:[ \t]*(?:\r?\n[ \t]*)?<[^<>\r\n]*>
+          | <(?<close>/)?(?<name>[A-Za-z][A-Za-z0-9-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>
+        )rx"_s,
+        QRegularExpression::ExtendedPatternSyntaxOption | QRegularExpression::MultilineOption);
+    static const QStringList voidElements{
+        u"area"_s,
+        u"base"_s,
+        u"br"_s,
+        u"col"_s,
+        u"embed"_s,
+        u"hr"_s,
+        u"img"_s,
+        u"input"_s,
+        u"link"_s,
+        u"meta"_s,
+        u"param"_s,
+        u"source"_s,
+        u"track"_s,
+        u"wbr"_s,
+    };
+
+    enum class Treatment {
+        Literal,
+        Keep,
+        CloseVoid
+    };
+    struct Tag {
+        qsizetype start;
+        qsizetype end;
+        Treatment treatment;
+    };
+    QList<Tag> tags;
+    QHash<QString, QList<qsizetype>> openings;
+    auto matches = tokens.globalMatch(text);
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        if (match.capturedStart(u"name"_s) < 0 || match.capturedView().endsWith(u"/>"_s))
+            continue;
+        const QString name = match.captured(u"name"_s).toLower();
+        auto treatment = Treatment::Literal;
+        if (match.capturedStart(u"close"_s) >= 0) {
+            auto opening = openings.find(name);
+            if (opening != openings.end() && !opening->isEmpty()) {
+                tags[opening->takeLast()].treatment = Treatment::Keep;
+                treatment = Treatment::Keep;
+            }
+        } else if (voidElements.contains(name)) {
+            treatment = Treatment::CloseVoid;
+        } else {
+            openings[name].append(tags.size());
+        }
+        tags.append({match.capturedStart(), match.capturedEnd(), treatment});
+    }
+
+    // Qt buffers following text until the number of opened and closed HTML tags matches. Escape
+    // unmatched pseudo-tags such as <file-name>, and explicitly close void tags such as <br>.
+    QString result;
+    const QStringView source(text);
+    qsizetype cursor = 0;
+    for (const Tag &tag : tags) {
+        if (tag.treatment == Treatment::Keep)
+            continue;
+        if (tag.treatment == Treatment::CloseVoid) {
+            result += source.sliced(cursor, tag.end - cursor - 1);
+            result += u"/>"_s;
+        } else {
+            result += source.sliced(cursor, tag.start - cursor);
+            result += source.sliced(tag.start, tag.end - tag.start).toString().toHtmlEscaped();
+        }
+        cursor = tag.end;
+    }
+    return cursor ? result + source.sliced(cursor) : text;
 }
 
 bool protect(const QString &text, QString *protectedText, QStringList *spans)
