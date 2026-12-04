@@ -311,4 +311,43 @@ TestCase {
         compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
         compare(win.emoji(win.byId.get("work")), "🦐")
     }
+
+    function test_sidebarGearChangesAndResetsCurrentCover() {
+        fixture.setSetting("Shelf/cardSize", "none")
+        openFixtureLibrary()
+        win.openBook(win.byId.get("work"))
+        tryVerify(() => win.book?.id === "work" && !win.pending)
+
+        const gear = findChild(win.contentItem, "configureNotebook")
+        verify(gear, "The notebook title has a configure button")
+        tryVerify(() => gear.visible && gear.enabled)
+        verify(waitForPolish(win))
+        mouseClick(gear)
+        const menu = windowObject("coverMenu")
+        tryCompare(menu, "opened", true)
+        compare(menu.book.id, "work")
+        const change = menu.itemAt(0)
+        const reset = menu.itemAt(1)
+        verify(!reset.enabled)
+        mouseClick(change)
+
+        const picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        compare(picker.book.id, "work")
+        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === "Cover 10")
+        verify(choice)
+        choice.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        tryCompare(picker, "visible", false)
+        const header = findChild(win.contentItem, "sidebarJacket")
+        tryCompare(header, "motif", 9)
+
+        gear.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        tryCompare(menu, "opened", true)
+        verify(reset.enabled)
+        mouseClick(reset)
+        tryCompare(menu, "visible", false)
+        tryCompare(header, "motif", 0)
+    }
 }

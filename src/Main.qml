@@ -3020,18 +3020,38 @@ C.ApplicationWindow {
                                 spot:sidebar.artwork?.spot ?? "transparent"
                                 motif:sidebar.artwork?.motif ?? 0
                             }
-                            Txt {
-                                id:sidebarTitle
-                                readonly property string fullText:win.book ? win.label(win.book) : ""
-                                objectName:"sidebarTitle"
+                            Item {
                                 Layout.fillWidth:true;Layout.leftMargin:sidebar.inset;Layout.rightMargin:sidebar.inset
                                 Layout.topMargin:sidebar.inset;Layout.bottomMargin:K.Units.smallSpacing
-                                // The title wraps only between words; a word wider than the line is elided (JOPL-0206).
-                                text:win.fitWords(fullText,titleMetrics,width-leftPadding-rightPadding)
-                                Accessible.name:fullText
-                                maximumLineCount:2;elide:Text.ElideRight
-                                font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.WordWrap
-                                FontMetrics {id:titleMetrics;font:sidebarTitle.font}
+                                implicitHeight:Math.max(sidebarTitle.implicitHeight,notebookSettings.implicitHeight)
+                                Txt {
+                                    id:sidebarTitle
+                                    readonly property string fullText:win.book ? win.label(win.book) : ""
+                                    objectName:"sidebarTitle"
+                                    anchors.top:parent.top;anchors.left:parent.left;anchors.right:notebookSettings.left
+                                    anchors.rightMargin:K.Units.smallSpacing
+                                    // The title wraps only between words; a word wider than the line is elided (JOPL-0206).
+                                    text:win.fitWords(fullText,titleMetrics,width-leftPadding-rightPadding)
+                                    Accessible.name:fullText
+                                    maximumLineCount:2;elide:Text.ElideRight
+                                    font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.65);wrapMode:Text.WordWrap
+                                    FontMetrics {id:titleMetrics;font:sidebarTitle.font}
+                                }
+                                Action {
+                                    id:notebookSettings
+                                    objectName:"configureNotebook"
+                                    anchors.top:parent.top;anchors.right:parent.right
+                                    display:C.AbstractButton.IconOnly
+                                    text:qsTr("Configure notebook")
+                                    Accessible.name:text
+                                    icon.name:win.themedIcon("configure")
+                                    C.ToolTip.visible:hovered || visualFocus
+                                    enabled:!!win.book && !win.pending && !win.editing
+                                    onClicked:coverMenu.show(win.book, notebookSettings, 0, notebookSettings.height)
+                                    Keys.onTabPressed: event => {
+                                        event.accepted = win.focusSidebarRow(win.stepSidebarRow(-1, 1))
+                                    }
+                                }
                             }
                             ListView {
                                 id:toc
@@ -4228,7 +4248,7 @@ C.ApplicationWindow {
         onAccepted:win.chooseSyncFolder(selectedFolder)
         onRejected:win.restoreFocus("view")
     }
-    // Actions for one notebook card (JOPL-0069).
+    // Cover actions shared by shelf cards and the open notebook's sidebar.
     C.Menu {
         id:coverMenu
         objectName:"coverMenu"

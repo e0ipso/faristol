@@ -860,11 +860,14 @@ TestCase {
         tryVerify(() => win.book?.id === "bravo")
         const title = visibleItem(item => item.objectName === "sidebarTitle", "Sidebar title")
         const sidebar = findChild(win.contentItem, "notebookSidebar")
+        const gear = visibleItem(item => item.objectName === "configureNotebook", "Notebook settings", sidebar)
         const list = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar", sidebar)
         const jacket = visibleItem(item => item.objectName === "sidebarJacket", "Sidebar banner", sidebar)
         // The banner is a strip, not a cover.
         verify(jacket.height > 0)
         verify(jacket.height <= sidebar.width * .25, "Banner height " + jacket.height)
+        verify(title.mapToItem(sidebar, title.width, 0).x <= gear.mapToItem(sidebar, 0, 0).x)
+        verify(gear.mapToItem(sidebar, gear.width, 0).x <= sidebar.width, "Settings button fits the sidebar")
         const mixedWidth = sidebar.width
 
         for (const id of ["proc", "tickets"]) {
@@ -883,6 +886,7 @@ TestCase {
         // Parent, child and note actions stay keyboard reachable with visible focus.
         focusByTab(visibleItem(item => item.objectName === "sidebarParent", "Parent action", sidebar),
                    "Parent action")
+        focusByTab(gear, "Notebook settings")
         const procedures = sidebarEntry("proc", list)
         focusByTab(procedures, "Child notebook")
         verify(procedures.mapToItem(sidebar, procedures.width, 0).x <= sidebar.width)
