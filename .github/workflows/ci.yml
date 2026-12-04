@@ -30,13 +30,20 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # The pull request's commits, or the pushed ones. After a force push the old tip is gone,
-      # so only the last commit is linted.
+      # Lint the pull request or push range. If the old tip is unavailable, lint HEAD only.
       - name: Lint commit messages
         env:
           FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
           TO: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          policy_commit=3741aff5147553761b078ec3856307eb1d7758b3
+          # Only the recorded main rollout push can skip history before the policy commit.
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] &&
+             [ "$FROM" = a07c3369c78fc381ea34dbd227682e20080f78fe ] &&
+             git merge-base --is-ancestor "$policy_commit" "$TO"; then
+            FROM="$policy_commit^"
+          fi
+
           if git cat-file -e "$FROM^{commit}" 2>/dev/null; then
             npx --no -- commitlint --from "$FROM" --to "$TO" --verbose
           else
