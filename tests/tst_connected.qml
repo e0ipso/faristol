@@ -2007,10 +2007,20 @@ TestCase {
     }
 
     function visibleArtwork(title) {
-        const view = win.onShelf ? findChild(win.contentItem, "shelf") : win.contentItem
         let jacket
-        tryVerify(() => !!(jacket = findVisibleItem(view, item =>
-            item instanceof Folio.Jacket && !!findVisibleText(item.parent, title))), 5000, title)
+        tryVerify(() => {
+            if (win.onShelf) {
+                const shelf = findChild(win.contentItem, "shelf")
+                const card = findVisibleItem(shelf, item =>
+                    item.artwork && item.modelData && item.Accessible.name === title)
+                jacket = card ? findVisibleItem(card, item => item instanceof Folio.Jacket) : null
+            } else {
+                const heading = findChild(win.contentItem, "sidebarTitle")
+                const banner = findChild(win.contentItem, "sidebarJacket")
+                jacket = heading?.Accessible.name === title && banner?.visible ? banner : null
+            }
+            return !!jacket
+        }, 5000, title)
         return [jacket.motif, String(jacket.paper), String(jacket.ink), String(jacket.spot)]
     }
 

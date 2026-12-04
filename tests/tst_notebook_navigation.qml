@@ -993,7 +993,7 @@ TestCase {
 
     function test_shelfLayout_data() {
         return [
-            {tag: "default window", properties: {}, columns: 3},
+            {tag: "default window", properties: {}, columns: 4},
             {tag: "720 px at 16 pt", properties: {width: 720, height: 600, font: Qt.font({pointSize: 16})}, columns: 1}
         ]
     }
@@ -1039,7 +1039,7 @@ TestCase {
     function test_cardSizes_data() {
         const narrow = {width: 720, height: 600, font: Qt.font({pointSize: 16})}
         const rows = []
-        for (const size of ["small", "medium", "large"]) {
+        for (const size of ["none", "small", "medium", "large"]) {
             rows.push({tag: size + " in the default window", size: size, properties: {}})
             rows.push({tag: size + " at 720 px and 16 pt", size: size, properties: narrow})
         }
@@ -1054,7 +1054,8 @@ TestCase {
         compare(win.cardSize, data.size)
         const ids = Sample.books.filter(book => !book.parent_id).map(book => book.id)
         let grid = shelfCover(ids[0]).parent
-        const sizing = {small: {scale: .8, columns: 4}, medium: {scale: 1, columns: 3}, large: {scale: 1.3, columns: 2}}[data.size]
+        const sizing = {none: {scale: .8, columns: 4}, small: {scale: .64, columns: 5},
+                        medium: {scale: .8, columns: 4}, large: {scale: 1.04, columns: 3}}[data.size]
         const readable = Math.max(15 * K.Units.gridUnit, 17 * win.textHeight)
         const minimum = Math.min(grid.width, sizing.scale * readable)
         const gutter = K.Units.gridUnit + K.Units.smallSpacing
@@ -1063,7 +1064,10 @@ TestCase {
         verify(waitForPolish(win))
         grid = shelfCover(ids[0]).parent
         compare(grid.minimumCardWidth, minimum)
-        compare(grid.cardHeight, sizing.scale * Math.min(13 * K.Units.gridUnit, win.height * .279))
+        const height = data.size === "none"
+            ? 3 * win.textHeight + 3 * K.Units.smallSpacing + 2 * K.Units.mediumSpacing
+            : sizing.scale * Math.min(13 * K.Units.gridUnit, win.height * .279)
+        compare(grid.cardHeight, height)
         // The shelf makes the covers near its view only, so each cover is checked in view.
         const xs = new Set()
         for (const name of ids) {
@@ -1071,10 +1075,23 @@ TestCase {
             grid = cover.parent
             xs.add(cover.x)
             verify(cover.width >= grid.minimumCardWidth, name + " is at least the readable card width")
+            verify(cover.width <= sizing.scale * readable * 1.25 + 0.5, name + " stays compact as the shelf widens")
             verify(cover.x + cover.width <= grid.width + 0.5, name + " fits the shelf")
-            const caption = findVisibleItem(cover.contentItem, item => item.objectName === "coverCounts").parent.parent
+            const counts = findVisibleItem(cover.contentItem, item => item.objectName === "coverCounts")
+            const caption = counts.parent.parent
             const jacket = coverJacket(cover)
-            verify(caption.y >= jacket.y + jacket.height, name + " caption is below the artwork")
+            if (data.size === "none") {
+                compare(jacket, null, name + " has no artwork")
+                compare(String(cover.background.color), cover.artwork.paper, name + " retains its paper color")
+                const title = findVisibleItem(caption, item => item.text === cover.Accessible.name)
+                verify(title, name + " title is visible")
+                compare(String(title.color), cover.artwork.ink, name + " retains its ink color")
+                compare(counts.text, win.bookCounts(cover.modelData).join("   ·   "), name + " retains its counts")
+                verify(caption.y >= 0, name + " caption starts inside the card")
+            } else {
+                const artworkBottom = jacket.mapToItem(cover.contentItem, 0, jacket.height).y
+                verify(caption.y >= artworkBottom, name + " caption is below the artwork")
+            }
             verify(caption.y + caption.height <= cover.contentItem.height + 0.5, name + " caption stays inside the card")
         }
         compare(xs.size, columns, "Covers sit in " + columns + " columns")
@@ -1100,6 +1117,14 @@ TestCase {
         compare(fixture.settingsValues()["Shelf/cardSize"], "large")
         win.setCardSizePreference("huge")
         compare(win.cardSize, "large", "An unknown size is ignored")
+        win.setCardSizePreference("none")
+        verify(waitForPolish(win))
+        verify(measure().height < medium.height, "Removing the artwork shortens the card")
+        compare(coverJacket(shelfCover("work")), null)
+        win.setCardSizePreference("medium")
+        verify(waitForPolish(win))
+        compare(measure(), medium, "Restoring the size restores the card dimensions")
+        verify(coverJacket(shelfCover("work")), "Restoring the size brings the artwork back")
     }
 
     // Rows with titles, creation and update times in three different orders (JOPL-0135).

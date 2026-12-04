@@ -35,7 +35,7 @@ Folio’s primary library is the local folder that Joplin Desktop uses as its Fi
 
 ### 2. Browse notebooks at any depth
 
-The library shows top-level notebooks. A cover shows the notebook’s title, its configured emoji when present, and separate counts for immediate child notebooks and direct notes. **Resume** reopens the last-read note in its notebook.
+The library shows top-level notebooks. A cover shows the notebook’s title, its configured emoji when present, and separate counts for immediate child notebooks and direct notes. Choosing **None** for notebook card size keeps the colored title panel and omits the cover artwork. **Resume** reopens the last-read note in its notebook.
 
 Opening a notebook with children shows its child covers and its own notes. A notebook containing only notes opens its reader. An empty notebook offers **New note**. A notebook with children and zero direct notes still opens its child shelf.
 

@@ -276,7 +276,7 @@ TestCase {
         const dialog = openWithShortcut()
         const cardSize = findChild(dialog.contentItem, "cardSizePreference")
         compare(cardSize.currentValue, "medium")
-        compare(cardSize.model.map(entry => entry.text), ["Small", "Medium", "Large"])
+        compare(cardSize.model.map(entry => entry.text), ["None", "Small", "Medium", "Large"])
         cardSize.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Down)
         compare(cardSize.currentValue, "large")
@@ -286,20 +286,23 @@ TestCase {
         keyClick(Qt.Key_Up)
         compare(win.cardSize, "small")
         compare(fixture.settingsValues()["Shelf/cardSize"], "small")
+        keyClick(Qt.Key_Home)
+        compare(win.cardSize, "none")
+        compare(fixture.settingsValues()["Shelf/cardSize"], "none")
         dialog.reset()
         compare(cardSize.currentValue, "medium", "Restore defaults updates a control the user changed")
         compare(win.cardSize, "medium")
-        keyClick(Qt.Key_Down)
-        compare(win.cardSize, "large")
+        keyClick(Qt.Key_Home)
+        compare(win.cardSize, "none")
         dialog.close()
         tryCompare(dialog, "visible", false)
 
         win.destroy()
         win = null
         openWindow()
-        compare(win.cardSize, "large", "The choice persists across restarts")
+        compare(win.cardSize, "none", "The choice persists across restarts")
         compare(openWithShortcut().contentItem.children.length > 0, true)
-        compare(findChild(configureDialog().contentItem, "cardSizePreference").currentValue, "large")
+        compare(findChild(configureDialog().contentItem, "cardSizePreference").currentValue, "none")
     }
 
     // A sample card next to the card size choice has the shelf card's dimensions for each size and
@@ -311,12 +314,13 @@ TestCase {
         const sample = findChild(dialog.contentItem, "cardSizeSample")
         verify(sample)
         verify(sample.visible)
-        verify(findVisibleItem(sample, item => String(item).startsWith("Jacket")), "the sample draws the shelf's cover")
         cardSize.forceActiveFocus(Qt.TabFocusReason)
         const shown = {}
-        for (const [key, size] of [[Qt.Key_Home, "small"], [Qt.Key_Down, "medium"], [Qt.Key_Down, "large"]]) {
+        for (const [key, size] of [[Qt.Key_Home, "none"], [Qt.Key_Down, "small"], [Qt.Key_Down, "medium"], [Qt.Key_Down, "large"]]) {
             keyClick(key)
             compare(win.cardSize, size)
+            compare(!!findVisibleItem(sample, item => String(item).startsWith("Jacket")), size !== "none",
+                    size + " preview artwork visibility")
             const shelf = win.cardDimensions[size]
             verify(shelf.width > 0 && shelf.height > 0, size + " has shelf dimensions")
             compare(sample.width, shelf.width, size + " sample width")
@@ -373,7 +377,7 @@ TestCase {
         const cardSize = findChild(dialog.contentItem, "cardSizePreference")
         const sample = findChild(dialog.contentItem, "cardSizeSample")
         cardSize.forceActiveFocus(Qt.TabFocusReason)
-        for (const key of [Qt.Key_Home, Qt.Key_Down, Qt.Key_Down]) {
+        for (const key of [Qt.Key_Home, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down]) {
             keyClick(key)
             verify(waitForPolish(win))
             const topLeft = sample.mapToItem(dialog.contentItem, 0, 0)
@@ -397,7 +401,7 @@ TestCase {
         for (const text of ["Library", "Display",
                 "Folio reads and saves notes here.",
                 "Where Joplin's Web Clipper listens.",
-                "How large notebooks show on the shelf.",
+                "Choose a cover size or show just the title panel.",
                 "The order of notebooks on the shelf.",
                 "The order of notes in a notebook."])
             verify(visibleText(page, text), text + " is shown")

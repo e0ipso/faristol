@@ -388,21 +388,26 @@ C.ApplicationWindow {
                 win.notePositions = null
         }
     }
-    // Notebook card sizes (JOPL-0134). Each one scales the readable card width and the card height,
-    // and caps the shelf columns. "medium" is the JOPL-0037 sizing.
+    // Notebook card sizes (JOPL-0134). "none" keeps Medium's width and column cap
+    // with room for just the caption.
     readonly property var cardSizes: ({
-        small: {scale: .8, columns: 4},
-        medium: {scale: 1, columns: 3},
-        large: {scale: 1.3, columns: 2}
+        none: {scale: .8, columns: 4},
+        small: {scale: .64, columns: 5},
+        medium: {scale: .8, columns: 4},
+        large: {scale: 1.04, columns: 3}
     })
     property string cardSize: "medium"
     readonly property var cardSizing: cardSizes[cardSize] ?? cardSizes.medium
+    readonly property bool showCardArtwork: cardSize !== "none"
     // The shelf card for each card size: its readable minimum width and its height. The desktop
     // font can grow without the grid unit, so the width follows both. The shelf lays its cards out
     // from these, and Configure Folio previews them (JOPL-0173).
     readonly property var cardDimensions: Object.keys(cardSizes).reduce((dimensions, size) => {
         const scale = cardSizes[size].scale
-        dimensions[size] = Qt.size(scale*Math.max(15*u, 17*textHeight), scale*Math.min(13*u, height*.279))
+        const cardHeight = size === "none"
+            ? 3*textHeight+3*K.Units.smallSpacing+2*K.Units.mediumSpacing
+            : scale*Math.min(13*u, height*.279)
+        dimensions[size] = Qt.size(scale*Math.max(15*u, 17*textHeight), cardHeight)
         return dimensions
     }, {})
     readonly property size cardDimension: cardDimensions[cardSize] ?? cardDimensions.medium
@@ -3289,13 +3294,12 @@ C.ApplicationWindow {
                     readonly property real margin:Math.min(shelfScroll.availableWidth*.12,3*win.u)
                     readonly property real gridWidth:Math.max(0,width-2*margin)
                     readonly property real gutter:K.Units.gridUnit+K.Units.smallSpacing
-                    // Fit as many readable cards as the content width allows, up to the card size's cap
-                    // (the design's three for the default size, JOPL-0134). A card never needs more
-                    // than the whole shelf width.
+                    // Fit as many readable cards as the content width allows, up to the size's
+                    // column cap. Limit stretching on wide shelves.
                     readonly property real minimumCardWidth:Math.min(Math.max(gridWidth,1),win.cardDimension.width)
                     readonly property int cols:Math.max(1,Math.min(win.cardSizing.columns,Math.floor((gridWidth+gutter)/(minimumCardWidth+gutter))))
                     readonly property real cardHeight:win.cardDimension.height
-                    readonly property real cardWidth:(gridWidth-(cols-1)*gutter)/cols
+                    readonly property real cardWidth:Math.min(win.cardDimension.width*1.25,(gridWidth-(cols-1)*gutter)/cols)
                     // The notebook or note whose cover or row has the focus. When the lines change,
                     // the focus follows it to the line that shows it now.
                     property string focusedId:""
@@ -3392,10 +3396,11 @@ C.ApplicationWindow {
                                     readonly property var modelData:shelfLine.entry.folders?.[index] ?? null
                                     readonly property int position:(shelfLine.entry.first ?? 0)+index
                                     readonly property bool shelfEntry:true
-                                    readonly property var artwork:win.artworkFor(modelData ?? {})
+                                    readonly property var artwork:modelData ? win.artworkFor(modelData) : NotebookArtwork.forMotif(0)
                                     width:shelfList.cardWidth
                                     height:Math.max(shelfList.cardHeight,
-                                                    coverArt.height+coverDetails.implicitHeight+2*padding+3*K.Units.largeSpacing)
+                                                    coverArt.height+coverDetails.implicitHeight+2*padding
+                                                    +(win.showCardArtwork ? 3*K.Units.largeSpacing : 2*K.Units.mediumSpacing))
                                     padding:K.Units.smallSpacing
                                     focusPolicy:Qt.StrongFocus
                                     hoverEnabled:true;Accessible.name:modelData ? win.label(modelData) : ""
@@ -3436,23 +3441,27 @@ C.ApplicationWindow {
                                         border.color:cover.visualFocus ? K.Theme.focusColor : K.Theme.hoverColor
                                     }
                                     contentItem: Item {
-                                        Jacket {
+                                        Loader {
                                             id:coverArt
+                                            active:win.showCardArtwork
                                             x:K.Units.mediumSpacing
                                             width:parent.width-x
-                                            height:Math.round(shelfList.cardHeight*.52)
-                                            paper:cover.artwork.paper
-                                            ink:cover.artwork.ink
-                                            spot:cover.artwork.spot
-                                            motif:cover.artwork.motif
+                                            height:active?Math.round(shelfList.cardHeight*.52):0
+                                            sourceComponent:Jacket {
+                                                paper:cover.artwork.paper
+                                                ink:cover.artwork.ink
+                                                spot:cover.artwork.spot
+                                                motif:cover.artwork.motif
+                                            }
                                         }
-                                        Rectangle {x:K.Units.smallSpacing;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24}
+                                        Rectangle {visible:win.showCardArtwork;x:K.Units.smallSpacing;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24}
                                         ColumnLayout {
                                             id:coverDetails
                                             // Keep the caption at the foot of the card, below the artwork.
-                                            x:coverArt.x+2*K.Units.largeSpacing
-                                            y:parent.height-implicitHeight-K.Units.largeSpacing
-                                            width:parent.width-x-2*K.Units.largeSpacing;spacing:K.Units.smallSpacing
+                                            x:coverArt.x+K.Units.largeSpacing
+                                            y:win.showCardArtwork ? parent.height-implicitHeight-K.Units.largeSpacing
+                                                : (parent.height-implicitHeight)/2
+                                            width:parent.width-x-K.Units.largeSpacing;spacing:K.Units.smallSpacing
                                             Txt {text:cover.modelData ? win.label(cover.modelData) : "";color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
                                             RowLayout {
                                                 Layout.fillWidth:true

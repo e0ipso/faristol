@@ -14,7 +14,7 @@ K.Page {
     required property int port
     // The open sync folder, or an empty string.
     required property string syncFolder
-    // The notebook card size on the shelf: "small", "medium" or "large" (JOPL-0134).
+    // The notebook card size on the shelf, including "none" for cards without artwork.
     required property string cardSize
     // The shelf card's width and height for each card size, as Main's cardDimensions (JOPL-0173).
     property var cardDimensions: ({})
@@ -252,7 +252,7 @@ K.Page {
             Setting {
                 id: cardSizeSetting
                 label: qsTr("Notebook card size")
-                description: qsTr("How large notebooks show on the shelf.")
+                description: qsTr("Choose a cover size or show just the title panel.")
                 // A sample notebook card with the shelf's cover and the shelf card's dimensions for
                 // the chosen size (JOPL-0173). It shows at one fixed scale, so the sizes keep their
                 // proportions and the largest fits the row without making it taller.
@@ -271,6 +271,7 @@ K.Page {
                         id: sampleCard
                         objectName: "cardSizeSample"
                         readonly property size dimensions: page.cardDimensions[page.cardSize] ?? Qt.size(0, 0)
+                        readonly property bool showArtwork: page.cardSize !== "none"
                         // The default scheme argument reads the colour scheme, so the binding follows
                         // it, as the shelf's artworkFor() does.
                         readonly property var artwork: NotebookArtwork.forMotif(0)
@@ -283,6 +284,7 @@ K.Page {
                         color: artwork.paper
                         // The shelf card's artwork and spine.
                         Jacket {
+                            visible: sampleCard.showArtwork
                             x: K.Units.smallSpacing + K.Units.mediumSpacing
                             y: K.Units.smallSpacing
                             width: parent.width - x - K.Units.smallSpacing
@@ -293,6 +295,7 @@ K.Page {
                             motif: sampleCard.artwork.motif
                         }
                         Rectangle {
+                            visible: sampleCard.showArtwork
                             x: 2 * K.Units.smallSpacing
                             y: K.Units.smallSpacing
                             width: 1
@@ -300,11 +303,24 @@ K.Page {
                             color: sampleCard.artwork.ink
                             opacity: .24
                         }
+                        C.Label {
+                            visible: !sampleCard.showArtwork
+                            anchors.centerIn: parent
+                            width: Math.max(0, parent.width - 4 * K.Units.largeSpacing)
+                            text: qsTr("Notebook")
+                            color: sampleCard.artwork.ink
+                            font.family: "serif"
+                            font.bold: true
+                            font.pixelSize: Math.round(K.Units.gridUnit * 1.5)
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                        }
                     }
                 }
                 Choice {
                     objectName: "cardSizePreference"
                     model: [
+                        {value: "none", text: qsTr("None")},
                         {value: "small", text: qsTr("Small")},
                         {value: "medium", text: qsTr("Medium")},
                         {value: "large", text: qsTr("Large")}
