@@ -18,6 +18,7 @@ class LibraryModel;
 class RemoteSearch;
 class IndexReader;
 class IndexWriter;
+class SearchScripts;
 
 // The stamps of the notes that the open search index holds (JOPL-0209). A source compares them
 // with its notes on a worker thread and reads only the notes that changed.
@@ -105,6 +106,8 @@ public:
     // Starts a search for `term` on `channel` and returns its generation. A newer search on the
     // same channel makes the older ones stop. resultsReady brings the first `count` results.
     Q_INVOKABLE int search(const QString &term, int count, int channel = Workspace);
+    // Formats an excerpt for an already-authorized literal body match.
+    QString bodyMatchExcerpt(const QString &term, const QString &body, int markup);
     // Asks for `count` more results of the search `generation`, from `offset`.
     Q_INVOKABLE void more(int generation, int offset, int count);
     // Stops the searches of `channel` and returns a generation that no results carry.
@@ -128,6 +131,7 @@ private:
     QThread readerThread;
     IndexWriter *writer;
     IndexReader *reader;
+    std::unique_ptr<SearchScripts> excerptScripts;
     // Counts the opened libraries, so answers about an earlier one are dropped.
     int session = 0;
     // The database file of the open library, or empty when it has none.

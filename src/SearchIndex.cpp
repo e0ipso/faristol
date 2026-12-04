@@ -853,6 +853,20 @@ bool SearchIndex::remote() const
     return service;
 }
 
+QString SearchIndex::bodyMatchExcerpt(const QString &term, const QString &body, int markup)
+{
+    if (!excerptScripts)
+        excerptScripts = std::make_unique<SearchScripts>();
+    if (!excerptScripts->ok)
+        return {};
+    const auto indexed = excerptScripts->call(u"indexEntry"_s, {body, markup});
+    const auto text = indexed.property(u"text"_s);
+    // A literal match can consist of Markdown syntax discarded by the reader.
+    if (!text.toString().contains(term, Qt::CaseInsensitive))
+        return {};
+    return excerptScripts->call(u"describeResult"_s, {term, QString(), false, text, indexed.property(u"code"_s)}).property(u"excerpt"_s).toString();
+}
+
 void SearchIndex::setRemote(RemoteSearch *search)
 {
     if (search == service)
