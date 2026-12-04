@@ -86,5 +86,7 @@ qt_add_qml_module(joplin-folio
         NoteLink.js
         SearchText.js
         NotebookArtwork.js
+        NotebookTree.qml
+        NotebookTreeRows.js
         StartupProgress.qml
 )

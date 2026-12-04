@@ -62,6 +62,11 @@ TestCase {
         return visibleItem(item => item.row?.folder?.id === id || item.row?.note?.id === id, id, view)
     }
 
+    function clickSidebarEntry(id, view) {
+        view.positionViewAtIndex(win.sidebarIndex(id), ListView.Contain)
+        mouseClick(sidebarEntry(id, view))
+    }
+
     function plural(count, singular, several) {
         return count + " " + (count === 1 ? singular : several)
     }
@@ -114,11 +119,13 @@ TestCase {
         notes.splice(1, 0, ...extra)
         openSizedWindow({height: 510, fixtureBooks: Sample.books, fixtureNotes: notes})
 
-        mouseClick(visibleItem(item => item.modelData?.id === "work" && item.artwork,
-                               "Work notebook cover"))
+        const work = shelfCover("work")
+        win.reveal(findChild(win.contentItem, "shelfList"), work)
+        verify(waitForPolish(win))
+        mouseClick(work)
         tryVerify(() => win.book?.id === "work")
-        const sidebar = visibleItem(item => item instanceof ListView, "Notebook sidebar")
-        mouseClick(sidebarEntry("bravo", sidebar))
+        const sidebar = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar")
+        clickSidebarEntry("bravo", sidebar)
         tryVerify(() => win.book?.id === "bravo")
         compare(sidebarEntry("proc", sidebar).text, "Procedures")
         compare(sidebarEntry("tickets", sidebar).text, "Tickets")
@@ -129,13 +136,13 @@ TestCase {
         compare(sidebarEntry("proc", sidebar).Accessible.description, "Notebook")
         verify(handoff.icon.name.includes("document"))
         compare(handoff.Accessible.description, "Note")
-        mouseClick(handoff)
+        clickSidebarEntry("handoff", sidebar)
         tryVerify(() => win.current?.id === "handoff")
         compare(win.book.id, "bravo")
         verify(handoff.highlighted)
         verify(handoff.Accessible.selected, "The open note's row is selected for assistive technology")
 
-        mouseClick(sidebarEntry("proc", sidebar))
+        clickSidebarEntry("proc", sidebar)
         tryVerify(() => win.book?.id === "proc" && win.current?.id === "gate")
         verify(sidebarEntry("gate", sidebar).highlighted)
         verify(sidebarEntry("gate", sidebar).Accessible.selected)
@@ -146,6 +153,8 @@ TestCase {
         mouseDrag(scrollBar, scrollBar.width / 2, thumbY, 0, scrollBar.height - thumbY - 1)
         tryVerify(() => sidebar.atYEnd)
         verify(sidebar.contentY > sidebar.originY)
+        sidebar.positionViewAtIndex(win.sidebarIndex("sso"), ListView.Contain)
+        verify(waitForPolish(win))
         const scrolled = sidebar.contentY
         const sso = sidebarEntry("sso", sidebar)
         const cache = sidebarEntry("cache", sidebar)
@@ -168,7 +177,7 @@ TestCase {
         tryVerify(() => win.book?.id === "bravo")
         compare(win.current, null)
         tryVerify(() => sidebar.atYBeginning)
-        mouseClick(sidebarEntry("tickets", sidebar))
+        clickSidebarEntry("tickets", sidebar)
         tryVerify(() => win.book?.id === "tickets")
         compare(win.current, null)
 
@@ -386,7 +395,7 @@ TestCase {
         activateByTab(cover("work"), "Work cover")
         tryVerify(() => win.book?.id === "work")
         expectViewFocus("Cover")
-        const sidebar = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        const sidebar = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar")
 
         activateByTab(sidebarEntry("bravo", sidebar), "Bravo sidebar row")
         tryVerify(() => win.book?.id === "bravo")
@@ -474,7 +483,7 @@ TestCase {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         win.openBook(win.byId.get("bravo"))
         tryVerify(() => win.book?.id === "bravo")
-        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        const list = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar")
         tryVerify(() => win.activeFocusItem?.row?.folder?.id === "proc")
         keyClick(Qt.Key_Down)
         tryVerify(() => win.activeFocusItem?.row?.folder?.id === "tickets")
@@ -638,7 +647,7 @@ TestCase {
         win.openBook(win.byId.get("root"))
         tryVerify(() => win.book?.id === "root")
         const shelf = visibleItem(item => item.objectName === "shelf", "Shelf").contentItem
-        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar")
+        const list = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar")
         const covers = new Set()
         // Opening the notebook focused its first row.
         tryVerify(() => win.activeFocusItem?.row?.folder?.id === "child-0")
@@ -781,6 +790,67 @@ TestCase {
             verify(names.includes(name), name + " is inside the notebook path group")
     }
 
+    function test_notebookTreeNavigation() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win.openBook(win.byId.get("bravo"))
+        tryVerify(() => win.book?.id === "bravo" && win.onShelf)
+        const tree = findChild(win.contentItem, "notebookTree")
+        const list = findChild(tree, "notebookTreeList")
+        function rowFor(id) {
+            const index = tree.visibleRows.findIndex(row => row.id === id)
+            verify(index >= 0, id + " is visible in the tree")
+            list.positionViewAtIndex(index, ListView.Contain)
+            tryVerify(() => !!list.itemAtIndex(index))
+            return list.itemAtIndex(index)
+        }
+        const branch = rowFor("bravo")
+        verify(findChild(branch, "notebookTreeEntry").highlighted)
+        compare(tree.visibleRows.find(row => row.id === "bravo").depth, 1)
+        compare(tree.visibleRows.find(row => row.id === "proc").depth, 2)
+
+        mouseClick(findChild(branch, "notebookTreeExpander"))
+        tryVerify(() => !tree.visibleRows.some(row => row.id === "proc"))
+        compare(win.book.id, "bravo", "Collapsing a tree branch leaves the notebook open")
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Right)
+        tryVerify(() => tree.visibleRows.some(row => row.id === "proc"))
+        keyClick(Qt.Key_Right)
+        compare(tree.visibleRows[list.currentIndex].id, "proc")
+        keyClick(Qt.Key_Return)
+        tryVerify(() => win.book?.id === "proc" && win.current && !win.pending)
+        tryCompare(list, "activeFocus", true)
+        verify(findChild(rowFor("proc"), "notebookTreeEntry").highlighted)
+
+        mouseClick(findChild(rowFor("digital"), "notebookTreeEntry"))
+        tryVerify(() => win.book?.id === "digital" && win.current && !win.pending)
+        verify(findChild(rowFor("digital"), "notebookTreeEntry").highlighted)
+    }
+
+    function test_notebookTreeDividerResizesBothSections() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.book?.id === "proc" && win.current && !win.pending)
+        const tree = findChild(win.contentItem, "notebookTree")
+        const divider = findChild(win.contentItem, "notebookTreeDivider")
+        const list = findChild(win.contentItem, "sidebarList")
+        tryVerify(() => tree.height > 0 && list.height > 0 && divider.height > 0)
+        const oldHeight = tree.height
+        const oldListHeight = list.height
+        const start = divider.mapToItem(win.contentItem, divider.width / 2, divider.height / 2)
+        mouseDrag(win.contentItem, start.x, start.y, 0, 3 * win.u)
+        tryVerify(() => tree.height > oldHeight + win.u && list.height < oldListHeight)
+
+        const draggedHeight = tree.height
+        divider.forceActiveFocus()
+        keyClick(Qt.Key_Up)
+        tryCompare(tree, "height", draggedHeight - win.u)
+        keyClick(Qt.Key_F9)
+        tryCompare(tree, "visible", false)
+        mouseClick(findChild(win.contentItem, "sidebarAction"))
+        tryCompare(tree, "visible", true)
+        tryCompare(tree, "height", draggedHeight - win.u)
+    }
+
     function test_sidebarHierarchy() {
         // The narrow review width with a larger desktop font.
         openSizedWindow({width: 720, height: 600, font: Qt.font({pointSize: 16}),
@@ -789,8 +859,8 @@ TestCase {
         win.openBook(win.byId.get("bravo"))
         tryVerify(() => win.book?.id === "bravo")
         const title = visibleItem(item => item.objectName === "sidebarTitle", "Sidebar title")
-        const sidebar = title.parent.parent
-        const list = visibleItem(item => item instanceof ListView, "Notebook sidebar", sidebar)
+        const sidebar = findChild(win.contentItem, "notebookSidebar")
+        const list = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar", sidebar)
         const jacket = visibleItem(item => item.objectName === "sidebarJacket", "Sidebar banner", sidebar)
         // The banner is a strip, not a cover.
         verify(jacket.height > 0)
@@ -827,7 +897,7 @@ TestCase {
         verify(handoff.highlighted)
 
         // A leaf notebook keeps the mixed notebook's sidebar width.
-        mouseClick(sidebarEntry("proc", list))
+        clickSidebarEntry("proc", list)
         tryVerify(() => win.book?.id === "proc" && win.current?.id === "gate")
         tryCompare(list, "visible", false)
         keyClick(Qt.Key_F9)

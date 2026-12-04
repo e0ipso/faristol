@@ -8,6 +8,7 @@ import org.kde.kirigami as K
 import org.kde.kirigamiaddons.formcard as FormCard
 import com.canpicasoft.folio.markdown
 import "MarkdownSections.js" as MarkdownSections
+import "NotebookTreeRows.js" as NotebookTreeRows
 
 // Imports a Markdown file (JOPL-0138) or a Word document (JOPL-0139) as a new note in three steps:
 // choose the file and confirm its type, choose the notebook, then review the title and a preview.
@@ -41,7 +42,7 @@ C.Dialog {
     // The notebook step's filter text. A filter shows each match with its parent notebooks.
     readonly property string notebookFilter: notebookFilterField.text.trim().toLocaleLowerCase()
     // The rows the notebook step shows, in tree order: {id, label, depth, hasChildren, expanded}.
-    readonly property var notebookRows: treeRows(notebooks, collapsedNotebooks, notebookFilter)
+    readonly property var notebookRows: NotebookTreeRows.visibleRows(notebooks, id => !collapsedNotebooks[id], notebookFilter)
 
     property int step: 0
     // The chosen file as MarkdownFile.read() or WordFile.finished() gives it, or null.
@@ -88,41 +89,6 @@ C.Dialog {
 
     function themedIcon(name: string): string {
         return refreshingIcons ? "" : name
-    }
-
-    // The rows of the notebook tree `rows` ({id, label, depth}, in tree order) that show: without
-    // a filter, the rows outside collapsed notebooks; with one, each match and its parents.
-    function treeRows(rows: var, collapsed: var, filter: string): var {
-        const shown = []
-        if (filter) {
-            const keep = rows.map(() => false)
-            const trail = []
-            rows.forEach((row, index) => {
-                trail.length = Math.min(trail.length, row.depth)
-                trail.push(index)
-                if (row.label.toLocaleLowerCase().includes(filter))
-                    trail.forEach(kept => keep[kept] = true)
-            })
-            rows.forEach((row, index) => {
-                if (keep[index])
-                    shown.push(treeRow(rows, index, true))
-            })
-            return shown
-        }
-        let hiddenBelow = -1
-        rows.forEach((row, index) => {
-            if (hiddenBelow >= 0 && row.depth > hiddenBelow)
-                return
-            hiddenBelow = collapsed[row.id] ? row.depth : -1
-            shown.push(treeRow(rows, index, !collapsed[row.id]))
-        })
-        return shown
-    }
-
-    function treeRow(rows: var, index: int, expanded: bool): var {
-        const row = rows[index]
-        const hasChildren = (rows[index + 1]?.depth ?? -1) > row.depth
-        return {id: row.id, label: row.label, depth: row.depth, hasChildren: hasChildren, expanded: hasChildren && expanded}
     }
 
     // True when the notebook `id` is inside the notebook `ancestorId`.

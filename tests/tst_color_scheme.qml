@@ -151,7 +151,7 @@ TestCase {
         tryVerify(() => win.book?.id === folderId && !win.pending)
         const header = findChild(win.contentItem, "sidebarJacket")
         tryVerify(() => header.visible)
-        const sidebar = header.parent.parent
+        const sidebar = findChild(win.contentItem, "notebookSidebar")
         tryVerify(() => artworkOf(header) === expected(true), 5000, "dark sidebar header: " + artworkOf(header))
         verify(isDark(sidebar.color), "dark sidebar background " + sidebar.color)
         setScheme("BreezeLight", Qt.ColorScheme.Light)
