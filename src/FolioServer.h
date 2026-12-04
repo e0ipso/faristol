@@ -1,12 +1,17 @@
 #pragma once
 #include <QHostAddress>
+#include <QSslConfiguration>
 #include <QString>
+#include <QUrl>
+#include <memory>
 
 class LibraryOperations;
+class QHttpServer;
 
 struct FolioListenerSettings {
-    QHostAddress address;
+    QHostAddress address = QHostAddress::LocalHost;
     quint16 port = 0;
+    QSslConfiguration tls{};
 };
 
 struct FolioServerPaths {
@@ -15,8 +20,7 @@ struct FolioServerPaths {
     QString privateKey;
 };
 
-// The host supplies the listener implementation. It binds the requested endpoint and
-// serves the injected library using the supplied persistent state.
+// The host controls when the listener serves the injected library.
 class FolioServer
 {
 public:
@@ -37,6 +41,8 @@ public:
     FolioServer &operator=(const FolioServer &) = delete;
 
     QString start();
+    // Stop the listener before changing its settings.
+    QString start(const FolioListenerSettings &settings);
     void stop();
     bool isRunning() const;
 
@@ -46,4 +52,18 @@ private:
     const FolioListenerSettings settings;
     const FolioServerPaths paths;
     bool running = false;
+};
+
+class FolioHttpsListener final : public FolioServer::Listener
+{
+public:
+    FolioHttpsListener();
+    ~FolioHttpsListener() override;
+
+    QString start(LibraryOperations &library, const FolioListenerSettings &settings, const FolioServerPaths &paths) override;
+    void stop() override;
+    QUrl listeningUrl() const;
+
+private:
+    std::unique_ptr<QHttpServer> httpServer;
 };

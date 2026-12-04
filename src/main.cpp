@@ -1,4 +1,5 @@
 #include "Api.h"
+#include "FolioServer.h"
 #include "Library.h"
 #include "WindowStartup.h"
 #include <QApplication>
@@ -57,6 +58,11 @@ int main(int argc, char **argv)
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
     Api service;
     Library library(&service);
+    FolioHttpsListener apiListener;
+    FolioServer apiServer(library, apiListener, {}, {});
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&apiServer] {
+        apiServer.stop();
+    });
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"library"_s, &library);
     // A small progress window shows at once while Main builds in slices (JOPL-0229).
