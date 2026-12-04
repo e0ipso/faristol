@@ -70,6 +70,7 @@ TestCase {
     function cleanup() {
         workerHold.enabled = false
         fixture.releaseWorkers()
+        fixture.lockSearchIndex(false)
         fixture.recordAnnouncements(false)
         if (win)
             win.destroy()
@@ -1167,45 +1168,64 @@ TestCase {
         fixture.clearSettings()
     }
 
-    // JOPL-0200 in the window (JOPL-0230): a search whose selected result and note contents both
-    // still load shows both messages in one turn. Orca 49.7 dropped the second of two separate
-    // announcements, so Folio speaks them as one. Since JOPL-0213 only a sync folder loads note
-    // contents for search.
-    function test_searchPreviewAndContentsLoadingAreSpokenAsOne() {
+    function test_searchLoadingAnnouncements_data() {
+        return [
+            {tag: "preview-and-contents", indexReady: true, term: "route", previewId: route,
+             loadMessage: "Loading note contents…", spoken: "Loading note preview… Loading note contents…"},
+            {tag: "titles-only", indexReady: false, term: "coastal", previewId: "",
+             loadMessage: "Searching note titles only until the search index is ready.",
+             spoken: "Searching note titles only until the search index is ready."}
+        ]
+    }
+
+    // Orca can drop the second of two separate announcements. When the statuses appear together
+    // Folio speaks them as one. An unavailable index has its own status.
+    function test_searchLoadingAnnouncements(data) {
         const path = libraryFolder()
         fixture.clearSettings()
         fixture.setSetting("Connection/syncFolder", path)
+        if (!data.indexReady)
+            verify(fixture.lockSearchIndex(true))
         workerHold.enabled = true
         win = folio.createObject(test)
         verify(win)
         tryCompare(listed, "count", 1)
         workerHold.enabled = false
+        // SQLite opens on its own thread. The held workers pause the body and preview reads.
+        if (data.indexReady)
+            tryCompare(lib.searchIndex, "ready", true)
         win.requestActivate()
         tryCompare(win, "active", true)
-        // The body read waits for the held workers, so the note contents keep loading.
-        wait(50)
-        compare(win.searchState, "loading")
-        compare(bodies.count, 0)
-        fixture.recordAnnouncements(true)
 
         keyClick(Qt.Key_K, Qt.ControlModifier)
         const field = control("searchField")
         tryCompare(field, "activeFocus", true)
-        field.text = "route"
-        tryCompare(win, "query", "route")
-        compare(win.selectedSearchResult.id, route)
-        verify(control("searchLoadMessage").visible)
-        verify(control("searchPreviewLoading").visible)
-        tryVerify(() => fixture.announcements().length > 0, 2000, "The loading messages are spoken")
-        // Separate announcements would follow within the queue's gap.
-        wait(AnnouncementQueue.gap + 50)
+        fixture.recordAnnouncements(true)
+        field.text = data.term
+        tryCompare(win, "query", data.term)
+        compare(win.searchTitlesOnly, !data.indexReady)
+        compare(win.selectedSearchResult?.id ?? "", data.previewId)
+        const status = control("searchLoadMessage")
+        verify(status.visible)
+        compare(status.Accessible.name, data.loadMessage)
+        compare(control("searchPreviewLoading").visible, !!data.previewId)
+        tryVerify(() => fixture.announcements().length > 0 && AnnouncementQueue.waiting.length === 0,
+                  5000, "The loading announcement is delivered and the queue is empty")
         compare(fixture.announcements().map(entry => entry.message + (entry.assertive ? " (assertive)" : "")),
-                ["Loading note preview… Loading note contents…"])
+                [data.spoken])
+        compare(win.searchState, "loading")
+        compare(bodies.count, 0)
+        compare(searchDone.count, 0)
+        compare(previews.count, 0)
 
         fixture.releaseWorkers()
         tryCompare(win, "searchState", "complete")
-        tryVerify(() => !control("searchPreviewLoading").visible, 5000, "The preview loads")
-        verify(!control("searchLoadMessage").visible)
+        if (data.previewId) {
+            tryVerify(() => !control("searchPreviewLoading").visible, 5000, "The preview loads")
+            verify(!status.visible)
+        } else {
+            verify(status.visible, "The unavailable index still limits results to titles")
+        }
         fixture.clearSettings()
     }
 
