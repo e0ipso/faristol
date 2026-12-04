@@ -16,7 +16,7 @@ RUN pacman -Syu --noconfirm --needed archlinux-keyring appstream desktop-file-ut
 # tests (makepkg refuses root).
 FROM target AS build
 COPY arch/PKGBUILD /opt/folio/arch/PKGBUILD
-RUN pacman -S --noconfirm --needed base-devel \
+RUN pacman -S --noconfirm --needed base-devel ccache \
     && pacman -S --noconfirm --needed $(FOLIO_PKGVER=0 FOLIO_VERSION=0 FOLIO_SOURCE_SHA256=SKIP bash -c \
         'source /opt/folio/arch/PKGBUILD && printf "%s\n" "${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}"' \
         | sed 's/[<>=].*//') \

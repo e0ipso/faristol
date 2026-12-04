@@ -88,14 +88,13 @@ with its Qt 6 and KDE Frameworks 6 libraries.
 %autosetup
 
 %build
-%cmake -DFOLIO_VERSION=%{folio_version}
+%cmake -DFOLIO_VERSION=%{folio_version} -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${FOLIO_CACHE_CMAKE_INCLUDE:-}"
 %cmake_build
 
 %install
 %cmake_install
 
-# The full test suite, as ctest --preset dev runs it: one test at a time, without the
-# benchmark. The QML tests set their own offscreen platform.
+# The same test suite as ctest --preset dev, without the benchmark.
 %check
 LANG=en_US.UTF-8 ctest --test-dir %{__cmake_builddir} --output-on-failure --label-exclude benchmark
 

@@ -81,19 +81,44 @@ jobs:
           path: ${{ runner.temp }}/folio-ci.tar
           key: ${{ steps.image.outputs.key }}
 
+      - name: Identify the desktop compiler image
+        id: compiler-image
+        run: |
+          id="$(docker image inspect --format '{{.Id}}' folio-ci)"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Restore desktop compiler cache
+        id: restore-compiler
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/compiler-cache
+          key: compiler-v1-dev-${{ runner.arch }}-${{ steps.compiler-image.outputs.id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            compiler-v1-dev-${{ runner.arch }}-${{ steps.compiler-image.outputs.id }}-
+
       # Workflow pins, configure, build, QML lint, C++ format, tool checks and ctest --preset dev.
       # As the runner user that owns the checkout: as root, the read-only and failed-write tests
       # cannot fail the way they expect.
       - name: Build and test
-        run: >-
-          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:$PWD" --workdir "$PWD"
-          folio-ci packaging/ci/check.sh
+        env:
+          CTEST_PARALLEL_LEVEL: '2'
+        run: |
+          mkdir -p "$RUNNER_TEMP/compiler-cache"
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:$PWD" --workdir "$PWD" \
+            --volume "$RUNNER_TEMP/compiler-cache:/compiler-cache" \
+            --env FOLIO_COMPILER_CACHE_DIR=/compiler-cache --env CTEST_PARALLEL_LEVEL \
+            folio-ci packaging/ci/check.sh
 
       # The build and the tests write only ignored paths.
       - name: The checkout stays clean
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
+
+      - name: Save desktop compiler cache
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/compiler-cache
+          key: ${{ steps.restore-compiler.outputs.cache-primary-key }}
 
   # On a release push, build the candidate version. PRs and non-release pushes
   # still check each format using the version in package.json.
@@ -164,7 +189,21 @@ jobs:
         if: steps.restore-images.outputs.cache-hit == 'true'
         run: zstd -dc "$RUNNER_TEMP/package-images.tar.zst" | docker load
 
+      # Restore across revisions with compatible toolchain inputs. Save each
+      # successful build under a fresh key since Actions cache entries are immutable.
+      - name: Restore package compiler cache
+        id: restore-compiler
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/compiler-cache
+          key: compiler-v1-${{ matrix.format }}-${{ runner.arch }}-${{ steps.images.outputs.id }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            compiler-v1-${{ matrix.format }}-${{ runner.arch }}-${{ steps.images.outputs.id }}-
+
       - name: Build, test, package and check
+        env:
+          FOLIO_COMPILER_CACHE: ${{ runner.temp }}/compiler-cache
+          CTEST_PARALLEL_LEVEL: '2'
         run: >-
           packaging/scripts/container-check.sh --format "$FORMAT" --version "$VERSION"
           --output "$RUNNER_TEMP/packages"
@@ -179,6 +218,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/package-images.tar.zst
           key: folio-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
+
+      - name: Save package compiler cache
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/compiler-cache
+          key: ${{ steps.restore-compiler.outputs.cache-primary-key }}
 
       - if: needs.select.outputs.publish == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

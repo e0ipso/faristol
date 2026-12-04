@@ -10,11 +10,15 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 jobs=${FOLIO_CI_JOBS:-$(nproc)}
 qmllint=/usr/lib/qt6/bin/qmllint
+source packaging/scripts/compiler-cache.sh
 # A user with no home directory in the image gets a disposable one.
 if [ ! -w "${HOME:-/nonexistent}" ]; then
     HOME=$(mktemp -d)
     export HOME
 fi
+cache_log=$(mktemp)
+trap 'rm -f -- "$cache_log"' EXIT
+folio_enable_compiler_cache "$PWD" "$cache_log"
 
 step() { printf '\n::group::%s\n' "$*"; }
 end() { printf '::endgroup::\n'; }
@@ -24,11 +28,12 @@ tools/test-check-workflows.sh
 end
 
 step 'Configure'
-cmake --preset dev
+cmake --preset dev -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${FOLIO_CACHE_CMAKE_INCLUDE:-}"
 end
 
 step 'Build'
 cmake --build --preset dev --parallel "$jobs"
+folio_report_compiler_cache
 end
 
 step 'Lint the app QML'

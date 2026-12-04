@@ -55,10 +55,30 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cp -r -- "$source_dir" "$work/joplin-folio"
 chown -R builder:builder "$work"
-as_builder=(setpriv --reuid=builder --regid=builder --init-groups env HOME="$(getent passwd builder | cut -d: -f6)")
+builder_groups=(--init-groups)
+if [ -n "${FOLIO_COMPILER_CACHE_DIR:-}" ]; then
+    # Keep the host runner's group on cache entries so it can archive them.
+    if chmod g+rwx,g+s -- "$FOLIO_COMPILER_CACHE_DIR" &&
+        cache_gid=$(stat -c %g -- "$FOLIO_COMPILER_CACHE_DIR"); then
+        builder_groups=(--groups "builder,$cache_gid")
+    else
+        echo 'Compiler cache permissions unavailable, compiling directly' >&2
+        unset FOLIO_COMPILER_CACHE_DIR
+    fi
+fi
+as_builder=(setpriv --reuid=builder --regid=builder "${builder_groups[@]}"
+    env HOME="$(getent passwd builder | cut -d: -f6)")
+export FOLIO_COMPILER_CACHE_FORMAT="$format"
 echo "== $format: build, test and package $version as $styled"
 # shellcheck disable=SC2016 # the inner shell expands its own arguments
-"${as_builder[@]}" bash -euc 'source "$1"; pkg_build "${@:2}"' bash "$here/pkg-$family.sh" \
+"${as_builder[@]}" bash -euc '
+    source "$1/compiler-cache.sh"
+    source "$1/pkg-$2.sh"
+    work=$(dirname -- "$3")
+    folio_enable_compiler_cache "$work" "$work/ccache.log"
+    trap folio_report_compiler_cache EXIT
+    pkg_build "${@:3}"
+' bash "$here" "$family" \
     "$work/joplin-folio" "$version" "$styled" "$filename" "$jobs"
 "${as_builder[@]}" cmake -S "$source_dir/packaging/smoke" -B "$work/probe" -DCMAKE_BUILD_TYPE=Release
 "${as_builder[@]}" cmake --build "$work/probe" --parallel "$jobs"

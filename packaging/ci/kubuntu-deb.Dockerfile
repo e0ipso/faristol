@@ -18,7 +18,7 @@ RUN apt-get update -q \
 FROM target AS build
 COPY debian/control /opt/folio/debian/control
 RUN apt-get update -q \
-    && apt-get install -y -q --no-install-recommends build-essential debhelper dpkg-dev locales \
+    && apt-get install -y -q --no-install-recommends build-essential ccache debhelper dpkg-dev locales \
     && apt-get build-dep -y -q --no-install-recommends /opt/folio \
     && rm -rf /var/lib/apt/lists/* \
     && sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen && locale-gen \

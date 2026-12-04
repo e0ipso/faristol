@@ -54,6 +54,10 @@ Build and check all three packages locally with Docker and jq.
 packaging/scripts/container-check.sh --version "$(jq -r .version package.json)" --output out/packages
 ```
 
+Set `FOLIO_COMPILER_CACHE` to a host directory to reuse C++ compilation results across
+local package builds. The build logs report cache hits. GitHub Actions caches compiler
+results for the desktop and each package format, and runs two CTest entries at a time.
+
 Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Folio in a clean container. Set `FOLIO_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FOLIO_PACKAGE_JOBS=2` to limit local resource use.
 
 ## License

@@ -14,7 +14,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 # Checks: PyYAML for tools/check-workflows.py.
 RUN apt-get update -q \
     && apt-get install -y -q --no-install-recommends \
-        build-essential cmake extra-cmake-modules git \
+        build-essential ccache cmake extra-cmake-modules git \
         qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qt6-httpserver-dev qt6-websockets-dev \
         libkirigami-dev libqt6sql6-sqlite libssl-dev libssl3t64 \
         qml6-module-org-kde-kirigami qml6-module-org-kde-kirigamiaddons-formcard \

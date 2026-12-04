@@ -17,7 +17,8 @@
 # Environment: CONTAINER_ENGINE (default docker), FOLIO_PACKAGE_IMAGE (image name, default
 # folio-package), FOLIO_PACKAGE_REFRESH (image refresh key), FOLIO_CONTAINER_LIMITS (extra
 # arguments for every container, such as "--cpus 2 --memory 3g"), FOLIO_PACKAGE_JOBS (build
-# parallelism), SOURCE_DATE_EPOCH.
+# parallelism), FOLIO_COMPILER_CACHE (optional host directory for compiler results),
+# CTEST_PARALLEL_LEVEL (test parallelism), SOURCE_DATE_EPOCH.
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -51,7 +52,7 @@ image=${FOLIO_PACKAGE_IMAGE:-folio-package}
 label=com.canpicasoft.folio.package-inputs
 read -ra limits <<<"${FOLIO_CONTAINER_LIMITS:-}"
 environment=()
-for name in FOLIO_PACKAGE_JOBS SOURCE_DATE_EPOCH; do
+for name in FOLIO_PACKAGE_JOBS CTEST_PARALLEL_LEVEL SOURCE_DATE_EPOCH; do
     [ -z "${!name:-}" ] || environment+=(-e "$name=${!name}")
 done
 mkdir -p -- "$output"
@@ -104,10 +105,20 @@ stage_images() {
 }
 
 stage_build() {
-    local format=$1
+    local format=$1 image_id cache_dir
+    local -a cache_args=()
     mkdir -p "$work/probe" || return
+    if [ -n "${FOLIO_COMPILER_CACHE:-}" ]; then
+        image_id=$("$engine" image inspect --format '{{.Id}}' "$image:$format-build") || return
+        cache_dir=$FOLIO_COMPILER_CACHE/$format/${image_id#sha256:}
+        if mkdir -p -- "$cache_dir" && cache_dir=$(cd -- "$cache_dir" && pwd); then
+            cache_args=(-v "$cache_dir:/compiler-cache" -e FOLIO_COMPILER_CACHE_DIR=/compiler-cache)
+        else
+            echo "Compiler cache directory unavailable, compiling directly" >&2
+        fi
+    fi
     run "$format-build" -v "$work/source:/src:ro" -v "$output:/out" -v "$work/probe:/probe" \
-        "${environment[@]}" "$image:$format-build" /src/packaging/scripts/build-package.sh \
+        "${environment[@]}" "${cache_args[@]}" "$image:$format-build" /src/packaging/scripts/build-package.sh \
         --format "$format" --version "$version" --source /src --output /out --probe /probe/qml-import-check
 }
 

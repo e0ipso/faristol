@@ -27,12 +27,12 @@ _folio_version=${FOLIO_VERSION:?use packaging/scripts/container-check.sh}
 
 build() {
     cmake -S "$srcdir/joplin-folio" -B "$srcdir/build" \
-        -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DFOLIO_VERSION="$_folio_version"
+        -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DFOLIO_VERSION="$_folio_version" \
+        -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${FOLIO_CACHE_CMAKE_INCLUDE:-}"
     cmake --build "$srcdir/build"
 }
 
-# The full test suite, as ctest --preset dev runs it: one test at a time, without the
-# benchmark. The QML tests set their own offscreen platform.
+# The same test suite as ctest --preset dev, without the benchmark.
 check() {
     LANG=en_US.UTF-8 ctest --test-dir "$srcdir/build" --output-on-failure --label-exclude benchmark
 }

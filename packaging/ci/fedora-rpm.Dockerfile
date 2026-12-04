@@ -15,7 +15,7 @@ RUN dnf install -y --setopt=install_weak_deps=False appstream desktop-file-utils
 # and tests.
 FROM target AS build
 COPY rpm/joplin-folio.spec /opt/folio/rpm/joplin-folio.spec
-RUN dnf install -y --setopt=install_weak_deps=False rpm-build shadow-utils \
+RUN dnf install -y --setopt=install_weak_deps=False ccache rpm-build shadow-utils \
     && dnf builddep -y --setopt=install_weak_deps=False -D 'folio_version 0.0.0' \
         -D 'folio_rpm_version 0.0.0' /opt/folio/rpm/joplin-folio.spec \
     && dnf clean all \

@@ -14,10 +14,9 @@ endif
 	dh $@ --buildsystem=cmake
 
 override_dh_auto_configure:
-	dh_auto_configure -- -DFOLIO_VERSION=$(FOLIO_VERSION)
+	dh_auto_configure -- -DFOLIO_VERSION=$(FOLIO_VERSION) -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="$(FOLIO_CACHE_CMAKE_INCLUDE)"
 
-# The full test suite, as ctest --preset dev runs it: one test at a time, without the
-# benchmark. The QML tests set their own offscreen platform.
+# The same test suite as ctest --preset dev, without the benchmark.
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	cd obj-$(DEB_HOST_GNU_TYPE) && ctest --output-on-failure --label-exclude benchmark
