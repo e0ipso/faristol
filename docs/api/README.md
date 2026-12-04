@@ -73,6 +73,7 @@ Except for OAuth token errors, errors return `code`, `message` and `requestId`. 
 | 409 | `operation_in_progress` | The matching mutation is still running. Retry with the same key. |
 | 409 | `recovery_required` | Reconciliation requires owner intervention before the pending operation can continue. |
 | 412 | `stale_revision` | The supplied revision is stale. Read again before submitting a new mutation. |
+| 413 | `payload_too_large` | The note exceeds the selected library's size limit. |
 | 413 | `attachment_too_large` | The file exceeds the operation's byte limit. |
 | 415 | `unsupported_media_type` | The request uses an unsupported content type. |
 | 422 | `invalid_move` | The proposed parent is ineligible or would create a cycle. |

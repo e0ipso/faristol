@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJSEngine>
+#include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QTimer>
@@ -61,6 +62,48 @@ bool hasAttachmentParagraph(const QString &body, const QString &id)
     return links.call({body, 1}).toVariant().toList().contains(id);
 }
 
+struct JournalRequest {
+    QByteArray key;
+    std::unique_ptr<QLockFile> lock;
+    ApiCreateJournal::Record record;
+    Status status;
+    QString reason;
+};
+
+JournalRequest reserveRequest(ApiCreateJournal &journal,
+                              const QString &clientId,
+                              const QByteArray &identity,
+                              const QByteArray &key,
+                              const QByteArray &hash,
+                              QString itemId = {})
+{
+    const auto unavailable = [](const QString &reason) -> JournalRequest {
+        return {{}, {}, {}, Status::BackendUnavailable, reason};
+    };
+    if (!journal.open())
+        return unavailable(LibraryOperations::tr("Folio could not open the request journal."));
+    const auto scopedKey = digest(QCborValue::fromVariant(QVariantList{clientId, identity, key}).toCbor()).toHex();
+    auto lock = journal.lock(scopedKey);
+    const bool acquired = lock->tryLock(0);
+    auto previous = journal.find(scopedKey);
+    if (!previous)
+        return unavailable(LibraryOperations::tr("Folio could not read the request journal."));
+    if (!previous->itemId.isEmpty() && previous->fingerprint != hash)
+        return {{}, {}, {}, Status::IdempotencyKeyReused, LibraryOperations::tr("This request key belongs to a different mutation.")};
+    if (!acquired) {
+        if (lock->error() == QLockFile::LockFailedError)
+            return {{}, {}, {}, Status::OperationInProgress, LibraryOperations::tr("This mutation is still running.")};
+        return unavailable(LibraryOperations::tr("Folio could not lock the request journal."));
+    }
+    if (previous->itemId.isEmpty()) {
+        previous->itemId = itemId.isEmpty() ? QUuid::createUuid().toString(QUuid::Id128) : std::move(itemId);
+        previous->fingerprint = hash;
+        if (!journal.reserve(scopedKey, *previous))
+            return unavailable(LibraryOperations::tr("Folio could not record the planned item."));
+    }
+    return {scopedKey, std::move(lock), std::move(*previous), Status::Confirmed, {}};
+}
+
 bool pending(Status status)
 {
     return status == Status::WriteUnconfirmed || status == Status::RecoveryRequired || status == Status::BackendUnavailable || status == Status::LibraryChanged
@@ -76,12 +119,14 @@ public:
               ApiCreateRequest request,
               CreateAuthorization authorize,
               ApiCreateDone done,
-              CreateNoteAuthorization authorizeNote)
+              CreateNoteAuthorization authorizeNote,
+              SnapshotNotePath snapshotPath)
         : owner(owner)
         , operationId(operationId)
         , request(std::move(request))
         , authorize(std::move(authorize))
         , authorizeNote(std::move(authorizeNote))
+        , snapshotPath(std::move(snapshotPath))
         , done(std::move(done))
     {
     }
@@ -126,10 +171,11 @@ public:
                const QVariantMap &item = {},
                const QByteArray &etag = {},
                const QByteArray &noteEtag = {},
-               const QString &location = {})
+               const QString &location = {},
+               const QVariantMap &notebookPath = {})
     {
         lock.reset();
-        done({operationId, status, item, etag, noteEtag, location, reason});
+        done({operationId, status, item, etag, noteEtag, location, reason, notebookPath});
     }
 
     void replay(LibrarySource *backend, const LibrarySource::StillCurrent &current, MutationDone settled)
@@ -171,7 +217,8 @@ public:
               saved.value(u"item"_s).toMap(),
               saved.value(u"etag"_s).toByteArray(),
               saved.value(u"note_etag"_s).toByteArray(),
-              saved.value(u"location"_s).toString());
+              saved.value(u"location"_s).toString(),
+              saved.value(u"notebook_path"_s).toMap());
     }
 
     QPointer<LibraryOperations> owner;
@@ -179,6 +226,7 @@ public:
     const ApiCreateRequest request;
     const CreateAuthorization authorize;
     const CreateNoteAuthorization authorizeNote;
+    const SnapshotNotePath snapshotPath;
     ApiCreateDone done;
     QByteArray identity;
     QByteArray key;
@@ -204,6 +252,7 @@ private:
         QByteArray etag;
         QByteArray noteEtag;
         QString location;
+        QVariantMap notebookPath;
         if (!current() && status != Status::WriteUnconfirmed) {
             status = Status::LibraryChanged;
             reason = tr("The selected library changed.");
@@ -216,8 +265,7 @@ private:
             } else {
                 const bool upload = request.kind == Kind::Attachment;
                 const auto &note = upload ? linkedNote : item;
-                owner->reconcileSavedNote(note);
-                Q_EMIT owner->apiNoteChanged(note);
+                owner->reconcileSavedNote(note, true);
                 if (upload) {
                     location = u"/v1/notes/"_s + request.target + u"/attachments/"_s + plan.id;
                     noteEtag = LibrarySource::noteETag(note);
@@ -229,6 +277,8 @@ private:
                 } else {
                     location = u"/v1/notes/"_s + plan.id;
                     etag = LibrarySource::noteETag(item);
+                    if (snapshotPath)
+                        notebookPath = snapshotPath(item);
                 }
             }
         } else {
@@ -243,6 +293,7 @@ private:
                                                 {u"etag"_s, etag},
                                                 {u"note_etag"_s, noteEtag},
                                                 {u"location"_s, location},
+                                                {u"notebook_path"_s, notebookPath},
                                                 {u"reason"_s, reason}})) {
             reply(Status::WriteUnconfirmed, tr("Folio could not record the result of the write."));
         } else if (!authorize({})
@@ -253,7 +304,7 @@ private:
                                                  request.kind == Kind::Attachment ? plan.id : QString()))))) {
             reply(Status::PermissionDenied, tr("The client cannot write to this library."));
         } else {
-            reply(status, reason, item, etag, noteEtag, location);
+            reply(status, reason, item, etag, noteEtag, location, notebookPath);
         }
         settled();
     }
@@ -265,7 +316,7 @@ private:
             return;
         }
         if (result.status != Status::Confirmed) {
-            if (record.resourceStarted && result.status == Status::ItemNotFound)
+            if (record.writeStarted && result.status == Status::ItemNotFound)
                 finish(Status::RecoveryRequired, tr("The attachment's note is no longer available."));
             else
                 finish(result.status, result.reason);
@@ -277,22 +328,22 @@ private:
             return;
         }
         if (!source->editable(note)) {
-            finish(record.resourceStarted ? Status::RecoveryRequired : Status::ReadOnly, tr("Folio cannot edit the attachment's note."));
+            finish(record.writeStarted ? Status::RecoveryRequired : Status::ReadOnly, tr("Folio cannot edit the attachment's note."));
             return;
         }
         const auto original = note.value(u"body"_s).toString();
-        const bool linked = record.linkedBodyHash == digest(original.toUtf8());
+        const bool linked = record.writeProof == digest(original.toUtf8());
         if (!linked && LibrarySource::noteETag(note) != request.ifMatch) {
-            finish(record.resourceStarted ? Status::RecoveryRequired : Status::StaleRevision, tr("The attachment's note changed."));
+            finish(record.writeStarted ? Status::RecoveryRequired : Status::StaleRevision, tr("The attachment's note changed."));
             return;
         }
         const auto body = linked ? original : attachmentBody(original, plan.title, plan.id);
         if ((!linked && original.contains(u":/"_s + plan.id, Qt::CaseInsensitive)) || !hasAttachmentParagraph(body, plan.id)) {
-            finish(record.resourceStarted ? Status::RecoveryRequired : Status::InvalidRequest, tr("The note cannot accept the planned attachment link."));
+            finish(record.writeStarted ? Status::RecoveryRequired : Status::InvalidRequest, tr("The note cannot accept the planned attachment link."));
             return;
         }
-        if (!record.resourceStarted) {
-            record.resourceStarted = true;
+        if (!record.writeStarted) {
+            record.writeStarted = true;
             if (!owner->createJournal->saveProgress(key, record)) {
                 finish(Status::WriteUnconfirmed, tr("Folio could not record the attachment intent."));
                 return;
@@ -318,7 +369,7 @@ private:
             if (!self->owner)
                 return;
             if (result.status == Status::Confirmed && self->source->editable(result.note)
-                && digest(result.note.value(u"body"_s).toString().toUtf8()) == self->record.linkedBodyHash) {
+                && digest(result.note.value(u"body"_s).toString().toUtf8()) == self->record.writeProof) {
                 self->finish(Status::Confirmed, {}, resource, result.note);
             } else if (pending(result.status)) {
                 self->finish(result.status, result.reason);
@@ -334,7 +385,7 @@ private:
             finish(Status::PermissionDenied, tr("The client cannot write to this library."));
             return;
         }
-        record.linkedBodyHash = digest(body.toUtf8());
+        record.writeProof = digest(body.toUtf8());
         if (!owner->createJournal->saveProgress(key, record)) {
             finish(Status::WriteUnconfirmed, tr("Folio could not record the planned attachment link."));
             return;
@@ -363,16 +414,212 @@ private:
     }
 };
 
+class LibraryOperations::ApiNotePatch : public std::enable_shared_from_this<ApiNotePatch>
+{
+public:
+    ApiNotePatch(LibraryOperations *owner,
+                 quint64 operationId,
+                 LibrarySource::NoteWrite write,
+                 VerifyNoteParents verifyParents,
+                 SnapshotNotePath snapshotPath,
+                 ApiWriteDone done,
+                 JournalRequest request)
+        : owner(owner)
+        , operationId(operationId)
+        , write(std::move(write))
+        , verifyParents(std::move(verifyParents))
+        , snapshotPath(std::move(snapshotPath))
+        , done(std::move(done))
+        , request(std::move(request))
+    {
+    }
+
+    void start(LibrarySource *source, LibrarySource::StillCurrent current, MutationDone settled)
+    {
+        this->source = source;
+        this->current = std::move(current);
+        this->settled = std::move(settled);
+        const auto self = shared_from_this();
+        if (const auto allowed = write.authorize({}); allowed != Status::Confirmed) {
+            reply(allowed);
+            return;
+        }
+        source->readNoteForWrite(write.id, this->current, [self](LibrarySource::WriteResult result) {
+            if (self->owner)
+                self->checkParents(std::move(result));
+        });
+    }
+
+    void reply(Status status, const QVariantMap &note = {}, const QByteArray &etag = {}, const QVariantMap &notebookPath = {})
+    {
+        request.lock.reset();
+        done({operationId, status, note, etag, {}, notebookPath, originalParent});
+        if (settled)
+            settled();
+    }
+
+private:
+    QPointer<LibraryOperations> owner;
+    const quint64 operationId;
+    const LibrarySource::NoteWrite write;
+    const VerifyNoteParents verifyParents;
+    const SnapshotNotePath snapshotPath;
+    const ApiWriteDone done;
+    JournalRequest request;
+    LibrarySource *source = nullptr;
+    LibrarySource::StillCurrent current;
+    MutationDone settled;
+    QString originalParent;
+
+    static QByteArray stateHash(QVariantMap note)
+    {
+        note.remove(u"updated_time"_s);
+        note.remove(u"user_updated_time"_s);
+        return digest(QJsonDocument::fromVariant(note).toJson(QJsonDocument::Compact));
+    }
+
+    QVariantList proof() const
+    {
+        return QCborValue::fromCbor(request.record.writeProof).toVariant().toList();
+    }
+
+    void checkParents(LibrarySource::WriteResult result)
+    {
+        if (!current()) {
+            reply(Status::LibraryChanged);
+            return;
+        }
+        if (result.status != Status::Confirmed) {
+            finish(result.status);
+            return;
+        }
+        if (const auto allowed = write.authorize(result.note); allowed != Status::Confirmed) {
+            reply(allowed);
+            return;
+        }
+        const auto parent = result.note.value(u"parent_id"_s).toString();
+        QStringList parents{parent};
+        if (write.edits.contains(u"parent_id"_s))
+            parents.append(write.edits.value(u"parent_id"_s).toString());
+        if (request.record.writeStarted) {
+            const auto planned = proof();
+            if (planned.size() != 3 || !LibrarySource::validResourceId(planned.at(0).toString())) {
+                reply(Status::RecoveryRequired);
+                return;
+            }
+            originalParent = planned.at(0).toString();
+            parents.append(originalParent);
+        } else {
+            originalParent = parent;
+        }
+        const auto self = shared_from_this();
+        verifyParents(parents, [self, note = std::move(result.note)](Status checked) {
+            if (!self->owner)
+                return;
+            if (checked != Status::Confirmed)
+                self->reply(checked);
+            else
+                self->apply(note);
+        });
+    }
+
+    void apply(const QVariantMap &note)
+    {
+        if (!current()) {
+            reply(Status::LibraryChanged);
+            return;
+        }
+        if (const auto allowed = write.authorize(note); allowed != Status::Confirmed) {
+            reply(allowed);
+            return;
+        }
+        if (!source->editable(note)) {
+            finish(Status::ReadOnly);
+            return;
+        }
+        const auto &saved = request.record.outcome;
+        if (!saved.isEmpty()) {
+            reply(Status(saved.value(u"status"_s).toInt()),
+                  saved.value(u"item"_s).toMap(),
+                  saved.value(u"etag"_s).toByteArray(),
+                  saved.value(u"notebook_path"_s).toMap());
+            return;
+        }
+        if (request.record.writeStarted) {
+            // Recover only an exact readback of the planned state. A diverged
+            // revision requires recovery instead of another upstream write.
+            const auto planned = proof();
+            if (note.value(u"updated_time"_s).toLongLong() > planned.at(2).toLongLong() && stateHash(note) == planned.at(1).toByteArray()) {
+                finish(Status::Confirmed, note);
+                return;
+            }
+        }
+        if (write.ifMatch != LibrarySource::noteETag(note)) {
+            finish(request.record.writeStarted ? Status::RecoveryRequired : Status::StaleRevision);
+            return;
+        }
+        if (!request.record.writeStarted) {
+            auto expected = note;
+            for (auto it = write.edits.cbegin(); it != write.edits.cend(); ++it)
+                expected.insert(it.key(), it.value());
+            request.record.writeStarted = true;
+            request.record.writeProof =
+                QCborValue::fromVariant(QVariantList{originalParent, stateHash(expected), note.value(u"updated_time"_s).toLongLong()}).toCbor();
+            if (!owner->createJournal->saveProgress(request.key, request.record)) {
+                reply(Status::BackendUnavailable);
+                return;
+            }
+        }
+        const auto self = shared_from_this();
+        auto guarded = write;
+        guarded.authorize = [authorize = write.authorize, expected = note.value(u"parent_id"_s).toString()](const QVariantMap &head) {
+            const auto allowed = authorize(head);
+            if (allowed == Status::Confirmed && !head.isEmpty() && head.value(u"parent_id"_s).toString() != expected)
+                return Status::StaleRevision;
+            return allowed;
+        };
+        source->writeNote(std::move(guarded), current, [self](LibrarySource::WriteResult result) {
+            if (self->owner)
+                self->finish(result.status, result.note);
+        });
+    }
+
+    void finish(Status status, const QVariantMap &note = {})
+    {
+        if (!current() && status != Status::WriteUnconfirmed) {
+            reply(Status::LibraryChanged);
+            return;
+        }
+        const bool confirmed = status == Status::Confirmed;
+        const auto etag = confirmed ? LibrarySource::noteETag(note) : QByteArray();
+        const auto notebookPath = confirmed && snapshotPath ? snapshotPath(note) : QVariantMap();
+        if (confirmed)
+            owner->reconcileSavedNote(note, true);
+        if (!owner)
+            return;
+        if (request.record.outcome.isEmpty() && !pending(status)
+            && !owner->createJournal->complete(request.key,
+                                               {{u"status"_s, int(status)}, {u"item"_s, note}, {u"etag"_s, etag}, {u"notebook_path"_s, notebookPath}})) {
+            reply(Status::WriteUnconfirmed);
+            return;
+        }
+        reply(status, note, etag, notebookPath);
+    }
+};
+
 quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
                                          const QString &clientId,
                                          const QByteArray &key,
                                          ApiCreateRequest request,
                                          CreateAuthorization authorize,
                                          ApiCreateDone done,
-                                         CreateNoteAuthorization authorizeNote)
+                                         CreateNoteAuthorization authorizeNote,
+                                         VerifyNoteParents verifyParents,
+                                         SnapshotNotePath snapshotPath)
 {
     const auto id = ++nextApiOperation;
-    const auto operation = std::make_shared<ApiCreate>(this, id, std::move(request), std::move(authorize), std::move(done), std::move(authorizeNote));
+    const auto operation =
+        std::make_shared<ApiCreate>(this, id, std::move(request), std::move(authorize), std::move(done), std::move(authorizeNote), std::move(snapshotPath));
     const auto reject = [this, operation](Status status, const QString &reason) {
         QTimer::singleShot(0, this, [operation, status, reason]() {
             operation->reply(status, reason);
@@ -401,50 +648,38 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
         reject(Status::InvalidRequest, tr("The note revision is invalid."));
     } else if (upload && input.fileBytes.size() > LibrarySource::maxResourceSize) {
         reject(Status::PayloadTooLarge, tr("The attachment exceeds 32 MiB."));
-    } else if (!createJournal->open()) {
-        reject(Status::BackendUnavailable, tr("Folio could not open the request journal."));
     } else {
-        operation->key = digest(QCborValue::fromVariant(QVariantList{clientId, operation->identity, key}).toCbor()).toHex();
-        operation->lock = createJournal->lock(operation->key);
-        const bool acquired = operation->lock->tryLock(0);
-        const auto previous = createJournal->find(operation->key);
-        const auto hash = fingerprint(input);
-        if (!previous) {
-            reject(Status::BackendUnavailable, tr("Folio could not read the request journal."));
-        } else if (!previous->itemId.isEmpty() && previous->fingerprint != hash) {
-            reject(Status::IdempotencyKeyReused, tr("This request key belongs to a different mutation."));
-        } else if (!acquired) {
-            const bool busy = operation->lock->error() == QLockFile::LockFailedError;
-            reject(busy ? Status::OperationInProgress : Status::BackendUnavailable,
-                   busy ? tr("This mutation is still running.") : tr("Folio could not lock the request journal."));
+        auto admission = reserveRequest(*createJournal, clientId, operation->identity, key, fingerprint(input));
+        if (admission.status != Status::Confirmed) {
+            reject(admission.status, admission.reason);
         } else {
-            operation->record = *previous;
-            if (operation->record.itemId.isEmpty()) {
-                operation->record.itemId = QUuid::createUuid().toString(QUuid::Id128);
-                operation->record.fingerprint = hash;
-                if (!createJournal->reserve(operation->key, operation->record)) {
-                    reject(Status::BackendUnavailable, tr("Folio could not record the planned item."));
-                    return id;
-                }
-            }
+            operation->key = std::move(admission.key);
+            operation->lock = std::move(admission.lock);
+            operation->record = std::move(admission.record);
             enqueueMutation(
                 expectedLibrary,
-                [this, operation](LibrarySource *source, LibrarySource::StillCurrent current, MutationDone settled) {
-                    QTimer::singleShot(0, this, [operation, source, current, settled]() {
-                        if (!current())
-                            operation->reply(Status::LibraryChanged, tr("The selected library changed."));
-                        else if (operation->record.outcome.isEmpty()) {
-                            operation->start(source, current, settled);
-                            return;
-                        } else if (source->mutationIdentity() != operation->identity) {
-                            operation->reply(Status::LibraryChanged, tr("The selected library changed."));
-                        } else if (!operation->authorize({})) {
-                            operation->reply(Status::PermissionDenied, tr("The client cannot write to this library."));
-                        } else {
-                            operation->replay(source, current, settled);
-                            return;
-                        }
-                        settled();
+                [this, operation, verifyParents](LibrarySource *source, LibrarySource::StillCurrent current, MutationDone settled) {
+                    QTimer::singleShot(0, this, [operation, source, current, settled, verifyParents]() {
+                        const auto begin = [operation, source, current, settled](Status verified) {
+                            if (!current() || source->mutationIdentity() != operation->identity) {
+                                operation->reply(Status::LibraryChanged, tr("The selected library changed."));
+                            } else if (verified != Status::Confirmed) {
+                                operation->reply(verified, tr("The destination notebook could not be verified."));
+                            } else if (!operation->authorize({})) {
+                                operation->reply(Status::PermissionDenied, tr("The client cannot write to this library."));
+                            } else if (operation->record.outcome.isEmpty()) {
+                                operation->start(source, current, settled);
+                                return;
+                            } else {
+                                operation->replay(source, current, settled);
+                                return;
+                            }
+                            settled();
+                        };
+                        if (current() && verifyParents)
+                            verifyParents({operation->request.target}, begin);
+                        else
+                            begin(Status::Confirmed);
                     });
                 },
                 [this, operation]() {
@@ -455,4 +690,46 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
         }
     }
     return id;
+}
+
+void LibraryOperations::patchNoteFromApi(quint64 expectedLibrary,
+                                         const QString &clientId,
+                                         const QByteArray &key,
+                                         LibrarySource::NoteWrite write,
+                                         VerifyNoteParents verifyParents,
+                                         SnapshotNotePath snapshotPath,
+                                         ApiWriteDone done)
+{
+    const auto id = ++nextApiOperation;
+    const auto identity = active ? active->mutationIdentity() : QByteArray();
+    if (!active || expectedLibrary != mutationLibraryId() || !active->supportsApiWrites() || identity.isEmpty()) {
+        done({id, Status::BackendUnavailable, {}, {}, {}});
+        return;
+    }
+    const auto hash = digest(QCborValue::fromVariant(QVariantList{u"PATCH"_s, write.id, write.ifMatch, write.edits}).toCbor());
+    auto admission = reserveRequest(*createJournal, clientId, identity, key, hash, write.id);
+    if (admission.status != Status::Confirmed) {
+        done({id, admission.status, {}, {}, admission.reason});
+        return;
+    }
+    auto operation =
+        std::make_shared<ApiNotePatch>(this, id, std::move(write), std::move(verifyParents), std::move(snapshotPath), std::move(done), std::move(admission));
+    enqueueMutation(
+        expectedLibrary,
+        [this, operation, identity](LibrarySource *source, LibrarySource::StillCurrent current, MutationDone settled) {
+            const auto sameLibrary = [source, identity, current] {
+                return current() && source->mutationIdentity() == identity;
+            };
+            QTimer::singleShot(0, this, [operation, source, sameLibrary, settled] {
+                if (sameLibrary())
+                    operation->start(source, sameLibrary, settled);
+                else {
+                    operation->reply(Status::LibraryChanged);
+                    settled();
+                }
+            });
+        },
+        [operation] {
+            operation->reply(Status::LibraryChanged);
+        });
 }

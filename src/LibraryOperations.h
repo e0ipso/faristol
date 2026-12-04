@@ -52,6 +52,8 @@ public:
         QVariantMap note;
         QByteArray etag;
         QString reason;
+        QVariantMap notebookPath{};
+        QString sourceParent{};
     };
     using ApiWriteDone = std::function<void(ApiWriteResult)>;
     // Capture the active library before authorizing a request. Pass that identity back when
@@ -65,6 +67,16 @@ public:
                               const QVariantMap &edits,
                               ApiWriteDone done,
                               LibrarySource::NoteAuthorization authorize = {});
+
+    using SnapshotNotePath = std::function<QVariantMap(const QVariantMap &)>;
+    using VerifyNoteParents = std::function<void(const QStringList &, std::function<void(LibrarySource::WriteStatus)>)>;
+    void patchNoteFromApi(quint64 libraryId,
+                          const QString &clientId,
+                          const QByteArray &key,
+                          LibrarySource::NoteWrite write,
+                          VerifyNoteParents verifyParents,
+                          SnapshotNotePath snapshotPath,
+                          ApiWriteDone done);
 
     struct ApiCreateRequest {
         LibrarySource::CreateKind kind;
@@ -84,6 +96,7 @@ public:
         QByteArray noteEtag;
         QString location;
         QString reason;
+        QVariantMap notebookPath{};
     };
     // Use the registration ID returned by authenticateBearer. Authorization must check the
     // request and active grant each time it is called. On a successful replay it must also
@@ -98,7 +111,9 @@ public:
                           ApiCreateRequest request,
                           CreateAuthorization authorize,
                           ApiCreateDone done,
-                          CreateNoteAuthorization authorizeNote = {});
+                          CreateNoteAuthorization authorizeNote = {},
+                          VerifyNoteParents verifyParents = {},
+                          SnapshotNotePath snapshotPath = {});
     Q_INVOKABLE void discardCreateDraft();
     // The ID of the open library's new note whose save was not confirmed, or an empty string.
     // Folio keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
@@ -141,6 +156,7 @@ protected:
 
 private:
     class ApiCreate;
+    class ApiNotePatch;
     std::unique_ptr<ApiCreateJournal> createJournal;
     LibraryModel noteModel{LibraryModel::Kind::Notes, this};
     LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};
@@ -171,7 +187,7 @@ private:
     void openIndex(LibrarySource *source, const QString &name, RemoteSearch *remote, const QVariantList &notes);
     void indexBodies(const QVariantMap &bodies);
     void drainMutations();
-    void reconcileSavedNote(const QVariantMap &note);
+    void reconcileSavedNote(const QVariantMap &note, bool fromApi = false);
     void queueNoteWrite(quint64 libraryId, LibrarySource::NoteWrite write, LibrarySource::WriteDone done);
     static QVariantMap indexEntry(const QVariantMap &note);
     template<typename... Args>

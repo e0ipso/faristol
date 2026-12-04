@@ -1,10 +1,12 @@
 #pragma once
+#include "FolioApiMutation.h"
 #include "FolioClientCredentials.h"
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QSslConfiguration>
 #include <QString>
 #include <QUrl>
+#include <functional>
 #include <memory>
 
 class LibraryOperations;
@@ -66,7 +68,8 @@ private:
 class FolioHttpsListener final : public FolioServer::Listener
 {
 public:
-    FolioHttpsListener();
+    using MutationSink = std::function<void(const FolioApiMutation &)>;
+    explicit FolioHttpsListener(MutationSink mutationSink = {});
     ~FolioHttpsListener() override;
 
     QString
@@ -76,5 +79,6 @@ public:
     QJsonObject connectionSettings() const;
 
 private:
+    const MutationSink mutationSink;
     std::unique_ptr<QHttpServer> httpServer;
 };

@@ -16,8 +16,9 @@ public:
     struct Record {
         QByteArray fingerprint;
         QString itemId;
-        bool resourceStarted = false;
-        QByteArray linkedBodyHash;
+        // The operation interprets its proof using the request fingerprint.
+        bool writeStarted = false;
+        QByteArray writeProof;
         QVariantMap outcome;
     };
 

@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QNetworkInterface>
+#include <QPointer>
 #include <QSaveFile>
 #include <QSettings>
 #include <algorithm>
@@ -32,6 +33,10 @@ QByteArray certificateFingerprint(const QJsonObject &connection)
 
 FolioApiHost::FolioApiHost(LibraryOperations &library, FolioServerPaths paths, QSettings &preferences)
     : m_library(library)
+    , m_listener([host = QPointer<FolioApiHost>(this)](const FolioApiMutation &mutation) {
+        if (host)
+            host->recordMutation(mutation);
+    })
     , m_server(library, m_listener, {}, std::move(paths))
     , m_preferences(preferences)
 {

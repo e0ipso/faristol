@@ -31,6 +31,12 @@ bool writable(const QVariantMap &item)
         && item.value(u"share_id"_s).toString().isEmpty();
 }
 
+void addSnapshotParents(QStringList &parents, const QVariantMap &path)
+{
+    for (const auto &entry : path.value(u"entries"_s).toList())
+        parents.append(entry.toMap().value(idKey).toString());
+}
+
 bool hasResource(const QVariantMap &note, const QString &id)
 {
     if (!note.contains(u"body"_s) || !LibrarySource::validResourceId(id))
@@ -448,6 +454,68 @@ void FolioApiAccess::updateNote(const QString &id, const QByteArray &ifMatch, co
     });
 }
 
+void FolioApiAccess::patchNote(const QString &id,
+                               const QByteArray &key,
+                               const QByteArray &ifMatch,
+                               const QVariantMap &edits,
+                               LibraryOperations::ApiWriteDone done,
+                               LibraryOperations::SnapshotNotePath snapshotPath) const
+{
+    const auto destination = edits.contains(parentKey) ? std::optional(edits.value(parentKey).toString()) : std::nullopt;
+    const auto authorize = [request = *this, id, destination](const QVariantMap &note) {
+        const auto access = request.scope();
+        if (access.status != Status::Confirmed)
+            return access.status;
+        return request.noteWrite(access, note.isEmpty() ? row(request.library->notes(), id) : note, destination);
+    };
+    if (const auto allowed = authorize({}); allowed != Status::Confirmed) {
+        done({0, allowed, {}, {}, {}});
+        return;
+    }
+    QStringList parents{row(library->notes(), id).value(parentKey).toString()};
+    if (destination)
+        parents.append(*destination);
+    const auto verify = [request = *this](const QStringList &parents, Checked done) {
+        request.verifyPaths(parents, std::move(done));
+    };
+    verify(parents,
+           [request = *this, id, key, ifMatch, edits, authorize, verify, done = std::move(done), snapshotPath = std::move(snapshotPath)](Status checked) {
+               if (checked == Status::Confirmed)
+                   checked = authorize({});
+               if (checked != Status::Confirmed) {
+                   done({0, checked, {}, {}, {}});
+                   return;
+               }
+               request.library->patchNoteFromApi(
+                   request.generation,
+                   request.clientId,
+                   key,
+                   {{}, id, {}, edits, ifMatch, true, authorize},
+                   verify,
+                   snapshotPath,
+                   [request, id, authorize, verify, done](LibraryOperations::ApiWriteResult result) {
+                       if (const auto allowed = authorize(result.note); allowed != Status::Confirmed) {
+                           done({result.operationId, allowed, {}, {}, {}});
+                           return;
+                       }
+                       if (result.status != Status::Confirmed) {
+                           done(std::move(result));
+                           return;
+                       }
+                       const auto current = row(request.library->notes(), id);
+                       QStringList parents{result.sourceParent, current.value(parentKey).toString(), result.note.value(parentKey).toString()};
+                       addSnapshotParents(parents, result.notebookPath);
+                       verify(parents, [authorize, done, result = std::move(result)](Status checked) mutable {
+                           if (checked == Status::Confirmed)
+                               checked = authorize({});
+                           if (checked == Status::Confirmed)
+                               checked = authorize(result.note);
+                           done(checked == Status::Confirmed ? std::move(result) : LibraryOperations::ApiWriteResult{result.operationId, checked, {}, {}, {}});
+                       });
+                   });
+           });
+}
+
 FolioApiAccess::Status FolioApiAccess::createPermission(const LibraryOperations::ApiCreateRequest &request, const QString &resultId) const
 {
     const auto access = scope();
@@ -469,7 +537,10 @@ FolioApiAccess::Status FolioApiAccess::createPermission(const LibraryOperations:
     return Status::Confirmed;
 }
 
-void FolioApiAccess::create(const QByteArray &key, LibraryOperations::ApiCreateRequest request, LibraryOperations::ApiCreateDone done) const
+void FolioApiAccess::create(const QByteArray &key,
+                            LibraryOperations::ApiCreateRequest request,
+                            LibraryOperations::ApiCreateDone done,
+                            LibraryOperations::SnapshotNotePath snapshotPath) const
 {
     if (const auto allowed = createPermission(request, {}); allowed != Status::Confirmed) {
         done({0, allowed, {}, {}, {}, {}, {}});
@@ -480,12 +551,19 @@ void FolioApiAccess::create(const QByteArray &key, LibraryOperations::ApiCreateR
     LibraryOperations::ApiCreateRequest target{request.kind, request.target, {}, {}, {}, {}, {}};
     const auto parent = target.kind == Kind::Attachment ? row(library->notes(), target.target).value(parentKey).toString() : target.target;
     verifyPaths(parent.isEmpty() ? QStringList() : QStringList{parent},
-                [scope = *this, key, request = std::move(request), target, parent, done = std::move(done)](Status verified) mutable {
+                [scope = *this, key, request = std::move(request), target, parent, done = std::move(done), snapshotPath = std::move(snapshotPath)](
+                    Status verified) mutable {
                     if (verified == Status::Confirmed)
                         verified = scope.createPermission(target, {});
                     if (verified != Status::Confirmed) {
                         done({0, verified, {}, {}, {}, {}, {}});
                         return;
+                    }
+                    LibraryOperations::VerifyNoteParents verify;
+                    if (target.kind == Kind::Note) {
+                        verify = [scope](const QStringList &parents, Checked done) {
+                            scope.verifyPaths(parents, std::move(done));
+                        };
                     }
                     scope.library->createFromApi(
                         scope.generation,
@@ -506,8 +584,10 @@ void FolioApiAccess::create(const QByteArray &key, LibraryOperations::ApiCreateR
                                 paths.append(parent);
                             if (target.kind == Kind::Notebook)
                                 paths.append(id);
-                            else if (target.kind == Kind::Note)
+                            else if (target.kind == Kind::Note) {
                                 paths.append(row(scope.library->notes(), id).value(parentKey).toString());
+                                addSnapshotParents(paths, result.notebookPath);
+                            }
                             scope.verifyPaths(paths, [scope, target, id, result = std::move(result), done](Status verified) mutable {
                                 if (verified != Status::Confirmed || scope.createPermission(target, id) != Status::Confirmed)
                                     result = {result.operationId, Status::PermissionDenied, {}, {}, {}, {}, {}};
@@ -522,6 +602,8 @@ void FolioApiAccess::create(const QByteArray &key, LibraryOperations::ApiCreateR
                             return scope.visibleNote(access.grant, current)
                                 && (target.kind != Kind::Attachment || current.value(parentKey).toString() == parent)
                                 && (resourceId.isEmpty() || hasResource(note, resourceId));
-                        });
+                        },
+                        std::move(verify),
+                        std::move(snapshotPath));
                 });
 }

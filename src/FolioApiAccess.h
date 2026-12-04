@@ -33,7 +33,16 @@ public:
     // the parent unchanged. Use for notebook updates and other subtree mutations.
     void manageNotebook(const QString &id, std::optional<QString> destination, Checked done) const;
     void updateNote(const QString &id, const QByteArray &ifMatch, const QVariantMap &edits, LibraryOperations::ApiWriteDone done) const;
-    void create(const QByteArray &key, LibraryOperations::ApiCreateRequest request, LibraryOperations::ApiCreateDone done) const;
+    void patchNote(const QString &id,
+                   const QByteArray &key,
+                   const QByteArray &ifMatch,
+                   const QVariantMap &edits,
+                   LibraryOperations::ApiWriteDone done,
+                   LibraryOperations::SnapshotNotePath snapshotPath) const;
+    void create(const QByteArray &key,
+                LibraryOperations::ApiCreateRequest request,
+                LibraryOperations::ApiCreateDone done,
+                LibraryOperations::SnapshotNotePath snapshotPath = {}) const;
 
 private:
     friend class FolioServer;

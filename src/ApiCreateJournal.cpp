@@ -109,8 +109,8 @@ bool ApiCreateJournal::saveProgress(const QByteArray &key, const Record &record)
     QSqlQuery query(database());
     if (!query.prepare(u"UPDATE creates SET resource_started = ?, linked_body_hash = ? WHERE key = ? AND outcome IS NULL"_s))
         return false;
-    query.addBindValue(record.resourceStarted);
-    query.addBindValue(record.linkedBodyHash);
+    query.addBindValue(record.writeStarted);
+    query.addBindValue(record.writeProof);
     query.addBindValue(key);
     return query.exec() && query.numRowsAffected() == 1;
 }

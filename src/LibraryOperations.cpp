@@ -383,12 +383,14 @@ void LibraryOperations::drainMutations()
     }
 }
 
-void LibraryOperations::reconcileSavedNote(const QVariantMap &note)
+void LibraryOperations::reconcileSavedNote(const QVariantMap &note, bool fromApi)
 {
     noteModel.upsert(note);
     recordNote(note);
     if (activeRemote)
         index.notesEdited();
+    if (fromApi)
+        Q_EMIT apiNoteChanged(note);
 }
 
 void LibraryOperations::queueNoteWrite(quint64 expectedLibrary, LibrarySource::NoteWrite write, LibrarySource::WriteDone done)
@@ -408,11 +410,8 @@ void LibraryOperations::queueNoteWrite(quint64 expectedLibrary, LibrarySource::N
                     return;
                 if (!current() && result.status != Status::WriteUnconfirmed)
                     result = changed();
-                if (result.status == Status::Confirmed) {
-                    self->reconcileSavedNote(result.note);
-                    if (fromApi)
-                        Q_EMIT self->apiNoteChanged(result.note);
-                }
+                if (result.status == Status::Confirmed)
+                    self->reconcileSavedNote(result.note, fromApi);
                 done(std::move(result));
                 settled();
             };

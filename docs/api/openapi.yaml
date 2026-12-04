@@ -280,6 +280,10 @@ paths:
           $ref: '#/components/responses/Failure'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/Failure'
+        '415':
+          $ref: '#/components/responses/Failure'
         '422':
           $ref: '#/components/responses/Failure'
         '503':
@@ -356,6 +360,10 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
         '412':
+          $ref: '#/components/responses/Failure'
+        '413':
+          $ref: '#/components/responses/Failure'
+        '415':
           $ref: '#/components/responses/Failure'
         '422':
           $ref: '#/components/responses/Failure'
@@ -1151,7 +1159,7 @@ components:
       additionalProperties: false
       required: [title, notebookId, body]
       properties:
-        title: {type: string}
+        title: {type: string, description: One line of text.}
         notebookId:
           $ref: '#/components/schemas/ItemId'
         body: {type: string, description: Markdown, including an empty body if desired.}
@@ -1160,7 +1168,7 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
-        title: {type: string}
+        title: {type: string, description: One line of text.}
         notebookId:
           $ref: '#/components/schemas/ItemId'
         body: {type: string, description: Replacement Markdown, including an empty body.}
@@ -1308,6 +1316,7 @@ components:
             - operation_in_progress
             - recovery_required
             - stale_revision
+            - payload_too_large
             - attachment_too_large
             - unsupported_media_type
             - precondition_required

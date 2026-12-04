@@ -69,6 +69,243 @@ bool validItemId(const QString &id)
     return pattern.match(id).hasMatch();
 }
 
+QHash<QString, QVariantMap> notebookCatalog(const FolioApiAccess &access)
+{
+    QHash<QString, QVariantMap> notebooks;
+    for (const auto &item : access.notebooks()) {
+        const auto notebook = item.toMap();
+        notebooks.insert(notebook.value(idKey).toString(), notebook);
+    }
+    return notebooks;
+}
+
+QJsonObject notebookPath(LibraryOperations &library, const QHash<QString, QVariantMap> &notebooks, QString notebookId)
+{
+    QList<QJsonObject> reverse;
+    bool complete = false;
+    while (notebooks.contains(notebookId)) {
+        const auto notebook = notebooks.value(notebookId);
+        reverse.append({{idKey, notebookId}, {titleKey, notebook.value(titleKey).toString()}});
+        const auto parent = notebook.value(parentKey).toString();
+        if (parent.isEmpty())
+            complete = library.notebooks()->get(notebookId).toMap().value(parentKey).toString().isEmpty();
+        notebookId = parent;
+    }
+    QJsonArray entries;
+    for (auto it = reverse.crbegin(); it != reverse.crend(); ++it)
+        entries.append(*it);
+    return {{u"entries"_s, entries}, {u"complete"_s, complete}};
+}
+
+QJsonObject projectItem(LibraryOperations &library, const QHash<QString, QVariantMap> &notebooks, const QVariantMap &row, bool notebook)
+{
+    const auto rowId = row.value(idKey).toString();
+    const auto parent = row.value(parentKey).toString();
+    QJsonObject item{{u"kind"_s, notebook ? u"notebook"_s : u"note"_s}, {idKey, rowId}, {titleKey, row.value(titleKey).toString()}};
+    if (notebook) {
+        item.insert(u"parentId"_s, parent.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(parent));
+        item.insert(u"path"_s, notebookPath(library, notebooks, rowId));
+    } else {
+        item.insert(u"notebookId"_s, parent);
+        item.insert(u"notebookPath"_s, notebookPath(library, notebooks, parent));
+        const auto updated = QDateTime::fromMSecsSinceEpoch(row.value(u"updated_time"_s).toLongLong(), QTimeZone::UTC);
+        item.insert(u"updatedAt"_s, updated.toString(Qt::ISODateWithMs));
+    }
+    return item;
+}
+
+Response apiResponse(QJsonObject body, const QByteArray &requestId, HttpStatus status, const QByteArray &etag = {}, const QString &location = {})
+{
+    Response response(body, status);
+    auto responseHeaders = response.headers();
+    responseHeaders.append("X-Request-ID", requestId);
+    responseHeaders.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    if (status == HttpStatus::Unauthorized)
+        responseHeaders.append(QHttpHeaders::WellKnownHeader::WWWAuthenticate, "Bearer");
+    if (!etag.isEmpty())
+        responseHeaders.append(QHttpHeaders::WellKnownHeader::ETag, etag);
+    if (!location.isEmpty())
+        responseHeaders.append(QHttpHeaders::WellKnownHeader::Location, location.toLatin1());
+    response.setHeaders(std::move(responseHeaders));
+    return response;
+}
+
+using Operation = FolioApiMutation::Operation;
+using Outcome = FolioApiMutation::Outcome;
+
+struct WriteFailure {
+    HttpStatus status;
+    QString code;
+    QString message;
+    Outcome outcome;
+};
+
+WriteFailure writeFailure(Status status)
+{
+    switch (status) {
+    case Status::AuthenticationRequired:
+        return {HttpStatus::Unauthorized, u"invalid_token"_s, u"A valid bearer token is required."_s, Outcome::Denied};
+    case Status::ItemNotFound:
+        return {HttpStatus::NotFound, u"not_found"_s, u"The item is unavailable."_s, Outcome::Denied};
+    case Status::ReadOnly:
+        return {HttpStatus::Forbidden, u"content_restricted"_s, u"The library restricts changes to this item."_s, Outcome::Denied};
+    case Status::PermissionDenied:
+        return {HttpStatus::Forbidden, u"permission_denied"_s, u"The client cannot write to this item."_s, Outcome::Denied};
+    case Status::InvalidParent:
+        return {HttpStatus::UnprocessableEntity, u"invalid_move"_s, u"The destination notebook cannot accept this note."_s, Outcome::Denied};
+    case Status::PreconditionRequired:
+        return {HttpStatus::PreconditionRequired, u"precondition_required"_s, u"A current If-Match revision is required."_s, Outcome::Denied};
+    case Status::StaleRevision:
+        return {HttpStatus::PreconditionFailed, u"stale_revision"_s, u"Read the note again before making changes."_s, Outcome::Conflict};
+    case Status::IdempotencyKeyReused:
+        return {HttpStatus::Conflict, u"idempotency_key_reused"_s, u"This key belongs to a different mutation."_s, Outcome::Conflict};
+    case Status::OperationInProgress:
+        return {HttpStatus::Conflict, u"operation_in_progress"_s, u"Retry the same request with the same key."_s, Outcome::Conflict};
+    case Status::RecoveryRequired:
+        return {HttpStatus::Conflict, u"recovery_required"_s, u"Folio could not reconcile the prior write."_s, Outcome::Conflict};
+    case Status::WriteUnconfirmed:
+        return {HttpStatus::ServiceUnavailable, u"write_unconfirmed"_s, u"Retry the same request with the same key."_s, Outcome::Failed};
+    case Status::PayloadTooLarge:
+        return {HttpStatus::PayloadTooLarge, u"payload_too_large"_s, u"The note exceeds the library's size limit."_s, Outcome::Denied};
+    case Status::InvalidRequest:
+        return {HttpStatus::BadRequest, u"invalid_request"_s, u"The note mutation request is invalid."_s, Outcome::Denied};
+    default:
+        return {HttpStatus::ServiceUnavailable, u"backend_unavailable"_s, u"The selected library cannot service this request."_s, Outcome::Failed};
+    }
+}
+
+QFuture<Response> mutateNote(LibraryOperations &library,
+                             const FolioApiAccess &access,
+                             const QString &clientId,
+                             const FolioHttpsListener::MutationSink &sink,
+                             const QHttpServerRequest &request,
+                             std::optional<QString> id)
+{
+    auto promise = std::make_shared<QPromise<Response>>();
+    promise->start();
+    auto future = promise->future();
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto finish = [promise](Response response) {
+        promise->addResult(std::move(response));
+        promise->finish();
+    };
+    const auto report = [clientId, sink](Operation operation, const QString &itemId, Outcome outcome) {
+        if (sink && !clientId.isEmpty())
+            sink({clientId, operation, itemId, outcome});
+    };
+    const auto reject = [finish, requestId, report](const WriteFailure &failure, Operation operation, const QString &itemId) {
+        report(operation, itemId, failure.outcome);
+        finish(apiResponse({{u"code"_s, failure.code}, {u"message"_s, failure.message}, {u"requestId"_s, QString::fromLatin1(requestId)}},
+                           requestId,
+                           failure.status));
+    };
+
+    const auto initialOperation = id ? Operation::UpdateNote : Operation::CreateNote;
+    const auto itemId = id && validItemId(*id) ? *id : QString();
+    const auto invalid = writeFailure(Status::InvalidRequest);
+    const auto headers = request.headers();
+    const auto contentTypes = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+    const auto keys = headers.values("Idempotency-Key");
+    const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+    static const QRegularExpression keyPattern(uR"(\A[A-Za-z0-9._~-]{1,128}\z)"_s);
+    static const QRegularExpression conditionPattern(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
+
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed) {
+            reject(writeFailure(status), initialOperation, itemId);
+            return;
+        }
+        if (id && itemId.isEmpty()) {
+            reject(writeFailure(Status::ItemNotFound), initialOperation, {});
+            return;
+        }
+        if (contentTypes.size() != 1 || contentTypes.constFirst().split(';').constFirst().trimmed().toLower() != "application/json") {
+            reject({HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use an application/json request body."_s, Outcome::Denied},
+                   initialOperation,
+                   itemId);
+            return;
+        }
+
+        const auto json = QJsonDocument::fromJson(request.body());
+        const auto object = json.object();
+        const auto notebookKey = u"notebookId"_s;
+        const auto operation = id && object.contains(notebookKey) ? Operation::MoveNote : initialOperation;
+        if (request.url().hasQuery() || object.isEmpty() || (!id && object.size() != 3)) {
+            reject(invalid, operation, itemId);
+            return;
+        }
+        QVariantMap edits;
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            const auto value = it.value().toString();
+            if (!it.value().isString() || (it.key() != titleKey && it.key() != bodyKey && it.key() != notebookKey)
+                || (it.key() == titleKey && (value.contains(u'\n') || value.contains(u'\r'))) || (it.key() == notebookKey && !validItemId(value))) {
+                reject(invalid, operation, itemId);
+                return;
+            }
+            edits.insert(it.key() == notebookKey ? parentKey : it.key(), value);
+        }
+        if (id && conditions.isEmpty()) {
+            reject(writeFailure(Status::PreconditionRequired), operation, itemId);
+            return;
+        }
+        if (keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch()
+            || (id && (conditions.size() != 1 || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch()))) {
+            reject(invalid, operation, itemId);
+            return;
+        }
+
+        const auto done =
+            [library = QPointer<LibraryOperations>(&library), access, finish, reject, report, requestId, operation, itemId](Status status,
+                                                                                                                            const QVariantMap &note,
+                                                                                                                            const QByteArray &etag,
+                                                                                                                            const QVariantMap &path,
+                                                                                                                            const QString &location = {}) {
+                if (status != Status::Confirmed || !library) {
+                    reject(writeFailure(library ? status : Status::LibraryChanged), operation, itemId);
+                    return;
+                }
+                report(operation, note.value(idKey).toString(), Outcome::Succeeded);
+                auto response = projectItem(*library, notebookCatalog(access), note, false);
+                if (!path.isEmpty())
+                    response.insert(u"notebookPath"_s, QJsonObject::fromVariantMap(path));
+                response.insert(bodyKey, note.value(bodyKey).toString());
+                finish(apiResponse(std::move(response), requestId, location.isEmpty() ? HttpStatus::Ok : HttpStatus::Created, etag, location));
+            };
+        const auto snapshotPath = [library = QPointer<LibraryOperations>(&library), access](const QVariantMap &note) -> QVariantMap {
+            const auto parent = note.value(parentKey).toString();
+            const auto catalog = notebookCatalog(access);
+            return library && catalog.contains(parent) ? notebookPath(*library, catalog, parent).toVariantMap() : QVariantMap();
+        };
+        if (id) {
+            access.patchNote(
+                *id,
+                keys.constFirst(),
+                conditions.constFirst(),
+                edits,
+                [done](const LibraryOperations::ApiWriteResult &result) {
+                    done(result.status, result.note, result.etag, result.notebookPath);
+                },
+                snapshotPath);
+        } else {
+            access.create(
+                keys.constFirst(),
+                {LibrarySource::CreateKind::Note,
+                 edits.value(parentKey).toString(),
+                 edits.value(titleKey).toString(),
+                 edits.value(bodyKey).toString(),
+                 {},
+                 {},
+                 {}},
+                [done](const LibraryOperations::ApiCreateResult &result) {
+                    done(result.status, result.item, result.etag, result.notebookPath, result.location);
+                },
+                snapshotPath);
+        }
+    };
+    process();
+    return future;
+}
+
 QByteArray newCursorKey()
 {
     QByteArray key;
@@ -195,15 +432,7 @@ private:
 
     void finish(QJsonObject body, HttpStatus status = HttpStatus::Ok, const QByteArray &etag = {})
     {
-        Response response(body, status);
-        auto responseHeaders = response.headers();
-        responseHeaders.append("X-Request-ID", requestId);
-        responseHeaders.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
-        if (status == HttpStatus::Unauthorized)
-            responseHeaders.append(QHttpHeaders::WellKnownHeader::WWWAuthenticate, "Bearer");
-        if (!etag.isEmpty())
-            responseHeaders.append(QHttpHeaders::WellKnownHeader::ETag, etag);
-        response.setHeaders(std::move(responseHeaders));
+        auto response = apiResponse(std::move(body), requestId, status, etag);
         promise.addResult(std::move(response));
         promise.finish();
     }
@@ -231,45 +460,12 @@ private:
 
     void loadNotebooks()
     {
-        for (const auto &item : access.notebooks()) {
-            const auto notebook = item.toMap();
-            notebooks.insert(notebook.value(idKey).toString(), notebook);
-        }
-    }
-
-    QJsonObject path(QString notebookId) const
-    {
-        QList<QJsonObject> reverse;
-        bool complete = false;
-        while (notebooks.contains(notebookId)) {
-            const auto notebook = notebooks.value(notebookId);
-            reverse.append({{idKey, notebookId}, {titleKey, notebook.value(titleKey).toString()}});
-            const auto parent = notebook.value(parentKey).toString();
-            if (parent.isEmpty())
-                complete = library->notebooks()->get(notebookId).toMap().value(parentKey).toString().isEmpty();
-            notebookId = parent;
-        }
-        QJsonArray entries;
-        for (auto it = reverse.crbegin(); it != reverse.crend(); ++it)
-            entries.append(*it);
-        return {{u"entries"_s, entries}, {u"complete"_s, complete}};
+        notebooks = notebookCatalog(access);
     }
 
     QJsonObject project(const QVariantMap &row, bool notebook) const
     {
-        const auto rowId = row.value(idKey).toString();
-        const auto parent = row.value(parentKey).toString();
-        QJsonObject item{{u"kind"_s, notebook ? u"notebook"_s : u"note"_s}, {idKey, rowId}, {titleKey, row.value(titleKey).toString()}};
-        if (notebook) {
-            item.insert(u"parentId"_s, parent.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(parent));
-            item.insert(u"path"_s, path(rowId));
-        } else {
-            item.insert(u"notebookId"_s, parent);
-            item.insert(u"notebookPath"_s, path(parent));
-            const auto updated = QDateTime::fromMSecsSinceEpoch(row.value(u"updated_time"_s).toLongLong(), QTimeZone::UTC);
-            item.insert(u"updatedAt"_s, updated.toString(Qt::ISODateWithMs));
-        }
-        return item;
+        return projectItem(*library, notebooks, row, notebook);
     }
 
     void directRead(LibrarySource::WriteResult result, bool notebook)
@@ -539,7 +735,10 @@ QVariantMap FolioServer::createScopedClient(const QString &name, const QString &
     return credentials.createClient(name, {source->mutationIdentity(), notebookId}, error);
 }
 
-FolioHttpsListener::FolioHttpsListener() = default;
+FolioHttpsListener::FolioHttpsListener(MutationSink mutationSink)
+    : mutationSink(std::move(mutationSink))
+{
+}
 FolioHttpsListener::~FolioHttpsListener() = default;
 
 QString
@@ -600,6 +799,21 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
                return read(ReadRoute::Search, request);
            })) {
         return QCoreApplication::translate("FolioServer", "Could not register the HTTPS library read endpoints.");
+    }
+    const auto write = [&library, &credentials, sink = mutationSink](const QHttpServerRequest &request, std::optional<QString> id = std::nullopt) {
+        const FolioApiAccess access(library, credentials, request.headers());
+        return mutateNote(library, access, access.clientId, sink, request, std::move(id));
+    };
+    if (!http->route(u"/v1/notes"_s,
+                     QHttpServerRequest::Method::Post,
+                     context,
+                     [write](const QHttpServerRequest &request) {
+                         return write(request);
+                     })
+        || !http->route(u"/v1/notes/<arg>"_s, QHttpServerRequest::Method::Patch, context, [write](const QString &id, const QHttpServerRequest &request) {
+               return write(request, id);
+           })) {
+        return QCoreApplication::translate("FolioServer", "Could not register the HTTPS note write endpoints.");
     }
     auto socket = std::make_unique<QSslServer>();
     socket->setProxy(QNetworkProxy::NoProxy);
