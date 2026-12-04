@@ -22,10 +22,10 @@ LATE_SPEECH_SECONDS = 5.0
 STATUS_TEXT = [
     ("connection-error", "connection-error", CONNECTION_ERROR),
     ("progress", "progress", "Working…"),
-    ("loading", "loading", "Loading note contents…"),
-    ("error", "loading", "Some note contents could not be loaded."),
-    ("preview-error", "preview-error", NOTE_ERROR),
+    ("loading", "preview", "Loading note preview…"),
+    ("preview-error", "preview", NOTE_ERROR),
     ("note-open-error", "note-open-error", NOTE_ERROR),
+    ("error", "search-error", "Some note contents could not be loaded."),
 ]
 
 # Down, Down, Up from the first of the three "gate" results.

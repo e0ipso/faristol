@@ -27,8 +27,7 @@ starts the next phase. A status check therefore also counts its text up to
 phase ends. The text must still be spoken exactly once. A line in a later
 phase whose own check expects the same text, such as the HTTP 500 message of
 `note-open-error`, belongs to that later phase. After the script marks `end`,
-it keeps the session running for the same time, so a late note-open error is
-in the log.
+it keeps the session running for the same time to capture late speech.
 
 To test these rules without Orca, run
 `python3 -B -m unittest discover -s docs/tools/orca-check`.
@@ -63,12 +62,14 @@ the AT-SPI bus and KWin, then removes the temporary directories.
 
 [`fixture.py`](fixture.py) serves four notes and six notebooks from a random
 loopback port. It waits 1.5 seconds before it answers `/folders`, so the
-connection shows its progress bar. It waits 4 seconds before each note body,
-so search shows **Loading note contents…**, and it fails the body of
-**Publishing checklist** with HTTP 500, so search then shows **Some note
-contents could not be loaded.** The same failure makes the preview and the
-opened note of **Publishing checklist** show **Joplin returned HTTP 500.
-Check Joplin and try again.** It refuses every token except `folio-orca`.
+connection shows its progress bar. It returns matching notes and their bodies
+through `/search` so Folio can show excerpts. The query `unavailable` returns
+HTTP 503 and Folio shows **Some note contents could not be loaded.** The
+fixture delays note details by 4 seconds so Folio shows **Loading note
+preview…** and **Opening note…**. Details for **Publishing checklist**
+return HTTP 500, so both the preview and the reader show **Joplin returned
+HTTP 500. Check Joplin and try again.** It refuses every token except
+`folio-orca`.
 The script writes the fixture's port to Folio's private settings. It confirms
 the port in the connection dialog before it sends a token.
 
@@ -82,14 +83,15 @@ screen. Key presses go through XTest, so Orca receives them as a user's keys.
 | --- | --- | --- |
 | `connection-error` | Type a wrong token and press Return | `status-connection-error`: Orca speaks **Joplin rejected the request. Check the authorization token and try again.** once. |
 | `progress` | Select the wrong token, type the token and press Return | `status-progress`: Orca speaks **Working…** once. |
-| `loading` | Ctrl+K, type `gate`, wait for the load error | `status-loading` and `status-error`: Orca speaks **Loading note contents…** once and **Some note contents could not be loaded.** once. |
+| `gate-search` | Ctrl+K, type `gate`, wait for the results and the first preview | Sets up the results for the selection check. |
 | `selection` | Down, Down, Up | `search-selection`: Orca speaks title, path and position for each move: **Gate a release, FOSS Dev › Procedures, 2 of 3**, then **Release gates, FOSS Dev, 3 of 3**, then the first again. |
 | `structural-mode` | Escape twice, then Orca+Z twice | `structural-mode`: information only. It records what Orca+Z speaks here and in `structural-off`. Orca 49 and later cycle structural navigation from off to document mode to GUI mode. Orca 46 speaks nothing. |
 | `headings` | H, H, Shift+H | `heading-navigation`: not required. It records the headings that AT-SPI shows on screen and what H and Shift+H speak. Orca 46 has no heading navigation in Qt applications, and Orca 49.7 has none in Folio with Qt 6.10, so the PRD does not require it. |
 | `structural-off` | Orca+Z | Turns structural navigation off again, so the later phases type into the search field. |
 | `flat-review` | Keypad 8, then keypad 7 three times | `flat-review`: information only. It records the lines that Orca's flat review reads. |
-| `preview-error` | Ctrl+K, select the query, type `checklist`, wait for the preview error | `status-preview-error`: Orca speaks **Joplin returned HTTP 500. Check Joplin and try again.** once. |
+| `preview` | Ctrl+K, select the query, type `checklist`, wait for the loading status and preview error | `status-loading` and `status-preview-error`: Orca speaks **Loading note preview…** once and **Joplin returned HTTP 500. Check Joplin and try again.** once. |
 | `note-open-error` | Return to open **Publishing checklist**, wait for the note error | `status-note-open-error`: Orca speaks the same HTTP 500 message once, from the reader's alert. |
+| `search-error` | Ctrl+K, select the query, type `unavailable`, wait for the search error | `status-error`: Orca speaks **Some note contents could not be loaded.** once. |
 
 ## Output
 

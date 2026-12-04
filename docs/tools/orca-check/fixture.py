@@ -1,8 +1,8 @@
 """Read-only loopback fixture that makes Folio show progress, loading and error text.
 
-The /folders reply waits so the connection shows its progress bar. Each note body
-waits so search shows its loading message, and one body fails so search then shows
-its load error.
+The /folders reply waits so the connection shows its progress bar. Search returns
+results with excerpts, or fails for a dedicated query. Note detail replies wait so
+Folio shows preview and reader loading messages before the body arrives or fails.
 """
 
 import json
@@ -28,7 +28,7 @@ FOLDERS = [
 ROWS = [
     ("gate", "proc", "Gate a video", "# Gate a video\n\n## Before recording\n\nCheck the light.\n\n## After recording\n\nUpload the file."),
     ("release", "foss-proc", "Gate a release", "Hold the release until the integration tests pass."),
-    ("checklist", "proc", "Publishing checklist", "Confirm the video gate is active before the premiere."),
+    ("checklist", "proc", "Publishing checklist", "Confirm the video is ready before the premiere."),
     ("smoke", "release-gates", "Smoke tests", "Check the packaged application before a release."),
 ]
 
@@ -41,14 +41,29 @@ NOTES = {
     for i, (note_id, parent, title, body) in enumerate(ROWS)
 }
 
+# Folio sends a prefix query for each word typed by check.sh. Intermediate
+# queries may reach the fixture while the final query is still being typed.
+SEARCH_RESULTS = {
+    "gate*": ("gate", "release"),
+    "checklist*": ("checklist",),
+}
+
 
 class OrcaFixture(BaseHTTPRequestHandler):
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            # Folio can cancel an intermediate search before its reply arrives.
+            pass
+
     def do_GET(self):
         parts = urlsplit(self.path)
         if parts.path == "/ping":
             self.reply(200, b"JoplinClipperServer", "text/plain")
             return
-        if parse_qs(parts.query).get("token") != [TOKEN]:
+        params = parse_qs(parts.query)
+        if params.get("token") != [TOKEN]:
             self.send_error(403)
             return
         if parts.path == "/folders":
@@ -56,6 +71,12 @@ class OrcaFixture(BaseHTTPRequestHandler):
             data = dict(items=FOLDERS, has_more=False)
         elif parts.path == "/notes":
             data = dict(items=list(NOTES.values()), has_more=False)
+        elif parts.path == "/search" and params.get("type") == ["note"]:
+            query = params.get("query", [""])[0]
+            if query == "unavailable*":
+                self.send_error(503)
+                return
+            data = dict(items=[NOTES[note_id] for note_id in SEARCH_RESULTS.get(query, ())], has_more=False)
         elif parts.path.startswith("/notes/") and parts.path[7:] in NOTES:
             note_id = parts.path[7:]
             time.sleep(BODY_DELAY)

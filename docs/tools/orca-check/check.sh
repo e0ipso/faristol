@@ -83,12 +83,11 @@ orca_session() {
     press 'key Return'
     atspi wait-gone "Connect to local Joplin" 20
 
-    mark loading
+    mark gate-search
     press 'keydown Control_L' 'key k' 'keyup Control_L'
     press 'str gate'
-    atspi wait-name "Loading note contents…" 10
-    atspi wait-name "Some note contents could not be loaded." 20
-    sleep 2
+    atspi wait-name "Gate a release" 10
+    atspi wait-gone "Loading note preview…" 10
 
     mark selection
     press 'key Down'
@@ -119,10 +118,11 @@ orca_session() {
     sleep 1
 
     # The fixture fails the body of Publishing checklist, so its preview and the note both fail.
-    mark preview-error
+    mark preview
     press 'keydown Control_L' 'key k' 'keyup Control_L'
     press 'keydown Control_L' 'key a' 'keyup Control_L'
     press 'str checklist'
+    atspi wait-name "Loading note preview…" 10
     atspi wait-name "Joplin returned HTTP 500. Check Joplin and try again." 20
     sleep 2
 
@@ -131,6 +131,15 @@ orca_session() {
     atspi wait-name "Opening note…" 10
     atspi wait-name "Joplin returned HTTP 500. Check Joplin and try again." 20
     sleep 2
+
+    # Fail the search request itself after the successful searches.
+    mark search-error
+    press 'keydown Control_L' 'key k' 'keyup Control_L'
+    press 'keydown Control_L' 'key a' 'keyup Control_L'
+    press 'str unavailable'
+    atspi wait-name "Some note contents could not be loaded." 20
+    sleep 2
+
     mark end
     # speech.py counts a status message spoken up to this long after its phase ends.
     sleep "$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import speech; print(speech.LATE_SPEECH_SECONDS)' "$tools")"
