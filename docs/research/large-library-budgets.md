@@ -129,3 +129,84 @@ A trial run on a hand-trimmed copy of the 200-note library, with no note above 1
 every step: the search pages took 138 to 209 ms, the longest search stall was 209 ms, and
 opening a notebook stalled for 97 ms. That run only checked the benchmark itself and is not a
 baseline.
+
+## Repeat at scale 0.002
+
+On 4 December 2026, three isolated runs at `acfe9d2e629fb04308cd71fd058de9dba87dde6a`
+used the dev build with Qt 6.10.2. Every run used scale `0.002`, seed `207`, and the same
+offscreen KDE controls and software rendering as the Wave 17 reference. The runner generated a
+fresh 200-note, 10-notebook fixture with 40 resources and a 5 MB note for each run. Both starts
+had a warm OS file cache and warmed QML. The first start had fresh Folio metadata and a fresh
+search index. The second reused both. Search ran after the index reported completion.
+The shared heavy-work lock serialized the runs. Each run recorded a two-CPU quota and a
+3 GiB memory cap.
+
+| Metric | Budget (ms) | Wave 17 | Run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold metadata load stall | 200 | 207 | 176 | 174 | 175 |
+| Warm metadata load stall | 200 | 256 | 174 | 178 | 174 |
+| First page, meeting | 200 | 256 | 153 | 139 | 121 |
+| First page, invoice | 200 | 204 | 128 | 123 | 132 |
+| First page, recipe | 200 | 128 | 106 | 106 | 112 |
+| First page, travel | 200 | 136 | 120 | 117 | 116 |
+| First page, lighthouse | 200 | 160 | 138 | 144 | 129 |
+| Search stall | 50 | 58 | **52** | 49 | **52** |
+| Search result scroll stall | 50 | 48 | 20 | 20 | 28 |
+| Notebook switch stall | 50 | 47 | 44 | 41 | 38 |
+| Sidebar scroll stall (0 px in this fixture) | 50 | 0 | 0 | 0 | 0 |
+| Open the 5 MB note | | 634 | 367 | 427 | 472 |
+| Note-open stall | 50 | 55 | 41 | 44 | 42 |
+| Reader scroll stall (36,000 px) | 50 | 71 | 40 | 44 | 43 |
+| Editor-open stall | 50 | 48 | 35 | 32 | 45 |
+| Editor scroll stall | 50 | 48 | 37 | 38 | 37 |
+| Editor typing stall | 50 | 42 | **56** | 43 | 46 |
+
+All three runs reached all 38 observations. Search stalls recurred in two runs, and the
+editor typing miss appeared once. The largest cold and warm shelf times were 639 and 648 ms.
+Peak steady resident memory across the three runs was 399 MiB. The observations apply to
+this workload with warmed files. Full-scale and cold OS cache behavior remain open.
+
+### Timing traces
+
+Two additional runs kept the workload and limits and used a disposable copy of the QML with
+phase markers and native GUI-thread stack samples about every 2 ms of CPU time. The 5 ms
+benchmark ticker records gaps between callbacks, which can include GUI work, waiting and
+scheduling. Marker logging and sampling add overhead, so the three stock runs establish
+which budgets recur. Both traces completed all 38 observations. They each measured a 54 ms
+search gap, and the first also measured 403 MiB warm steady memory.
+
+- **Load.** The 179–184 ms maximum gaps began around the first progress frame while Main's
+  objects were being created. The 180 ms cold gap in the first trace contained 89 GUI CPU
+  samples, with 81 in `QQmlObjectCreator::setPropertyBinding`. The construction path is
+  `WindowStartup::build` in [WindowStartup.cpp](../../src/WindowStartup.cpp#L167).
+  The cold index took about 3.0 s after the shelf frame in both traces, mostly on other
+  process threads. The longest load gap stayed within budget in all stock runs.
+- **Search.** Each query dispatched within 5 ms of changing the field. Dispatch to result
+  signal took 24–59 ms with substantial non-GUI CPU use. Signal to model assignment took
+  6–15 ms. From assignment to the first result frame took 63–86 ms, including 60–83 ms of
+  GUI CPU. Stacks included QML object finalization, text layout and software rendering.
+  The 54 ms gaps spanned result delivery and row construction for `travel` and `invoice`,
+  with roughly 44 and 42 ms of sampled GUI CPU and no cgroup throttling in those search
+  phases. The repair candidate is to spread first-page model and visible delegate work
+  across more event-loop turns while keeping the first row prompt. Start at
+  [showSearchResults](../../src/Main.qml#L784) and the [result delegate](../../src/Main.qml#L4064).
+  The dispatched query uses the worker in [SearchIndex.cpp](../../src/SearchIndex.cpp#L1008).
+  The traces bound its delivery interval but do not identify individual worker hotspots.
+- **Note open.** Applying the loaded note used 10–15 ms of GUI CPU. The first frame that
+  contained a note part took a further 359–382 ms, with 211–230 ms of GUI CPU,
+  75–80 ms of GUI runnable delay and three cap throttle periods in each trace. The path
+  cuts the body on a worker and posts the parts back to the GUI.
+  [NoteChunks.cpp](../../src/NoteChunks.cpp#L373) The benchmark also repeatedly looks for a
+  rendered part, and the first trace sampled that lookup during a 40 ms gap.
+  [tst_large_library.qml](../../tests/bench/tst_large_library.qml#L374)
+- **Reader scrolling and typing.** The largest profiled reader-scroll gaps were 40 and 43 ms,
+  with about 40 and 42 ms of sampled GUI CPU. Stacks included `QQuickTextEdit::updateSize`,
+  document layout and text shaping as the reader updated the visible parts.
+  [Main.qml](../../src/Main.qml#L2398) The typing traces stayed within budget at 46–47 ms
+  and sampled `MarkdownDocument::moveWindowTo` and caret restoration.
+  [MarkdownDocument.cpp](../../src/MarkdownDocument.cpp#L2198) The single 56 ms stock
+  typing gap needs another same-condition reproduction before attributing it to that path.
+
+The three stock receipts are `check.UJulZQWqkk`, `check.0fbN5o7cw5` and
+`check.eOlHbDqJTA`. The two timing trace receipts are `check.vjXTs8mllH` and
+`check.il5U67LuYm`.
