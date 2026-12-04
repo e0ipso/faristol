@@ -100,6 +100,37 @@ TestCase {
         return Qt.color(color).hslLightness < 0.5
     }
 
+    function test_statusBarStaysOpaqueOverTheShelf() {
+        fixture.setNotebookList(Array.from({length: 12}, (_, index) => ({
+            id: (index + 3).toString(16).padStart(32, "0"),
+            title: "Notebook " + index,
+            parent_id: "",
+            icon: "",
+            deleted_time: 0
+        })))
+        win = folio.createObject(test)
+        verify(win)
+        service.connectLibrary("fixture", fixture.port)
+        const shelf = findChild(win.contentItem, "shelfList")
+        verify(shelf)
+        tryVerify(() => win.serviceLibrary && shelf.contentHeight > shelf.height)
+        const bar = findChild(win.contentItem, "statusBar")
+        verify(bar)
+        tryVerify(() => bar.visible && bar.height > 0)
+        const backgroundPixel = () => {
+            const content = win.contentItem
+            const image = grabImage(content)
+            const point = bar.mapToItem(content, bar.width / 2, bar.height / 2)
+            return image.pixel(Math.floor(point.x * image.width / content.width),
+                               Math.floor(point.y * image.height / content.height))
+        }
+        tryVerify(() => !isDark(win.color) && Qt.colorEqual(backgroundPixel(), win.color),
+                  5000, "the status bar covers the shelf in Breeze Light")
+        setScheme("BreezeDark", Qt.ColorScheme.Dark)
+        tryVerify(() => isDark(win.color) && Qt.colorEqual(backgroundPixel(), win.color),
+                  5000, "the same status bar covers the shelf in Breeze Dark")
+    }
+
     function test_artworkFollowsLiveSchemeSwitch() {
         win = folio.createObject(test)
         verify(win)
@@ -132,6 +163,7 @@ TestCase {
         const field = findChild(win.contentItem, "searchField")
         field.text = "okapi"
         tryCompare(win, "query", "okapi")
+        tryVerify(() => win.searchHits.some(hit => hit.id === noteId))
         keyClick(Qt.Key_Down)
         tryVerify(() => win.previewBook?.id === folderId)
         const swatch = findChild(win.contentItem, "searchPreviewSwatch")

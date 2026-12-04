@@ -3161,6 +3161,7 @@ C.ApplicationWindow {
                 ListView {
                     id:shelfList
                     objectName:"shelfList"
+                    clip:true
                     readonly property real margin:Math.min(shelfScroll.availableWidth*.12,3*win.u)
                     readonly property real gridWidth:Math.max(0,width-2*margin)
                     readonly property real gutter:K.Units.gridUnit+K.Units.smallSpacing
@@ -4018,14 +4019,23 @@ C.ApplicationWindow {
                 }
             }
         }
-        Rule {}
-        RowLayout {
-            Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
-            Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
-            K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
-            Txt {text:win.sourceName;font:K.Theme.smallFont}
-            Item {Layout.fillWidth:true}
-            Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
+        C.Control {
+            objectName:"statusBar"
+            Layout.fillWidth:true
+            padding:0
+            background:Rectangle {color:Qt.alpha(K.Theme.backgroundColor, 1)}
+            contentItem:ColumnLayout {
+                spacing:0
+                Rule {}
+                RowLayout {
+                    Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
+                    Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
+                    K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
+                    Txt {text:win.sourceName;font:K.Theme.smallFont}
+                    Item {Layout.fillWidth:true}
+                    Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
+                }
+            }
         }
     }
     K.InlineMessage {
