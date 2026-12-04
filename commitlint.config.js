@@ -12,7 +12,7 @@ const attributionPatterns = [
   /^Co-authored-by:/im,
   new RegExp(`^(?:Assisted-by|Generated-by|Made-with|Signed-off-by):.*${tool}`, 'imu'),
   new RegExp(`^${tool}-[\\w-]+:`, 'imu'),
-  new RegExp(`^[\\t ]*(?:🤖[\\t ]*|[-*>][\\t ]+)*(?:\\*{1,2}|_{1,2})?`
+  new RegExp(`^[\\t ]*(?:(?:🤖|[-+>*_\\[]|\\d{1,9}[.)])[\\t ]*)*`
     + `(?:Generated|Made) (?:with|by|using)\\b[^\\r\\n]*${tool}`, 'imu'),
 ];
 const ticketId = /\bJOPL-\d+\b/i;
