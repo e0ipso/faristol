@@ -1946,22 +1946,24 @@ C.ApplicationWindow {
         }
     }
     Connections {
-        target: library
+        // Only listen here while the scratchpad is open. The viewLibrary connection
+        // handles the main library otherwise, and QML converts the row payload once.
+        target: win.inScratchpad ? library : null
         function onLibraryReady() {
-            if (win.inScratchpad)
-                win.librarySearchStateBeforeScratchpad = "loading"
+            win.librarySearchStateBeforeScratchpad = "loading"
         }
         function onSearchLoadFinished(complete) {
-            if (win.inScratchpad)
-                win.librarySearchStateBeforeScratchpad = complete ? "complete" : "failed"
+            win.librarySearchStateBeforeScratchpad = complete ? "complete" : "failed"
         }
+    }
+    Connections {
+        target: library
         function onResourceDeleted(id, deleted) {
             win.finishDelete(id, deleted)
         }
     }
     Connections {
         target: win.viewLibrary
-        // Library has set its rows; the arguments are not read, so they are not converted.
         function onLibraryReady(){
             const connected = win.viewLibrary.source === "service"
             win.closeSearch()

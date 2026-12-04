@@ -103,6 +103,11 @@ class ConnectedFixture : public QObject
 public:
     ConnectedFixture()
     {
+        guiTimer.setInterval(5);
+        guiTimer.setTimerType(Qt::PreciseTimer);
+        connect(&guiTimer, &QTimer::timeout, this, [this]() {
+            Q_EMIT guiTick(guiClock.elapsed());
+        });
         if (!server.listen(QHostAddress::LocalHost) || !unexpectedServer.listen(QHostAddress::LocalHost) || !foreignServer.listen(QHostAddress::LocalHost))
             qFatal("Could not listen on loopback");
         loadAttachments();
@@ -297,6 +302,21 @@ public:
     {
         if (const auto gate = std::exchange(workerGate, {}))
             gate->release(std::exchange(heldWorkers, 0));
+    }
+
+    // Measure event-loop responsiveness independently of the QML animation clock.
+    Q_INVOKABLE void startGuiTimer()
+    {
+        guiClock.start();
+        guiTimer.start();
+    }
+
+    Q_INVOKABLE qint64 stopGuiTimer()
+    {
+        if (!guiTimer.isActive())
+            return 0;
+        guiTimer.stop();
+        return guiClock.elapsed();
     }
 
     Q_INVOKABLE void holdNoteDetails(const QString &noteId)
@@ -965,6 +985,9 @@ public:
         handoff = url.toString();
     }
 
+Q_SIGNALS:
+    void guiTick(qint64 elapsed);
+
 private:
     // Sends the drag enter and move events of dragData and, when `release` is true, the drop.
     bool sendDrag(QQuickItem *item, qreal x, qreal y, bool release)
@@ -1532,6 +1555,8 @@ private:
         return result;
     }
 
+    QTimer guiTimer;
+    QElapsedTimer guiClock;
     QTcpServer server;
     QTcpServer unexpectedServer;
     QTcpServer foreignServer;

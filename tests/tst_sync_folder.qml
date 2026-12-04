@@ -35,7 +35,8 @@ TestCase {
     readonly property string lockedNote: "5123456789abcdef0123456789abcdef"
     readonly property string resource: "6123456789abcdef0123456789abcdef"
 
-    SignalSpy { id: ready; target: test.lib; signalName: "libraryReady" }
+    property bool recordReadySignal: true
+    SignalSpy { id: ready; target: test.recordReadySignal ? test.lib : null; signalName: "libraryReady" }
     SignalSpy { id: listed; target: test.lib; signalName: "libraryListed" }
     SignalSpy { id: bodies; target: test.lib; signalName: "searchBodiesReady" }
     SignalSpy { id: searchDone; target: test.lib; signalName: "searchLoadFinished" }
@@ -68,6 +69,8 @@ TestCase {
     }
 
     function cleanup() {
+        fixture.stopGuiTimer()
+        recordReadySignal = true
         workerHold.enabled = false
         fixture.releaseWorkers()
         fixture.lockSearchIndex(false)
@@ -982,18 +985,14 @@ TestCase {
         function onLoadingChanged() { test.largestItemCount = Math.max(test.largestItemCount, test.lib.itemCount) }
     }
 
-    // The times at which the GUI thread ran a timer while the window loaded the folder, and the
-    // status texts that the window showed then.
     property var windowTicks: []
     property var statusTexts: []
-    Timer {
-        id: windowTicker
-        // The loading status is a Label, which is a Text.
-        property Text status
-        interval: 5
-        repeat: true
-        onTriggered: {
-            test.windowTicks.push(Date.now())
+    property Text windowLoadingStatus
+    Connections {
+        target: test.fixture
+        function onGuiTick(elapsed) {
+            test.windowTicks.push(elapsed)
+            const status = test.windowLoadingStatus
             const texts = test.statusTexts
             if (status?.visible && status.text !== texts[texts.length - 1])
                 texts.push(status.text)
@@ -1005,6 +1004,9 @@ TestCase {
         largestItemCount = 0
         fixture.recordAnnouncements(true)
         fixture.clearSettings()
+        // This test reads the window and the models. Avoid copying all the rows in libraryReady
+        // into a SignalSpy while measuring the GUI thread.
+        recordReadySignal = false
         fixture.setSetting("Connection/syncFolder", path)
         win = folio.createObject(test)
         verify(win)
@@ -1014,20 +1016,17 @@ TestCase {
         verify(status.text.startsWith("Loading the sync folder…"), status.text)
         compare(status.Accessible.name, "Loading the sync folder…")
         // The window stays responsive and counts the items while the worker reads them (JOPL-0204).
-        const started = Date.now()
-        windowTicks = []
+        windowTicks = [0]
         statusTexts = []
-        windowTicker.status = status
-        windowTicker.start()
+        windowLoadingStatus = status
+        fixture.startGuiTimer()
         // The shelf fills while the worker reads (JOPL-0211); the status stays until the last row.
         tryVerify(() => !lib.loading && win.books.count > 0, 120000)
-        windowTicker.stop()
-        const shownAt = Date.now()
-        const times = [started].concat(windowTicks, [shownAt])
+        const total = fixture.stopGuiTimer()
+        windowTicks.push(total)
         let longest = 0
-        for (let i = 1; i < times.length; ++i)
-            longest = Math.max(longest, times[i] - times[i - 1])
-        const total = shownAt - started
+        for (let i = 1; i < windowTicks.length; ++i)
+            longest = Math.max(longest, windowTicks[i] - windowTicks[i - 1])
         verify(longest < total / 2, "The window was blocked for " + longest + " ms of " + total + " ms")
         const itemTotal = Number(largeCount + largeBooks).toLocaleString(Qt.locale(), "f", 0)
         const counted = statusTexts.filter(text => text.endsWith(" of " + itemTotal + " items"))
