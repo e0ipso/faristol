@@ -35,28 +35,35 @@ C.ApplicationWindow {
         refreshingIcons = false
     }
 
+    // Scratchpad has its own models and storage. The connected library stays open behind it.
+    property bool inScratchpad: false
+    property string fixtureLastReadBeforeScratchpad: ""
+    property string librarySearchStateBeforeScratchpad: "complete"
+    // qmllint disable unqualified
+    readonly property var viewLibrary: inScratchpad ? library.scratchpad : library
+    // qmllint enable unqualified
     // The open library's rows live in C++ models that Library keeps up to date (JOPL-0210). `books`
     // and `notes` are every notebook and every note in the chosen sort orders; get(id), has(id),
     // at(index), count and rows() read them. Bindings that read rows by ID depend on the revisions.
-    readonly property var books: library.notebookRows
-    readonly property var notes: library.noteRows
-    readonly property int bookRevision: library.notebooks.revision
-    readonly property int noteRevision: library.notes.revision
-    Binding { target: library.notebookRows; property: "order"; value: win.notebookOrder }
-    Binding { target: library.shelfRows; property: "order"; value: win.notebookOrder }
-    Binding { target: library.noteRows; property: "order"; value: win.noteOrder }
-    Binding { target: library.contentRows; property: "order"; value: win.noteOrder }
+    readonly property var books: win.viewLibrary.notebookRows
+    readonly property var notes: win.viewLibrary.noteRows
+    readonly property int bookRevision: win.viewLibrary.notebooks.revision
+    readonly property int noteRevision: win.viewLibrary.notes.revision
+    Binding { target: win.viewLibrary.notebookRows; property: "order"; value: win.notebookOrder }
+    Binding { target: win.viewLibrary.shelfRows; property: "order"; value: win.notebookOrder }
+    Binding { target: win.viewLibrary.noteRows; property: "order"; value: win.noteOrder }
+    Binding { target: win.viewLibrary.contentRows; property: "order"; value: win.noteOrder }
     // The shelf and the notes of the shown notebook, or the top shelf and no notes. The sidebar
     // rows set the parentId of both views.
-    Binding { target: library.sidebarRows; property: "parentId"; value: win.book?.id ?? "" }
-    Binding { target: library.sidebarRows; property: "folderHeading"; value: qsTr("Notebooks") }
-    Binding { target: library.sidebarRows; property: "noteHeading"; value: qsTr("Notes") }
+    Binding { target: win.viewLibrary.sidebarRows; property: "parentId"; value: win.book?.id ?? "" }
+    Binding { target: win.viewLibrary.sidebarRows; property: "folderHeading"; value: qsTr("Notebooks") }
+    Binding { target: win.viewLibrary.sidebarRows; property: "noteHeading"; value: qsTr("Notes") }
     // The search preview lists the previewed notebook's child notebooks and notes (JOPL-0215).
-    Binding { target: library.previewLines; property: "parentId"; value: previewContents.folder?.id ?? "" }
-    Binding { target: library.previewLines.folderRows; property: "order"; value: win.notebookOrder }
-    Binding { target: library.previewLines.noteRows; property: "order"; value: win.noteOrder }
+    Binding { target: win.viewLibrary.previewLines; property: "parentId"; value: previewContents.folder?.id ?? "" }
+    Binding { target: win.viewLibrary.previewLines.folderRows; property: "order"; value: win.notebookOrder }
+    Binding { target: win.viewLibrary.previewLines.noteRows; property: "order"; value: win.noteOrder }
     // The shelf shows its covers in lines as wide as its columns (JOPL-0214).
-    Binding { target: library.shelfLines; property: "columns"; value: shelfList.cols }
+    Binding { target: win.viewLibrary.shelfLines; property: "columns"; value: shelfList.cols }
     // Rows that tests inject to open the in-memory fixture library (JOPL-0105). Folio itself
     // leaves them empty, so it never opens that library.
     property var fixtureBooks: []
@@ -74,7 +81,7 @@ C.ApplicationWindow {
     // The resumePrefs key of the open library, or "" when its Resume is not stored.
     property string resumeKey: ""
     // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
-    // service), or "fixture" (rows that only tests inject).
+    // service), "scratchpad", or "fixture" (rows that only tests inject).
     // `library` routes loading, search indexing and saving to the active source.
     property string librarySource: "none"
     readonly property bool serviceLibrary: librarySource === "service"
@@ -84,9 +91,9 @@ C.ApplicationWindow {
     // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
     readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
     // Sources that accept edits and new notes. A sync folder saves notes (JOPL-0102, JOPL-0154)
-    // unless library.syncFolderReadOnly reports end-to-end encryption.
-    readonly property bool canSaveNotes: librarySource === "fixture" || serviceLibrary
-        || (librarySource === "folder" && !library.syncFolderReadOnly)
+    // unless win.viewLibrary.syncFolderReadOnly reports end-to-end encryption.
+    readonly property bool canSaveNotes: inScratchpad || librarySource === "fixture" || serviceLibrary
+        || (librarySource === "folder" && !win.viewLibrary.syncFolderReadOnly)
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
@@ -557,6 +564,7 @@ C.ApplicationWindow {
     // Opens the sync folder if it passes validation and remembers it. A folder that fails
     // leaves an empty library with the reason. JOPL-0101 loads the folder's notebooks and notes.
     function openSyncFolder(folder) {
+        leaveScratchpad()
         const reason = library.openSyncFolder(folder)
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
@@ -613,7 +621,7 @@ C.ApplicationWindow {
     }
     // Every notebook by ID, with get(id) and has(id). Bindings use bookById() and hasBook(),
     // which also depend on the notebook rows.
-    readonly property var byId: library.notebooks
+    readonly property var byId: win.viewLibrary.notebooks
     function bookById(id) {
         return bookRevision >= 0 && id ? byId.get(id) : undefined
     }
@@ -637,18 +645,18 @@ C.ApplicationWindow {
     function path(b){return lineage(b).map(p=>p.label).join("  ›  ")}
     // The child notebooks of a notebook in order, or the top shelf for null, as an array.
     function subbooks(b){
-        return library.notebookRows.revision >= 0 ? library.notebookRows.childrenOf(b ? b.id : "") : []
+        return win.viewLibrary.notebookRows.revision >= 0 ? win.viewLibrary.notebookRows.childrenOf(b ? b.id : "") : []
     }
     // The notes of a notebook in order, as an array. The views read contents instead.
     function children(b){
-        return b && library.noteRows.revision >= 0 ? library.noteRows.childrenOf(b.id) : []
+        return b && win.viewLibrary.noteRows.revision >= 0 ? win.viewLibrary.noteRows.childrenOf(b.id) : []
     }
-    function subbookCount(b){return b && bookRevision >= 0 ? library.notebooks.childCount(b.id) : 0}
-    function noteCount(b){return b && noteRevision >= 0 ? library.notes.childCount(b.id) : 0}
+    function subbookCount(b){return b && bookRevision >= 0 ? win.viewLibrary.notebooks.childCount(b.id) : 0}
+    function noteCount(b){return b && noteRevision >= 0 ? win.viewLibrary.notes.childCount(b.id) : 0}
     // The shown notebook's child notebooks and notes, sorted, and the sidebar rows made of them.
-    readonly property var shelfRows: library.shelfRows
-    readonly property var contents: library.contentRows
-    readonly property var sidebarRows: library.sidebarRows
+    readonly property var shelfRows: win.viewLibrary.shelfRows
+    readonly property var contents: win.viewLibrary.contentRows
+    readonly property var sidebarRows: win.viewLibrary.sidebarRows
     readonly property bool emptyNotebook: !!book && !contents.count && !shelfRows.count
     readonly property bool onShelf: !editing && !readerNote && (!book || shelfRows.count > 0)
     // The search preview marks the query in its title, prose and code. The reader marks nothing.
@@ -659,7 +667,7 @@ C.ApplicationWindow {
     readonly property var searchHits: searchResults.notes.concat(searchResults.notebooks)
     // The service finds its results a page at a time and gives no total (JOPL-0213), so its
     // count is the notes loaded so far until the last page.
-    readonly property bool searchCountKnown: !library.searchIndex.remote || searchResults.notes.length >= searchNoteTotal
+    readonly property bool searchCountKnown: !win.viewLibrary.searchIndex.remote || searchResults.notes.length >= searchNoteTotal
     readonly property int searchCount: (searchCountKnown ? searchNoteTotal : searchResults.notes.length) + searchNotebooks.length
     readonly property var selectedSearchResult: searchHits.find(isSearchSelected) ?? null
     readonly property var previewBook: {
@@ -698,7 +706,7 @@ C.ApplicationWindow {
             searchDebounce.restart()
         } else {
             // The search that runs now is for older text, so it stops and its results never show.
-            searchGeneration = library.searchIndex.cancel(0)
+            searchGeneration = win.viewLibrary.searchIndex.cancel(0)
             searchDebounce.waiting = true
             searchDebounce.restart()
         }
@@ -725,7 +733,7 @@ C.ApplicationWindow {
         }
     }
     Connections {
-        target: library.searchIndex
+        target: win.viewLibrary.searchIndex
         function onChanged() {
             if (win.typedQuery)
                 searchRefresh.restart()
@@ -742,7 +750,7 @@ C.ApplicationWindow {
 
     function runLinkSearch() {
         const term = formatBar.noteQuery
-        linkSearchGeneration = library.searchIndex.search(term, searchPageSize, 1)
+        linkSearchGeneration = win.viewLibrary.searchIndex.search(term, searchPageSize, 1)
         if (!term)
             linkMatches = []
     }
@@ -754,7 +762,7 @@ C.ApplicationWindow {
     // Starts a search for the field's text; a newer search makes the older ones stop.
     function runSearch(count) {
         searchLoadingMore = false
-        searchGeneration = library.searchIndex.search(typedQuery, count)
+        searchGeneration = win.viewLibrary.searchIndex.search(typedQuery, count)
         if (!typedQuery)
             showSearchResults(searchGeneration, "", [], 0, 0, false)
     }
@@ -764,7 +772,7 @@ C.ApplicationWindow {
             return
         const page = notes.map(searchResult)
         // The service may find notes in notebooks that the shelf does not list yet (JOPL-0213).
-        if (library.searchIndex.remote) {
+        if (win.viewLibrary.searchIndex.remote) {
             for (const note of notes)
                 resolveSearchNotebook(note.notebookId)
         }
@@ -817,7 +825,7 @@ C.ApplicationWindow {
         if (searchLoadingMore || !query || searchResults.notes.length >= searchNoteTotal)
             return
         searchLoadingMore = true
-        library.searchIndex.more(searchGeneration, searchResults.notes.length, searchPageSize)
+        win.viewLibrary.searchIndex.more(searchGeneration, searchResults.notes.length, searchPageSize)
     }
 
     // The notebooks whose titles hold the term. A tag search lists no notebooks.
@@ -850,18 +858,18 @@ C.ApplicationWindow {
             return
         const requestId = -(++searchNotebookRequestId)
         searchNotebookRequests = new Map(searchNotebookRequests).set(requestId, id)
-        library.loadNotebook(id, requestId)
+        win.viewLibrary.loadNotebook(id, requestId)
     }
 
     function addNotebook(notebook) {
-        library.addNotebook(notebook)
+        win.viewLibrary.addNotebook(notebook)
     }
 
     function retrySearch() {
         searchState = "loading"
-        library.retrySearchLoad()
+        win.viewLibrary.retrySearchLoad()
         // A search on the service runs again (JOPL-0213).
-        if (library.searchIndex.remote && typedQuery)
+        if (win.viewLibrary.searchIndex.remote && typedQuery)
             runSearch(Math.max(searchPageSize, searchResults.notes.length))
     }
 
@@ -994,7 +1002,7 @@ C.ApplicationWindow {
         if (result?.kind !== "note")
             return
         searchPreviewLoading = true
-        library.previewNote(result.id, searchPreviewRequest)
+        win.viewLibrary.previewNote(result.id, searchPreviewRequest)
     }
 
     function openSearchResult(result) {
@@ -1145,7 +1153,7 @@ C.ApplicationWindow {
         if (position < 0 || !shown(shelfList))
             return null
         const note = position - shelfRows.count
-        const line = note < 0 ? library.shelfLines.folderLine(position) : library.shelfLines.noteLine(note)
+        const line = note < 0 ? win.viewLibrary.shelfLines.folderLine(position) : win.viewLibrary.shelfLines.noteLine(note)
         if (line < 0)
             return null
         shelfList.positionViewAtIndex(line, ListView.Contain)
@@ -1309,7 +1317,7 @@ C.ApplicationWindow {
         pending=true
         noteOpenFrame.queued = null
         noteOpenFrame.restart()
-        library.loadNote(n.id, openingNote.requestId)
+        win.viewLibrary.loadNote(n.id, openingNote.requestId)
     }
     Timer {
         id:noteOpenFrame
@@ -1339,8 +1347,8 @@ C.ApplicationWindow {
         applyOpenNote(note, reason)
     }
     function applyOpenNote(note, reason) {
-        library.recordNote(note)
-        library.updateNoteSummary(note)
+        win.viewLibrary.recordNote(note)
+        win.viewLibrary.updateNoteSummary(note)
         const notebook = bookById(note.parent_id)
         if (book?.id !== notebook?.id)
             showBook(notebook ?? null)
@@ -1368,7 +1376,7 @@ C.ApplicationWindow {
     }
     // Hands a loaded attachment to the desktop's default application (JOPL-0129).
     function openAttachment(id){
-        if(library.openResource(id))
+        if(win.viewLibrary.openResource(id))
             confirm(qsTr("Opening in the default application"))
         else
             problem=qsTr("Folio could not open this attachment.")
@@ -1396,7 +1404,7 @@ C.ApplicationWindow {
     // A link inside prose can point to an attachment. A loaded video or file opens in the default
     // application; one that is loading opens when it settles. Other IDs go to Joplin (JOPL-0183).
     function followResourceLink(id){
-        const resource=library.resource(id)
+        const resource=win.viewLibrary.resource(id)
         if(resource.state==="loading"){
             pendingLinkResource=id
         }else if(resource.state==="ready"&&resource.kind!=="image"){
@@ -1406,7 +1414,7 @@ C.ApplicationWindow {
         }
     }
     Connections {
-        target:win.pendingLinkResource ? library : null
+        target:win.pendingLinkResource ? win.viewLibrary : null
         function onResourceChanged(id) {
             if (id.toLowerCase() !== win.pendingLinkResource.toLowerCase())
                 return
@@ -1414,8 +1422,66 @@ C.ApplicationWindow {
             win.followResourceLink(id)
         }
     }
+    function openScratchpad() {
+        if (pending || editing || importing || inScratchpad)
+            return
+        const scratch = library.scratchpad
+        const reason = scratch.openScratchpad()
+        if (reason) {
+            problem = reason
+            return
+        }
+        closeSearch()
+        searchNotebookRequests = new Map()
+        librarySearchStateBeforeScratchpad = searchState
+        searchState = "loading"
+        fixtureLastReadBeforeScratchpad = librarySource === "fixture" ? lastReadId : ""
+        pendingLinkResource = ""
+        book = null
+        current = null
+        inScratchpad = true
+        librarySource = scratch.source
+        lastReadId = ""
+        resumeKey = ""
+        openBook(books.at(0))
+    }
+
+    function leaveScratchpad() {
+        if (!inScratchpad)
+            return
+        closeSearch()
+        searchNotebookRequests = new Map()
+        openingNote = null
+        book = null
+        current = null
+        pendingLinkResource = ""
+        inScratchpad = false
+        library.scratchpad.close()
+        librarySource = library.source
+        searchState = librarySearchStateBeforeScratchpad
+        restoreLastRead()
+        if (librarySource === "fixture" && notes.has(fixtureLastReadBeforeScratchpad))
+            lastReadId = fixtureLastReadBeforeScratchpad
+        fixtureLastReadBeforeScratchpad = ""
+    }
+
+    function deleteScratchNote() {
+        if (!inScratchpad || pending || editing || !current)
+            return
+        const reason = win.viewLibrary.deleteScratchNote(current)
+        if (reason) {
+            problem = reason
+            return
+        }
+        if (lastReadId === current.id)
+            lastReadId = ""
+        openBook(book)
+        confirm(qsTr("Deleted"))
+    }
+
     function home(){
         if(editing||pending)return
+        leaveScratchpad()
         openingNote=null
         book=null;current=null
         closeSearch()
@@ -1425,7 +1491,7 @@ C.ApplicationWindow {
     }
     // The active source decides which notes Folio may edit.
     readonly property bool canEdit: !!current && canSaveNotes && current.parent_id === book?.id
-        && library.editable(current)
+        && win.viewLibrary.editable(current)
     // Why the open note cannot be edited, from the source's read_only_reason, or "" when it can be
     // edited. The reader notice, the Edit tooltip and the draft state show it (JOPL-0137).
     readonly property string readOnlyText: !current || canEdit ? ""
@@ -1514,7 +1580,7 @@ C.ApplicationWindow {
             return
         reloadRequestId = ++noteOpenRequestId
         pending = true
-        library.loadNote(current.id, reloadRequestId)
+        win.viewLibrary.loadNote(current.id, reloadRequestId)
     }
     // Shows the current version in the editor and keeps the replaced draft to copy or reapply.
     function finishReload(note) {
@@ -1523,8 +1589,8 @@ C.ApplicationWindow {
         saveConflicted = false
         pending = false
         problem = ""
-        library.updateNoteSummary(note)
-        library.recordNote(note)
+        win.viewLibrary.updateNoteSummary(note)
+        win.viewLibrary.recordNote(note)
         current = note
         titleInput.text = note.title
         bodyInput.text = typeof note.body === "string" ? note.body : ""
@@ -1554,7 +1620,7 @@ C.ApplicationWindow {
         problem = ""
         attachments = attachments.concat(added)
         for (const entry of added)
-            library.attachFile(entry.file, entry.requestId)
+            win.viewLibrary.attachFile(entry.file, entry.requestId)
     }
     function finishAttach(requestId, resource, reason) {
         const entry = attachments.find(item => item.requestId === requestId)
@@ -1577,7 +1643,7 @@ C.ApplicationWindow {
         if(creating||bodyChanged)changes.body=bodyInput.text
         const original=creating?{}:current
         pending=true
-        library.saveNote(book.id,original,changes)
+        win.viewLibrary.saveNote(book.id,original,changes)
     }
     // Library has already put the saved note in the note rows and the search index.
     function applySave(n){
@@ -1626,7 +1692,7 @@ C.ApplicationWindow {
         add(null, 0)
         return rows
     }
-    readonly property bool canImport: canSaveNotes && books.count > 0 && !editing && !pending && !searchActive
+    readonly property bool canImport: !inScratchpad && canSaveNotes && books.count > 0 && !editing && !pending && !searchActive
     function startImport() {
         if (!canImport)
             return
@@ -1695,12 +1761,12 @@ C.ApplicationWindow {
     // Images stored for an import that ended without a note. Each source checks the unconfirmed
     // note before discardCreateDraft forgets it (JOPL-0194), and a retry checks it again (JOPL-0201).
     function cleanUpImport() {
-        const note = library.unconfirmedNote()
+        const note = win.viewLibrary.unconfirmedNote()
         deleteStoredResources(Object.values(importedImages).map(id => ({id: id, note: note})), false)
         importedImages = {}
         // A create that Folio could not confirm must not become the next import or new note.
         if (importer.problem)
-            library.discardCreateDraft()
+            win.viewLibrary.discardCreateDraft()
     }
     function finishClosing() {
         if (!closingAfterDeletes)
@@ -1713,7 +1779,7 @@ C.ApplicationWindow {
     // Creates the imported note through the same create path as New note, in the chosen notebook.
     // A Word document's images become resources of the library first, and the note links them.
     function importNote(notebookId, title, body, images) {
-        if (pending || !canSaveNotes || !hasBook(notebookId))
+        if (inScratchpad || pending || !canSaveNotes || !hasBook(notebookId))
             return
         importing = true
         pending = true
@@ -1729,7 +1795,7 @@ C.ApplicationWindow {
         if (!waiting.length)
             saveImport()
         for (const entry of waiting)
-            library.attachFile(entry.url, entry.requestId)
+            win.viewLibrary.attachFile(entry.url, entry.requestId)
     }
     // Records a stored or failed image of the running import and saves the note after the last
     // one. Returns false when `requestId` is not an image of the import.
@@ -1750,7 +1816,7 @@ C.ApplicationWindow {
     function saveImport() {
         const request = importRequest
         const body = request.total ? importer.wordFile.linkImages(request.body, request.links) : request.body
-        library.saveNote(request.notebookId, {}, {title: request.title, body: body})
+        win.viewLibrary.saveNote(request.notebookId, {}, {title: request.title, body: body})
     }
     function finishImport(n) {
         const skipped = importRequest ? importRequest.total - Object.keys(importRequest.links).length : 0
@@ -1776,7 +1842,7 @@ C.ApplicationWindow {
         importer.problem = reason
     }
     function discardDraft(){
-        if(creating)library.discardCreateDraft()
+        if(creating)win.viewLibrary.discardCreateDraft()
         editing=false;creating=false;clearReload()
         // The editor hides; focus the open note as the Save path does.
         restoreFocus("reader")
@@ -1816,7 +1882,7 @@ C.ApplicationWindow {
             return
         }
         // Library emptied its rows when the service closed.
-        librarySource = library.source
+        librarySource = win.viewLibrary.source
         home()
     }
     onClosing: event=>{
@@ -1833,14 +1899,28 @@ C.ApplicationWindow {
     }
     Connections {
         target: library
+        function onLibraryReady() {
+            if (win.inScratchpad)
+                win.librarySearchStateBeforeScratchpad = "loading"
+        }
+        function onSearchLoadFinished(complete) {
+            if (win.inScratchpad)
+                win.librarySearchStateBeforeScratchpad = complete ? "complete" : "failed"
+        }
+        function onResourceDeleted(id, deleted) {
+            win.finishDelete(id, deleted)
+        }
+    }
+    Connections {
+        target: win.viewLibrary
         // Library has set its rows; the arguments are not read, so they are not converted.
         function onLibraryReady(){
-            const connected = library.source === "service"
+            const connected = win.viewLibrary.source === "service"
             win.closeSearch()
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
-            win.librarySource=library.source;win.problem=""
+            win.librarySource=win.viewLibrary.source;win.problem=""
             if(connected){
                 win.connectedPort=library.servicePort()
                 if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
@@ -1860,16 +1940,13 @@ C.ApplicationWindow {
         // A library that arrives in parts may list the last read note only after it shows
         // (JOPL-0211, JOPL-0213).
         function onLoadingChanged() {
-            if (!library.loading && !win.lastReadId && win.librarySource === library.source && win.librarySource !== "none")
+            if (!win.viewLibrary.loading && !win.lastReadId && win.librarySource === win.viewLibrary.source && win.librarySource !== "none")
                 win.restoreLastRead()
         }
         function onSearchNotesReconciled(updated) {
             win.reconcileSearchNotes(updated)
         }
         function onSearchLoadFinished(complete){win.searchState=complete ? "complete" : "failed"}
-        function onResourceDeleted(id, deleted) {
-            win.finishDelete(id, deleted)
-        }
         function onNotePreviewReady(requestId, note) {
             if (!win.searchActive || requestId !== win.searchPreviewRequest || note.id !== win.searchSelection?.id)
                 return
@@ -1893,7 +1970,7 @@ C.ApplicationWindow {
                 win.finishNoteOpen(note, "")
             } else {
                 win.openingNote = Object.assign({}, win.openingNote, {details: note})
-                library.loadNotebook(note.parent_id, requestId)
+                win.viewLibrary.loadNotebook(note.parent_id, requestId)
             }
         }
         function onNotebookResolved(requestId, notebook, reason) {
@@ -1905,7 +1982,7 @@ C.ApplicationWindow {
                 if (!reason) {
                     win.addNotebook(notebook)
                     // The service's results get the notebook's path when they run again.
-                    if (library.searchIndex.remote && win.typedQuery)
+                    if (win.viewLibrary.searchIndex.remote && win.typedQuery)
                         searchRefresh.restart()
                 }
                 return
@@ -1958,21 +2035,21 @@ C.ApplicationWindow {
             else win.problem=reason
         }
     }
-    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible;onActivated:win.startSearch()}
-    Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.up()}
+    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible&&!deleteScratch.visible;onActivated:win.startSearch()}
+    Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible;onActivated:win.up()}
     Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
-    Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive;onActivated:win.edit(true)}
+    Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
-    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible;onActivated:configure.open()}
+    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible&&!deleteScratch.visible;onActivated:configure.open()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
-    Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible;onActivated:win.toggleSidebar()}
-    Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive;onActivated:win.edit(false)}
+    Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible;onActivated:win.toggleSidebar()}
+    Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible;onActivated:win.edit(false)}
     // Ctrl+F finds in the note text from anywhere in the draft; the editor handles it while it has the focus (JOPL-0048).
     Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
     Shortcut {
         sequence:"Escape"
-        enabled:!discard.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
+        enabled:!discard.visible&&!deleteScratch.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
         onActivated: {
             if (win.sidebarOverlayOpen)
                 win.closeSidebarOverlay()
@@ -2127,7 +2204,7 @@ C.ApplicationWindow {
         readonly property string imageKind:textFormat === TextEdit.RichText ? "html" : textFormat === TextEdit.MarkdownText ? "markdown" : ""
         readonly property var imageIds:imageKind ? MarkdownSections.resourceImageIds(sourceText, imageKind) : []
         Connections {
-            target:noteText.imageIds.length ? library : null
+            target:noteText.imageIds.length ? win.viewLibrary : null
             function onResourceChanged(id) {
                 if (noteText.imageIds.includes(id))
                     Qt.callLater(noteText.updateLinkColors)
@@ -2135,7 +2212,7 @@ C.ApplicationWindow {
         }
 
         function render() {
-            const source = imageIds.length ? MarkdownSections.resolveResourceImages(sourceText, imageKind, id => library.resource(id)) : sourceText
+            const source = imageIds.length ? MarkdownSections.resolveResourceImages(sourceText, imageKind, id => win.viewLibrary.resource(id)) : sourceText
             if (textFormat === TextEdit.RichText)
                 text = "<style>a:link { color: " + linkColor + "; }</style>" + source
             else if (textFormat === TextEdit.MarkdownText)
@@ -2425,7 +2502,7 @@ C.ApplicationWindow {
         // in the sections binding, which would then depend on itself (JOPL-0186).
         property var readyLinkIds:[]
         function settleLinks() {
-            const ready = linkIds.filter(id => library.resource(id).state === "ready")
+            const ready = linkIds.filter(id => win.viewLibrary.resource(id).state === "ready")
             if (ready.join() !== readyLinkIds.join())
                 readyLinkIds = ready
         }
@@ -2438,7 +2515,7 @@ C.ApplicationWindow {
             return MarkdownSections.displaySections(body, markup, id => ready.includes(id))
         }
         Connections {
-            target:sectionList.linkIds.length ? library : null
+            target:sectionList.linkIds.length ? win.viewLibrary : null
             function onResourceChanged(id) {
                 if (sectionList.linkIds.includes(id))
                     Qt.callLater(sectionList.settleLinks)
@@ -2510,12 +2587,12 @@ C.ApplicationWindow {
         readonly property bool showsCard:resourceKind==="file"||(linkedImage&&!!sectionImage.item?.undecodable)
         readonly property bool showsText:kind==="markdown"||kind==="html"
         function refreshResource() {
-            resource = resourceId ? library.resource(resourceId) : {state: "loading"}
+            resource = resourceId ? win.viewLibrary.resource(resourceId) : {state: "loading"}
         }
         onResourceIdChanged:refreshResource()
         Component.onCompleted:refreshResource()
         Connections {
-            target:section.resourceId ? library : null
+            target:section.resourceId ? win.viewLibrary : null
             function onResourceChanged(id) {
                 if (id === section.resourceId)
                     section.refreshResource()
@@ -2730,6 +2807,18 @@ C.ApplicationWindow {
         C.ToolTip.text:win.withShortcut(text, shortcut)
         C.ToolTip.visible:!!shortcut && (hovered || visualFocus)
     }
+    component ScratchpadButton: Action {
+        text:qsTr("Scratchpad")
+        icon.name:win.themedIcon("document-new")
+        enabled:!win.pending && !win.editing
+        Accessible.name:text
+        Accessible.description:qsTr("Temporary notebook")
+        C.ToolTip.text:Accessible.description
+        C.ToolTip.visible:hovered || visualFocus
+        Keys.onReturnPressed:clicked()
+        Keys.onEnterPressed:clicked()
+        onClicked:win.openScratchpad()
+    }
     // Assistive technology hears a status or alert when its text changes, without a focus move.
     component StatusText: Txt {Accessible.role:Accessible.StatusBar;Accessible.name:text}
     component Alert: K.InlineMessage {id:alert;type:K.MessageType.Error;Accessible.role:Accessible.AlertMessage;Accessible.name:text
@@ -2843,13 +2932,21 @@ C.ApplicationWindow {
                 }
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
-                Action {objectName:"importAction";shortcut:importShortcut;visible:win.canSaveNotes&&win.books.count>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
+                Action {objectName:"importAction";shortcut:importShortcut;visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
                 Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
                     // A disabled button gets no hover, but its handler does, so the reason still shows.
                     HoverHandler {id:editHover}
                     C.ToolTip.text:win.readOnlyText || win.withShortcut(text, shortcut)
                     C.ToolTip.visible:win.readOnlyText ? editHover.hovered : !!shortcut && (hovered || visualFocus)
                     Accessible.description:win.readOnlyText}
+                Action {
+                    objectName:"deleteScratchNote"
+                    visible:win.inScratchpad && !!win.current && !win.editing
+                    enabled:!win.pending
+                    text:qsTr("Delete note…")
+                    icon.name:win.themedIcon("edit-delete")
+                    onClicked:deleteScratch.open()
+                }
                 Caption {
                     objectName:"draftState"
                     visible:win.editing
@@ -2882,19 +2979,19 @@ C.ApplicationWindow {
         StatusText {
             id:libraryLoadingStatus
             objectName:"libraryLoading"
-            visible:library.loading
+            visible:win.viewLibrary.loading
             Layout.fillWidth:true
             Layout.margins:K.Units.largeSpacing
             wrapMode:Text.Wrap
             // The service sends its notes a page at a time with no total (JOPL-0213).
-            text:library.source === "service"
-                ? (library.loadedItems > 0 ? qsTr("Loading notes from Joplin… %1 notes").arg(Number(library.loadedItems).toLocaleString(Qt.locale(), "f", 0))
+            text:win.viewLibrary.source === "service"
+                ? (win.viewLibrary.loadedItems > 0 ? qsTr("Loading notes from Joplin… %1 notes").arg(Number(win.viewLibrary.loadedItems).toLocaleString(Qt.locale(), "f", 0))
                                            : qsTr("Loading notes from Joplin…"))
-                : library.itemCount > 0
-                ? qsTr("Loading the sync folder… %1 of %2 items").arg(Number(library.loadedItems).toLocaleString(Qt.locale(), "f", 0))
-                                                                 .arg(Number(library.itemCount).toLocaleString(Qt.locale(), "f", 0))
+                : win.viewLibrary.itemCount > 0
+                ? qsTr("Loading the sync folder… %1 of %2 items").arg(Number(win.viewLibrary.loadedItems).toLocaleString(Qt.locale(), "f", 0))
+                                                                 .arg(Number(win.viewLibrary.itemCount).toLocaleString(Qt.locale(), "f", 0))
                 : qsTr("Loading the sync folder…")
-            Accessible.name:library.source === "service" ? qsTr("Loading notes from Joplin…") : qsTr("Loading the sync folder…")
+            Accessible.name:win.viewLibrary.source === "service" ? qsTr("Loading notes from Joplin…") : qsTr("Loading the sync folder…")
             Announcer {target:libraryLoadingStatus}
         }
         FirstRunPage {
@@ -2906,6 +3003,7 @@ C.ApplicationWindow {
             busy:win.pending
             onChooseFolder:win.showSyncFolderDialog()
             onConnectService:connection.open()
+            onOpenScratchpad:win.openScratchpad()
         }
         RowLayout {
             visible:!win.searchActive&&!win.firstRun
@@ -2998,22 +3096,34 @@ C.ApplicationWindow {
                             C.SplitView.fillHeight:true
                             C.SplitView.minimumHeight:Math.min(12*win.u, sidebarSections.height*.6)
                             spacing:0
-                            Action {
-                                id:parentAction
-                                readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
-                                objectName:"sidebarParent"
-                                // The tool button's own padding aligns its icon with the list row icons.
+                            RowLayout {
+                                id:notebookActions
+                                Layout.fillWidth:true
                                 Layout.margins:K.Units.smallSpacing
-                                Layout.maximumWidth:sidebar.width-2*Layout.margins
-                                text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
-                                                              Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
-                                Accessible.name:parentLabel
-                                // The full label for elided text, with the shortcut.
-                                shortcut:parentShortcut
-                                C.ToolTip.text:win.withShortcut(parentLabel, parentShortcut)
-                                FontMetrics {id:parentMetrics;font:parentAction.font}
-                                icon.name:win.themedIcon("go-up");enabled:!win.editing&&!win.pending
-                                onClicked:win.pickFromSidebar(win.up)
+                                spacing:K.Units.smallSpacing
+                                Action {
+                                    id:parentAction
+                                    readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
+                                    objectName:"sidebarParent"
+                                    Layout.maximumWidth:sidebar.width-2*notebookActions.Layout.margins
+                                        -(sidebarScratchpad.visible ? sidebarScratchpad.implicitWidth+notebookActions.spacing : 0)
+                                    text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
+                                                                  Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
+                                    Accessible.name:parentLabel
+                                    shortcut:parentShortcut
+                                    C.ToolTip.text:win.withShortcut(parentLabel, parentShortcut)
+                                    FontMetrics {id:parentMetrics;font:parentAction.font}
+                                    icon.name:win.themedIcon("go-up");enabled:!win.editing&&!win.pending
+                                    onClicked:win.pickFromSidebar(win.up)
+                                }
+                                Item {Layout.fillWidth:true}
+                                ScratchpadButton {
+                                    id:sidebarScratchpad
+                                    objectName:"sidebarScratchpad"
+                                    visible:!win.inScratchpad
+                                    display:win.narrow ? C.AbstractButton.IconOnly : C.AbstractButton.TextBesideIcon
+                                    C.ToolTip.text:qsTr("Scratchpad · Temporary notebook")
+                                }
                             }
                             Jacket {
                                 objectName:"sidebarJacket"
@@ -3053,6 +3163,7 @@ C.ApplicationWindow {
                                     icon.name:win.themedIcon("configure")
                                     C.ToolTip.visible:hovered || visualFocus
                                     enabled:!!win.book && !win.pending && !win.editing
+                                    visible:!win.inScratchpad
                                     onClicked:coverMenu.show(win.book, notebookSettings, 0, notebookSettings.height)
                                     Keys.onTabPressed: event => {
                                         event.accepted = win.focusSidebarRow(win.stepSidebarRow(-1, 1))
@@ -3330,10 +3441,10 @@ C.ApplicationWindow {
                     // the focus follows it to the line that shows it now.
                     property string focusedId:""
                     bottomMargin:margin
-                    model:library.shelfLines
+                    model:win.viewLibrary.shelfLines
                     reuseItems:true
                     Connections {
-                        target:library.shelfLines
+                        target:win.viewLibrary.shelfLines
                         function onRevisionChanged() {
                             if (shelfList.focusedId)
                                 Qt.callLater(win.keepShelfFocus, shelfList.focusedId)
@@ -3362,6 +3473,11 @@ C.ApplicationWindow {
                                 FontMetrics {id:resumeMetrics;font:resumeAction.font}
                                 onClicked:win.resumeReading()
                             }
+                        }
+                        ScratchpadButton {
+                            objectName:"shelfScratchpad"
+                            visible:!win.book
+                            Layout.leftMargin:shelfList.margin
                         }
                         RowLayout {
                             Layout.fillWidth:true;Layout.bottomMargin:K.Units.largeSpacing
@@ -3728,7 +3844,7 @@ C.ApplicationWindow {
                         // Drag a file into the editor to attach it (JOPL-0133).
                         onFilesDropped:(urls, position)=>win.attachFiles(urls, position)
                         // Resource images show as images (JOPL-0185).
-                        resources:library
+                        resources:win.viewLibrary
                     }
                     // Shows that dropped files are being stored, until each link is in the note.
                     RowLayout {
@@ -4106,7 +4222,7 @@ C.ApplicationWindow {
                             ColumnLayout {
                                 id:previewContents
                                 readonly property var folder:win.selectedSearchResult?.kind === "notebook" ? win.previewBook : null
-                                readonly property var lines:library.previewLines
+                                readonly property var lines:win.viewLibrary.previewLines
                                 Layout.fillWidth:true
                                 visible:!!folder
                                 spacing:0
@@ -4379,7 +4495,7 @@ C.ApplicationWindow {
             win.restoreDefaultPreferences()
             configurePage.showStoredPort()
         }
-        onAboutToShow:syncFolder=win.librarySource === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
+        onAboutToShow:syncFolder=library.source === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
         onOpened:configurePage.focusFirstField()
         // Closing the dialog ends a port edit, so a typed port is stored (JOPL-0193).
         onAboutToHide:configurePage.commitPort()
@@ -4403,6 +4519,15 @@ C.ApplicationWindow {
             win.cleanUpImport()
             win.restoreFocus("view")
         }
+    }
+    C.Dialog {
+        id:deleteScratch
+        objectName:"deleteScratchDialog"
+        modal:true;anchors.centerIn:parent
+        title:qsTr("Delete this Scratchpad note?")
+        standardButtons:C.Dialog.Yes|C.Dialog.Cancel
+        onAccepted:win.deleteScratchNote()
+        onClosed:win.restoreFocus("reader")
     }
     C.Dialog {
         id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")

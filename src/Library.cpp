@@ -22,6 +22,7 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     : QObject(parent)
     , service(service)
     , index(&allNotes, indexDirectory, this)
+    , scratchDirectory(indexDirectory.isEmpty() ? ScratchpadSource::defaultDirectory() : QDir(indexDirectory).filePath(u"scratchpad"_s))
 {
     attach(service);
     attach(&fixture);
@@ -29,6 +30,37 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     const auto cacheRoot = indexDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : indexDirectory;
     folder.setCacheDirectory(cacheRoot.isEmpty() ? QString() : cacheRoot + u"/library"_s);
     previewLineRows.setNoteHeading(false);
+}
+
+Library::Library(const QString &directory, QObject *parent)
+    : QObject(parent)
+    , index(&allNotes, directory, this)
+    , scratchSource(std::make_unique<ScratchpadSource>(directory))
+{
+    attach(scratchSource.get());
+    previewLineRows.setNoteHeading(false);
+}
+
+Library *Library::scratchpad()
+{
+    if (scratchSource)
+        return nullptr;
+    if (!scratchLibrary)
+        scratchLibrary.reset(new Library(scratchDirectory, this));
+    return scratchLibrary.get();
+}
+
+QString Library::openScratchpad()
+{
+    if (!scratchSource)
+        return tr("Scratchpad is unavailable.");
+    resources.clear();
+    return scratchSource->open();
+}
+
+QString Library::deleteScratchNote(const QVariantMap &note)
+{
+    return scratchSource ? scratchSource->deleteNote(note) : tr("This note is not in Scratchpad.");
 }
 
 template<typename... Args>
@@ -138,10 +170,17 @@ void Library::attach(LibrarySource *source)
         if (!loadingResources.contains(resourceKey(source, id))) {
             if (temporary)
                 QFile::remove(resource.value(u"file"_s).toString());
+        } else if (source == scratchSource.get() && resource.contains(u"file"_s)) {
+            settleResource(source,
+                           id,
+                           attachmentEntry(resource.value(u"file"_s).toString(), resource.value(u"title"_s).toString(), resource.value(u"mime"_s).toString()));
         } else if (resource.contains(u"file"_s)) {
             copyAttachment(source, id, resource);
         } else {
-            settleResource(source, id, readyResource(id, resource));
+            auto ready = readyResource(id, resource);
+            if (source == scratchSource.get() && resource.contains(u"original"_s))
+                ready.insert(u"copy"_s, QUrl::fromLocalFile(resource.value(u"original"_s).toString()).toString());
+            settleResource(source, id, ready);
         }
     });
     // An answer reaches QML only from the source that took the request, while it is still active.
@@ -220,6 +259,8 @@ void Library::openIndex(LibrarySource *source, const QVariantList &notes)
 
 QString Library::indexName(const LibrarySource *source) const
 {
+    if (source == scratchSource.get())
+        return u"scratchpad-search"_s;
     if (source == service)
         return u"service-"_s + QString::number(service->connectedPort());
     if (source == &folder) {
@@ -508,7 +549,7 @@ bool Library::openResource(const QString &id)
         resources.insert(key, entry);
     }
     const QUrl url(entry.value(entry.contains(u"copy"_s) ? u"copy"_s : u"source"_s).toString());
-    return url.isLocalFile() && QDesktopServices::openUrl(url);
+    return url.isLocalFile() && (active != scratchSource.get() || QFileInfo::exists(url.toLocalFile())) && QDesktopServices::openUrl(url);
 }
 
 QVariantMap Library::resource(const QString &id)
@@ -663,6 +704,8 @@ QString Library::source() const
 {
     if (!active)
         return u"none"_s;
+    if (active == scratchSource.get())
+        return u"scratchpad"_s;
     if (active == &folder)
         return u"folder"_s;
     return active == service ? u"service"_s : u"fixture"_s;
@@ -677,16 +720,19 @@ void Library::close()
 
 void Library::connectService(QString secret, int port, QString draftFolder, QString draftNote)
 {
-    service->connectLibrary(std::move(secret), port, std::move(draftFolder), std::move(draftNote));
+    if (service)
+        service->connectLibrary(std::move(secret), port, std::move(draftFolder), std::move(draftNote));
 }
 
 int Library::servicePort() const
 {
-    return service->connectedPort();
+    return service ? service->connectedPort() : 0;
 }
 
 void Library::disconnectService()
 {
+    if (!service)
+        return;
     service->disconnectLibrary();
     if (active == service)
         activate(nullptr);

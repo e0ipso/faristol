@@ -1591,9 +1591,37 @@ public:
         QNetworkProxy::setApplicationProxy(previousProxy);
     }
 
+    Q_INVOKABLE bool restartScratchpadFixture(bool removeTemporaryFiles)
+    {
+        // The test destroys its window first. Destroy the backend and close its index before
+        // simulating temporary-file removal and opening a fresh backend.
+        const auto directory = scratchpadDirectory();
+        engine->rootContext()->setContextProperty(u"library"_s, static_cast<QObject *>(nullptr));
+        library.reset();
+        const auto removed = !removeTemporaryFiles || (QDir(directory).removeRecursively() && !QFileInfo::exists(directory));
+        library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
+        engine->rootContext()->setContextProperty(u"library"_s, library.get());
+        return removed;
+    }
+
+    Q_INVOKABLE bool scratchpadAttachmentMatches(const QString &url, const QString &originalUrl) const
+    {
+        const QFileInfo stored(QUrl(url).toLocalFile());
+        const QFileInfo original(QUrl(originalUrl).toLocalFile());
+        const QFileInfo directory(scratchpadDirectory());
+        const auto shared =
+            QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
+        if (directory.permissions() & shared || !stored.canonicalFilePath().startsWith(directory.canonicalFilePath() + u'/')
+            || stored.fileName() != original.fileName())
+            return false;
+        QFile saved(stored.filePath()), dropped(original.filePath());
+        return saved.open(QIODevice::ReadOnly) && dropped.open(QIODevice::ReadOnly) && saved.readAll() == dropped.readAll();
+    }
+
 public Q_SLOTS:
     void qmlEngineAvailable(QQmlEngine *engine)
     {
+        this->engine = engine;
         if (!settingsDir.isValid())
             qFatal("Could not create disposable Folio settings");
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
@@ -1610,6 +1638,7 @@ public Q_SLOTS:
         engine->rootContext()->setContextProperty(u"fixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
         engine->rootContext()->setContextProperty(u"harnessFixture"_s, &fixture);
+        engine->rootContext()->setContextProperty(u"harnessScratchpad"_s, this);
         engine->rootContext()->setContextProperty(u"mono"_s, u"monospace"_s);
         // The app's own startup path, which shows progress and builds Main in slices (JOPL-0229).
         engine->rootContext()->setContextProperty(u"harnessStartup"_s, new WindowStartup(engine, engine));
@@ -1629,6 +1658,12 @@ public Q_SLOTS:
     }
 
 private:
+    QString scratchpadDirectory() const
+    {
+        return indexDir.filePath(u"scratchpad"_s);
+    }
+
+    QQmlEngine *engine = nullptr;
     QTemporaryDir settingsDir;
     QTemporaryDir indexDir;
     ConnectedFixture fixture;

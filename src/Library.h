@@ -2,6 +2,7 @@
 #include "FixtureSource.h"
 #include "LibraryModel.h"
 #include "LibraryRows.h"
+#include "ScratchpadSource.h"
 #include "SearchIndex.h"
 #include "ShelfRows.h"
 #include "SidebarRows.h"
@@ -57,6 +58,7 @@ class Library : public QObject
     Q_PROPERTY(ShelfRows *previewLines READ previewLines CONSTANT)
     // The full-text search of the open library's notes (JOPL-0209).
     Q_PROPERTY(SearchIndex *searchIndex READ searchIndex CONSTANT)
+    Q_PROPERTY(Library *scratchpad READ scratchpad CONSTANT)
 public:
     // `indexDirectory` holds the search index of each library, and its "library" folder the sync
     // folders' metadata caches (JOPL-0211); empty means the "search" and "library" folders in
@@ -78,6 +80,9 @@ public:
     ShelfRows *shelfLines();
     ShelfRows *previewLines();
     SearchIndex *searchIndex();
+    Library *scratchpad();
+    Q_INVOKABLE QString openScratchpad();
+    Q_INVOKABLE QString deleteScratchNote(const QVariantMap &note);
 
     // Sets the title, parent and update time that a loaded note has, when its row differs.
     Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
@@ -171,7 +176,9 @@ Q_SIGNALS:
     void resourceDeleted(QString id, bool deleted);
 
 private:
-    Api *service;
+    explicit Library(const QString &scratchDirectory, QObject *parent);
+
+    Api *service = nullptr;
     // Declared before the sources, so the views outlive the sources' signals.
     LibraryModel noteModel{LibraryModel::Kind::Notes, this};
     LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};
@@ -187,6 +194,9 @@ private:
     SearchIndex index;
     FixtureSource fixture;
     SyncFolderSource folder;
+    const QString scratchDirectory;
+    std::unique_ptr<ScratchpadSource> scratchSource;
+    std::unique_ptr<Library> scratchLibrary;
     LibrarySource *active = nullptr;
     QString syncFolder;
     bool syncFolderEncrypted = false;

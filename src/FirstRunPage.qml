@@ -14,6 +14,7 @@ C.ScrollView {
     property bool busy: false
     signal chooseFolder()
     signal connectService()
+    signal openScratchpad()
 
     // Where Joplin Desktop shows the sync folder. The labels match Joplin's own settings:
     // Tools > Options (Joplin > Preferences on macOS), the Synchronisation section, the
@@ -104,6 +105,18 @@ C.ScrollView {
                     Keys.onEnterPressed: clicked()
                     onClicked: page.connectService()
                 }
+            }
+            C.Button {
+                objectName: "firstRunScratchpad"
+                Layout.alignment: Qt.AlignHCenter
+                text: qsTr("Open Scratchpad")
+                icon.name: "document-new"
+                enabled: !page.busy
+                Accessible.name: text
+                Accessible.description: qsTr("Temporary notebook")
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+                onClicked: page.openScratchpad()
             }
             // The help text takes keyboard focus, so it can be reached and read without a mouse.
             C.Label {

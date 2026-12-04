@@ -165,14 +165,17 @@ TestCase {
         verify(!help.text.includes("Web Clipper"), "The Web Clipper text stays in the service dialog")
     }
 
-    function test_keyboardReachesBothActionsAndHelp() {
+    function test_keyboardReachesActionsAndHelp() {
         openFirstRunWindow()
         const choose = control("chooseSyncFolder")
         tryCompare(choose, "activeFocus", true, 5000, "The first action has focus when the state shows")
         keyClick(Qt.Key_Tab)
         tryCompare(control("connectServiceAction"), "activeFocus", true)
         keyClick(Qt.Key_Tab)
+        tryCompare(control("firstRunScratchpad"), "activeFocus", true)
+        keyClick(Qt.Key_Tab)
         tryCompare(control("firstRunHelp"), "activeFocus", true)
+        keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Space)
         const connection = windowObject("connectionDialog")
