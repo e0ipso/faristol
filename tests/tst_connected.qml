@@ -494,7 +494,9 @@ TestCase {
         metrics.font = message.font
         metrics.text = reloaded
         verify(message.width > metrics.advanceWidth, message.width + " px frame for " + metrics.advanceWidth + " px text")
-        compare(lineOf(reloaded).lineCount, 1)
+        const shortLine = lineOf(reloaded)
+        verify(shortLine.width >= metrics.advanceWidth, shortLine.width + " px label for " + metrics.advanceWidth + " px text")
+        compare(shortLine.lineCount, 1)
         verify(message.background.width === message.width && message.background.visible, "The frame is drawn")
 
         const wide = Array(40).fill("Reloaded").join(" ")
@@ -502,7 +504,10 @@ TestCase {
         expectConfirmation(wide)
         verify(waitForPolish(win))
         compare(message.width, win.contentItem.width - 2 * K.Units.gridUnit)
-        verify(lineOf(wide).lineCount > 1, "A long text wraps")
+        const wrapped = lineOf(wide)
+        verify(wrapped.lineCount > 1, "A long text wraps")
+        verify(wrapped.mapToItem(message, wrapped.width, 0).x <= message.width - message.rightPadding,
+            "The wrapped label stays inside the frame")
     }
 
     function checkReaderLayout(description) {

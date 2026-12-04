@@ -4037,10 +4037,10 @@ C.ApplicationWindow {
         Accessible.role:Accessible.StatusBar;Accessible.name:text
         anchors.horizontalCenter:parent.horizontalCenter
         anchors.bottom:parent.bottom;anchors.bottomMargin:2*K.Units.gridUnit
-        // Kirigami's InlineMessage has no implicit width, so the width comes from the text: the label
-        // sits after the icon and its spacing. A text wider than the window wraps.
-        width:Math.min(Math.ceil(confirmationMetrics.advanceWidth)+K.Units.smallSpacing+K.Units.iconSizes.smallMedium
-                       +Math.max(K.Units.largeSpacing,2*K.Units.smallSpacing)+leftPadding+rightPadding,parent.width-2*K.Units.gridUnit)
+        // InlineMessage has no implicit width. Allow for the icon, the large gap before
+        // the text and a small gap on each side inside the themed padding.
+        width:Math.min(Math.ceil(confirmationMetrics.advanceWidth)+K.Units.iconSizes.smallMedium
+                       +K.Units.largeSpacing+2*K.Units.smallSpacing+leftPadding+rightPadding,parent.width-2*K.Units.gridUnit)
         TextMetrics {id:confirmationMetrics;font:confirmationMessage.font;text:confirmationMessage.text}
     }
     Timer {id:confirmationTimer;interval:2*K.Units.humanMoment;onTriggered:win.confirmation=""}
