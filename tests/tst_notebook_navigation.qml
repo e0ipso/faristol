@@ -1050,27 +1050,26 @@ TestCase {
         return rows
     }
 
-    // Each notebook card size (JOPL-0134) is read from the stored preference, sets the readable card
-    // width and column cap, and keeps every card and caption inside the shelf.
+    // Each notebook card size (JOPL-0134) sets the readable card width and keeps every card
+    // and caption inside the shelf.
     function test_cardSizes(data) {
         fixture.setSetting("Shelf/cardSize", data.size)
         openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
         compare(win.cardSize, data.size)
         const ids = Sample.books.filter(book => !book.parent_id).map(book => book.id)
         let grid = shelfCover(ids[0]).parent
-        const sizing = {none: {scale: .8, columns: 4}, small: {scale: .64, columns: 5},
-                        medium: {scale: .8, columns: 4}, large: {scale: 1.04, columns: 3}}[data.size]
+        const scale = {none: .8, small: .64, medium: .8, large: 1.04}[data.size]
         const readable = Math.max(15 * K.Units.gridUnit, 17 * win.textHeight)
-        const minimum = Math.min(grid.width, sizing.scale * readable)
+        const minimum = Math.min(grid.width, scale * readable)
         const gutter = K.Units.gridUnit + K.Units.smallSpacing
-        const columns = Math.max(1, Math.min(sizing.columns, Math.floor((grid.width + gutter) / (minimum + gutter))))
+        const columns = Math.max(1, Math.floor((grid.width + gutter) / (minimum + gutter)))
         tryCompare(grid, "cols", columns)
         verify(waitForPolish(win))
         grid = shelfCover(ids[0]).parent
         compare(grid.minimumCardWidth, minimum)
         const height = data.size === "none"
             ? 3 * win.textHeight + 3 * K.Units.smallSpacing + 2 * K.Units.mediumSpacing
-            : sizing.scale * Math.min(13 * K.Units.gridUnit, win.height * .279)
+            : scale * Math.min(13 * K.Units.gridUnit, win.height * .279)
         compare(grid.cardHeight, height)
         // The shelf makes the covers near its view only, so each cover is checked in view.
         const xs = new Set()
@@ -1079,7 +1078,8 @@ TestCase {
             grid = cover.parent
             xs.add(cover.x)
             verify(cover.width >= grid.minimumCardWidth, name + " is at least the readable card width")
-            verify(cover.width <= sizing.scale * readable * 1.25 + 0.5, name + " stays compact as the shelf widens")
+            fuzzyCompare(cover.width, (grid.width - (columns - 1) * gutter) / columns, 0.5,
+                         name + " shares the available shelf width")
             verify(cover.x + cover.width <= grid.width + 0.5, name + " fits the shelf")
             const counts = findVisibleItem(cover.contentItem, item => item.objectName === "coverCounts")
             const caption = counts.parent.parent
@@ -1099,6 +1099,27 @@ TestCase {
             verify(caption.y + caption.height <= cover.contentItem.height + 0.5, name + " caption stays inside the card")
         }
         compare(xs.size, columns, "Covers sit in " + columns + " columns")
+    }
+
+    function test_wideShelfFillsEachFullRow() {
+        fixture.setSetting("Shelf/cardSize", "small")
+        const books = Array.from({length: 20}, (_, index) => ({id: "wide-" + index, title: "Notebook " + index}))
+        openSizedWindow({fixtureBooks: books, fixtureNotes: []})
+        win.width = 2600
+        tryCompare(win, "width", 2600)
+        const shelf = findChild(win.contentItem, "shelfList")
+        tryVerify(() => shelf.cols > 5, 5000, "A wide shelf fits more than five small cards")
+        verify(waitForPolish(win))
+
+        const ids = win.subbooks(null).map(book => book.id)
+        const first = shelfCover(ids[0])
+        const row = first.parent
+        const columns = shelf.cols
+        const firstX = first.x
+        const last = shelfCover(ids[columns - 1])
+        compare(last.parent, row)
+        fuzzyCompare(last.x + last.width, row.width, 0.5, "The row reaches the right shelf margin")
+        compare(shelfCover(ids[columns]).x, firstX, "The next notebook starts the next row")
     }
 
     // A size change resizes the cards at once: larger sizes never add columns (JOPL-0134).

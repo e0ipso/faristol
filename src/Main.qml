@@ -397,22 +397,21 @@ C.ApplicationWindow {
                 win.notePositions = null
         }
     }
-    // Notebook card sizes (JOPL-0134). "none" keeps Medium's width and column cap
-    // with room for just the caption.
+    // Notebook card sizes (JOPL-0134). "none" keeps Medium's readable width with room
+    // for just the caption.
     readonly property var cardSizes: ({
-        none: {scale: .8, columns: 4},
-        small: {scale: .64, columns: 5},
-        medium: {scale: .8, columns: 4},
-        large: {scale: 1.04, columns: 3}
+        none: .8,
+        small: .64,
+        medium: .8,
+        large: 1.04
     })
     property string cardSize: "medium"
-    readonly property var cardSizing: cardSizes[cardSize] ?? cardSizes.medium
     readonly property bool showCardArtwork: cardSize !== "none"
     // The shelf card for each card size: its readable minimum width and its height. The desktop
     // font can grow without the grid unit, so the width follows both. The shelf lays its cards out
     // from these, and Configure Folio previews them (JOPL-0173).
     readonly property var cardDimensions: Object.keys(cardSizes).reduce((dimensions, size) => {
-        const scale = cardSizes[size].scale
+        const scale = cardSizes[size]
         const cardHeight = size === "none"
             ? 3*textHeight+3*K.Units.smallSpacing+2*K.Units.mediumSpacing
             : scale*Math.min(13*u, height*.279)
@@ -3515,12 +3514,11 @@ C.ApplicationWindow {
                     readonly property real margin:Math.min(shelfScroll.availableWidth*.12,3*win.u)
                     readonly property real gridWidth:Math.max(0,width-2*margin)
                     readonly property real gutter:K.Units.gridUnit+K.Units.smallSpacing
-                    // Fit as many readable cards as the content width allows, up to the size's
-                    // column cap. Limit stretching on wide shelves.
+                    // Fit as many readable cards as possible, then share the remaining width.
                     readonly property real minimumCardWidth:Math.min(Math.max(gridWidth,1),win.cardDimension.width)
-                    readonly property int cols:Math.max(1,Math.min(win.cardSizing.columns,Math.floor((gridWidth+gutter)/(minimumCardWidth+gutter))))
+                    readonly property int cols:Math.max(1,Math.floor((gridWidth+gutter)/(minimumCardWidth+gutter)))
                     readonly property real cardHeight:win.cardDimension.height
-                    readonly property real cardWidth:Math.min(win.cardDimension.width*1.25,(gridWidth-(cols-1)*gutter)/cols)
+                    readonly property real cardWidth:(gridWidth-(cols-1)*gutter)/cols
                     // The notebook or note whose cover or row has the focus. When the lines change,
                     // the focus follows it to the line that shows it now.
                     property string focusedId:""
