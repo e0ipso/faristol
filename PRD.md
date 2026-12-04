@@ -1,6 +1,6 @@
 # Joplin Folio — Product requirements
 
-**Desktop baseline** — Local-first desktop app for KDE Plasma on Linux.  
+**Desktop baseline** — Local-first desktop app for KDE Plasma on Linux.\
 **Planned API epic** — Opt-in HTTPS access to the user's Joplin library for automation.
 
 ## Product and audience
