@@ -25,6 +25,10 @@ public:
     Q_INVOKABLE bool start(const QString &address = QString(), int port = 8443);
     Q_INVOKABLE void stop();
     Q_INVOKABLE QString exportConnectionSettings();
+    Q_INVOKABLE QVariantList registeredClients();
+    Q_INVOKABLE QVariantMap createClient(const QString &name);
+    Q_INVOKABLE QVariantMap rotateClient(const QString &id);
+    Q_INVOKABLE bool revokeClient(const QString &id);
 
 Q_SIGNALS:
     void statusChanged();

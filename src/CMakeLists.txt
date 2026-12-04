@@ -1,5 +1,6 @@
 qt_add_library(folio-library STATIC
     Api.cpp Api.h
+    FolioClientCredentials.cpp FolioClientCredentials.h
     FolioServer.cpp FolioServer.h
     FolioTlsIdentity.cpp FolioTlsIdentity.h
     LibraryModel.cpp LibraryModel.h

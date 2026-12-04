@@ -1,4 +1,5 @@
 #pragma once
+#include "FolioClientCredentials.h"
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QSslConfiguration>
@@ -30,7 +31,8 @@ public:
     public:
         virtual ~Listener() = default;
         // Return an empty string on success or an error with the listener stopped.
-        virtual QString start(LibraryOperations &library, const FolioListenerSettings &settings, const FolioServerPaths &paths) = 0;
+        virtual QString
+        start(LibraryOperations &library, FolioClientCredentials &credentials, const FolioListenerSettings &settings, const FolioServerPaths &paths) = 0;
         virtual void stop() = 0;
     };
 
@@ -47,12 +49,14 @@ public:
     QString start(const FolioListenerSettings &settings);
     void stop();
     bool isRunning() const;
+    FolioClientCredentials &clientCredentials();
 
 private:
     LibraryOperations &library;
     Listener &listener;
     const FolioListenerSettings settings;
     const FolioServerPaths paths;
+    FolioClientCredentials credentials;
     bool running = false;
 };
 
@@ -62,7 +66,8 @@ public:
     FolioHttpsListener();
     ~FolioHttpsListener() override;
 
-    QString start(LibraryOperations &library, const FolioListenerSettings &settings, const FolioServerPaths &paths) override;
+    QString
+    start(LibraryOperations &library, FolioClientCredentials &credentials, const FolioListenerSettings &settings, const FolioServerPaths &paths) override;
     void stop() override;
     QUrl listeningUrl() const;
     QJsonObject connectionSettings() const;

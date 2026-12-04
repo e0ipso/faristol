@@ -20,7 +20,7 @@ namespace
 class LoopbackListener : public FolioServer::Listener
 {
 public:
-    QString start(LibraryOperations &library, const FolioListenerSettings &settings, const FolioServerPaths &paths) override
+    QString start(LibraryOperations &library, FolioClientCredentials &, const FolioListenerSettings &settings, const FolioServerPaths &paths) override
     {
         if (!socket.listen(settings.address, settings.port))
             return socket.errorString();

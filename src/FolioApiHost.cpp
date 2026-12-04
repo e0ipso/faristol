@@ -113,3 +113,31 @@ QString FolioApiHost::exportConnectionSettings()
     Q_EMIT statusChanged();
     return QString::fromUtf8(QJsonDocument(connection).toJson());
 }
+
+QVariantList FolioApiHost::registeredClients()
+{
+    const auto clients = m_server.clientCredentials().clients(m_error);
+    Q_EMIT statusChanged();
+    return clients;
+}
+
+QVariantMap FolioApiHost::createClient(const QString &name)
+{
+    const auto client = m_server.clientCredentials().createClient(name, m_error);
+    Q_EMIT statusChanged();
+    return client;
+}
+
+QVariantMap FolioApiHost::rotateClient(const QString &id)
+{
+    const auto client = m_server.clientCredentials().rotateClient(id, m_error);
+    Q_EMIT statusChanged();
+    return client;
+}
+
+bool FolioApiHost::revokeClient(const QString &id)
+{
+    const auto revoked = m_server.clientCredentials().revokeClient(id, m_error);
+    Q_EMIT statusChanged();
+    return revoked;
+}

@@ -2,14 +2,28 @@
 #include "FolioTlsIdentity.h"
 #include <QCoreApplication>
 #include <QHttpServer>
+#include <QLoggingCategory>
 #include <QNetworkProxy>
 #include <QSslCertificate>
 #include <QSslServer>
 #include <QSslSocket>
+#include <atomic>
 #include <utility>
 
 namespace
 {
+std::atomic<QLoggingCategory::CategoryFilter> previousLogFilter = nullptr;
+
+void filterHttpLogs(QLoggingCategory *category)
+{
+    if (const auto previous = previousLogFilter.load())
+        previous(category);
+    const auto name = QByteArrayView(category->categoryName());
+    // Qt's request debug output includes raw headers and the URL.
+    if (name == "qt.httpserver" || name.startsWith("qt.httpserver."))
+        category->setEnabled(QtDebugMsg, false);
+}
+
 QUrl httpsUrl(const QHostAddress &address, quint16 port)
 {
     QUrl url;
@@ -25,6 +39,7 @@ FolioServer::FolioServer(LibraryOperations &library, Listener &listener, FolioLi
     , listener(listener)
     , settings(std::move(settings))
     , paths(std::move(paths))
+    , credentials(this->paths.credentials)
 {
 }
 
@@ -42,7 +57,7 @@ QString FolioServer::start(const FolioListenerSettings &settings)
 {
     if (running)
         return {};
-    const auto error = listener.start(library, settings, paths);
+    const auto error = listener.start(library, credentials, settings, paths);
     running = error.isEmpty();
     return error;
 }
@@ -52,6 +67,7 @@ void FolioServer::stop()
     if (running) {
         running = false;
         listener.stop();
+        credentials.clearTokens();
     }
 }
 
@@ -60,10 +76,16 @@ bool FolioServer::isRunning() const
     return running;
 }
 
+FolioClientCredentials &FolioServer::clientCredentials()
+{
+    return credentials;
+}
+
 FolioHttpsListener::FolioHttpsListener() = default;
 FolioHttpsListener::~FolioHttpsListener() = default;
 
-QString FolioHttpsListener::start(LibraryOperations &, const FolioListenerSettings &settings, const FolioServerPaths &paths)
+QString
+FolioHttpsListener::start(LibraryOperations &, FolioClientCredentials &credentials, const FolioListenerSettings &settings, const FolioServerPaths &paths)
 {
     if (httpServer)
         return {};
@@ -75,7 +97,18 @@ QString FolioHttpsListener::start(LibraryOperations &, const FolioListenerSettin
     }
     if (!QSslSocket::supportsSsl())
         return QCoreApplication::translate("FolioServer", "HTTPS is unavailable. Check that the Qt TLS backend is installed.");
+    static const auto filterInstalled = [] {
+        previousLogFilter.store(QLoggingCategory::installFilter(filterHttpLogs));
+        return true;
+    }();
+    Q_UNUSED(filterInstalled);
     auto http = std::make_unique<QHttpServer>();
+    auto *const context = http.get();
+    if (!http->route(QStringLiteral("/oauth/token"), QHttpServerRequest::Method::Post, context, [&credentials](const QHttpServerRequest &request) {
+            return credentials.exchange(request);
+        })) {
+        return QCoreApplication::translate("FolioServer", "Could not register the HTTPS token endpoint.");
+    }
     auto socket = std::make_unique<QSslServer>();
     socket->setProxy(QNetworkProxy::NoProxy);
     const auto url = httpsUrl(address, settings.port).toDisplayString();
