@@ -121,8 +121,9 @@ TestCase {
     function checkHandoff() {
         const handoff = findChild(win.contentItem, "noteHandoff")
         verify(handoff.visible)
+        verify(waitForPolish(win))
         mouseClick(handoff)
-        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + noteId)
+        tryCompare(fixture, "handoff", "joplin://x-callback-url/openNote?id=" + noteId)
     }
 
     function editAndSave(body) {
