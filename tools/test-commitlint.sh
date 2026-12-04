@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests Conventional Commits and the repository's message policy through
-# .husky/commit-msg. Needs `npm ci` first.
+# .husky/commit-msg and the CI range check. Needs `npm ci` and full Git history.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
@@ -57,6 +57,43 @@ expect reject 'a revert with an AI trailer' $'Revert "fix: reopen the note"\n\nG
 expect reject 'a revert with a ticket ID' 'Revert "fix: reopen the note (JOPL-0001)"' no-ticket-references
 expect reject 'a fixup with a ticket ID' 'fixup! fix: reopen the note (JOPL-0001)' no-ticket-references
 expect reject 'a merge line in an invalid message body' $'reopen the note\n\nMerge branch topic' type-empty
+
+# Run the workflow's actual lint step so changes to the CI cutoff are tested.
+node --input-type=module > "$dir/lint-commit-messages.sh" <<'NODE'
+import { readFileSync } from 'node:fs';
+import { load } from 'js-yaml';
+
+const workflow = load(readFileSync('.github/workflows/ci.yml', 'utf8'));
+const step = workflow.jobs.test.steps.find(step => step.name === 'Lint commit messages');
+process.stdout.write(step.run);
+NODE
+
+expect_range() { # name event ref from to expected-base expected-status
+    local status=0
+    git log --format=%s "$6..$5" > "$dir/expected-subjects"
+    GITHUB_EVENT_NAME=$2 GITHUB_REF=$3 FROM=$4 TO=$5 \
+        bash -e "$dir/lint-commit-messages.sh" > "$dir/out" 2>&1 || status=$?
+    awk '/--- input ---$/ {getline; print}' "$dir/out" > "$dir/linted-subjects"
+    if [ "$status" -eq "$7" ] && diff -u "$dir/expected-subjects" "$dir/linted-subjects"; then
+        echo "ok - $1"
+    else
+        echo "not ok - $1 (exit $status, expected $7)"
+        sed 's/^/    /' "$dir/out"
+        failures=$((failures + 1))
+    fi
+}
+
+old_main=a07c3369c78fc381ea34dbd227682e20080f78fe
+policy_commit=3741aff5147553761b078ec3856307eb1d7758b3
+rollout_tip=2b3b02418d79c4c0717be9bf192ccaa96705f075
+expect_range 'the recorded rollout lints from the policy commit inclusive' \
+    push refs/heads/main "$old_main" "$rollout_tip" "$policy_commit^" 0
+expect_range 'a later main push uses its own base' \
+    push refs/heads/main "$policy_commit" "$rollout_tip" "$policy_commit" 0
+expect_range 'an ordinary pull request uses its own base' \
+    pull_request refs/pull/42/merge "$policy_commit" "$rollout_tip" "$policy_commit" 0
+expect_range 'a pull request from the old main tip still lints rejected history' \
+    pull_request refs/pull/42/merge "$old_main" "$rollout_tip" "$old_main" 1
 
 [ "$failures" -eq 0 ] || { echo "$failures test(s) failed" >&2; exit 1; }
 echo 'all commit message tests passed'

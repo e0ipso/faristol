@@ -21,6 +21,8 @@ Folio opens the folder again at every start, and remembers your display settings
 
 **Optional: the Web Clipper service.** Folio can also read and edit notes through Joplin Desktop's Web Clipper service. Enable it in Joplin's **Web Clipper** settings, which show the port and token. In Folio, choose **Connect to Joplin service** and enter the token; the port starts at 41184. Folio keeps the token only for the current session and never stores note content. **Disconnect** returns to the sync folder.
 
+**Scratchpad.** Open Scratchpad to write notes in a temporary notebook separate from your Joplin library. Folio saves its notes and attachments in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). Saved files survive closing Folio. If the system removes that directory, the next Scratchpad session starts empty.
+
 ## Build and run
 
 Requirements: a C++20 compiler, CMake 3.25+, Qt 6.6+ (Widgets, Quick, Quick Controls, QML, Network, DBus and Quick Test development files), KDE Extra CMake Modules 6 and Kirigami 6 development packages, and these QML runtime modules: Qt Quick, Controls, Dialogs, Layouts, QtTest, Kirigami, the KDE desktop style and kirigami-addons 1.11+ FormCard (`org.kde.kirigamiaddons.formcard`). CMake checks for the FormCard module when it configures.
