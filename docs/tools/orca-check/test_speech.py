@@ -1,9 +1,12 @@
-"""Tests for how speech.py assigns Orca's speech to the status checks.
+"""Tests for the Orca speech driver and checker.
 
 Run with: python3 -B -m unittest discover -s docs/tools/orca-check
 """
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import speech
 
@@ -89,6 +92,40 @@ class ReceivedRolesTest(unittest.TestCase):
         # Orca 49.7 debug log, JOPL-0153 run.
         log = "object:announcement for [status bar: 'Loading note contents…' (0x75df2e3c3900)]  in Joplin Folio"
         self.assertEqual(speech.received(log, "Loading note contents…"), ["status bar"])
+
+
+class SearchSelectionTest(unittest.TestCase):
+    first = "Gate a release, FOSS Dev › Procedures, 2 of 3"
+    middle = "Release gates, FOSS Dev, 3 of 3"
+
+    def test_exact_sequence_passes(self):
+        lines = [
+            ("12:00:31.000000", self.first),
+            ("12:00:32.000000", self.middle),
+            ("12:00:33.000000", self.first),
+        ]
+        self.assertEqual(speech.check_selection(lines, phases())[0][1], "pass")
+
+    def test_missing_middle_fails(self):
+        lines = [("12:00:31.000000", self.first), ("12:00:33.000000", self.first)]
+        self.assertEqual(speech.check_selection(lines, phases())[0][1], "fail")
+
+    def test_driver_stops_at_missing_middle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "orca-debug.log"
+            log_path.write_text(f"12:00:29.000000 - SPEECH OUTPUT: '{self.middle}'\n", encoding="utf-8")
+            spoken = iter([self.first, None])
+
+            def send_key(command, check):
+                text = next(spoken)
+                if text is not None:
+                    with log_path.open("a", encoding="utf-8") as log:
+                        log.write(f"12:00:31.000000 - SPEECH OUTPUT: '{text}'\n")
+
+            with patch.object(speech.subprocess, "run", side_effect=send_key) as run, patch("builtins.print"):
+                with self.assertRaisesRegex(SystemExit, r"step 2 \(Down\).*Release gates"):
+                    speech.drive_selection(log_path, timeout=0.1)
+            self.assertEqual([call.args[0] for call in run.call_args_list], [["xte", "key Down"], ["xte", "key Down"]])
 
 
 if __name__ == "__main__":

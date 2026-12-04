@@ -90,9 +90,7 @@ orca_session() {
     atspi wait-gone "Loading note preview…" 10
 
     mark selection
-    press 'key Down'
-    press 'key Down'
-    press 'key Up'
+    python3 "$tools/speech.py" drive-selection "$out/orca-debug.log"
     sleep 1
 
     press 'key Escape'
@@ -167,6 +165,12 @@ mkdir -m 700 "$output"
 profile=$(mktemp -d)
 trap 'rm -rf -- "$profile"' EXIT
 mkdir -m 700 "$profile"/{config,data,cache,run,orca}
+# Flush each Orca debug line so the selection driver can wait for speech.
+cat > "$profile/orca/orca-customizations.py" <<'PY'
+from orca import debug
+
+debug.debugFile.reconfigure(line_buffering=True)
+PY
 # Send speech-dispatcher's audio to libao's null driver so the check stays silent
 # and never touches the system's audio configuration.
 cp -r /etc/speech-dispatcher "$profile/config/speech-dispatcher"

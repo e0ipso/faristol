@@ -77,6 +77,11 @@ the port in the connection dialog before it sends a token.
 connection dialog, to wait for each state and to list the headings on
 screen. Key presses go through XTest, so Orca receives them as a user's keys.
 
+For the search selection phase, the driver waits for each expected Orca
+speech line before sending the next key. The private Orca preferences flush
+the debug log line by line. If an announcement is missing after 10 seconds,
+the session log identifies the step, key and expected text.
+
 ## Steps and checks
 
 | Phase | Keys | Check |

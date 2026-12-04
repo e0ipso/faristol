@@ -1,11 +1,14 @@
 """Check the speech in an Orca debug log against Folio's screen-reader criteria.
 
-Reads the orca-debug.log, phases.tsv and headings.tsv files that check.sh writes, writes speech.tsv and results.tsv, and exits 1 when a
-criterion fails.
+Drives the search selection keys using live Orca speech and checks the recorded
+speech and phases after the session.
 """
 
 import re
+import subprocess
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
 
 SPEECH = re.compile(r"^(\d\d:\d\d:\d\d\.\d{6}) - SPEECH OUTPUT: '(.*)'(?: \{.*)?$")
@@ -38,6 +41,34 @@ SELECTION = [
 
 def normalize(text):
     return " ".join(text.split())
+
+
+def wait_for_speech(log, expected, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        offset = log.tell()
+        line = log.readline()
+        if not line.endswith("\n"):
+            log.seek(offset)
+            time.sleep(0.05)
+            continue
+        match = SPEECH.match(line)
+        if match and normalize(match[2]) == expected:
+            return match[1]
+    return None
+
+
+def drive_selection(log_path, timeout=10):
+    with log_path.open(encoding="utf-8", errors="replace") as log:
+        for step, (key, parts) in enumerate(zip(("Down", "Down", "Up"), SELECTION, strict=True), start=1):
+            expected = ", ".join(parts)
+            log.seek(0, 2)
+            print(f"{datetime.now():%H:%M:%S.%f} - Search selection step {step}: sending {key}", flush=True)
+            subprocess.run(["xte", f"key {key}"], check=True)
+            spoken_at = wait_for_speech(log, expected, timeout)
+            if spoken_at is None:
+                sys.exit(f"Search selection step {step} ({key}): Orca did not speak {expected!r} within {timeout}s.")
+            print(f"{spoken_at} - Search selection step {step}: Orca spoke {expected}", flush=True)
 
 
 def read_speech(log_text):
@@ -129,6 +160,9 @@ def check_headings(output, speech, phases):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == "drive-selection":
+        drive_selection(Path(argv[2]))
+        return 0
     if len(argv) != 2:
         sys.exit(f"Usage: {argv[0]} OUTPUT_DIRECTORY")
     output = Path(argv[1])
