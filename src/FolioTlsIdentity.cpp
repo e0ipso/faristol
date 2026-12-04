@@ -21,6 +21,7 @@ using OpenSslPtr = std::unique_ptr<T, decltype(Free)>;
 using Bio = OpenSslPtr<BIO, BIO_free>;
 using Key = OpenSslPtr<EVP_PKEY, EVP_PKEY_free>;
 using Certificate = OpenSslPtr<X509, X509_free>;
+using CertificateName = OpenSslPtr<X509_NAME, X509_NAME_free>;
 
 constexpr auto privateFile = QFile::ReadOwner | QFile::WriteOwner;
 constexpr auto privateDirectory = privateFile | QFile::ExeOwner;
@@ -82,22 +83,23 @@ QByteArray bioBytes(BIO *bio)
 QByteArray issueCertificate(EVP_PKEY *key, const QHostAddress &address)
 {
     const Certificate certificate(X509_new(), X509_free);
-    if (!certificate)
+    const CertificateName subject(X509_NAME_new(), X509_NAME_free);
+    if (!certificate || !subject)
         return {};
 
     auto *cert = certificate.get();
     const auto ip = addressWithoutScope(address);
     const QByteArray san = QByteArray("IP:") + ip;
     const QByteArray name = QByteArray("Joplin Folio ") + ip;
-    auto *subject = X509_get_subject_name(cert);
     const auto serial = QRandomGenerator::system()->generate64() | quint64(1);
     constexpr long fiveYears = 5L * 365 * 24 * 60 * 60;
     if (X509_set_version(cert, 2) != 1 || ASN1_INTEGER_set_uint64(X509_get_serialNumber(cert), serial) != 1 || !X509_gmtime_adj(X509_getm_notBefore(cert), -300)
         || !X509_gmtime_adj(X509_getm_notAfter(cert), fiveYears)
-        || X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>(name.constData()), name.size(), -1, 0) != 1
-        || X509_set_issuer_name(cert, subject) != 1 || X509_set_pubkey(cert, key) != 1 || !addExtension(cert, NID_subject_alt_name, san.constData())
-        || !addExtension(cert, NID_basic_constraints, "critical,CA:FALSE") || !addExtension(cert, NID_key_usage, "critical,digitalSignature")
-        || !addExtension(cert, NID_ext_key_usage, "serverAuth") || X509_sign(cert, key, EVP_sha256()) <= 0) {
+        || X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *>(name.constData()), name.size(), -1, 0) != 1
+        || X509_set_subject_name(cert, subject.get()) != 1 || X509_set_issuer_name(cert, subject.get()) != 1 || X509_set_pubkey(cert, key) != 1
+        || !addExtension(cert, NID_subject_alt_name, san.constData()) || !addExtension(cert, NID_basic_constraints, "critical,CA:FALSE")
+        || !addExtension(cert, NID_key_usage, "critical,digitalSignature") || !addExtension(cert, NID_ext_key_usage, "serverAuth")
+        || X509_sign(cert, key, EVP_sha256()) <= 0) {
         return {};
     }
 

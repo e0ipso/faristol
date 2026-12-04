@@ -113,6 +113,9 @@ void FolioApiServerTest::persistentIdentityAndCertificateRefresh()
         QCOMPARE(QUrl(original.value(u"url"_s).toString()), server.listeningUrl());
         certificate = exportedCertificate(original);
         QVERIFY(original.value(u"certificate"_s).toString().startsWith(u"-----BEGIN CERTIFICATE-----"_s));
+        const QStringList commonName{u"Joplin Folio 127.0.0.1"_s};
+        QCOMPARE(certificate.subjectInfo(QSslCertificate::CommonName), commonName);
+        QCOMPARE(certificate.issuerInfo(QSslCertificate::CommonName), commonName);
         QCOMPARE(certificate.subjectAlternativeNames().values(QSsl::IpAddressEntry), QStringList({u"127.0.0.1"_s}));
         verifyHttps(original, certificate);
 
