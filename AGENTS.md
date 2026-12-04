@@ -4,6 +4,7 @@ The release requirements are in PRD.md. The interactive designs are in docs/desi
 Build and test the desktop app with the CMake dev preset described in README.md.
 Keep UI colors, focus indicators, icons, and sizing tied to the active KDE theme.
 Use a disposable Joplin profile or a loopback fixture for integration tests.
+Write Conventional Commits without co-author trailers, AI attribution, or Sift ticket IDs.
 
 <!-- >>> kenkeep:kk-index >>> -->
 You are required to load [.ai/kenkeep/ENTRY.md](.ai/kenkeep/ENTRY.md), the small curated entry catalog for this repo. Enter there and descend using progressive disclosure principles.

@@ -130,7 +130,8 @@ Repeat while this wave has dispatchable work:
 5. Validate the return and handle tamper first. Follow Execution evidence for outcomes, landing, cleanup and attempt lifetime.
 
    For each done ticket, cherry-pick with `-n`, set status/resolution/updated, archive to its mirrored path, and prune emptied folders.
-   Land one commit per ticket, naming its ID and including implementation and tracked tracker changes.
+   Land one Conventional Commit per ticket, including implementation and tracked tracker changes.
+   Keep co-author trailers, AI attribution, and ticket IDs out of the message. The Sift landing event links the ticket to the commit.
 6. Assign follow-ups to this or later waves. Record their actual origin links under Execution evidence.
 
    Run `ticket-check.sh` after bookkeeping and fix findings. Report each ticket and every self-filed ID.

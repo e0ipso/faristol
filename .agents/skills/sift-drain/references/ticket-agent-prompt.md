@@ -183,7 +183,9 @@ Use project commands:
 
 Resume implementation for fixes or commit assembly after verification ends.
 Make one implementation commit per finished ticket, including only its product changes and
-allowed tests. Never squash tickets together. Keep a one-line resolution with every waiver.
+allowed tests. Write a Conventional Commit message without co-author trailers, AI attribution,
+or ticket IDs. Keep the ticket-to-commit mapping in the worker report for Sift landing events.
+Never squash tickets together. Keep a one-line resolution with every waiver.
 
 Step 4: Verify the finished sitting
 
