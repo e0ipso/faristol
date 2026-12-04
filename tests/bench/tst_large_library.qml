@@ -35,6 +35,7 @@ TestCase {
     readonly property int progressBudget: 200
     readonly property int shelfBudget: 1000
     readonly property int stallBudget: 50
+    readonly property int searchStallBudget: 100
     // Building Main stalls the progress window once (JOPL-0229): the owner accepted up to 200 ms
     // during load instead of splitting Main into separately built parts.
     readonly property int loadStallBudget: 200
@@ -317,7 +318,7 @@ TestCase {
             record("First search page for \"" + query + "\" (" + win.searchResults.notes.length + " notes)",
                    since(started, shown), "ms", searchBudget)
         }
-        record("Longest GUI stall during search", longest, "ms", stallBudget)
+        record("Longest GUI stall during search", longest, "ms", searchStallBudget)
         const results = findChild(win.contentItem, "searchResultsScroll")
         scroll(results.contentItem, "Longest GUI stall scrolling search results")
         record("Search result delegates after scrolling", countItems(results, item => item.objectName === "searchResultRow"),

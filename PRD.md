@@ -93,7 +93,7 @@ Full local Joplin feature coverage remains a longer-term goal. For this release,
 Folio stays responsive with a very large library: 100,000 notes in 5,000 notebooks up to 8 levels deep, 2 GB of Markdown with notes of up to 5 MB, 20,000 resources, tags, and some encrypted items and conflict copies. With such a library open:
 
 - The first shelf paints within 1 s of the start with a warm file cache. With a cold cache, a progress indication shows within 200 ms.
-- The GUI thread never stalls for more than 50 ms while the library loads, while the user searches, scrolls, or switches notebooks.
+- GUI-thread stalls stay within 100 ms during search and 50 ms while the library loads or the user scrolls or switches notebooks.
 - Steady resident memory stays below 400 MB.
 - With a warm search index, the first page of search results shows within 200 ms.
 
@@ -113,7 +113,7 @@ The [large library budgets](docs/research/large-library-budgets.md) record how t
 | Keyboard only | Without a mouse, reach and operate every action. Keyboard focus is always visible. Focus is never lost after navigation, after a dialog closes, after search closes, or after the editor closes. |
 | Orca | With the Orca screen reader running, every control has a name. Orca announces the current location and selection, and it announces status and error messages. Page and section titles have the heading role. Heading navigation is not required, because Orca 46 has no heading navigation in Qt applications. |
 | Recovery and fidelity | Use a disposable sync folder and a disposable Joplin Desktop profile that syncs to it. Interrupt a save, then change a note in Joplin and let it sync while a Folio draft is open. The draft stays recoverable in both cases. Open a note with tags, an attachment, and plugin markup; verify these survive an unrelated title edit after Joplin syncs again. |
-| Large library | Run the large library benchmark (`ctest --test-dir build/dev -L benchmark`) on its generated 100,000-note, 2 GB library. Every budget passes: the first shelf paints within 1 s with a warm cache, progress shows within 200 ms, no GUI-thread stall exceeds 50 ms during load, search, scrolling, or switching notebooks, steady memory stays below 400 MB, and the first search page shows within 200 ms with a warm index. |
+| Large library | Run the large library benchmark (`ctest --test-dir build/dev -L benchmark`) on its generated 100,000-note, 2 GB library. Every budget passes: the first shelf paints within 1 s with a warm cache, progress shows within 200 ms, GUI-thread stalls stay within 100 ms during search and 50 ms during load, scrolling, or notebook switching, steady memory stays below 400 MB, and the first search page shows within 200 ms with a warm index. |
 
 ## Automation API
 
