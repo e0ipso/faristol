@@ -4,7 +4,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHttpHeaders>
 #include <QJsonDocument>
+#include <QLoggingCategory>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -36,6 +38,16 @@ QSslCertificate exportedCertificate(const QJsonObject &connection)
     return QSslCertificate(connection.value(u"certificate"_s).toString().toLatin1());
 }
 
+QNetworkRequest httpsRequest(const QUrl &url, const QSslCertificate &trust)
+{
+    auto tls = QSslConfiguration::defaultConfiguration();
+    tls.setCaCertificates({trust});
+    tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    QNetworkRequest request(url);
+    request.setSslConfiguration(tls);
+    return request;
+}
+
 QByteArray readFile(const QString &path)
 {
     QFile file(path);
@@ -50,15 +62,10 @@ void verifyHttps(const QJsonObject &connection, const QSslCertificate &trust, bo
     QVERIFY(!trust.isNull());
     auto url = origin;
     url.setPath(u"/fixture-probe"_s);
-    auto tls = QSslConfiguration::defaultConfiguration();
-    tls.setCaCertificates({trust});
-    tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
 
-    QNetworkRequest request(url);
-    request.setSslConfiguration(tls);
     QNetworkAccessManager client;
     client.setProxy(QNetworkProxy::NoProxy);
-    const auto *response = client.get(request);
+    const auto *response = client.get(httpsRequest(url, trust));
     QSignalSpy finished(response, &QNetworkReply::finished);
     QSignalSpy sslErrors(response, &QNetworkReply::sslErrors);
     QTRY_COMPARE(finished.count(), 1);
@@ -71,6 +78,50 @@ void verifyHttps(const QJsonObject &connection, const QSslCertificate &trust, bo
         QCOMPARE(response->error(), QNetworkReply::SslHandshakeFailedError);
     }
 }
+
+struct TokenResponse {
+    int status = 0;
+    QJsonObject body;
+    QByteArray cacheControl;
+    QByteArray retryAfter;
+};
+
+TokenResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret)
+{
+    QUrl url(connection.value(u"url"_s).toString());
+    const auto trust = exportedCertificate(connection);
+    if (url.scheme() != u"https"_s || trust.isNull())
+        return {};
+    url.setPath(u"/oauth/token"_s);
+    auto request = httpsRequest(url, trust);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-www-form-urlencoded"_s);
+    const QByteArray credentials = id.toLatin1() + ':' + secret;
+    request.setRawHeader("Authorization", "Basic " + credentials.toBase64());
+
+    QNetworkAccessManager client;
+    client.setProxy(QNetworkProxy::NoProxy);
+    auto *reply = client.post(request, QByteArrayLiteral("grant_type=client_credentials&scope=library%3Aread"));
+    QSignalSpy sslErrors(reply, &QNetworkReply::sslErrors);
+    const bool finished = QTest::qWaitFor([reply] {
+        return reply->isFinished();
+    });
+    if (!finished || !sslErrors.isEmpty() || reply->sslConfiguration().peerCertificate() != trust)
+        return {};
+    return {reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),
+            QJsonDocument::fromJson(reply->readAll()).object(),
+            reply->rawHeader("Cache-Control"),
+            reply->rawHeader("Retry-After")};
+}
+
+QHttpHeaders bearer(const TokenResponse &response)
+{
+    QHttpHeaders headers;
+    headers.append(QHttpHeaders::WellKnownHeader::Authorization, u"Bearer "_s + response.body.value(u"access_token"_s).toString());
+    return headers;
+}
+
+FolioClientCredentials::Clock::time_point credentialTime;
 } // namespace
 
 class FolioApiServerTest : public QObject
@@ -82,6 +133,7 @@ private Q_SLOTS:
     void addressChangeAndInjectedIdentity_data();
     void addressChangeAndInjectedIdentity();
     void unavailableIdentity();
+    void scopedCredentialLifecycle();
 };
 
 void FolioApiServerTest::persistentIdentityAndCertificateRefresh()
@@ -268,6 +320,111 @@ void FolioApiServerTest::unavailableIdentity()
         QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
         const auto connection = connectionSettings(server);
         verifyHttps(connection, exportedCertificate(connection));
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FolioApiServerTest::scopedCredentialLifecycle()
+{
+    using namespace std::chrono_literals;
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    const auto name = u"Automation fixture"_s;
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QString error;
+        QString id;
+        QByteArray secret;
+        {
+            FolioHttpsListener listener;
+            FolioServer server(library, listener, {}, paths);
+            error = server.start();
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            auto &credentials = server.clientCredentials();
+            const auto created = credentials.createClient(name, error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            id = created.value(u"id"_s).toString();
+            secret = created.value(u"secret"_s).toByteArray();
+            QVERIFY(!id.isEmpty());
+            QVERIFY(!secret.isEmpty());
+
+            const auto issued = requestToken(listener.connectionSettings(), id, secret);
+            QCOMPARE(issued.status, 200);
+            QCOMPARE(issued.body.value(u"token_type"_s).toString(), u"Bearer"_s);
+            QCOMPARE(issued.body.value(u"scope"_s).toString(), u"library:read"_s);
+            QCOMPARE(issued.body.value(u"expires_in"_s).toInt(), 900);
+            QCOMPARE(issued.cacheControl, QByteArrayLiteral("no-store"));
+            const auto token = issued.body.value(u"access_token"_s).toString().toLatin1();
+            QVERIFY(!token.isEmpty());
+            const auto registry = readFile(paths.credentials);
+            QVERIFY(!registry.isEmpty());
+            QVERIFY(!registry.contains(secret));
+            QVERIFY(!registry.contains(token));
+            QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+
+            server.stop();
+            error = server.start();
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QVERIFY(credentials.authenticateBearer(bearer(issued)).isEmpty());
+        }
+
+        credentialTime = {};
+        FolioClientCredentials credentials(paths.credentials, [] {
+            return credentialTime;
+        });
+        const QVariantList expectedClients{QVariantMap{{u"id"_s, id}, {u"name"_s, name}}};
+        const auto clients = credentials.clients(error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(clients == expectedClients);
+        FolioHttpsListener listener;
+        error = listener.start(library, credentials, {}, paths);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const QLoggingCategory httpLogs("qt.httpserver.http1handler");
+        QVERIFY(!httpLogs.isDebugEnabled());
+        const auto connection = listener.connectionSettings();
+        const auto issued = requestToken(connection, id, secret);
+        QCOMPARE(issued.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+        credentialTime += 899s;
+        QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+        credentialTime += 1s;
+        QVERIFY(credentials.authenticateBearer(bearer(issued)).isEmpty());
+
+        const auto renewed = requestToken(connection, id, secret);
+        QCOMPARE(renewed.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(renewed)), id);
+        const auto rotated = credentials.rotateClient(id, error).value(u"secret"_s).toByteArray();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(!rotated.isEmpty());
+        QVERIFY(rotated != secret);
+        QVERIFY(credentials.authenticateBearer(bearer(renewed)).isEmpty());
+        const auto rejected = requestToken(connection, id, secret);
+        QCOMPARE(rejected.status, 401);
+        const QJsonObject invalidClient{{u"error"_s, u"invalid_client"_s}};
+        QVERIFY(rejected.body == invalidClient);
+        const auto replacement = requestToken(connection, id, rotated);
+        QCOMPARE(replacement.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(replacement)), id);
+        QVERIFY2(credentials.revokeClient(id, error), qPrintable(error));
+        QVERIFY(credentials.authenticateBearer(bearer(replacement)).isEmpty());
+        QCOMPARE(requestToken(connection, id, rotated).status, 401);
+
+        const auto throttledClient = credentials.createClient(u"Throttle fixture"_s, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto throttledId = throttledClient.value(u"id"_s).toString();
+        const auto throttleSecret = throttledClient.value(u"secret"_s).toByteArray();
+        credentialTime += 60s;
+        for (int i = 0; i < 10; ++i)
+            QCOMPARE(requestToken(connection, throttledId, throttleSecret).status, 200);
+        const auto throttled = requestToken(connection, throttledId, throttleSecret);
+        QCOMPARE(throttled.status, 429);
+        QCOMPARE(throttled.retryAfter, QByteArrayLiteral("60"));
+        credentialTime += 60s;
+        QCOMPARE(requestToken(connection, throttledId, throttleSecret).status, 200);
+        listener.stop();
     }
     QVERIFY(fixture.remove());
 }
