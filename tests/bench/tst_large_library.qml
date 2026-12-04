@@ -386,7 +386,7 @@ TestCase {
 
         const body = findChild(win.contentItem, "draftBody")
         // The editor loads a long note in runs between frames (JOPL-0212); editing starts when it ends.
-        watch("edit", () => win.editing && !!body?.visible && !body.loading)
+        watch("edit", () => win.editing && !!body?.visible && body.activeFocus && !body.loading)
         beginStalls()
         started = Date.now()
         win.edit(false)

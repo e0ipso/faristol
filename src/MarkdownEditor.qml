@@ -15,12 +15,13 @@ FocusScope {
     id: editor
     // The note body as Markdown. Setting it loads the editor; editing updates it.
     property string text
+    property alias savedText: markdownDocument.savedMarkdown
+    readonly property alias differsFromSaved: markdownDocument.differsFromSaved
     // A new body, and the editor when it shows again, open at the start of the body with the view at
     // the top (JOPL-0181). Edits come back as text the document already holds, so they keep the caret.
     onTextChanged: {
-        // Comparing a long body in JavaScript reads all of it, so edits say that they come from the
-        // document instead (JOPL-0212).
-        if (editor.documentWriting || markdownDocument.markdown === text)
+        // The document compares strings in C++ when it receives a body.
+        if (editor.documentWriting)
             return
         markdownDocument.markdown = text
         findBar.close()
@@ -83,6 +84,24 @@ FocusScope {
             area.cursorPosition = position
         else
             markdownDocument.forgetCaret()
+    }
+    function prepareKeyPress(key: int, modifiers: int, text: string): bool {
+        // Give the KDE style the Menu key first. For text entry, let TextArea handle the key
+        // before the style's handler tries to create its context menu.
+        area.Keys.priority = key === Qt.Key_Menu ? Keys.BeforeItem : Keys.AfterItem
+        if (editor.windowed && modifiers === Qt.ControlModifier && (key === Qt.Key_Home || key === Qt.Key_End)) {
+            if (key === Qt.Key_Home)
+                editor.showStart()
+            else
+                editor.showEnd()
+            return true
+        }
+        editor.restoreCaret()
+        if (text === ")")
+            Qt.callLater(editor.linkTypedSyntax)
+        return area.selectionStart === area.selectionEnd && !area.overwriteMode
+            && !(modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            && markdownDocument.typeAfterLink(area.cursorPosition, text)
     }
     // The Markdown offset in the body of a text position in the window.
     function offsetOf(position: int): int {
@@ -192,7 +211,8 @@ FocusScope {
     }
     // The formatting of the selection, or at the caret; see MarkdownDocument.formatOf(). Reading the
     // text makes it follow edits, including format changes, which change the Markdown.
-    readonly property var selectionFormat: editor.text.length >= 0 && area.length >= 0
+    // The formatting controls only need the selection once the draft takes input.
+    readonly property var selectionFormat: !editor.loading && editor.text.length >= 0 && area.length >= 0
         ? markdownDocument.formatOf(area.selectionStart, area.selectionEnd) : ({})
 
     // Formatting commands for the selection, or for the word or block at the caret (JOPL-0046). Each
@@ -343,27 +363,7 @@ FocusScope {
             // Formatting comes from the document; pasted text arrives as plain text.
             textFormat: TextEdit.PlainText
             Accessible.name: editor.Accessible.name
-            // The text area inserts the character after this handler, so the link waits for it. Text
-            // typed at the end of a new link is inserted plain by the document, in one undo step
-            // with the text typed after it (JOPL-0199).
-            Keys.onPressed: event => {
-                // Ctrl+Home and Ctrl+End go to the start and the end of the body, not of its window.
-                if (editor.windowed && event.modifiers === Qt.ControlModifier && (event.key === Qt.Key_Home || event.key === Qt.Key_End)) {
-                    if (event.key === Qt.Key_Home)
-                        editor.showStart()
-                    else
-                        editor.showEnd()
-                    event.accepted = true
-                    return
-                }
-                // A key after scrolling the caret's text out of the window acts at the caret.
-                editor.restoreCaret()
-                if (event.text === ")")
-                    Qt.callLater(editor.linkTypedSyntax)
-                event.accepted = area.selectionStart === area.selectionEnd && !area.overwriteMode
-                    && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
-                    && markdownDocument.typeAfterLink(area.cursorPosition, event.text)
-            }
+            Keys.priority: Keys.AfterItem
             // No box: the text sits in the reader's column. A frame shows focus and hover only.
             background: Rectangle {
                 objectName: "markdownEditorFrame"
@@ -631,6 +631,7 @@ FocusScope {
         objectName: "markdownDocument"
         textDocument: area.textDocument
         style: noteStyle
+        prepareKeyPress: editor.prepareKeyPress
         onMarkdownChanged: {
             editor.documentWriting = true
             editor.text = markdownDocument.markdown

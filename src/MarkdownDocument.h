@@ -3,6 +3,7 @@
 #include "MarkdownStyle.h"
 #include "MarkdownWindow.h"
 #include <QHash>
+#include <QJSValue>
 #include <QObject>
 #include <QPointer>
 #include <QQuickTextDocument>
@@ -40,6 +41,9 @@ class MarkdownDocument : public QObject
     Q_PROPERTY(QQuickTextDocument *textDocument READ textDocument WRITE setTextDocument NOTIFY textDocumentChanged)
     // The note body. Setting it loads the editor; editing the document updates it.
     Q_PROPERTY(QString markdown READ markdown WRITE setMarkdown NOTIFY markdownChanged)
+    Q_PROPERTY(QString savedMarkdown READ savedMarkdown WRITE setSavedMarkdown NOTIFY savedMarkdownChanged)
+    Q_PROPERTY(bool differsFromSaved READ differsFromSaved NOTIFY differsFromSavedChanged)
+    Q_PROPERTY(QJSValue prepareKeyPress READ prepareKeyPress WRITE setPrepareKeyPress)
     // The note style, applied after loading and after each edit (JOPL-0165). It changes formats
     // only, never the Markdown.
     Q_PROPERTY(MarkdownStyle *style READ style WRITE setStyle NOTIFY styleChanged)
@@ -71,6 +75,11 @@ public:
     void setTextDocument(QQuickTextDocument *textDocument);
     QString markdown() const;
     void setMarkdown(const QString &markdown);
+    QString savedMarkdown() const;
+    void setSavedMarkdown(const QString &markdown);
+    bool differsFromSaved() const;
+    QJSValue prepareKeyPress() const;
+    void setPrepareKeyPress(const QJSValue &handler);
     MarkdownStyle *style() const;
     void setStyle(MarkdownStyle *style);
     QVariantList codeBlocks() const;
@@ -170,6 +179,8 @@ public:
 Q_SIGNALS:
     void textDocumentChanged();
     void markdownChanged();
+    void savedMarkdownChanged();
+    void differsFromSavedChanged();
     void styleChanged();
     void codeBlocksChanged();
     void resourceImageIdsChanged();
@@ -181,6 +192,9 @@ Q_SIGNALS:
     void windowRestored(bool undone);
     // Redo applied a step that a window move kept (JOPL-0228); the caret goes to where it ends.
     void redoneAt(int position);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     struct StagedLoad;
@@ -245,6 +259,8 @@ private:
     bool m_updatePending = false;
     bool m_styling = false;
     QString m_markdown;
+    QString m_savedMarkdown;
+    QJSValue m_prepareKeyPress;
     MarkdownSource::Split m_split;
     // The writer's Markdown for each segment as loaded; a segment that still writes it is unchanged.
     QStringList m_written;

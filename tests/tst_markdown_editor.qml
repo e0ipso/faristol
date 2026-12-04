@@ -187,6 +187,23 @@ TestCase {
         return document
     }
 
+    function test_longDraftDetectsSameLengthEdits() {
+        const body = "Original note.\n\n" + longFiller(270 * 1024)
+        editor.savedText = body
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        compare(editor.differsFromSaved, false)
+
+        editor.textArea.select(0, 1)
+        keyClick("o")
+        tryCompare(editor, "text", "o" + body.slice(1), 5000)
+        compare(editor.differsFromSaved, true)
+        editor.textArea.undo()
+        tryCompare(editor, "text", body, 5000)
+        compare(editor.differsFromSaved, false)
+        editor.savedText = ""
+    }
+
     // JOPL-0216: a long body is edited in a window of chunks near the view. The window follows the
     // view, Ctrl+Home and Ctrl+End go to the ends of the body, and the text outside the window saves
     // byte for byte.

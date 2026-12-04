@@ -95,7 +95,7 @@ C.ApplicationWindow {
     readonly property alias importWizard: importer
     property bool creating: false
     property string draftTitleBaseline: ""
-    property string draftBodyBaseline: ""
+    property alias draftBodyBaseline: bodyInput.savedText
     // The save preflight found a newer version of the open note, so Reload is offered (JOPL-0136).
     property bool saveConflicted: false
     // The request ID of a running reload, or 0.
@@ -1287,7 +1287,20 @@ C.ApplicationWindow {
         current=null
         readerScroll.contentItem.contentY=0
         pending=true
+        noteOpenFrame.queued = null
+        noteOpenFrame.restart()
         library.loadNote(n.id, openingNote.requestId)
+    }
+    Timer {
+        id:noteOpenFrame
+        interval:16
+        property var queued:null
+        onTriggered: {
+            const result = queued
+            queued = null
+            if (result && win.isOpeningNote(result.requestId))
+                win.applyOpenNote(result.note, result.reason)
+        }
     }
     function isOpeningNote(requestId) {
         return !!openingNote && !noteOpenFailed && openingNote.requestId === requestId
@@ -1298,15 +1311,23 @@ C.ApplicationWindow {
             openNote(openingNote.summary)
     }
     function finishNoteOpen(note, reason) {
+        // Let the opening view draw before a fast read starts setting up a long body.
+        if (noteOpenFrame.running && readerSections.laysOutInParts(note)) {
+            noteOpenFrame.queued = {requestId: openingNote.requestId, note, reason}
+            return
+        }
+        applyOpenNote(note, reason)
+    }
+    function applyOpenNote(note, reason) {
         library.recordNote(note)
         library.updateNoteSummary(note)
         const notebook = bookById(note.parent_id)
         if (book?.id !== notebook?.id)
             showBook(notebook ?? null)
-        openingNote = null
         problem = reason
-        pending = false
         readNote(note)
+        openingNote = null
+        pending = false
     }
     function showNote(n){
         // An attachment link from the previous note no longer opens when its load ends.
@@ -1401,8 +1422,8 @@ C.ApplicationWindow {
         }
     }
     readonly property bool titleChanged: titleInput.text !== draftTitleBaseline
-    // Comparing the lengths first keeps a long draft from being read whole after each key (JOPL-0212).
-    readonly property bool bodyChanged: bodyInput.text.length !== draftBodyBaseline.length || bodyInput.text !== draftBodyBaseline
+    // Keep the draft comparison in the document so QML does not hash the whole body.
+    readonly property bool bodyChanged: bodyInput.differsFromSaved
     readonly property bool draftChanged: titleChanged || bodyChanged
     readonly property bool canSave: editing && !pending && !attaching && (creating || draftChanged)
         && canSaveNotes && (creating || canEdit)
@@ -1418,11 +1439,49 @@ C.ApplicationWindow {
         : qsTr("No changes to save")
     function edit(isNew){
         if(pending||!book||!canSaveNotes||(!isNew&&!canEdit))return
+        longDraftShow.stop()
         openingNote=null
         creating=isNew; attachments=[]; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
         draftTitleBaseline=titleInput.text
         draftBodyBaseline=bodyInput.text
-        editing=true;problem="";clearReload(); if(isNew)titleInput.forceActiveFocus();else bodyInput.forceActiveFocus()
+        if (!isNew && bodyInput.loading) {
+            longDraftShow.requestId = noteOpenRequestId
+            longDraftShow.noteId = current.id
+            longDraftShow.start()
+        } else {
+            showDraft(isNew)
+        }
+    }
+    function showDraft(isNew) {
+        editing=true;problem="";clearReload()
+        if (isNew)
+            titleInput.forceActiveFocus()
+        else if (bodyInput.loading) {
+            longDraftFocus.previous = activeFocusItem
+            longDraftFocus.restart()
+        } else
+            bodyInput.forceActiveFocus()
+    }
+    Timer {
+        id:longDraftShow
+        interval:16
+        property int requestId
+        property string noteId
+        // Start loading the body first and lay out the draft on the next frame.
+        onTriggered: {
+            if (!win.editing && !win.pending && win.canEdit && win.noteOpenRequestId === requestId && win.current?.id === noteId)
+                win.showDraft(false)
+        }
+    }
+    Timer {
+        id:longDraftFocus
+        interval:16
+        property Item previous:null
+        onTriggered: {
+            if (win.editing && !win.creating && (win.activeFocusItem === previous || !win.shown(win.activeFocusItem)))
+                bodyInput.forceActiveFocus()
+            previous = null
+        }
     }
     function clearReload() {
         saveConflicted = false

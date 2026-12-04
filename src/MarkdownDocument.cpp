@@ -7,6 +7,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QImage>
+#include <QKeyEvent>
 #include <QPointer>
 #include <QQuickItem>
 #include <QRegularExpression>
@@ -878,12 +879,16 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument *textDocument)
         return;
     if (QTextDocument *previous = document())
         previous->disconnect(this);
+    if (m_textDocument && m_textDocument->parent())
+        m_textDocument->parent()->removeEventFilter(this);
     m_textDocument = textDocument;
     // A TextEdit draws only the blocks in its viewport when it observes the viewport, which it
     // turns on itself only for long text set through its text property. The editor fills its
     // document directly, so each edit of a long note would draw the whole note again (JOPL-0212).
-    if (auto *item = qobject_cast<QQuickItem *>(m_textDocument ? m_textDocument->parent() : nullptr))
+    if (auto *item = qobject_cast<QQuickItem *>(m_textDocument ? m_textDocument->parent() : nullptr)) {
         item->setFlag(QQuickItem::ItemObservesViewport);
+        item->installEventFilter(this);
+    }
     if (QTextDocument *current = document()) {
         connect(current, &QTextDocument::contentsChanged, this, &MarkdownDocument::scheduleUpdate);
         connect(current, &QTextDocument::contentsChange, this, [this](int position, int removed, int added) {
@@ -904,6 +909,29 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument *textDocument)
     Q_EMIT textDocumentChanged();
 }
 
+QJSValue MarkdownDocument::prepareKeyPress() const
+{
+    return m_prepareKeyPress;
+}
+
+void MarkdownDocument::setPrepareKeyPress(const QJSValue &handler)
+{
+    m_prepareKeyPress = handler;
+}
+
+bool MarkdownDocument::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::KeyPress && m_prepareKeyPress.isCallable()) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        const QJSValue accepted = m_prepareKeyPress.call({key->key(), int(key->modifiers()), key->text()});
+        if (accepted.isBool() && accepted.toBool()) {
+            event->accept();
+            return true;
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
 QString MarkdownDocument::markdown() const
 {
     return m_markdown;
@@ -916,6 +944,26 @@ void MarkdownDocument::setMarkdown(const QString &markdown)
     m_markdown = markdown;
     load();
     Q_EMIT markdownChanged();
+    Q_EMIT differsFromSavedChanged();
+}
+
+QString MarkdownDocument::savedMarkdown() const
+{
+    return m_savedMarkdown;
+}
+
+void MarkdownDocument::setSavedMarkdown(const QString &markdown)
+{
+    if (m_savedMarkdown == markdown)
+        return;
+    m_savedMarkdown = markdown;
+    Q_EMIT savedMarkdownChanged();
+    Q_EMIT differsFromSavedChanged();
+}
+
+bool MarkdownDocument::differsFromSaved() const
+{
+    return m_markdown != m_savedMarkdown;
 }
 
 MarkdownStyle *MarkdownDocument::style() const
@@ -1869,6 +1917,7 @@ void MarkdownDocument::update()
         return;
     m_markdown = next;
     Q_EMIT markdownChanged();
+    Q_EMIT differsFromSavedChanged();
 }
 
 // After a line break, an empty new block leaves formatting that should not continue, as in other
