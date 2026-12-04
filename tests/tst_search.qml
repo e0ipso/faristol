@@ -98,10 +98,10 @@ TestCase {
     // result first.
     function resultRow(id) {
         control("searchResultsList").positionViewAtIndex(win.searchHits.findIndex(hit => hit.id === id), ListView.Contain)
+        const row = () => resultRows().find(item => item.modelData.id === id)
+        tryVerify(() => !!row(), 5000, "Result row " + id + " finished loading")
         verify(waitForPolish(win))
-        const row = resultRows().find(item => item.modelData.id === id)
-        verify(row, "Result row " + id)
-        return row
+        return row()
     }
 
     function verifyVisibleText(root, text) {
@@ -159,6 +159,14 @@ TestCase {
     function enterQuery(text) {
         replaceFocusedText(control("searchField"), text)
         tryCompare(win, "query", text.trim())
+        const list = control("searchResultsList")
+        tryVerify(() => {
+            if (!list.visible || !list.count)
+                return true
+            const rows = list.contentItem.children.filter(row => row.objectName === "searchResultDelegate"
+                && !row.pooled && row.y < list.contentY + list.height && row.y + row.height > list.contentY)
+            return rows.length > 0 && rows.every(row => row.status === Loader.Ready)
+        }, 5000, "The visible search rows finished loading")
     }
 
     function previewText() {

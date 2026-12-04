@@ -3492,6 +3492,9 @@ C.ApplicationWindow {
 
             ColumnLayout {
                 id:resultsPane
+                readonly property color resultText:K.Theme.textColor
+                readonly property color secondaryText:K.Theme.disabledTextColor
+                readonly property color selectedText:K.Theme.highlightedTextColor
                 visible:!searchPanes.previewOnly
                 Layout.fillWidth:win.narrow
                 // The Search design gives results about a third of the workspace.
@@ -3576,87 +3579,112 @@ C.ApplicationWindow {
                                 }
                             }
                         }
-                        delegate:ColumnLayout {
-                            id:hit
+                        delegate:Loader {
+                            id:resultRow
                             required property var modelData
                             required property int index
-                            // The first note and the first notebook start their group under a heading.
-                            readonly property bool groupStart:index === 0 || index === win.searchResults.notes.length
-                            // A row waiting for reuse is only culled; it is hidden as in the sidebar.
-                            ListView.onPooled:visible = false
-                            ListView.onReused:visible = true
-                            // The list places its rows at x 0, so the inset is a margin inside the row (JOPL-0232).
-                            readonly property real inset:K.Units.largeSpacing
+                            property bool pooled:false
+                            objectName:"searchResultDelegate"
                             width:resultsList.width
-                            spacing:0
-                            RowLayout {
-                                visible:hit.groupStart
-                                Layout.fillWidth:true
-                                Layout.leftMargin:hit.inset
-                                Layout.rightMargin:hit.inset
-                                Layout.topMargin:hit.index ? K.Units.smallSpacing : 0
-                                Heading {objectName:"searchGroupHeading";text:hit.modelData.kind === "note" ? qsTr("Notes") : qsTr("Notebooks");font.bold:true}
-                                Rule {}
-                            }
-                            C.ItemDelegate {
-                                id:result
-                                readonly property var modelData:hit.modelData
-                                objectName:"searchResultRow"
-                                Layout.fillWidth:true
-                                Layout.leftMargin:hit.inset
-                                Layout.rightMargin:hit.inset
-                                focusPolicy:Qt.NoFocus
-                                highlighted:win.isSearchSelected(modelData)
-                                Accessible.selected:highlighted
-                                readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
-                                readonly property bool selectedColors: highlighted || down
-                                readonly property color foreground: selectedColors ? K.Theme.highlightedTextColor : K.Theme.textColor
-                                // Matches keep the row's text colour, which always contrasts with the row
-                                // background; bold and underline mark them (JOPL-0144).
-                                readonly property color matchColor: foreground
-                                text:win.searchResultTitle(modelData)
-                                Accessible.description:modelData.path
-                                C.ToolTip.visible:hovered && resultPath.truncated
-                                C.ToolTip.text:modelData.path
-                                onClicked: {
-                                    win.selectSearchResult(modelData)
-                                    if (win.narrow)
-                                        win.showSearchPreview(Qt.OtherFocusReason)
-                                    else
-                                        findBox.forceActiveFocus(Qt.MouseFocusReason)
+                            // Keep estimated space while each row builds over event-loop turns.
+                            height:item?.implicitHeight ?? 4*win.textHeight
+                            asynchronous:true
+                            visible:!pooled && status === Loader.Ready
+                            ListView.onPooled:pooled = true
+                            ListView.onReused:pooled = false
+
+                            sourceComponent:ColumnLayout {
+                                id:hit
+                                readonly property var modelData:resultRow.modelData
+                                readonly property int index:resultRow.index
+                                // The first note and the first notebook start their group under a heading.
+                                readonly property bool groupStart:index === 0 || index === win.searchResults.notes.length
+                                // Keep the visual inset inside the row the list places at x 0.
+                                readonly property real inset:K.Units.largeSpacing
+                                spacing:0
+                                Loader {
+                                    active:hit.groupStart
+                                    visible:active
+                                    Layout.fillWidth:true
+                                    Layout.leftMargin:hit.inset
+                                    Layout.rightMargin:hit.inset
+                                    Layout.topMargin:hit.index ? K.Units.smallSpacing : 0
+                                    sourceComponent:RowLayout {
+                                        Heading {objectName:"searchGroupHeading";text:hit.modelData.kind === "note" ? qsTr("Notes") : qsTr("Notebooks");font.bold:true}
+                                        Rule {}
+                                    }
                                 }
-                                contentItem:ColumnLayout {
-                                    spacing:K.Units.smallSpacing/2
-                                    Txt {
-                                        Layout.fillWidth:true
-                                        font.bold:true
-                                        textFormat:Text.StyledText
-                                        elide:Text.ElideRight
-                                        color:result.foreground
-                                        text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
-                                                                       result.matchColor, result.titlePrefix)
+                                C.ItemDelegate {
+                                    id:result
+                                    readonly property var modelData:hit.modelData
+                                    objectName:"searchResultRow"
+                                    Layout.fillWidth:true
+                                    Layout.leftMargin:hit.inset
+                                    Layout.rightMargin:hit.inset
+                                    focusPolicy:Qt.NoFocus
+                                    highlighted:win.isSearchSelected(modelData)
+                                    Accessible.selected:highlighted
+                                    readonly property string titlePrefix: modelData.emoji ? modelData.emoji + " " : ""
+                                    readonly property bool selectedColors: highlighted || down
+                                    readonly property color foreground: selectedColors ? resultsPane.selectedText : resultsPane.resultText
+                                    // Matches keep the row's text colour, which always contrasts with the row
+                                    // background; bold and underline mark them (JOPL-0144).
+                                    readonly property color matchColor: foreground
+                                    text:win.searchResultTitle(modelData)
+                                    Accessible.description:modelData.path
+                                    C.ToolTip.visible:hovered && resultPath.truncated
+                                    C.ToolTip.text:modelData.path
+                                    onClicked: {
+                                        win.selectSearchResult(modelData)
+                                        if (win.narrow)
+                                            win.showSearchPreview(Qt.OtherFocusReason)
+                                        else
+                                            findBox.forceActiveFocus(Qt.MouseFocusReason)
                                     }
-                                    Caption {
-                                        Layout.fillWidth:true
-                                        visible:!!text
-                                        id:resultPath
-                                        elide:Text.ElideMiddle
-                                        color:result.selectedColors ? result.foreground : K.Theme.disabledTextColor
-                                        text:result.modelData.path
-                                    }
-                                    Txt {
-                                        Layout.fillWidth:true
-                                        visible:!!text
-                                        wrapMode:Text.Wrap
-                                        // Excerpts show at most two lines.
-                                        maximumLineCount:2
-                                        elide:Text.ElideRight
-                                        color:result.foreground
-                                        textFormat:Text.StyledText
-                                        text:result.modelData.kind === "notebook"
-                                             ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
-                                                : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
-                                             : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
+                                    contentItem:ColumnLayout {
+                                        spacing:K.Units.smallSpacing/2
+                                        // Use the window's font and pane colors so each row does not
+                                        // need to look up the system font for each piece of text.
+                                        Text {
+                                            Layout.fillWidth:true
+                                            horizontalAlignment:Text.AlignLeft
+                                            font.family:win.font.family
+                                            font.pointSize:win.font.pointSize
+                                            font.bold:true
+                                            textFormat:Text.StyledText
+                                            elide:Text.ElideRight
+                                            color:result.foreground
+                                            text:win.highlightedSearchText(result.modelData.title, result.modelData.matchRanges.title,
+                                                                           result.matchColor, result.titlePrefix)
+                                        }
+                                        Text {
+                                            Layout.fillWidth:true
+                                            visible:!!text
+                                            id:resultPath
+                                            horizontalAlignment:Text.AlignLeft
+                                            font.family:win.font.family
+                                            font.pointSize:win.font.pointSize*.85
+                                            textFormat:Text.PlainText
+                                            elide:Text.ElideMiddle
+                                            color:result.selectedColors ? result.foreground : resultsPane.secondaryText
+                                            text:result.modelData.path
+                                        }
+                                        Text {
+                                            Layout.fillWidth:true
+                                            visible:!!text
+                                            horizontalAlignment:Text.AlignLeft
+                                            font:win.font
+                                            wrapMode:Text.Wrap
+                                            // Excerpts show at most two lines.
+                                            maximumLineCount:2
+                                            elide:Text.ElideRight
+                                            color:result.foreground
+                                            textFormat:Text.StyledText
+                                            text:result.modelData.kind === "notebook"
+                                                 ? (result.modelData.directNoteCount === 1 ? qsTr("1 direct note")
+                                                    : qsTr("%1 direct notes").arg(result.modelData.directNoteCount))
+                                                 : win.highlightedSearchText(result.modelData.excerpt, result.modelData.matchRanges.excerpt, result.matchColor)
+                                        }
                                     }
                                 }
                             }

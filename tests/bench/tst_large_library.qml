@@ -294,16 +294,25 @@ TestCase {
         tryCompare(win, "active", true)
         const field = findChild(win.contentItem, "searchField")
         verify(field)
+        const list = findChild(win.contentItem, "searchResultsList")
+        verify(list)
         let longest = 0
         for (const query of queries) {
             field.text = ""
             wait(100)
             const name = "search " + query
-            watch(name, () => win.query === query && win.searchActive && win.searchResults.notes.length > 0)
+            const settled = name + " settled"
+            const firstRow = () => win.query === query && win.searchActive && win.searchResults.notes.length > 0
+                && list.itemAtIndex(0)?.status === Loader.Ready
+            watch(name, firstRow)
+            watch(settled, () => firstRow() && !win.searchPreviewLoading && list.contentItem.children.every(row =>
+                row.objectName !== "searchResultDelegate" || row.y >= list.contentY + list.height
+                || row.y + row.height <= list.contentY || row.status === Loader.Ready))
             beginStalls()
             const started = Date.now()
             field.text = query
             const shown = waitFor(name)
+            verify(waitFor(settled) !== null, "The visible results and preview settled for " + query)
             longest = Math.max(longest, endStalls())
             record("First search page for \"" + query + "\" (" + win.searchResults.notes.length + " notes)",
                    since(started, shown), "ms", searchBudget)
