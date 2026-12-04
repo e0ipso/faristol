@@ -487,6 +487,17 @@ TestCase {
         tryVerify(() => win.book?.id === "tickets")
     }
 
+    function test_manualPickSupersedesFirstNote() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        tryVerify(() => !!win.books.get("proc") && !!win.notes.get("gate") && !!win.notes.get("sso"))
+        win.openBook(win.books.get("proc"))
+        win.openNote(win.notes.get("sso"))
+
+        tryVerify(() => !win.pending && win.current?.id === "sso")
+        verify(waitForPolish(win))
+        compare(win.current.id, "sso")
+    }
+
     function fullyInside(item, view) {
         const top = item.mapToItem(view, 0, 0).y
         return top >= -1 && top + item.height <= view.height + 1
@@ -501,7 +512,7 @@ TestCase {
         }))
         openSizedWindow({height: 510, fixtureBooks: [{id: "bulk", title: "Bulk"}], fixtureNotes: notes})
         win.openBook(win.byId.get("bulk"))
-        tryVerify(() => win.book?.id === "bulk")
+        tryVerify(() => !win.pending && win.current?.id === "bulk-2999")
         const list = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar")
         tryCompare(list, "count", 3001)
         compare(win.sidebarRows.entry(0).heading, "Notes")

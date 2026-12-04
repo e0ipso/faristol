@@ -1027,12 +1027,15 @@ C.ApplicationWindow {
         return html + escape(text.slice(cursor))
     }
     function showBook(b){
+        notebookFirstNote.stop()
+        notebookFirstNote.note = null
         const changedBook = book?.id !== b?.id
         openingNote=null
         book=b;problem="";current=null
-        if (changedBook)
+        if (changedBook && toc.contentY !== toc.originY)
             toc.positionViewAtBeginning()
-        shelfList.positionViewAtBeginning()
+        if (shelfList.contentY !== shelfList.originY)
+            shelfList.positionViewAtBeginning()
         restoreFocus("view")
     }
     // A transition that hides the focused control calls this, so keyboard focus lands on a
@@ -1224,10 +1227,32 @@ C.ApplicationWindow {
     }
     function openBook(b,n){
         if(editing||pending||!b)return
+        const changedBook = book?.id !== b.id
         showBook(b)
         // The notebook is shown, so contents holds its notes in order.
         const first=n || (!subbookCount(b) && contents.count && contents.at(0))
-        if(first) openNote(first)
+        if (!first)
+            return
+        if (n || !changedBook) {
+            openNote(first)
+            return
+        }
+        notebookFirstNote.note = first
+        notebookFirstNote.notebookId = b.id
+        notebookFirstNote.start()
+    }
+    Timer {
+        id:notebookFirstNote
+        property var note:null
+        property string notebookId
+        // Give the sidebar layout a frame before starting the automatic note open.
+        interval:16
+        onTriggered: {
+            const first = note
+            note = null
+            if (win.book?.id === notebookId && !win.current)
+                win.openNote(first)
+        }
     }
     function openNoteInNotebook(note) {
         if (editing || pending || !note)
@@ -1250,6 +1275,8 @@ C.ApplicationWindow {
     }
     function openNote(n){
         if(editing||pending||!n)return
+        notebookFirstNote.stop()
+        notebookFirstNote.note = null
         problem=""
         openingNote = {
             requestId: ++noteOpenRequestId,
@@ -2836,6 +2863,11 @@ C.ApplicationWindow {
                     id:sidebar
                     readonly property var artwork:win.book ? win.artworkFor(win.book) : null
                     readonly property var parentBook:win.bookById(win.book?.parent_id)
+                    readonly property color entryTextColor:K.Theme.textColor
+                    readonly property color entryDisabledColor:K.Theme.disabledTextColor
+                    readonly property color entrySelectedColor:K.Theme.highlightedTextColor
+                    readonly property color entryFocusColor:K.Theme.focusColor
+                    readonly property int forwardSize:K.Units.iconSizes.sizeForLabels
                     // Match the list rows' text inset for the parent action, title and section headings.
                     readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
                     // Depend only on the window width, so mixed and leaf notebooks keep one sidebar width,
@@ -2901,8 +2933,6 @@ C.ApplicationWindow {
                             // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
                             acceptedButtons:Qt.NoButton
                             C.ScrollBar.vertical:C.ScrollBar {}
-                            // Each row holds a heading and an entry and shows one of them, so a reused row
-                            // changes its text, never its items.
                             delegate:FocusScope {
                                 // {heading}, {folder} or {note}; see SidebarRows.
                                 required property var entry
@@ -2933,20 +2963,23 @@ C.ApplicationWindow {
                                     noteId:sidebarRow.entry.note?.id ?? ""
                                     noteTitle:sidebarRow.entry.note?.title ?? ""
                                 }
-                                RowLayout {
+                                Loader {
                                     id:headingRow
-                                    visible:!!sidebarRow.entry.heading
+                                    active:!!sidebarRow.entry.heading
+                                    visible:active
                                     width:parent.width
-                                    spacing:K.Units.largeSpacing
-                                    Heading {
-                                        objectName:"sidebarHeading"
-                                        Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
-                                        Layout.bottomMargin:K.Units.smallSpacing
-                                        text:sidebarRow.entry.heading ?? "";font.bold:true
-                                    }
-                                    Rule {
-                                        Layout.rightMargin:sidebar.inset
-                                        Layout.topMargin:2*K.Units.largeSpacing;Layout.bottomMargin:K.Units.smallSpacing
+                                    sourceComponent:RowLayout {
+                                        spacing:K.Units.largeSpacing
+                                        Heading {
+                                            objectName:"sidebarHeading"
+                                            Layout.leftMargin:sidebar.inset;Layout.topMargin:2*K.Units.largeSpacing
+                                            Layout.bottomMargin:K.Units.smallSpacing
+                                            text:sidebarRow.entry.heading ?? "";font.bold:true
+                                        }
+                                        Rule {
+                                            Layout.rightMargin:sidebar.inset
+                                            Layout.topMargin:2*K.Units.largeSpacing;Layout.bottomMargin:K.Units.smallSpacing
+                                        }
                                     }
                                 }
                                 C.ItemDelegate {
@@ -2967,7 +3000,31 @@ C.ApplicationWindow {
                                     // The list gives focus to its current row through the row's focus scope.
                                     focus:true
                                     // Leave room for the child notebook's forward cue.
-                                    rightPadding:row.folder ? forward.width+2*K.Units.largeSpacing : leftPadding
+                                    rightPadding:row.folder ? sidebar.forwardSize+2*K.Units.largeSpacing : leftPadding
+                                    // The plain label and focus ring share the sidebar's theme.
+                                    contentItem:RowLayout {
+                                        LayoutMirroring.enabled:rowEntry.mirrored
+                                        spacing:rowEntry.spacing
+                                        property alias truncated:entryLabel.truncated
+                                        K.Icon {
+                                            Layout.preferredWidth:rowEntry.icon.width
+                                            Layout.preferredHeight:rowEntry.icon.height
+                                            visible:!!rowEntry.icon.name
+                                            selected:rowEntry.highlighted || rowEntry.down
+                                            source:rowEntry.icon.name
+                                        }
+                                        Text {
+                                            id:entryLabel
+                                            Layout.fillWidth:true
+                                            font:rowEntry.font
+                                            text:rowEntry.text
+                                            textFormat:Text.PlainText
+                                            horizontalAlignment:Text.AlignLeft
+                                            elide:Text.ElideRight
+                                            color:rowEntry.highlighted || rowEntry.down ? sidebar.entrySelectedColor
+                                                : rowEntry.enabled ? sidebar.entryTextColor : sidebar.entryDisabledColor
+                                        }
+                                    }
                                     function activate() {
                                         win.pickFromSidebar(() => {
                                             if (row.folder)
@@ -3008,18 +3065,20 @@ C.ApplicationWindow {
                                         color:"transparent"
                                         radius:K.Units.cornerRadius
                                         border.width:Math.max(1, K.Units.smallSpacing/2)
-                                        border.color:K.Theme.focusColor
+                                        border.color:sidebar.entryFocusColor
                                     }
-                                    K.Icon {
-                                        id:forward
-                                        objectName:"sidebarForward"
-                                        visible:!!rowEntry.row.folder
+                                    Loader {
+                                        active:!!rowEntry.row.folder
+                                        visible:active
                                         anchors.right:parent.right;anchors.rightMargin:K.Units.largeSpacing
                                         anchors.verticalCenter:rowEntry.contentItem.verticalCenter
-                                        width:K.Units.iconSizes.sizeForLabels;height:width
-                                        source:win.themedIcon("go-next")
-                                        isMask:true
-                                        color:K.Theme.disabledTextColor
+                                        width:sidebar.forwardSize;height:width
+                                        sourceComponent:K.Icon {
+                                            objectName:"sidebarForward"
+                                            source:win.themedIcon("go-next")
+                                            isMask:true
+                                            color:sidebar.entryDisabledColor
+                                        }
                                     }
                                 }
                             }
@@ -3347,6 +3406,8 @@ C.ApplicationWindow {
                     id:draftColumn
                     objectName:"draftColumn"
                     visible:win.editing
+                    // A reader request can leave the hidden draft controls in their current style.
+                    readonly property bool draftEnabled:!win.editing || !win.pending
                     x:page.centred ? Math.max(page.margin, (page.width-width)/2) : page.margin;y:page.margin
                     width:Math.min(page.width-2*page.margin,page.measure);height:page.height-2*page.margin
                     spacing:K.Units.gridUnit
@@ -3379,7 +3440,7 @@ C.ApplicationWindow {
                                 objectName:"reapplyDraft"
                                 text:qsTr("Reapply draft")
                                 icon.name:win.themedIcon("edit-undo")
-                                enabled:!win.pending
+                                enabled:draftColumn.draftEnabled
                                 onTriggered:win.reapplyDraft()
                             },
                             K.Action {
@@ -3405,7 +3466,7 @@ C.ApplicationWindow {
                         Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
                         font.family:"serif";font.pixelSize:draftColumn.titlePixelSize;font.weight:Font.Normal
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
-                        placeholderText:qsTr("Note title");enabled:!win.pending
+                        placeholderText:qsTr("Note title");enabled:draftColumn.draftEnabled
                         Accessible.name:placeholderText
                         KeyNavigation.tab:formatBar.firstControl
                         background:Rectangle {
@@ -3426,7 +3487,7 @@ C.ApplicationWindow {
                         MarkdownFormatBar {
                             id:formatBar;objectName:"formatBar"
                             Layout.fillWidth:true
-                            editor:bodyInput;enabled:!win.pending;hideIcons:win.refreshingIcons
+                            editor:bodyInput;enabled:draftColumn.draftEnabled;hideIcons:win.refreshingIcons
                             // The link picker finds notes as the main search does (JOPL-0189).
                             searchesNotes:true
                             noteMatches:win.linkMatches
@@ -3435,7 +3496,7 @@ C.ApplicationWindow {
                     }
                     // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).
                     MarkdownEditor {
-                        id:bodyInput;objectName:"draftBody";enabled:!win.pending;hideIcons:win.refreshingIcons
+                        id:bodyInput;objectName:"draftBody";enabled:draftColumn.draftEnabled;hideIcons:win.refreshingIcons
                         Layout.fillWidth:true;Layout.fillHeight:true
                         font:win.font
                         // Align the text with the column, as in the reader; the padding holds the focus frame.
