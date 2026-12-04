@@ -6,6 +6,7 @@
 #include <QThreadPool>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -359,14 +360,11 @@ void NoteChunks::dropHiddenHeights()
     Q_EMIT layoutChanged();
 }
 
-void NoteChunks::setParts(const QStringList &parts)
+void NoteChunks::setParts(QStringList parts, QList<Part> info)
 {
     m_window->clear();
-    m_parts = parts;
-    m_info.clear();
-    m_info.reserve(parts.size());
-    for (const QString &text : parts)
-        m_info.append({text.size(), paragraphsOf(text), -1});
+    m_parts = std::move(parts);
+    m_info = std::move(info);
     place(0);
     Q_EMIT partsChanged();
     Q_EMIT layoutChanged();
@@ -376,7 +374,7 @@ void NoteChunks::cut()
 {
     const int generation = ++m_generation;
     if (!m_parts.isEmpty())
-        setParts({});
+        setParts({}, {});
     if (m_body.isEmpty())
         return;
     const QPointer<NoteChunks> self(this);
@@ -384,24 +382,22 @@ void NoteChunks::cut()
     const qsizetype size = m_size;
     const bool html = m_markup == 2;
     QThreadPool::globalInstance()->start([self, body, size, html, generation]() {
-        QStringList parts = html ? htmlChunks(body, size) : MarkdownSource::chunks(body, size);
+        QStringList parts = html ? htmlChunks(body, size) : MarkdownSource::chunks(body, size, true);
         if (html) {
             const QString styles = parts.size() > 1 ? htmlStyleSheets(body) : QString();
             for (qsizetype index = 1; !styles.isEmpty() && index < parts.size(); ++index)
                 parts[index].prepend(styles);
-        } else {
-            const QString definitions = parts.size() > 1 ? MarkdownSource::referenceDefinitions(body) : QString();
-            if (!definitions.isEmpty()) {
-                for (QString &part : parts)
-                    part += u"\n\n"_s + definitions;
-            }
         }
+        QList<Part> info;
+        info.reserve(parts.size());
+        for (const QString &text : parts)
+            info.append({text.size(), paragraphsOf(text)});
         QMetaObject::invokeMethod(
             QCoreApplication::instance(),
-            [self, parts, generation]() {
+            [self, parts = std::move(parts), info = std::move(info), generation]() mutable {
                 if (!self || self->m_generation != generation)
                     return;
-                self->setParts(parts);
+                self->setParts(std::move(parts), std::move(info));
             },
             Qt::QueuedConnection);
     });

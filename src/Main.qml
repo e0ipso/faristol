@@ -1071,13 +1071,23 @@ C.ApplicationWindow {
         notebookFirstNote.stop()
         notebookFirstNote.note = null
         const changedBook = book?.id !== b?.id
+        const deferSidebar = changedBook && !!b && !narrow && sidebarPreferred && !subbookCount(b) && noteCount(b) > 0
+        if (deferSidebar)
+            notebookSidebarDeferred = true
         openingNote=null
         book=b;problem="";current=null
-        if (changedBook && toc.contentY !== toc.originY)
+        if (!b || (changedBook && !deferSidebar)) {
+            notebookSidebarFrame.stop()
+            notebookSidebarDeferred = false
+        }
+        if (changedBook && !notebookSidebarDeferred && toc.contentY !== toc.originY)
             toc.positionViewAtBeginning()
         if (shelfList.contentY !== shelfList.originY)
             shelfList.positionViewAtBeginning()
-        restoreFocus("view")
+        if (notebookSidebarDeferred)
+            notebookSidebarFrame.restart()
+        else
+            restoreFocus("view")
     }
     // A transition that hides the focused control calls this, so keyboard focus lands on a
     // visible item: "view" after notebook navigation, "search" after search closes and
@@ -1282,7 +1292,25 @@ C.ApplicationWindow {
         }
         notebookFirstNote.note = first
         notebookFirstNote.notebookId = b.id
-        notebookFirstNote.start()
+        if (!notebookSidebarDeferred)
+            notebookFirstNote.start()
+    }
+    // Let the notebook heading and sidebar frame paint before making the visible rows.
+    property bool notebookSidebarDeferred:false
+    Timer {
+        id:notebookSidebarFrame
+        interval:16
+        onTriggered: {
+            win.notebookSidebarDeferred = false
+            if (toc.contentY !== toc.originY)
+                toc.positionViewAtBeginning()
+            if (win.current)
+                toc.currentIndex = win.sidebarIndex(win.current.id)
+            if (!notebookFirstNote.note || !win.sidebarShown)
+                win.restoreFocus(win.current ? "reader" : "view")
+            if (notebookFirstNote.note)
+                notebookFirstNote.start()
+        }
     }
     Timer {
         id:notebookFirstNote
@@ -3233,7 +3261,7 @@ C.ApplicationWindow {
                                 bottomMargin:sidebar.inset
                                 // Library's sidebar rows: the list makes and reuses rows near the view only, so a
                                 // notebook with many notes opens and scrolls without a delegate for each (JOPL-0210).
-                                model:win.sidebarRows
+                                model:win.notebookSidebarDeferred ? null : win.sidebarRows
                                 reuseItems:true
                                 // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
                                 acceptedButtons:Qt.NoButton
@@ -3497,7 +3525,8 @@ C.ApplicationWindow {
                     // the focus follows it to the line that shows it now.
                     property string focusedId:""
                     bottomMargin:margin
-                    model:win.viewLibrary.shelfLines
+                    // The hidden shelf has no covers or note rows to lay out.
+                    model:win.onShelf ? win.viewLibrary.shelfLines : null
                     reuseItems:true
                     Connections {
                         target:win.viewLibrary.shelfLines

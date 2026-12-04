@@ -160,11 +160,13 @@ Split split(const QString &body)
     return result;
 }
 
-QString referenceDefinitions(const QString &body)
+namespace
+{
+QString definitionsIn(const QList<Segment> &segments)
 {
     static const QRegularExpression reference(u"^ {0,3}\\[(?!\\^)[^\\]]+\\]:[ \\t]*\\S.*$"_s, QRegularExpression::MultilineOption);
     QStringList found;
-    for (const Segment &segment : split(body).segments) {
+    for (const Segment &segment : segments) {
         if (segment.kind != Segment::Raw)
             continue;
         auto matches = reference.globalMatch(segment.text);
@@ -172,6 +174,12 @@ QString referenceDefinitions(const QString &body)
             found.append(matches.next().captured());
     }
     return found.join(u'\n');
+}
+}
+
+QString referenceDefinitions(const QString &body)
+{
+    return definitionsIn(split(body).segments);
 }
 
 namespace
@@ -218,7 +226,7 @@ QString openHtmlBlockEnd(const QString &text)
 }
 }
 
-QStringList chunks(const QString &body, qsizetype size)
+QStringList chunks(const QString &body, qsizetype size, bool includeReferences)
 {
     const Split parts = split(body);
     QStringList out;
@@ -240,6 +248,13 @@ QStringList chunks(const QString &body, qsizetype size)
     }
     if (!current.isEmpty() || out.isEmpty())
         out.append(current);
+    if (includeReferences && out.size() > 1) {
+        const QString definitions = definitionsIn(parts.segments);
+        if (!definitions.isEmpty()) {
+            for (QString &part : out)
+                part += u"\n\n"_s + definitions;
+        }
+    }
     return out;
 }
 

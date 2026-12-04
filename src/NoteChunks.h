@@ -134,7 +134,7 @@ private:
         qreal measured = -1;
     };
     void cut();
-    void setParts(const QStringList &parts);
+    void setParts(QStringList parts, QList<Part> info);
     void dropHiddenHeights();
     qreal estimate(const Part &part) const;
     void place(int from);
