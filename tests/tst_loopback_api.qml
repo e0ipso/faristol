@@ -1,3 +1,4 @@
+import QtQml
 import QtTest
 
 TestCase {
@@ -26,12 +27,13 @@ TestCase {
         source_url: "https://example.test/fixture", user_created_time: 1700000000000
     })
 
+    property var pageStats: null
+
     // The service sends the notebooks with the first page of notes, then the other pages
     // (JOPL-0213).
     SignalSpy { id: started; target: test.service; signalName: "libraryStarted" }
-    SignalSpy { id: changed; target: test.service; signalName: "libraryChanged" }
+    SignalSpy { id: changed; target: test.pageStats === null ? test.service : null; signalName: "libraryChanged" }
     SignalSpy { id: listed; target: test.service; signalName: "libraryListed" }
-    SignalSpy { id: progress; target: test.service; signalName: "loadProgress" }
     SignalSpy { id: search; target: test.service; signalName: "searchLoadFinished" }
     SignalSpy { id: bodies; target: test.service; signalName: "searchBodiesReady" }
     SignalSpy { id: results; target: test.lib.searchIndex; signalName: "resultsReady" }
@@ -39,6 +41,33 @@ TestCase {
     SignalSpy { id: saved; target: test.service; signalName: "saved" }
     SignalSpy { id: failed; target: test.service; signalName: "failed" }
     SignalSpy { id: conflict; target: test.service; signalName: "saveConflict" }
+
+    // Keep only counts and IDs as the 100,000-note library loads (JOPL-0238).
+    Connections {
+        target: test.service
+        enabled: test.pageStats !== null
+
+        function onLibraryChanged(folders, notes, removed) {
+            const stats = test.pageStats
+            ++stats.pages
+            stats.folders += folders.length
+            stats.notes += notes.length
+            stats.removed += removed.length
+            for (const note of notes)
+                stats.ids[note.id] = true
+        }
+
+        function onLoadProgress(loading, loaded) {
+            const stats = test.pageStats
+            stats.lastLoading = loading
+            if (loading) {
+                if (stats.progressUpdates === 0)
+                    stats.firstLoaded = loaded
+                ++stats.progressUpdates
+                stats.lastLoaded = loaded
+            }
+        }
+    }
 
     function waitForSignal(spy) {
         tryCompare(spy, "count", 1)
@@ -52,8 +81,12 @@ TestCase {
             is_locked: 0, deleted_time: 0, share_id: ""
         }, metadata), {}, [], false)
         service.discardCreateDraft()
-        for (const spy of [started, changed, listed, progress, search, bodies, opened, saved, failed, conflict, results])
+        for (const spy of [started, changed, listed, search, bodies, opened, saved, failed, conflict, results])
             spy.clear()
+    }
+
+    function cleanup() {
+        pageStats = null
     }
 
     // The notebooks and every note, once the last page of notes has arrived.
@@ -136,6 +169,12 @@ TestCase {
     function test_progressiveNotePages() {
         const notebookCount = 200, noteCount = 100000
         fixture.useLargeLibrary(notebookCount, noteCount)
+        // Key by ID to avoid the cost of inserting 100,000 strings into a QML Set.
+        const stats = {
+            pages: 0, folders: 0, notes: 0, removed: 0, ids: Object.create(null),
+            progressUpdates: 0, firstLoaded: 0, lastLoaded: 0, lastLoading: undefined
+        }
+        pageStats = stats
         const begin = Date.now()
         service.connectLibrary("fixture", fixture.port)
         const [folders, first] = waitForSignal(started)
@@ -146,23 +185,16 @@ TestCase {
         compare(listed.count, 0, "The notebooks show before the last page")
 
         tryCompare(listed, "count", 1, 300000)
-        let total = first.length
-        const ids = new Set(first.map(note => note.id))
-        for (const args of changed.signalArguments) {
-            compare(args[0].length, 0)
-            compare(args[2].length, 0)
-            total += args[1].length
-            for (const note of args[1])
-                ids.add(note.id)
-        }
-        compare(total, noteCount)
-        compare(ids.size, noteCount)
-        verify(changed.count > 100, "The pages arrived one by one: " + changed.count)
+        for (const note of first)
+            stats.ids[note.id] = true
+        compare(stats.folders, 0)
+        compare(stats.removed, 0)
+        compare(first.length + stats.notes, noteCount)
+        compare(Object.keys(stats.ids).length, noteCount)
+        verify(stats.pages > 100, "The pages arrived one by one: " + stats.pages)
         // Progress counts the notes as they arrive, and ends after the last page.
-        const counts = progress.signalArguments.filter(args => args[0]).map(args => args[1])
-        verify(counts.length > 100 && counts[counts.length - 1] > counts[0], counts.length)
-        const last = progress.signalArguments[progress.count - 1]
-        compare(last[0], false)
+        verify(stats.progressUpdates > 100 && stats.lastLoaded > stats.firstLoaded, stats.progressUpdates)
+        compare(stats.lastLoading, false)
         // Folio never held a body.
         compare(first[0].body, undefined)
         compare(fixture.bodiesSent, 0)
