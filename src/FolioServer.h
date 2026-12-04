@@ -1,5 +1,6 @@
 #pragma once
 #include <QHostAddress>
+#include <QJsonObject>
 #include <QSslConfiguration>
 #include <QString>
 #include <QUrl>
@@ -33,8 +34,9 @@ public:
         virtual void stop() = 0;
     };
 
-    // Both dependencies outlive the server. The host gives the server exclusive use
-    // of its listener. Construct and use the server on the library's owning thread.
+    // Both dependencies outlive the server. The host gives the server exclusive
+    // use of its listener. Construct and use the server on the library's owning
+    // thread.
     FolioServer(LibraryOperations &library, Listener &listener, FolioListenerSettings settings, FolioServerPaths paths);
     ~FolioServer();
     FolioServer(const FolioServer &) = delete;
@@ -63,6 +65,7 @@ public:
     QString start(LibraryOperations &library, const FolioListenerSettings &settings, const FolioServerPaths &paths) override;
     void stop() override;
     QUrl listeningUrl() const;
+    QJsonObject connectionSettings() const;
 
 private:
     std::unique_ptr<QHttpServer> httpServer;

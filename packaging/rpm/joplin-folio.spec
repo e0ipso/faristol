@@ -18,6 +18,7 @@ BuildRequires:  cmake >= 3.25
 BuildRequires:  gcc-c++
 BuildRequires:  make
 BuildRequires:  extra-cmake-modules >= 6.0
+BuildRequires:  openssl-devel >= 3.0
 BuildRequires:  cmake(Qt6Core) >= 6.10
 BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  cmake(Qt6HttpServer) >= 6.10

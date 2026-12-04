@@ -4,6 +4,11 @@ target_link_libraries(folio-library-tests PRIVATE Qt6::Test folio-library)
 add_test(NAME folio.headless-library COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:folio-library-tests>")
 
+qt_add_executable(folio-api-server-tests folioapiservertest.cpp)
+target_link_libraries(folio-api-server-tests PRIVATE Qt6::Test folio-desktop-library)
+add_test(NAME folio.headless-api-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:folio-api-server-tests>")
+
 qt_add_executable(folio-qml-tests quicktest.cpp)
 target_link_libraries(folio-qml-tests PRIVATE Qt6::QuickTest folio-markdownplugin)
 add_test(NAME folio.fixture COMMAND folio-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_fixture.qml")

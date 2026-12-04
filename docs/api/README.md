@@ -2,6 +2,12 @@
 
 The [OpenAPI document](openapi.yaml) defines the HTTP interface. These rules apply to both the file-system sync target and Joplin Desktop's Web Clipper. Use the HTTPS URL and public certificate from Folio's connection settings export.
 
+## Connect to Folio
+
+The connection export is a JSON object with `url` for the HTTPS origin and `certificate` for the PEM-encoded public certificate. Use the exported certificate as the trust store for the Folio connection and verify the host in the exported URL. Store the client secret separately.
+
+Folio keeps the same certificate across restarts at the same address. If the URL or certificate changes, export the settings again and update the changed values in each agent. When Folio reports a certificate error, resolve the identity storage problem before starting the listener and exporting its settings again.
+
 ## Authentication and library access
 
 Send the registered client ID and secret using HTTP Basic to `POST /oauth/token` with the form field `grant_type=client_credentials`. Send the returned opaque token as `Authorization: Bearer <token>` on v1 requests. Tokens expire after 900 seconds. Obtain a fresh token with the client credentials. Secret rotation invalidates the old secret and that client's tokens. Revocation applies on the next request. Restarting Folio clears access tokens and preserves client registrations. The token endpoint rate-limits attempts and returns `429 rate_limited` with `Retry-After` when throttled. [OAuth 2.0 client authentication and client credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)

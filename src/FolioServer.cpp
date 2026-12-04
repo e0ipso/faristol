@@ -1,9 +1,9 @@
 #include "FolioServer.h"
+#include "FolioTlsIdentity.h"
 #include <QCoreApplication>
 #include <QHttpServer>
 #include <QNetworkProxy>
 #include <QSslCertificate>
-#include <QSslKey>
 #include <QSslServer>
 #include <QSslSocket>
 #include <utility>
@@ -18,7 +18,7 @@ QUrl httpsUrl(const QHostAddress &address, quint16 port)
     url.setPort(port);
     return url;
 }
-}
+} // namespace
 
 FolioServer::FolioServer(LibraryOperations &library, Listener &listener, FolioListenerSettings settings, FolioServerPaths paths)
     : library(library)
@@ -63,7 +63,7 @@ bool FolioServer::isRunning() const
 FolioHttpsListener::FolioHttpsListener() = default;
 FolioHttpsListener::~FolioHttpsListener() = default;
 
-QString FolioHttpsListener::start(LibraryOperations &, const FolioListenerSettings &settings, const FolioServerPaths &)
+QString FolioHttpsListener::start(LibraryOperations &, const FolioListenerSettings &settings, const FolioServerPaths &paths)
 {
     if (httpServer)
         return {};
@@ -75,20 +75,28 @@ QString FolioHttpsListener::start(LibraryOperations &, const FolioListenerSettin
     }
     if (!QSslSocket::supportsSsl())
         return QCoreApplication::translate("FolioServer", "HTTPS is unavailable. Check that the Qt TLS backend is installed.");
-    if (settings.tls.localCertificate().isNull() || settings.tls.privateKey().isNull())
-        return QCoreApplication::translate("FolioServer", "Provide a certificate and private key for the HTTPS listener.");
-
     auto http = std::make_unique<QHttpServer>();
     auto socket = std::make_unique<QSslServer>();
     socket->setProxy(QNetworkProxy::NoProxy);
-    socket->setSslConfiguration(settings.tls);
     const auto url = httpsUrl(address, settings.port).toDisplayString();
     if (!socket->listen(address, settings.port)) {
         if (socket->serverError() == QAbstractSocket::AddressInUseError)
-            return QCoreApplication::translate("FolioServer", "Cannot listen on %1. Choose a different port or stop the service using it.").arg(url);
-        return QCoreApplication::translate("FolioServer", "Cannot listen on %1. Check that the address is available on this device. %2")
+            return QCoreApplication::translate("FolioServer",
+                                               "Cannot listen on %1. Choose a different port "
+                                               "or stop the service using it.")
+                .arg(url);
+        return QCoreApplication::translate("FolioServer",
+                                           "Cannot listen on %1. Check that the address is "
+                                           "available on this device. %2")
             .arg(url, socket->errorString());
     }
+    // Reserve the address before replacing its certificate. No connections are
+    // handed to the HTTP server until TLS has been configured and the socket has
+    // been bound.
+    auto tls = settings.tls;
+    if (const auto error = configureFolioTls(address, paths, tls); !error.isEmpty())
+        return error;
+    socket->setSslConfiguration(tls);
     if (!http->bind(socket.get()))
         return QCoreApplication::translate("FolioServer", "Could not attach the HTTP server to %1.").arg(url);
     // QHttpServer takes ownership of the bound QSslServer and its connections.
@@ -108,4 +116,13 @@ QUrl FolioHttpsListener::listeningUrl() const
         return {};
     const auto *socket = httpServer->servers().constFirst();
     return httpsUrl(socket->serverAddress(), socket->serverPort());
+}
+
+QJsonObject FolioHttpsListener::connectionSettings() const
+{
+    if (!httpServer)
+        return {};
+    const auto *socket = static_cast<const QSslServer *>(httpServer->servers().constFirst());
+    const auto certificate = socket->sslConfiguration().localCertificate();
+    return {{QStringLiteral("url"), listeningUrl().toString(QUrl::FullyEncoded)}, {QStringLiteral("certificate"), QString::fromLatin1(certificate.toPem())}};
 }

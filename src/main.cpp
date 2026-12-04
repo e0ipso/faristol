@@ -1,14 +1,17 @@
 #include "Api.h"
-#include "FolioServer.h"
+#include "FolioApiHost.h"
 #include "Library.h"
 #include "WindowStartup.h"
 #include <QApplication>
 #include <QDBusConnection>
+#include <QDir>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
 #include <memory>
@@ -19,6 +22,15 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+FolioServerPaths apiServerPaths()
+{
+    const auto data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (data.isEmpty())
+        return {};
+    const QDir storage(data + u"/api-server"_s);
+    return {storage.filePath(u"clients.json"_s), storage.filePath(u"certificate.pem"_s), storage.filePath(u"private-key.pem"_s)};
+}
+
 class IconThemeUpdates final : public QObject
 {
     Q_OBJECT
@@ -36,14 +48,15 @@ public:
 private Q_SLOTS:
     void scheduleRefresh()
     {
-        // Defer the redraw until the KDE platform theme has processed the notification.
+        // Defer the redraw until the KDE platform theme has processed the
+        // notification.
         m_refresh.start();
     }
 
 private:
     QTimer m_refresh;
 };
-}
+} // namespace
 
 int main(int argc, char **argv)
 {
@@ -58,14 +71,14 @@ int main(int argc, char **argv)
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
     Api service;
     Library library(&service);
-    FolioHttpsListener apiListener;
-    FolioServer apiServer(library, apiListener, {}, {});
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&apiServer] {
-        apiServer.stop();
-    });
+    QSettings preferences;
+    FolioApiHost apiServer(library, apiServerPaths(), preferences);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &apiServer, &FolioApiHost::stop);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"library"_s, &library);
-    // A small progress window shows at once while Main builds in slices (JOPL-0229).
+    engine.rootContext()->setContextProperty(u"apiServer"_s, &apiServer);
+    // A small progress window shows at once while Main builds in slices
+    // (JOPL-0229).
     QQmlComponent progress(&engine, u"com.canpicasoft.folio"_s, u"StartupProgress"_s);
     QQmlComponent main(&engine, u"com.canpicasoft.folio"_s, u"Main"_s, QQmlComponent::Asynchronous);
     WindowStartup startup(&engine);
