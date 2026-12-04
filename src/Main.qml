@@ -40,6 +40,7 @@ C.ApplicationWindow {
     property string fixtureLastReadBeforeScratchpad: ""
     property string librarySearchStateBeforeScratchpad: "complete"
     // qmllint disable unqualified
+    property QtObject folioApiHost: typeof apiServer !== "undefined" ? apiServer : null
     readonly property var viewLibrary: inScratchpad ? library.scratchpad : library
     // qmllint enable unqualified
     // The open library's rows live in C++ models that Library keeps up to date (JOPL-0210). `books`
@@ -4660,6 +4661,8 @@ C.ApplicationWindow {
             notebookOrder:win.notebookOrder
             noteOrder:win.noteOrder
             syncFolder:configure.syncFolder
+            apiServerAvailable:!!win.folioApiHost
+            onOpenApiServer:apiSettings.open()
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             lockedReason:win.editing ? qsTr("Save or discard the open note first.")
@@ -4684,6 +4687,22 @@ C.ApplicationWindow {
         // Closing the dialog ends a port edit, so a typed port is stored (JOPL-0193).
         onAboutToHide:configurePage.commitPort()
         onClosed:win.restoreFocus("view")
+    }
+    C.Dialog {
+        id:apiSettings;objectName:"apiServerDialog"
+        modal:true;anchors.centerIn:parent
+        width:configure.width
+        height:Math.min(implicitHeight,win.height-2*K.Units.largeSpacing)
+        padding:0
+        title:qsTr("API Server")
+        standardButtons:C.Dialog.Close
+        contentItem:ApiServerPage {
+            id:apiSettingsPage
+            host:win.folioApiHost
+        }
+        onAboutToShow:apiSettingsPage.prepare()
+        onOpened:apiSettingsPage.focusFirstField()
+        onClosed:configurePage.focusApiServer()
     }
     ImportWizard {
         id:importer

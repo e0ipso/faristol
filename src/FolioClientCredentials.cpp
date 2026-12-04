@@ -243,7 +243,7 @@ FolioClientCredentials::FolioClientCredentials(QString path, Clock::time_point (
 {
 }
 
-QVariantList FolioClientCredentials::clients(QString &error) const
+QVariantList FolioClientCredentials::clients(QString &error, const QByteArray &library) const
 {
     ClientRegistry registry(registryPath);
     if (!registry.read()) {
@@ -251,8 +251,18 @@ QVariantList FolioClientCredentials::clients(QString &error) const
         return {};
     }
     QVariantList list;
-    for (auto it = registry.clients.constBegin(); it != registry.clients.constEnd(); ++it)
-        list.append(QVariantMap{{u"id"_s, it.key()}, {u"name"_s, it.value().toObject().value(u"name"_s).toString()}});
+    for (auto it = registry.clients.constBegin(); it != registry.clients.constEnd(); ++it) {
+        const auto client = it.value().toObject();
+        QVariantMap summary{{u"id"_s, it.key()}, {u"name"_s, client.value(u"name"_s).toString()}};
+        if (!library.isEmpty()) {
+            const auto grant = readGrant(client.value(u"grant"_s));
+            if (grant && grant->library == library) {
+                summary.insert(u"grant"_s,
+                               QVariantMap{{u"root"_s, grant->root}, {u"notesWrite"_s, grant->notesWrite}, {u"notebooksWrite"_s, grant->notebooksWrite}});
+            }
+        }
+        list.append(summary);
+    }
     error.clear();
     return list;
 }

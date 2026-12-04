@@ -28,6 +28,17 @@ FolioServerPaths statePaths(const QDir &fixture)
     return {fixture.filePath(u"api/clients.json"_s), fixture.filePath(u"api/certificate.pem"_s), fixture.filePath(u"api/private-key.pem"_s)};
 }
 
+bool selectFixtureLibrary(const QDir &fixture, SyncFolderSource &source, LibraryOperations &library, FolioApiHost &host)
+{
+    if (!fixture.mkpath(u"library"_s))
+        return false;
+    source.open(fixture.filePath(u"library"_s), false);
+    return QTest::qWaitFor([&library] {
+               return library.apiMetadataReady();
+           })
+        && host.selectCurrentLibrary();
+}
+
 QJsonObject connectionSettings(FolioApiHost &host)
 {
     return QJsonDocument::fromJson(host.exportConnectionSettings().toUtf8()).object();
@@ -156,7 +167,10 @@ void FolioApiServerTest::persistentIdentityAndCertificateRefresh()
         QVERIFY(!QFileInfo::exists(paths.privateKey));
         QVERIFY(server.exportConnectionSettings().isEmpty());
         QVERIFY(!server.errorString().isEmpty());
+        QVERIFY(!server.start({}, 0));
+        QVERIFY(!QFileInfo::exists(paths.privateKey));
 
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
         QVERIFY2(server.start({}, 0), qPrintable(server.errorString()));
         port = server.listeningUrl().port();
         QVERIFY(server.refreshMessage().isEmpty());
@@ -186,6 +200,7 @@ void FolioApiServerTest::persistentIdentityAndCertificateRefresh()
         LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
         QSettings settings(settingsFile, QSettings::IniFormat);
         FolioApiHost server(library, paths, settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
         QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
         QVERIFY(server.refreshMessage().isEmpty());
         QCOMPARE(connectionSettings(server), original);
@@ -243,6 +258,7 @@ void FolioApiServerTest::addressChangeAndInjectedIdentity()
         LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
         QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
         FolioApiHost server(library, paths, settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
         QVERIFY2(server.start(u"127.0.0.1"_s, 0), qPrintable(server.errorString()));
         const auto original = connectionSettings(server);
         QVERIFY2(server.start(address, 0), qPrintable(server.errorString()));
@@ -289,6 +305,7 @@ void FolioApiServerTest::unavailableIdentity()
         LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
         QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
         FolioApiHost server(library, paths, settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
 
         QFile obstruction(root.filePath(u"api"_s));
         QVERIFY(obstruction.open(QIODevice::WriteOnly));

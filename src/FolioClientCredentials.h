@@ -30,7 +30,8 @@ public:
     using Clock = std::chrono::steady_clock;
     explicit FolioClientCredentials(QString path, Clock::time_point (*now)() = Clock::now);
 
-    QVariantList clients(QString &error) const;
+    // Optionally display grant details scoped to the supplied library. Never expose registry secrets.
+    QVariantList clients(QString &error, const QByteArray &library = {}) const;
     // The returned map includes the secret only when a new verifier was committed.
     QVariantMap createClient(const QString &name, QString &error);
     QVariantMap createClient(const QString &name, Grant grant, QString &error);

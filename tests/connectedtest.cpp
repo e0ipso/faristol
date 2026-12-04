@@ -1,4 +1,5 @@
 #include "Api.h"
+#include "FolioApiHost.h"
 #include "Library.h"
 #include "WindowStartup.h"
 
@@ -1647,6 +1648,46 @@ public:
         QNetworkProxy::setApplicationProxy(previousProxy);
     }
 
+    Q_INVOKABLE QObject *createApiSettingsFixture()
+    {
+        apiDirectory = std::make_unique<QTemporaryDir>();
+        if (!apiDirectory->isValid())
+            return nullptr;
+        apiPreferences = std::make_unique<QSettings>(apiDirectory->filePath(u"settings.ini"_s), QSettings::IniFormat);
+        const FolioServerPaths paths{apiDirectory->filePath(u"clients.json"_s),
+                                     apiDirectory->filePath(u"tls/certificate.pem"_s),
+                                     apiDirectory->filePath(u"tls/key.pem"_s)};
+        apiHost = std::make_unique<FolioApiHost>(*library, paths, *apiPreferences);
+        return apiHost.get();
+    }
+
+    Q_INVOKABLE QUrl apiConnectionExportUrl() const
+    {
+        return QUrl::fromLocalFile(apiDirectory->filePath(u"connection.json"_s));
+    }
+
+    Q_INVOKABLE QString readApiConnectionExport() const
+    {
+        QFile file(apiConnectionExportUrl().toLocalFile());
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    }
+
+    Q_INVOKABLE bool removeApiSettingsFixture()
+    {
+        if (!apiDirectory)
+            return true;
+        apiHost.reset();
+        apiPreferences.reset();
+        const auto directory = apiDirectory->path();
+        apiDirectory.reset();
+        return !QFileInfo::exists(directory);
+    }
+
+    Q_INVOKABLE void recordApiMutation(const QString &clientId, const QString &itemId)
+    {
+        apiHost->recordMutation({clientId, FolioApiMutation::Operation::UpdateNote, itemId, FolioApiMutation::Outcome::Succeeded});
+    }
+
     Q_INVOKABLE bool restartScratchpadFixture(bool removeTemporaryFiles)
     {
         // The test destroys its window first. Destroy the backend and close its index before
@@ -1695,6 +1736,7 @@ public Q_SLOTS:
         engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
         engine->rootContext()->setContextProperty(u"harnessFixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"harnessScratchpad"_s, this);
+        engine->rootContext()->setContextProperty(u"harnessApiSettings"_s, this);
         engine->rootContext()->setContextProperty(u"mono"_s, u"monospace"_s);
         // The app's own startup path, which shows progress and builds Main in slices (JOPL-0229).
         engine->rootContext()->setContextProperty(u"harnessStartup"_s, new WindowStartup(engine, engine));
@@ -1726,6 +1768,9 @@ private:
     QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
     std::unique_ptr<Api> service;
     std::unique_ptr<Library> library;
+    std::unique_ptr<QTemporaryDir> apiDirectory;
+    std::unique_ptr<QSettings> apiPreferences;
+    std::unique_ptr<FolioApiHost> apiHost;
 };
 
 int main(int argc, char **argv)

@@ -1,7 +1,13 @@
 #include "FolioApiHost.h"
+#include "LibraryOperations.h"
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QFile>
 #include <QJsonDocument>
+#include <QNetworkInterface>
+#include <QSaveFile>
 #include <QSettings>
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -10,6 +16,13 @@ using namespace Qt::StringLiterals;
 namespace
 {
 const auto lastExportKey = u"ApiServer/lastConnectionExport"_s;
+constexpr qsizetype maxActivityEntries = 20;
+
+bool isItemId(const QString &value)
+{
+    const auto hex = value.toLatin1();
+    return hex.size() == 32 && QString::fromLatin1(QByteArray::fromHex(hex).toHex()) == value;
+}
 
 QByteArray certificateFingerprint(const QJsonObject &connection)
 {
@@ -18,9 +31,14 @@ QByteArray certificateFingerprint(const QJsonObject &connection)
 } // namespace
 
 FolioApiHost::FolioApiHost(LibraryOperations &library, FolioServerPaths paths, QSettings &preferences)
-    : m_server(library, m_listener, {}, std::move(paths))
+    : m_library(library)
+    , m_server(library, m_listener, {}, std::move(paths))
     , m_preferences(preferences)
 {
+    connect(&library, &LibraryOperations::sourceChanged, this, &FolioApiHost::checkLibrary);
+    connect(&library, &LibraryOperations::libraryReady, this, &FolioApiHost::checkLibrary);
+    connect(&library, &LibraryOperations::libraryListed, this, &FolioApiHost::checkLibrary);
+    connect(library.notebooks(), &LibraryModel::revisionChanged, this, &FolioApiHost::notebooksChanged);
 }
 
 bool FolioApiHost::running() const
@@ -43,8 +61,105 @@ QString FolioApiHost::refreshMessage() const
     return m_refresh;
 }
 
+QByteArray FolioApiHost::activeLibraryIdentity() const
+{
+    const auto *source = m_library.activeSource();
+    return source ? source->mutationIdentity() : QByteArray();
+}
+
+bool FolioApiHost::librarySelected() const
+{
+    return !m_selectedIdentity.isEmpty() && activeLibraryIdentity() == m_selectedIdentity;
+}
+
+QString FolioApiHost::currentLibrary() const
+{
+    if (!m_library.apiMetadataReady())
+        return {};
+    const auto identity = activeLibraryIdentity();
+    if (identity.startsWith("folder:"))
+        return QFile::decodeName(identity.sliced(7));
+    return tr("Joplin Web Clipper library");
+}
+
+QString FolioApiHost::selectedLibrary() const
+{
+    return librarySelected() ? currentLibrary() : QString();
+}
+
+void FolioApiHost::checkLibrary()
+{
+    if (!m_selectedIdentity.isEmpty() && !librarySelected()) {
+        m_selectedIdentity.clear();
+        stop();
+        Q_EMIT clientsChanged();
+    }
+    Q_EMIT libraryChanged();
+    Q_EMIT notebooksChanged();
+}
+
+bool FolioApiHost::selectCurrentLibrary()
+{
+    if (!m_library.apiMetadataReady()) {
+        m_error = tr("Open a library and wait for it to finish loading.");
+        Q_EMIT statusChanged();
+        return false;
+    }
+    m_selectedIdentity = activeLibraryIdentity();
+    m_error.clear();
+    Q_EMIT statusChanged();
+    Q_EMIT libraryChanged();
+    Q_EMIT notebooksChanged();
+    Q_EMIT clientsChanged();
+    return true;
+}
+
+QVariantList FolioApiHost::notebooks() const
+{
+    if (!librarySelected() || !m_library.apiMetadataReady())
+        return {};
+    const auto rows = m_library.notebooks()->rows();
+    QHash<QString, qsizetype> titleCounts;
+    for (const auto &row : rows)
+        ++titleCounts[row.toMap().value(u"title"_s).toString()];
+
+    QVariantList choices;
+    for (const auto &row : rows) {
+        const auto notebook = row.toMap();
+        const auto id = notebook.value(u"id"_s).toString();
+        const auto title = notebook.value(u"title"_s).toString();
+        const auto label = titleCounts.value(title) > 1 ? tr("%1 (%2)").arg(title, id) : title;
+        choices.append(QVariantMap{{u"value"_s, id}, {u"text"_s, label}});
+    }
+    std::ranges::sort(choices, [](const QVariant &left, const QVariant &right) {
+        return left.toMap().value(u"text"_s).toString().localeAwareCompare(right.toMap().value(u"text"_s).toString()) < 0;
+    });
+    return choices;
+}
+
+QStringList FolioApiHost::localAddresses() const
+{
+    QStringList addresses;
+    for (const auto &interface : QNetworkInterface::allInterfaces()) {
+        if (!interface.flags().testFlag(QNetworkInterface::IsUp))
+            continue;
+        for (const auto &entry : interface.addressEntries())
+            addresses.append(entry.ip().toString());
+    }
+    addresses.removeDuplicates();
+    addresses.removeAll(u"127.0.0.1"_s);
+    addresses.sort();
+    addresses.prepend(u"127.0.0.1"_s);
+    return addresses;
+}
+
 bool FolioApiHost::start(const QString &address, int port)
 {
+    if (!librarySelected() || !m_library.apiMetadataReady()) {
+        m_error = tr("Choose the current library before starting the API server.");
+        Q_EMIT statusChanged();
+        return false;
+    }
     const auto host = address.trimmed();
     const auto requested = host.isEmpty() ? QHostAddress(QHostAddress::LocalHost) : QHostAddress(host);
     if (running() && requested == m_requestedAddress && requested.scopeId() == m_requestedAddress.scopeId() && port == m_requestedPort)
@@ -104,29 +219,88 @@ QString FolioApiHost::exportConnectionSettings()
         return {};
     }
 
+    rememberConnectionExport(connection);
+    return QString::fromUtf8(QJsonDocument(connection).toJson());
+}
+
+bool FolioApiHost::saveConnectionSettings(const QUrl &destination)
+{
+    const auto connection = m_listener.connectionSettings();
+    if (connection.isEmpty()) {
+        m_error = tr("Start the API server before exporting connection settings.");
+        Q_EMIT statusChanged();
+        return false;
+    }
+    const auto json = QJsonDocument(connection).toJson();
+    QSaveFile file(destination.toLocalFile());
+    if (!destination.isLocalFile() || !file.open(QIODevice::WriteOnly) || file.write(json) != json.size() || !file.commit()) {
+        m_error = tr("Could not save connection settings. Choose a writable local file.");
+        Q_EMIT statusChanged();
+        return false;
+    }
+    rememberConnectionExport(connection);
+    return true;
+}
+
+void FolioApiHost::rememberConnectionExport(const QJsonObject &connection)
+{
     m_preferences.setValue(lastExportKey,
                            QVariantMap{{u"url"_s, connection.value(u"url"_s).toString()}, {u"fingerprint"_s, certificateFingerprint(connection)}});
     m_preferences.sync();
     m_error = m_preferences.status() == QSettings::NoError ? QString()
                                                            : tr("Could not save the export record. Check that Folio's "
                                                                 "settings are writable.");
+    if (m_error.isEmpty())
+        m_refresh.clear();
     Q_EMIT statusChanged();
-    return QString::fromUtf8(QJsonDocument(connection).toJson());
 }
 
 QVariantList FolioApiHost::registeredClients()
 {
-    const auto clients = m_server.clientCredentials().clients(m_error);
-    Q_EMIT statusChanged();
+    // Refreshing after a library switch must not hide a preceding write or listener error.
+    QString error;
+    const auto clients = m_server.clientCredentials().clients(error, librarySelected() ? m_selectedIdentity : QByteArray());
+    if (!error.isEmpty()) {
+        m_error = error;
+        Q_EMIT statusChanged();
+    }
     return clients;
 }
 
-QVariantMap FolioApiHost::createClient(const QString &name, const QString &notebookId)
+std::optional<FolioClientCredentials::Grant> FolioApiHost::makeGrant(const QString &notebookId, bool notesWrite, bool notebooksWrite)
 {
-    const auto client =
-        notebookId.isEmpty() ? m_server.clientCredentials().createClient(name, m_error) : m_server.createScopedClient(name, notebookId, m_error);
+    if (!librarySelected() || !m_library.apiMetadataReady()) {
+        m_error = tr("Choose the current library before assigning client access.");
+        return std::nullopt;
+    }
+    if (!notebookId.isEmpty() && !m_library.notebooks()->has(notebookId)) {
+        m_error = tr("Select an available notebook for the client.");
+        return std::nullopt;
+    }
+    return FolioClientCredentials::Grant{m_selectedIdentity, notebookId, notesWrite, notebooksWrite};
+}
+
+QVariantMap FolioApiHost::createClient(const QString &name, const QString &notebookId, bool notesWrite, bool notebooksWrite)
+{
+    QVariantMap client;
+    if (notebookId.isEmpty())
+        m_error = tr("Select an available notebook for the client.");
+    else if (const auto grant = makeGrant(notebookId, notesWrite, notebooksWrite))
+        client = m_server.clientCredentials().createClient(name, *grant, m_error);
     Q_EMIT statusChanged();
+    if (!client.isEmpty())
+        Q_EMIT clientsChanged();
     return client;
+}
+
+bool FolioApiHost::setClientGrant(const QString &id, const QString &notebookId, bool notesWrite, bool notebooksWrite)
+{
+    const auto grant = makeGrant(notebookId, notesWrite, notebooksWrite);
+    const auto updated = grant && m_server.clientCredentials().setGrant(id, grant, m_error);
+    Q_EMIT statusChanged();
+    if (updated)
+        Q_EMIT clientsChanged();
+    return updated;
 }
 
 QVariantMap FolioApiHost::rotateClient(const QString &id)
@@ -140,5 +314,94 @@ bool FolioApiHost::revokeClient(const QString &id)
 {
     const auto revoked = m_server.clientCredentials().revokeClient(id, m_error);
     Q_EMIT statusChanged();
+    if (revoked)
+        Q_EMIT clientsChanged();
     return revoked;
+}
+
+QVariantList FolioApiHost::activity() const
+{
+    return m_activity;
+}
+
+void FolioApiHost::recordMutation(const FolioApiMutation &mutation)
+{
+    if (!isItemId(mutation.clientId) || (!mutation.itemId.isEmpty() && !isItemId(mutation.itemId)))
+        return;
+
+    using Operation = FolioApiMutation::Operation;
+    QString operation;
+    switch (mutation.operation) {
+    case Operation::CreateNote:
+        operation = tr("Create note");
+        break;
+    case Operation::UpdateNote:
+        operation = tr("Update note");
+        break;
+    case Operation::MoveNote:
+        operation = tr("Move note");
+        break;
+    case Operation::TrashNote:
+        operation = tr("Trash note");
+        break;
+    case Operation::RestoreNote:
+        operation = tr("Restore note");
+        break;
+    case Operation::CreateNotebook:
+        operation = tr("Create notebook");
+        break;
+    case Operation::UpdateNotebook:
+        operation = tr("Update notebook");
+        break;
+    case Operation::MoveNotebook:
+        operation = tr("Move notebook");
+        break;
+    case Operation::TrashNotebook:
+        operation = tr("Trash notebook");
+        break;
+    case Operation::RestoreNotebook:
+        operation = tr("Restore notebook");
+        break;
+    case Operation::UploadAttachment:
+        operation = tr("Upload attachment");
+        break;
+    case Operation::DeleteAttachment:
+        operation = tr("Delete attachment");
+        break;
+    }
+
+    using Outcome = FolioApiMutation::Outcome;
+    QString outcome;
+    switch (mutation.outcome) {
+    case Outcome::Succeeded:
+        outcome = tr("Succeeded");
+        break;
+    case Outcome::Denied:
+        outcome = tr("Denied");
+        break;
+    case Outcome::Conflict:
+        outcome = tr("Conflict");
+        break;
+    case Outcome::Failed:
+        outcome = tr("Failed");
+        break;
+    }
+
+    QString error;
+    QString client = mutation.clientId;
+    for (const auto &entry : m_server.clientCredentials().clients(error)) {
+        const auto summary = entry.toMap();
+        if (summary.value(u"id"_s).toString() == mutation.clientId) {
+            client = tr("%1 (%2)").arg(summary.value(u"name"_s).toString(), mutation.clientId);
+            break;
+        }
+    }
+    m_activity.prepend(QVariantMap{{u"client"_s, client},
+                                   {u"operation"_s, operation},
+                                   {u"itemId"_s, mutation.itemId},
+                                   {u"time"_s, QDateTime::currentDateTimeUtc()},
+                                   {u"outcome"_s, outcome}});
+    if (m_activity.size() > maxActivityEntries)
+        m_activity.removeLast();
+    Q_EMIT activityChanged();
 }

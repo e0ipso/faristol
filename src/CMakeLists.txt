@@ -28,6 +28,7 @@ qt_add_resources(folio-library "folio_search_scripts"
 qt_add_library(folio-desktop-library STATIC
     FixtureSource.cpp FixtureSource.h
     FolioApiHost.cpp FolioApiHost.h
+    FolioApiMutation.h
     Library.cpp Library.h
     LibraryRows.cpp LibraryRows.h
     ScratchpadSource.cpp ScratchpadSource.h
@@ -97,6 +98,7 @@ qt_add_qml_module(joplin-folio
         Announcer.qml
         Breadcrumbs.qml
         ConfigurePage.qml
+        ApiServerPage.qml
         FirstRunPage.qml
         ImportWizard.qml
         Jacket.qml

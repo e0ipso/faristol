@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as C
 import QtTest
 import "../src" as Folio
 
@@ -12,6 +13,7 @@ TestCase {
     // qmllint disable unqualified
     readonly property var service: harnessService
     readonly property var fixture: harnessFixture
+    readonly property var apiFixture: harnessApiSettings
     // qmllint enable unqualified
 
     property var win
@@ -23,9 +25,11 @@ TestCase {
     }
 
     function cleanup() {
+        fixture.recordAnnouncements(false)
         if (win)
             win.destroy()
         win = null
+        verify(apiFixture.removeApiSettingsFixture())
     }
 
     function findVisibleItem(item, matches) {
@@ -41,8 +45,8 @@ TestCase {
         return null
     }
 
-    function openWindow() {
-        win = folio.createObject(test)
+    function openWindow(properties = {}) {
+        win = folio.createObject(test, properties)
         verify(win)
         verify(waitForPolish(win))
     }
@@ -93,6 +97,159 @@ TestCase {
             (typeof item.text === "string" && forbidden.test(item.text))
             || (typeof item.echoMode === "number" && item.echoMode !== TextInput.Normal))
         compare(offending, null)
+    }
+
+    function apiControl(parent, name) {
+        const control = findChild(parent, name)
+        verify(control, name)
+        return control
+    }
+
+    function pressApiButton(parent, name) {
+        const control = apiControl(parent, name)
+        verify(control.enabled, name)
+        control.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(control, "activeFocus", true)
+        keyClick(Qt.Key_Space)
+    }
+
+    function apiLibrary(title, notebookId) {
+        const folder = fixture.makeSyncFolder(JSON.stringify({
+            version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"
+        }))
+        fixture.writeSyncFile(folder, notebookId + ".md",
+            `${title}\n\nid: ${notebookId}\nparent_id: \ntype_: 2`)
+        return folder
+    }
+
+    function test_apiServerControlsAndLibraryConfirmation() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const notebookId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        const itemId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        const first = apiLibrary("First notebook", notebookId)
+        const second = apiLibrary("Second notebook", notebookId)
+        fixture.setSetting("Connection/syncFolder", first)
+        openWindow({folioApiHost: host})
+        tryCompare(host, "currentLibrary", first)
+        const configure = openWithShortcut()
+        pressApiButton(configure.contentItem, "apiServerSettings")
+        const dialog = windowObject("apiServerDialog")
+        tryCompare(dialog, "opened", true)
+        const page = dialog.contentItem
+        page.port = 0
+
+        const address = apiControl(page, "apiListenAddress")
+        compare(address.Accessible.name, "Listen address")
+        tryCompare(address, "activeFocus", true)
+        compare(address.currentText, "127.0.0.1")
+        const listener = apiControl(page, "apiStartStop")
+        compare(listener.Accessible.name, "Start API server")
+        verify(!listener.enabled)
+        verify(!host.running)
+        fixture.recordAnnouncements(true)
+        pressApiButton(page, "apiUseCurrentLibrary")
+        compare(host.selectedLibrary, first)
+        tryCompare(listener, "activeFocus", true)
+        keyClick(Qt.Key_Space)
+        tryCompare(host, "running", true)
+        compare(listener.Accessible.name, "Stop API server")
+        const url = String(host.listeningUrl)
+        verify(/^https:\/\/127\.0\.0\.1:\d+$/.test(url))
+        tryVerify(() => fixture.announcements().some(entry => entry.message.includes("API server running at " + url)))
+
+        const exportButton = apiControl(page, "apiExportConnection")
+        verify(exportButton.enabled)
+        const exportDialog = apiControl(page, "apiConnectionFileDialog")
+        exportDialog.selectedFile = apiFixture.apiConnectionExportUrl()
+        exportDialog.accepted()
+        const connection = JSON.parse(apiFixture.readApiConnectionExport())
+        compare(connection.url, url)
+        verify(connection.certificate.includes("BEGIN CERTIFICATE"))
+        compare(Object.keys(connection).sort(), ["certificate", "url"])
+
+        pressApiButton(page, "apiCreateClient")
+        const grant = apiControl(page, "apiGrantDialog")
+        tryCompare(grant, "opened", true)
+        const name = apiControl(grant, "apiClientName")
+        compare(name.Accessible.name, "Client name")
+        tryCompare(name, "activeFocus", true)
+        name.text = "Fixture agent"
+        const scopes = apiControl(grant, "apiNotebookScope")
+        compare(scopes.Accessible.name, "Notebook scope")
+        compare(scopes.count, 1)
+        scopes.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Down)
+        tryCompare(scopes, "currentValue", notebookId)
+        const noteWrite = apiControl(grant, "apiGrantNotesWrite")
+        const notebookWrite = apiControl(grant, "apiGrantNotebooksWrite")
+        verify(!noteWrite.checked)
+        verify(!notebookWrite.checked)
+        verify(grant.standardButton(C.Dialog.Ok).enabled)
+        grant.accept()
+        const credentials = apiControl(page, "apiSecretDialog")
+        tryCompare(credentials, "opened", true)
+        const clientId = apiControl(credentials, "apiGeneratedId").text
+        const secret = apiControl(credentials, "apiGeneratedSecret")
+        const originalSecret = secret.text
+        compare(clientId.length, 32)
+        compare(originalSecret.length, 64)
+        credentials.close()
+        tryCompare(secret, "text", "")
+        compare(page.clients.length, 1)
+        compare(page.clients[0].grant, {root: notebookId, notesWrite: false, notebooksWrite: false})
+        verify(!JSON.stringify(page.clients).includes(originalSecret))
+
+        pressApiButton(page, "apiEditGrant")
+        tryCompare(grant, "opened", true)
+        noteWrite.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        verify(noteWrite.checked)
+        grant.accept()
+        compare(page.clients[0].grant, {root: notebookId, notesWrite: true, notebooksWrite: false})
+
+        apiFixture.recordApiMutation(clientId, originalSecret)
+        compare(host.activity.length, 0)
+        apiFixture.recordApiMutation(clientId, itemId)
+        compare(host.activity.length, 1)
+        const activity = apiControl(page, "apiMutationActivity")
+        compare(activity.text, "Update note · Succeeded")
+        verify(activity.description.includes("Fixture agent"))
+        verify(activity.description.includes(itemId))
+        const record = host.activity[0]
+        verify(record.time instanceof Date)
+        compare(Object.keys(record).sort(), ["client", "itemId", "operation", "outcome", "time"])
+        verify(!JSON.stringify(host.activity).includes(originalSecret))
+
+        pressApiButton(page, "apiRotateClient")
+        const clientAction = apiControl(page, "apiClientAction")
+        tryCompare(clientAction, "opened", true)
+        clientAction.accept()
+        tryCompare(credentials, "opened", true)
+        verify(secret.text.length === 64 && originalSecret !== secret.text)
+        credentials.close()
+        tryCompare(secret, "text", "")
+        compare(page.clients[0].id, clientId)
+
+        verify(win.openSyncFolder(second))
+        tryCompare(host, "currentLibrary", second)
+        tryCompare(host, "running", false)
+        compare(String(host.listeningUrl), "")
+        compare(host.selectedLibrary, "")
+        verify(!host.start(address.currentText, 0))
+        verify(!listener.enabled)
+        pressApiButton(page, "apiUseCurrentLibrary")
+        compare(host.selectedLibrary, second)
+        verify(page.clients[0].grant === undefined)
+        pressApiButton(page, "apiStartStop")
+        tryCompare(host, "running", true)
+        pressApiButton(page, "apiStartStop")
+        tryCompare(host, "running", false)
+
+        pressApiButton(page, "apiRevokeClient")
+        tryCompare(clientAction, "opened", true)
+        clientAction.accept()
+        compare(page.clients.length, 0)
     }
 
     function test_portEditIsStored() {

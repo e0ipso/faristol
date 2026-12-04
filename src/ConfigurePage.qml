@@ -6,8 +6,7 @@ import org.kde.kirigamiaddons.formcard as FormCard
 import "NotebookArtwork.js" as NotebookArtwork
 
 // The Configure Folio page (JOPL-0065), as FormCard groups (JOPL-0168). It shows Folio's own
-// preferences and reports changes through signals, so Main stores them at once. The token, the
-// host and KDE theming are never shown.
+// preferences and reports changes through signals, so Main stores them at once.
 K.Page {
     id: page
     // The stored Web Clipper port.
@@ -27,6 +26,8 @@ K.Page {
     property bool syncFolderEditable: true
     // Why the port or the sync folder cannot change now. Shown under a disabled control.
     property string lockedReason: ""
+    property bool apiServerAvailable: false
+    signal openApiServer()
     signal portEdited(int port)
     signal cardSizeEdited(string size)
     signal notebookOrderEdited(string order)
@@ -124,6 +125,10 @@ K.Page {
 
     function focusFirstField() {
         portBox.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    function focusApiServer() {
+        apiServerSettings.forceActiveFocus(Qt.TabFocusReason)
     }
 
     // Reports a typed port once the edit ends: Return, leaving the field, or closing the dialog
@@ -239,6 +244,20 @@ K.Page {
                 // The spin box keeps its last valid value until the typed text is a port.
                 visible: page.portEditable && !page.validPort((portBox.contentItem as TextInput)?.text ?? "")
                 text: qsTr("Enter a port from 1 to 65535.")
+            }
+        }
+
+        FormCard.FormCard {
+            visible: page.apiServerAvailable
+            Layout.topMargin: K.Units.largeSpacing
+            maximumWidth: page.cardWidth
+            FormCard.FormButtonDelegate {
+                id: apiServerSettings
+                objectName: "apiServerSettings"
+                text: qsTr("API Server")
+                icon.name: "network-server"
+                Accessible.name: text
+                onClicked: page.openApiServer()
             }
         }
 
