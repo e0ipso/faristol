@@ -111,6 +111,8 @@ TestCase {
         click("writeFirstNote")
         saveDraftWithFile()
         const savedId = win.current.id
+        const savedTitle = win.current.title
+        const savedBody = win.current.body
         openDocument()
 
         closeWindow()
@@ -118,6 +120,8 @@ TestCase {
         openWindow()
         keyboardOpen("firstRunScratchpad")
         tryVerify(() => win.current?.id === savedId)
+        compare(win.current.title, savedTitle)
+        compare(win.current.body, savedBody)
         openDocument()
 
         click("editNoteAction")
@@ -151,7 +155,6 @@ TestCase {
         openWindow()
         keyboardOpen("firstRunScratchpad")
         verify(win.emptyNotebook)
-        verify(!win.notes.has(savedId))
         verify(!win.notes.has(removedId))
         verify(win.current === null)
         compare(win.viewLibrary.resource(resource).state, "failed")
@@ -178,12 +181,22 @@ TestCase {
         verify(win.books.has(folderId))
         verify(!win.notes.has(savedId))
 
-        fixture.reset({id: noteId, parent_id: folderId, title: "Joplin note", body: "Loopback fixture.",
-                       updated_time: 100, markup_language: 1}, {}, [], false)
+        const serviceBody = "Loopback fixture."
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "Joplin note", body: serviceBody,
+            updated_time: 100, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
+        tryVerify(() => win.books.has(folderId) && win.notes.has(noteId))
+        win.openBook(win.books.get(folderId))
+        tryVerify(() => !win.pending && win.current?.body === serviceBody)
+        click("libraryAction")
         keyboardOpen("shelfScratchpad")
         tryVerify(() => win.current?.id === savedId)
+        verify(!win.books.has(folderId))
+        verify(!win.notes.has(noteId))
         openDocument()
         click("editNoteAction")
         tryCompare(win, "editing", true)
@@ -194,5 +207,6 @@ TestCase {
         click("libraryAction")
         verify(win.serviceLibrary)
         verify(!win.notes.has(savedId))
+        compare(win.resumeNote?.id, noteId)
     }
 }
