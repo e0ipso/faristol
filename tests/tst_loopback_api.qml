@@ -271,6 +271,28 @@ TestCase {
         lib.disconnectService()
     }
 
+    // JOPL-0237: Joplin reads "+" in a query as a space, so a search for C++ sends each plus
+    // percent-encoded.
+    function test_searchEncodesPlusSigns() {
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "C++ notes", body: "Templates",
+            updated_time: detailTime, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        lib.connectService("fixture", fixture.port)
+        tryCompare(started, "count", 1, 20000)
+        compare(lib.source, "service")
+        const generation = lib.searchIndex.search("C++", 50)
+        tryCompare(results, "count", 1, 20000)
+        const [resultGeneration, term, notes] = results.signalArguments[0]
+        compare(resultGeneration, generation)
+        compare(term, "C++")
+        compare(notes.map(note => note.id), [noteId])
+        const targets = requests("GET", "/search").map(request => request.target)
+        verify(targets.length > 0 && targets.every(target => target.includes("C%2B%2B")), targets)
+        lib.disconnectService()
+    }
+
     function test_serviceQuery_data() {
         return [
             {tag: "word", term: "light", query: "light*"},

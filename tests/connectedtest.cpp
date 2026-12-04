@@ -145,11 +145,12 @@ public:
                             return;
                     }
                     const auto method = request.at(0);
-                    const auto url = QUrl::fromEncoded(request.at(1));
+                    const auto url = QUrl::fromEncoded(nodeQuery(request.at(1)));
                     const QUrlQuery query(url);
                     requests.append(QVariantMap{
                         {u"method"_s, QString::fromLatin1(method)},
                         {u"path"_s, url.path()},
+                        {u"target"_s, QString::fromLatin1(request.at(1))},
                         {u"fields"_s, query.queryItemValue(u"fields"_s)},
                         {u"page"_s, query.queryItemValue(u"page"_s)},
                         {u"body"_s, QJsonDocument::fromJson(body).object().toVariantMap()},
@@ -960,6 +961,14 @@ private:
         // A large file that is sent in parts, so the fixture never holds it in memory.
         QString stream = {};
     };
+
+    // Joplin's Node server reads "+" in a query as a space, so the fixture does too (JOPL-0237).
+    static QByteArray nodeQuery(QByteArray target)
+    {
+        if (const auto start = target.indexOf('?'); start >= 0)
+            target.replace(start, target.size() - start, target.mid(start).replace('+', "%20"));
+        return target;
+    }
 
     static void writeLargeFile(const QJsonObject &fixtureResource, const QString &path, qint64 size)
     {

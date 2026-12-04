@@ -8,7 +8,6 @@
 #include <QRegularExpression>
 #include <QTemporaryFile>
 #include <QTimer>
-#include <QUrlQuery>
 #include <QUuid>
 #include <algorithm>
 #include <functional>
@@ -183,18 +182,28 @@ Api::serviceRequest(const Credentials &connection, const QString &path, const QS
     url.setHost(u"127.0.0.1"_s);
     url.setPort(connection.port);
     url.setPath(u"/"_s + path);
-    QUrlQuery query;
-    query.addQueryItem(u"token"_s, connection.token);
+    QList<std::pair<QString, QString>> query{{u"token"_s, connection.token}};
     if (!fields.isEmpty())
-        query.addQueryItem(u"fields"_s, fields);
-    for (const auto &[key, value] : items)
-        query.addQueryItem(key, value);
+        query.append({u"fields"_s, fields});
+    query.append(items);
     if (page) {
-        query.addQueryItem(u"page"_s, QString::number(page));
-        if (!query.hasQueryItem(u"limit"_s))
-            query.addQueryItem(u"limit"_s, u"100"_s);
+        query.append({u"page"_s, QString::number(page)});
+        if (std::ranges::none_of(items, [](const auto &item) {
+                return item.first == u"limit"_s;
+            }))
+            query.append({u"limit"_s, u"100"_s});
     }
-    url.setQuery(query);
+    // Joplin reads "+" in a query as a space, and QUrlQuery leaves it as it is, so every key and
+    // value is percent-encoded here. The field lists, prefix searches and tag filters keep their
+    // ",", "*" and ":" as they are (JOPL-0237).
+    static const QByteArray literal = ",*:";
+    QByteArray encoded;
+    for (const auto &[key, value] : std::as_const(query)) {
+        if (!encoded.isEmpty())
+            encoded += '&';
+        encoded += QUrl::toPercentEncoding(key, literal) + '=' + QUrl::toPercentEncoding(value, literal);
+    }
+    url.setQuery(QString::fromLatin1(encoded), QUrl::StrictMode);
     QNetworkRequest req(url);
     req.setTransferTimeout(15000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
