@@ -1,6 +1,7 @@
 #include "SyncFolderSource.h"
 #include "SearchIndex.h"
 #include "SyncFolderCache.h"
+#include "SyncTarget.h"
 #include <QCollator>
 #include <QDateTime>
 #include <QDir>
@@ -885,6 +886,15 @@ void SyncFolderSource::savePreflight(const QString &folder, const QString &id, q
 
 void SyncFolderSource::saveNote(QString folder, QVariantMap original, QVariantMap edits)
 {
+    // The target may have changed since it was opened, for example after a Joplin sync.
+    // Keep this check with the backend so all hosts apply it before writing.
+    if (!path.isEmpty()) {
+        const auto problem = SyncTarget::writeProblem(path);
+        if (!problem.isEmpty()) {
+            Q_EMIT failed(problem);
+            return;
+        }
+    }
     if (!writable) {
         Q_EMIT failed(tr("Folio cannot save notes to this sync folder. Edit this note in Joplin Desktop."));
         return;

@@ -1,5 +1,5 @@
 #include "SearchIndex.h"
-#include "LibraryRows.h"
+#include "LibraryModel.h"
 #include "RemoteSearch.h"
 #include <QCryptographicHash>
 #include <QDir>
@@ -752,7 +752,7 @@ private:
     }
 };
 
-SearchIndex::SearchIndex(LibraryRows *notes, const QString &directory, QObject *parent)
+SearchIndex::SearchIndex(LibraryModel *notes, const QString &directory, QObject *parent)
     : QObject(parent)
     , rows(notes)
     , folder(directory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + u"/search"_s : directory)
@@ -800,15 +800,26 @@ SearchIndex::SearchIndex(LibraryRows *notes, const QString &directory, QObject *
             done();
     });
     connect(reader, &IndexReader::resultsReady, this, &SearchIndex::resultsReady);
-    connect(rows, &LibraryRows::revisionChanged, this, [this]() {
-        notesChanged = true;
-        // The service's results do not come from the rows, so a page of notes that arrives does
-        // not run the shown search again (JOPL-0213).
-        if (!service)
-            Q_EMIT changed();
+    connect(rows, &LibraryModel::revisionChanged, this, [this]() {
+        if (!noteOrder)
+            noteRowsChanged();
     });
     writerThread.start();
     readerThread.start();
+}
+
+void SearchIndex::setNoteOrder(std::function<int(int)> sourceRow)
+{
+    noteOrder = std::move(sourceRow);
+    noteRowsChanged();
+}
+
+void SearchIndex::noteRowsChanged()
+{
+    notesChanged = true;
+    // Pages arriving from remote search do not change the search results.
+    if (!service)
+        Q_EMIT changed();
 }
 
 SearchIndex::~SearchIndex()
@@ -944,14 +955,20 @@ void SearchIndex::notesEdited()
 void SearchIndex::sendNotes()
 {
     notesChanged = false;
-    const auto columns = rows->columns();
-    QMetaObject::invokeMethod(reader,
-                              [reader = reader,
-                               ids = columns.value(u"ids"_s).toStringList(),
-                               parents = columns.value(u"parentIds"_s).toStringList(),
-                               titles = columns.value(u"titles"_s).toStringList()]() {
-                                  reader->setNotes(ids, parents, titles);
-                              });
+    const int count = rows->count();
+    QStringList ids, parents, titles;
+    ids.reserve(count);
+    parents.reserve(count);
+    titles.reserve(count);
+    for (int row = 0; row < count; ++row) {
+        const int sourceRow = noteOrder ? noteOrder(row) : row;
+        ids.append(rows->id(sourceRow));
+        parents.append(rows->parentId(sourceRow));
+        titles.append(rows->title(sourceRow));
+    }
+    QMetaObject::invokeMethod(reader, [reader = reader, ids = std::move(ids), parents = std::move(parents), titles = std::move(titles)]() {
+        reader->setNotes(ids, parents, titles);
+    });
 }
 
 int SearchIndex::search(const QString &term, int count, int channel)

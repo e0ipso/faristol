@@ -1,4 +1,37 @@
-qt_add_executable(joplin-folio main.cpp Api.cpp Api.h FixtureSource.cpp FixtureSource.h Library.cpp Library.h LibraryModel.cpp LibraryModel.h LibraryRows.cpp LibraryRows.h LibrarySource.cpp LibrarySource.h NoteCache.cpp NoteCache.h RemoteSearch.h ScratchpadSource.cpp ScratchpadSource.h SearchIndex.cpp SearchIndex.h ShelfRows.cpp ShelfRows.h SidebarRows.cpp SidebarRows.h SyncFolderCache.cpp SyncFolderCache.h SyncFolderSource.cpp SyncFolderSource.h SyncTarget.cpp SyncTarget.h WindowStartup.cpp WindowStartup.h)
+qt_add_library(folio-library STATIC
+    Api.cpp Api.h
+    FolioServer.cpp FolioServer.h
+    LibraryModel.cpp LibraryModel.h
+    LibraryOperations.cpp LibraryOperations.h
+    LibrarySource.cpp LibrarySource.h
+    NoteCache.cpp NoteCache.h
+    RemoteSearch.h
+    SearchIndex.cpp SearchIndex.h
+    SyncFolderCache.cpp SyncFolderCache.h
+    SyncFolderSource.cpp SyncFolderSource.h
+    SyncTarget.cpp SyncTarget.h
+)
+target_include_directories(folio-library PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(folio-library PUBLIC Qt6::Core Qt6::Network PRIVATE Qt6::Qml Qt6::Sql)
+# The scripts run in the search workers' JS engines.
+qt_add_resources(folio-library "folio_search_scripts"
+    PREFIX "/folio/search"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES MarkdownSections.js SearchText.js
+)
+
+qt_add_library(folio-desktop-library STATIC
+    FixtureSource.cpp FixtureSource.h
+    Library.cpp Library.h
+    LibraryRows.cpp LibraryRows.h
+    ScratchpadSource.cpp ScratchpadSource.h
+    ShelfRows.cpp ShelfRows.h
+    SidebarRows.cpp SidebarRows.h
+    WindowStartup.cpp WindowStartup.h
+)
+target_link_libraries(folio-desktop-library PUBLIC folio-library PRIVATE Qt6::Quick)
+
+qt_add_executable(joplin-folio main.cpp)
 # Markdown for the editor, the reader and the import wizard, shared with the QML tests. WordFile
 # runs pandoc as a separate program, so no conversion library is linked (JOPL-0139).
 qt_add_library(folio-markdown STATIC)
@@ -35,20 +68,8 @@ function(folio_add_sample_attachments target)
     )
 endfunction()
 
-# The scripts that SearchIndex runs on its worker threads (JOPL-0209), at :/folio/search.
-function(folio_add_search_scripts target)
-    qt_add_resources(${target} "folio_search_scripts"
-        PREFIX "/folio/search"
-        BASE "${PROJECT_SOURCE_DIR}/src"
-        FILES
-            "${PROJECT_SOURCE_DIR}/src/MarkdownSections.js"
-            "${PROJECT_SOURCE_DIR}/src/SearchText.js"
-    )
-endfunction()
-folio_add_search_scripts(joplin-folio)
-
 target_link_libraries(joplin-folio PRIVATE
-    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::DBus Qt6::Sql KF6::Kirigami folio-markdownplugin
+    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::DBus KF6::Kirigami folio-desktop-library folio-markdownplugin
 )
 set_target_properties(joplin-folio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 

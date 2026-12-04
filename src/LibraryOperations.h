@@ -1,0 +1,99 @@
+#pragma once
+#include "LibraryModel.h"
+#include "SearchIndex.h"
+
+class LibrarySource;
+class RemoteSearch;
+
+// The active library's metadata, search and note operations. Hosts choose and open the
+// source. All calls and source signals belong to the owning thread's event loop.
+class LibraryOperations : public QObject
+{
+    Q_OBJECT
+
+public:
+    // The source and its optional remote search must outlive these operations. Attach before
+    // opening the source. Use a distinct indexName for each local library in indexDirectory.
+    LibraryOperations(LibrarySource &source,
+                      const QString &indexDirectory,
+                      const QString &indexName,
+                      RemoteSearch *remote = nullptr,
+                      QObject *parent = nullptr);
+
+    LibrarySource *activeSource() const;
+    LibraryModel *notes();
+    LibraryModel *notebooks();
+    SearchIndex *searchIndex();
+    bool loading() const;
+    int loadedItems() const;
+    int itemCount() const;
+    void close();
+
+    // Sets the title, parent and update time that a loaded note has, when its row differs.
+    Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
+    // Adds a notebook that a lookup found, after the others, unless the library has it.
+    Q_INVOKABLE void addNotebook(const QVariantMap &notebook);
+    // Puts a note that the window read, imported or saved into the search index, so search finds
+    // what the reader shows. A note without a readable body, or in the trash, leaves the index.
+    Q_INVOKABLE void recordNote(const QVariantMap &note);
+
+    Q_INVOKABLE void loadNote(const QString &id, int requestId);
+    Q_INVOKABLE void previewNote(const QString &id, int requestId);
+    Q_INVOKABLE void loadNotebook(const QString &id, int requestId);
+    Q_INVOKABLE void retrySearchLoad();
+    Q_INVOKABLE virtual void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits);
+    Q_INVOKABLE void discardCreateDraft();
+    // The ID of the open library's new note whose save was not confirmed, or an empty string.
+    // Folio keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
+    Q_INVOKABLE QString unconfirmedNote() const;
+    Q_INVOKABLE bool editable(const QVariantMap &note) const;
+
+Q_SIGNALS:
+    void sourceChanged();
+    void loadingChanged();
+    void libraryReady(QVariantList folders, QVariantList notes);
+    // The open library has every row now. A library that arrives in parts (JOPL-0211, JOPL-0213)
+    // emits libraryReady with its first rows and this once the rest have arrived; any other
+    // library emits it right after libraryReady.
+    void libraryListed();
+    // The bodies that the active source read for the search index (see LibrarySource). The
+    // window does not keep them (JOPL-0209); a source skips the notes the index holds unchanged.
+    void searchBodiesReady(QVariantMap bodies);
+    void searchNotesReconciled(QVariantList updated, QStringList removed);
+    void searchLoadFinished(bool complete);
+    void noteReady(int requestId, QVariantMap note);
+    void noteOpenFailed(int requestId, QString reason);
+    void notePreviewReady(int requestId, QVariantMap note);
+    void notePreviewFailed(int requestId, QString reason);
+    void notebookResolved(int requestId, QVariantMap notebook, QString reason);
+    void saved(QVariantMap note);
+    void saveConflict(QString reason);
+    void failed(QString reason);
+
+protected:
+    explicit LibraryOperations(const QString &indexDirectory, QObject *parent);
+    // The desktop can watch more than one source. A source becomes active when it
+    // begins delivering a library, so a failed connection leaves the previous one open.
+    void attachSource(LibrarySource *source, std::function<QString()> indexName, RemoteSearch *remote = nullptr);
+
+private:
+    LibraryModel noteModel{LibraryModel::Kind::Notes, this};
+    LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};
+    SearchIndex index;
+    LibrarySource *active = nullptr;
+    struct LoadProgress {
+        bool loading = false;
+        int loaded = 0;
+        int total = 0;
+        bool operator==(const LoadProgress &) const = default;
+    } load;
+
+    void activate(LibrarySource *source, RemoteSearch *remote = nullptr);
+    void start(LibrarySource *source, RemoteSearch *remote, const QVariantList &folders, const QVariantList &notes);
+    void reconcileNotes(const QVariantList &updated, const QStringList &removed);
+    void openIndex(LibrarySource *source, const QString &name, RemoteSearch *remote, const QVariantList &notes);
+    void indexBodies(const QVariantMap &bodies);
+    static QVariantMap indexEntry(const QVariantMap &note);
+    template<typename... Args>
+    void relay(LibrarySource *source, void (LibrarySource::*from)(Args...), void (LibraryOperations::*to)(Args...));
+};

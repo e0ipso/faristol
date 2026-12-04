@@ -14,7 +14,7 @@
 #include <memory>
 #include <optional>
 
-class LibraryRows;
+class LibraryModel;
 class RemoteSearch;
 class IndexReader;
 class IndexWriter;
@@ -61,13 +61,17 @@ class SearchIndex : public QObject
 public:
     // `notes` gives the notes to search, in order. An empty `directory` means the "search" folder
     // in QStandardPaths::CacheLocation.
-    SearchIndex(LibraryRows *notes, const QString &directory, QObject *parent = nullptr);
+    SearchIndex(LibraryModel *notes, const QString &directory, QObject *parent = nullptr);
     ~SearchIndex() override;
 
     bool ready() const;
     bool remote() const;
     // Sends the searches to `search`, or to the index when it is null. Stops the running searches.
     void setRemote(RemoteSearch *search);
+    // A desktop view can order equal-ranked hits. It maps each displayed row to its
+    // source row and calls noteRowsChanged when the display order or contents change.
+    void setNoteOrder(std::function<int(int)> sourceRow);
+    void noteRowsChanged();
 
     // Opens the index `name` for a library whose notes are `ids`, and drops every other note from
     // it. A source reads the returned stamps to skip the notes that have not changed.
@@ -117,7 +121,8 @@ Q_SIGNALS:
     void changed();
 
 private:
-    LibraryRows *rows;
+    LibraryModel *rows;
+    std::function<int(int)> noteOrder;
     QString folder;
     QThread writerThread;
     QThread readerThread;
