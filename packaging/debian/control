@@ -1,0 +1,82 @@
+Source: joplin-folio
+Section: utils
+Priority: optional
+Maintainer: Joplin Folio contributors <contributors@example.invalid>
+# Build: the CMake, ECM, Qt and Kirigami floors of CMakeLists.txt, and the QML modules that
+# ecm_find_qmlmodule requires at configure time. <!nocheck>: what the full ctest needs, as in
+# packaging/ci/kubuntu.Dockerfile (QML test modules, the desktop style, a session bus,
+# the validators, fonts and Python for the benchmark helper).
+Build-Depends: debhelper-compat (= 13),
+               cmake (>= 3.25),
+               extra-cmake-modules (>= 6.0~),
+               libkirigami-dev (>= 6.0~),
+               libqt6sql6-sqlite (>= 6.6~),
+               qml6-module-org-kde-kirigamiaddons-formcard (>= 1.11~),
+               qml6-module-qtmultimedia (>= 6.6~),
+               qt6-base-dev (>= 6.6~),
+               qt6-declarative-dev (>= 6.6~),
+               qt6-declarative-dev-tools (>= 6.6~),
+               appstream <!nocheck>,
+               dbus-daemon <!nocheck>,
+               desktop-file-utils <!nocheck>,
+               fonts-dejavu-core <!nocheck>,
+               fonts-noto-core <!nocheck>,
+               hicolor-icon-theme <!nocheck>,
+               kde-style-breeze <!nocheck>,
+               kf6-breeze-icon-theme <!nocheck>,
+               plasma-integration <!nocheck>,
+               python3 <!nocheck>,
+               qml6-module-org-kde-desktop <!nocheck>,
+               qml6-module-org-kde-kirigami <!nocheck>,
+               qml6-module-qtqml-models <!nocheck>,
+               qml6-module-qtqml-workerscript <!nocheck>,
+               qml6-module-qtquick <!nocheck>,
+               qml6-module-qtquick-controls <!nocheck>,
+               qml6-module-qtquick-dialogs <!nocheck>,
+               qml6-module-qtquick-layouts <!nocheck>,
+               qml6-module-qtquick-templates <!nocheck>,
+               qml6-module-qtquick-window <!nocheck>,
+               qml6-module-qttest <!nocheck>,
+               qt6-image-formats-plugins <!nocheck>,
+               qt6-svg-plugins <!nocheck>
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://canpicasoft.com/
+
+Package: joplin-folio
+Architecture: amd64
+# ${shlibs:Depends} covers the linked Qt and Kirigami libraries. The QML modules, the style,
+# the SQLite driver, the media backend and the SVG icon engine load at run time, so
+# packaging/runtime-modules.txt lists them and packaging/scripts/check-package.sh checks them.
+# kde-style-breeze: org.kde.desktop paints its controls with the Qt widget style.
+# plasma-integration is a Recommends: Plasma desktops have it, and the app starts without it.
+Depends: hicolor-icon-theme,
+         kde-style-breeze,
+         kf6-breeze-icon-theme,
+         libqt6multimedia6 (>= 6.6~),
+         libqt6sql6-sqlite (>= 6.6~),
+         qml6-module-org-kde-desktop,
+         qml6-module-org-kde-kirigami (>= 6.0~),
+         qml6-module-org-kde-kirigamiaddons-formcard (>= 1.11~),
+         qml6-module-qtcore (>= 6.6~),
+         qml6-module-qtmultimedia (>= 6.6~),
+         qml6-module-qtqml-models (>= 6.6~),
+         qml6-module-qtqml-workerscript (>= 6.6~),
+         qml6-module-qtquick (>= 6.6~),
+         qml6-module-qtquick-controls (>= 6.6~),
+         qml6-module-qtquick-dialogs (>= 6.6~),
+         qml6-module-qtquick-layouts (>= 6.6~),
+         qml6-module-qtquick-templates (>= 6.6~),
+         qml6-module-qtquick-window (>= 6.6~),
+         qt6-svg-plugins (>= 6.6~),
+         qt6-wayland (>= 6.6~),
+         ${misc:Depends},
+         ${shlibs:Depends}
+Recommends: plasma-integration
+Description: Browse and edit local Joplin notebooks
+ Joplin Folio presents nested Joplin notebooks as illustrated covers. Open a
+ notebook to read its notes or edit their Markdown source. Connect to Joplin
+ Desktop on the same computer to use your library.
+ .
+ This amd64 build is for Kubuntu 26.04, with its Qt 6 and KDE Frameworks 6
+ libraries.

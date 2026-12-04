@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+# Build through packaging/scripts/container-check.sh, which writes debian/changelog with the
+# release version and passes it as FOLIO_VERSION.
+
+include /usr/share/dpkg/architecture.mk
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+ifeq ($(strip $(FOLIO_VERSION)),)
+$(error FOLIO_VERSION is not set; build with packaging/scripts/container-check.sh)
+endif
+
+%:
+	dh $@ --buildsystem=cmake
+
+override_dh_auto_configure:
+	dh_auto_configure -- -DFOLIO_VERSION=$(FOLIO_VERSION)
+
+# The full test suite, as ctest --preset dev runs it: one test at a time, without the
+# benchmark. The QML tests set their own offscreen platform.
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	cd obj-$(DEB_HOST_GNU_TYPE) && ctest --output-on-failure --label-exclude benchmark
+endif

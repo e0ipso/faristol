@@ -27,6 +27,7 @@
     "prepare": "husky",
     "tools:init": "sh scripts/setup-tools.sh",
     "tools:check": "kenkeep --harness codex doctor && strikethroo validate && .agents/skills/sift-init/scripts/sift-gate.sh",
-    "test:release": "node --test packaging/ci/*.test.mjs"
+    "test:release": "node --test packaging/ci/*.test.mjs",
+    "test:packaging": "node --test packaging/*.test.mjs"
   }
 }

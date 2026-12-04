@@ -1,0 +1,42 @@
+# Build through packaging/scripts/container-check.sh, which passes the versions and the
+# checksum of the source archive it makes.
+pkgname=joplin-folio
+pkgver=${FOLIO_PKGVER:?use packaging/scripts/container-check.sh}
+pkgrel=1
+pkgdesc='Browse and edit local Joplin notebooks'
+arch=('x86_64')
+url='https://canpicasoft.com/'
+# The project states no license yet; see the Packaging section of README.md.
+license=('unknown')
+# The linked libraries, and the QML modules, style, SQLite driver (in qt6-base), media backend
+# and SVG icon engine that load at run time: packaging/runtime-modules.txt lists them and
+# packaging/scripts/check-package.sh checks them.
+depends=('gcc-libs' 'glibc' 'qt6-base>=6.6' 'qt6-declarative>=6.6' 'qt6-multimedia>=6.6'
+         'qt6-multimedia-ffmpeg' 'qt6-svg' 'qt6-wayland' 'kirigami>=6.0' 'kirigami-addons>=1.11'
+         'qqc2-desktop-style' 'breeze' 'breeze-icons' 'hicolor-icon-theme')
+makedepends=('cmake>=3.25' 'extra-cmake-modules>=6.0')
+# The full ctest: the session bus, the validators, fonts, the en_US.UTF-8 locale and Python,
+# as packaging/ci/kubuntu.Dockerfile does for CI.
+checkdepends=('appstream' 'dbus' 'desktop-file-utils' 'noto-fonts' 'plasma-integration' 'python'
+              'qt6-imageformats' 'ttf-dejavu')
+optdepends=('plasma-integration: the Plasma platform theme')
+source=('joplin-folio.tar.gz')
+sha256sums=("${FOLIO_SOURCE_SHA256:?use packaging/scripts/container-check.sh}")
+options=('!debug')
+_folio_version=${FOLIO_VERSION:?use packaging/scripts/container-check.sh}
+
+build() {
+    cmake -S "$srcdir/joplin-folio" -B "$srcdir/build" \
+        -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DFOLIO_VERSION="$_folio_version"
+    cmake --build "$srcdir/build"
+}
+
+# The full test suite, as ctest --preset dev runs it: one test at a time, without the
+# benchmark. The QML tests set their own offscreen platform.
+check() {
+    LANG=en_US.UTF-8 ctest --test-dir "$srcdir/build" --output-on-failure --label-exclude benchmark
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

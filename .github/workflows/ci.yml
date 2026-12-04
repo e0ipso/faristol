@@ -45,6 +45,8 @@ jobs:
       - run: tools/test-commitlint.sh
       - name: Test the release helpers
         run: npm run test:release
+      - name: Test the packaging tables and scripts
+        run: npm run test:packaging
 
       # The image changes only with its Dockerfile and the pinned tool lists.
       - name: Identify the CI image
@@ -86,6 +88,78 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
 
+  # One package leg per row of packaging/formats.tsv, built with the package.json version that
+  # semantic-release keeps.
+  formats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.formats.outputs.matrix }}
+      version: ${{ steps.formats.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: formats
+        run: |
+          echo "matrix=$(packaging/scripts/formats.sh matrix)" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version package.json)" >> "$GITHUB_OUTPUT"
+
+  # Builds the native package in a container of its distribution, runs the full ctest there,
+  # and installs and starts the package in a clean container (packaging/scripts/container-check.sh).
+  package:
+    name: package (${{ matrix.target }})
+    needs: formats
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.formats.outputs.matrix) }}
+    env:
+      FORMAT: ${{ matrix.format }}
+      VERSION: ${{ needs.formats.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The images change with their Dockerfile, its copied files and, so that the distribution
+      # packages stay current, the ISO week of the commit.
+      - name: Identify the package images
+        id: images
+        run: |
+          refresh="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%G-W%V)"
+          echo "FOLIO_PACKAGE_REFRESH=$refresh" >> "$GITHUB_ENV"
+          echo "id=$(FOLIO_PACKAGE_REFRESH="$refresh" packaging/scripts/image-id.sh "$FORMAT")" >> "$GITHUB_OUTPUT"
+      - id: restore-images
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/package-images.tar.zst
+          key: folio-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
+      - name: Load the package images
+        if: steps.restore-images.outputs.cache-hit == 'true'
+        run: zstd -dc "$RUNNER_TEMP/package-images.tar.zst" | docker load
+
+      - name: Build, test, package and check
+        run: >-
+          packaging/scripts/container-check.sh --format "$FORMAT" --version "$VERSION"
+          --output "$RUNNER_TEMP/packages"
+
+      - name: Save the package images
+        if: steps.restore-images.outputs.cache-hit != 'true'
+        run: >-
+          docker save "folio-package:$FORMAT-target" "folio-package:$FORMAT-build"
+          | zstd -T0 -3 -o "$RUNNER_TEMP/package-images.tar.zst"
+      - if: steps.restore-images.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/package-images.tar.zst
+          key: folio-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
+
   # The next release version, from the commit-analyzer rules in .releaserc.json and the vX.Y.Z
   # tags. It needs no token: semantic-release runs only in the release job.
   analyze-release:
@@ -112,11 +186,12 @@ jobs:
           version="$(node packaging/ci/next-release.mjs)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # Only a main push whose tests all pass, and whose commits call for a release, gets here. It is
-  # the only job with write access. semantic-release tags vX.Y.Z, commits CHANGELOG.md and the
-  # package.json version as chore(release), and publishes a GitHub release with the notes.
+  # Only a main push whose tests and package legs all pass, and whose commits call for a release,
+  # gets here. It is the only job with write access. semantic-release tags vX.Y.Z, commits
+  # CHANGELOG.md and the package.json version as chore(release), and publishes a GitHub release
+  # with the notes.
   release:
-    needs: [test, analyze-release]
+    needs: [test, formats, package, analyze-release]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.analyze-release.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20

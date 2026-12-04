@@ -1,0 +1,7 @@
+# The files Folio installs, relative to the /usr prefix: the install rules in CMakeLists.txt.
+# packaging/scripts/check-package.sh compares every package's payload with this list, and
+# packaging/facts.test.mjs keeps the RPM %files list in step with it.
+bin/joplin-folio
+share/applications/com.canpicasoft.joplin-folio.desktop
+share/icons/hicolor/scalable/apps/com.canpicasoft.joplin-folio.svg
+share/metainfo/com.canpicasoft.joplin-folio.metainfo.xml

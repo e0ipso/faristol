@@ -34,11 +34,31 @@ ctest --preset dev
 
 To install the app, icon, launcher and AppStream metadata for your user, run `cmake --install build/dev --prefix "$HOME/.local"` and make sure `~/.local/bin` is on your session's PATH.
 
+## Packaging
+
+The CI matrix targets x86-64 packages for Kubuntu 26.04, Fedora 44 and Arch Linux. Install the downloaded file with the matching package manager so it brings in the Qt and KDE dependencies.
+
+| Distribution | Install command |
+| --- | --- |
+| Kubuntu 26.04 | `sudo apt install ./joplin-folio_*.deb` |
+| Fedora 44 | `sudo dnf install ./joplin-folio-*.rpm` |
+| Arch Linux | `sudo pacman -U joplin-folio-*.pkg.tar.zst` |
+
+The repository has no declared license. The RPM uses `NOASSERTION` and the Arch package uses `unknown` in its license metadata.
+
+Build and check all three packages locally with Docker and jq.
+
+```sh
+packaging/scripts/container-check.sh --version "$(jq -r .version package.json)" --output out/packages
+```
+
+Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Folio in a clean container. Set `FOLIO_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FOLIO_PACKAGE_JOBS=2` to limit local resource use.
+
 ## Contribute
 
 - **Tests.** `ctest --preset dev` runs every suite on the Qt offscreen platform with fixture data. The `folio.color-scheme` test also needs `dbus-run-session` and the KDE Plasma platform theme (plasma-integration).
 - **Commits.** Messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`fix: …`, `feat: …`); after `npm ci` a commit-msg hook checks them with commitlint, and so does CI.
-- **CI.** GitHub Actions runs `packaging/ci/check.sh` (build, QML lint, C++ format, tool checks and `ctest --preset dev`) on every pull request and main push, in the Kubuntu image from `packaging/ci/kubuntu.Dockerfile`, with the clang-format and shellcheck versions pinned in `tools/`. To run it locally: `docker build -f packaging/ci/kubuntu.Dockerfile -t folio-ci tools && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" folio-ci packaging/ci/check.sh`.
+- **CI.** GitHub Actions runs `packaging/ci/check.sh` (build, QML lint, C++ format, tool checks and `ctest --preset dev`) on every pull request and main push, in the Kubuntu image from `packaging/ci/kubuntu.Dockerfile`, with the clang-format and shellcheck versions pinned in `tools/`. To run it locally: `docker build -f packaging/ci/kubuntu.Dockerfile -t folio-ci tools && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" folio-ci packaging/ci/check.sh`. One more CI leg per package format runs `packaging/scripts/container-check.sh` (see [Packaging](#packaging)).
 - **Releases.** Each main push with a `feat`, `fix`, `perf`, `refactor`, `revert` or breaking commit, once CI passes, gets a semantic-release version: a `vX.Y.Z` tag, a CHANGELOG.md entry and a GitHub release with notes. The version lives in `package.json`; CMake reads it for the app and the AppStream file, and `-DFOLIO_VERSION=<version>` overrides it.
 - **Style.** `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The build writes a compilation database in `build/dev` for your IDE.
 - **Screenshots.** [docs/tools/design-capture](docs/tools/design-capture/README.md) captures every screen from a fixture library. The images above come from it.

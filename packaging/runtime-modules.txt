@@ -1,0 +1,26 @@
+# The QML modules and Qt plugins Folio loads at run time, which no linker dependency pulls in.
+# Each recipe declares the packages that ship them (debian/control Depends, the qt6qml()
+# Requires of the RPM spec, the PKGBUILD depends). packaging/scripts/check-package.sh checks
+# that each one is installed once the package alone is installed, below the qml_dir and
+# plugin_dir of packaging/formats.tsv, and that the installed app starts offscreen.
+# QtCore, QtMultimedia, QtQuick.Dialogs and org.kde.kirigamiaddons.formcard are the imports of
+# src/*.qml; org.kde.desktop is the style src/main.cpp selects. sqldrivers holds the search
+# index database driver, multimedia the video backend and iconengines the SVG icon engine.
+# kind	path
+qml	QtCore
+qml	QtMultimedia
+qml	QtQml
+qml	QtQml.Models
+qml	QtQml.WorkerScript
+qml	QtQuick
+qml	QtQuick.Controls
+qml	QtQuick.Dialogs
+qml	QtQuick.Layouts
+qml	QtQuick.Templates
+qml	QtQuick.Window
+qml	org.kde.desktop
+qml	org.kde.kirigami
+qml	org.kde.kirigamiaddons.formcard
+plugin	iconengines/libqsvgicon.so
+plugin	multimedia/libffmpegmediaplugin.so
+plugin	sqldrivers/libqsqlite.so
