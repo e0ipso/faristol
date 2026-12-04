@@ -132,6 +132,11 @@ TestCase {
     }
 
     function test_artworkFollowsLiveSchemeSwitch() {
+        const indexId = "33333333333333333333333333333333"
+        fixture.setNotebookList([
+            {id: folderId, title: title, parent_id: "", icon: "", deleted_time: 0},
+            {id: indexId, title: "Okapi index", parent_id: "", icon: "", deleted_time: 0}
+        ])
         win = folio.createObject(test)
         verify(win)
         const opened = win
@@ -148,7 +153,7 @@ TestCase {
 
         // Sidebar: open the notebook in dark, then switch to light while it is shown.
         win.openBook(win.byId.get(folderId))
-        tryVerify(() => win.book?.id === folderId && !win.pending)
+        tryVerify(() => win.book?.id === folderId && win.current?.id === noteId && !win.pending)
         const header = findChild(win.contentItem, "sidebarJacket")
         tryVerify(() => header.visible)
         const sidebar = findChild(win.contentItem, "notebookSidebar")
@@ -161,10 +166,16 @@ TestCase {
         // Search preview: preview the note in light, then switch to dark while it is shown.
         win.startSearch()
         const field = findChild(win.contentItem, "searchField")
+        tryCompare(field, "activeFocus", true)
         field.text = "okapi"
         tryCompare(win, "query", "okapi")
-        tryVerify(() => win.searchHits.some(hit => hit.id === noteId))
+        tryVerify(() => win.selectedSearchResult?.id === noteId
+                        && win.searchHits.some(hit => hit.id === indexId))
         keyClick(Qt.Key_Down)
+        compare(win.selectedSearchResult?.id, indexId)
+        keyClick(Qt.Key_Up)
+        compare(win.selectedSearchResult?.id, noteId)
+        tryVerify(() => win.searchPreviewNote?.id === noteId)
         tryVerify(() => win.previewBook?.id === folderId)
         const swatch = findChild(win.contentItem, "searchPreviewSwatch")
         tryVerify(() => swatch.visible)
