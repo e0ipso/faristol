@@ -1,8 +1,9 @@
 #pragma once
 #include "LibraryModel.h"
+#include "LibrarySource.h"
 #include "SearchIndex.h"
+#include <QQueue>
 
-class LibrarySource;
 class RemoteSearch;
 
 // The active library's metadata, search and note operations. Hosts choose and open the
@@ -41,7 +42,21 @@ public:
     Q_INVOKABLE void previewNote(const QString &id, int requestId);
     Q_INVOKABLE void loadNotebook(const QString &id, int requestId);
     Q_INVOKABLE void retrySearchLoad();
-    Q_INVOKABLE virtual void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits);
+    Q_INVOKABLE virtual void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0);
+
+    struct ApiWriteResult {
+        quint64 operationId;
+        LibrarySource::WriteStatus status;
+        QVariantMap note;
+        QByteArray etag;
+        QString reason;
+    };
+    using ApiWriteDone = std::function<void(ApiWriteResult)>;
+    // Capture the active library before authorizing a request. Pass that identity back when
+    // submitting it. The callback receives exactly one result, once the backend has settled.
+    // Edits use Joplin field names. The API's notebookId is passed as parent_id.
+    quint64 mutationLibraryId() const;
+    quint64 updateNoteFromApi(quint64 libraryId, const QString &id, const QByteArray &ifMatch, const QVariantMap &edits, ApiWriteDone done);
     Q_INVOKABLE void discardCreateDraft();
     // The ID of the open library's new note whose save was not confirmed, or an empty string.
     // Folio keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
@@ -69,18 +84,35 @@ Q_SIGNALS:
     void saved(QVariantMap note);
     void saveConflict(QString reason);
     void failed(QString reason);
+    void desktopSaveFinished(int requestId, QVariantMap note, QString reason, bool conflict);
+    void apiNoteChanged(QVariantMap note);
 
 protected:
     explicit LibraryOperations(const QString &indexDirectory, QObject *parent);
     // The desktop can watch more than one source. A source becomes active when it
     // begins delivering a library, so a failed connection leaves the previous one open.
     void attachSource(LibrarySource *source, std::function<QString()> indexName, RemoteSearch *remote = nullptr);
+    void finishDesktopSave(int requestId, const LibrarySource::WriteResult &result);
+    using MutationDone = std::function<void()>;
+    using RunMutation = std::function<void(LibrarySource *, LibrarySource::StillCurrent, MutationDone)>;
+    void enqueueMutation(quint64 libraryId, RunMutation run, MutationDone dropped);
 
 private:
     LibraryModel noteModel{LibraryModel::Kind::Notes, this};
     LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};
     SearchIndex index;
     LibrarySource *active = nullptr;
+    RemoteSearch *activeRemote = nullptr;
+    quint64 libraryId = 0;
+    quint64 nextApiOperation = 0;
+    struct Mutation {
+        quint64 libraryId;
+        RunMutation run;
+        MutationDone dropped;
+    };
+    QQueue<Mutation> mutations;
+    bool runningMutation = false;
+    bool drainingMutations = false;
     struct LoadProgress {
         bool loading = false;
         int loaded = 0;
@@ -93,6 +125,9 @@ private:
     void reconcileNotes(const QVariantList &updated, const QStringList &removed);
     void openIndex(LibrarySource *source, const QString &name, RemoteSearch *remote, const QVariantList &notes);
     void indexBodies(const QVariantMap &bodies);
+    void drainMutations();
+    void reconcileSavedNote(const QVariantMap &note);
+    void queueNoteWrite(quint64 libraryId, LibrarySource::NoteWrite write, LibrarySource::WriteDone done);
     static QVariantMap indexEntry(const QVariantMap &note);
     template<typename... Args>
     void relay(LibrarySource *source, void (LibrarySource::*from)(Args...), void (LibraryOperations::*to)(Args...));

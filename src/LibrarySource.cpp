@@ -1,8 +1,74 @@
 #include "LibrarySource.h"
 #include "SearchIndex.h"
+#include <QCryptographicHash>
+#include <QJsonDocument>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 
 using namespace Qt::StringLiterals;
+
+QByteArray LibrarySource::noteETag(const QVariantMap &note)
+{
+    const auto representation = QJsonDocument::fromVariant(note).toJson(QJsonDocument::Compact);
+    return '"' + QCryptographicHash::hash(representation, QCryptographicHash::Sha256).toHex() + '"';
+}
+
+bool LibrarySource::matchesRevision(const NoteWrite &write, const QVariantMap &note)
+{
+    if (write.fromApi)
+        return write.ifMatch == noteETag(note);
+    const auto version = write.original.value(u"updated_time"_s).toLongLong();
+    return version > 0 && version == note.value(u"updated_time"_s).toLongLong()
+        && write.original.value(u"title"_s).toString() == note.value(u"title"_s).toString()
+        && write.original.value(u"body"_s).toString() == note.value(u"body"_s).toString();
+}
+
+bool LibrarySource::supportsApiWrites() const
+{
+    return false;
+}
+
+bool LibrarySource::collectingLocalSave() const
+{
+    return collectingSave;
+}
+
+void LibrarySource::writeNote(NoteWrite write, StillCurrent, WriteDone done)
+{
+    WriteResult result{WriteStatus::BackendUnavailable, {}, tr("Folio could not save this note.")};
+    {
+        const QScopedValueRollback collecting(collectingSave, true);
+        const auto success = connect(this, &LibrarySource::saved, this, [&result](const QVariantMap &note) {
+            result = {WriteStatus::Confirmed, note, {}};
+        });
+        const auto conflict = connect(this, &LibrarySource::saveConflict, this, [&result](const QString &reason) {
+            result = {WriteStatus::StaleRevision, {}, reason};
+        });
+        const auto failure = connect(this, &LibrarySource::failed, this, [&result](const QString &reason) {
+            result.reason = reason;
+        });
+        saveNote(std::move(write.notebook), std::move(write.original), std::move(write.edits));
+        disconnect(success);
+        disconnect(conflict);
+        disconnect(failure);
+    }
+    done(std::move(result));
+}
+
+void LibrarySource::emitSaveResult(const WriteResult &result)
+{
+    switch (result.status) {
+    case WriteStatus::Confirmed:
+        Q_EMIT saved(result.note);
+        break;
+    case WriteStatus::StaleRevision:
+        Q_EMIT saveConflict(result.reason);
+        break;
+    default:
+        Q_EMIT failed(result.reason);
+        break;
+    }
+}
 
 QString LibrarySource::readOnlyReason(bool locked, qint64 markup, bool trashed, bool shared)
 {

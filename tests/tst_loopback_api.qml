@@ -524,7 +524,7 @@ TestCase {
         }
         const reads = requests("GET", notePath).slice(priorReads)
         compare(reads.length, 2)
-        verify(!reads[0].fields.split(",").includes("body"))
+        verify(reads[0].fields.split(",").includes("body"))
         verify(reads[1].fields.split(",").includes("body"))
         compare(requests("PUT", notePath).length, 1)
         compare(fixture.storedNote().title, data.committed ? title : originalTitle)

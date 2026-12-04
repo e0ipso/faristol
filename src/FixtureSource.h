@@ -33,7 +33,7 @@ protected:
     void listFolders(RowsReady ready, Failure failure) override;
     void listNotes(RowsReady ready, Failure failure) override;
     void searchBodies(QVariantList notes) override;
-    void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed) override;
+    void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed);
 
 private:
     QVariantList folders;

@@ -27,6 +27,39 @@ public:
     // Save: updates the note `original` with `edits`, or creates a note in `folder` when `original`
     // is empty. Runs the save preflight first. Emits saved or failed.
     Q_INVOKABLE virtual void saveNote(QString folder, QVariantMap original, QVariantMap edits) = 0;
+    enum class WriteStatus {
+        Confirmed,
+        StaleRevision,
+        PreconditionRequired,
+        InvalidRequest,
+        ItemNotFound,
+        ReadOnly,
+        InvalidParent,
+        BackendUnavailable,
+        WriteUnconfirmed,
+        LibraryChanged,
+    };
+    Q_ENUM(WriteStatus)
+    struct WriteResult {
+        WriteStatus status;
+        QVariantMap note;
+        QString reason;
+    };
+    struct NoteWrite {
+        QString notebook;
+        QString id;
+        QVariantMap original;
+        QVariantMap edits;
+        QByteArray ifMatch;
+        bool fromApi = false;
+    };
+    using WriteDone = std::function<void(WriteResult)>;
+    using StillCurrent = std::function<bool()>;
+    virtual void writeNote(NoteWrite write, StillCurrent current, WriteDone done);
+    virtual bool supportsApiWrites() const;
+    // The sample library and Scratchpad complete their legacy saves synchronously.
+    bool collectingLocalSave() const;
+    static QByteArray noteETag(const QVariantMap &note);
     // Forgets a new note whose save was not confirmed, so the next save creates a new one.
     Q_INVOKABLE virtual void discardCreateDraft() = 0;
     // The ID of the new note whose save was not confirmed, or an empty string. Joplin may have
@@ -110,6 +143,9 @@ public:
     static bool validResourceId(const QString &id);
 
 protected:
+    void emitSaveResult(const WriteResult &result);
+    static bool matchesRevision(const NoteWrite &write, const QVariantMap &note);
+
     // The stamps that setIndexedStamps gave, or null.
     std::shared_ptr<const IndexStamps> indexedStamps;
 
@@ -124,11 +160,6 @@ protected:
     // Search bodies: reads the bodies of these note rows and emits searchBodiesReady (see searchBodyEntry),
     // searchNotesReconciled and, last, searchLoadFinished.
     virtual void searchBodies(QVariantList notes) = 0;
-    // Save preflight: checks that the note `id` is still in `folder` at `version`, or, when `id`
-    // is empty, that `folder` still exists. Calls `proceed`, emits saveConflict when the note has a
-    // newer version, or emits failed.
-    virtual void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed) = 0;
-
     // Lists the folders, then the notes, and gives both lists to `listed`.
     void listLibrary(LibraryListed listed, Failure failure);
     // One searchBodiesReady entry for a note as the reader gets it, without a stamp.
@@ -139,4 +170,7 @@ protected:
     // temporary}. Library copies the file. When `temporary` is true, the file is the source's own
     // download and Library takes it over and removes it.
     static QVariantMap resourceFileEntry(const QString &id, const QVariantMap &metadata, const QString &file, bool temporary);
+
+private:
+    bool collectingSave = false;
 };

@@ -33,6 +33,8 @@ public:
     void loadNotebook(QString id, int requestId) override;
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
+    void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
+    bool supportsApiWrites() const override;
     void discardCreateDraft() override;
     QString unconfirmedNote() const override;
     // Joplin's REST rows carry the `editable` flag that noteForReader sets.
@@ -60,7 +62,6 @@ protected:
     void listFolders(RowsReady ready, Failure failure) override;
     void listNotes(RowsReady ready, Failure failure) override;
     void searchBodies(QVariantList notes) override;
-    void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed) override;
 
 private:
     struct Credentials {
@@ -108,10 +109,10 @@ private:
     // The running /search requests of each search channel.
     std::array<QList<CallHandle>, 2> searches;
     QJsonObject submittedCreate;
-    void createNote(const QString &folder, QJsonObject draft);
+    void createNote(const QString &folder, QJsonObject draft, StillCurrent current, WriteDone done);
     void
     pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page, std::shared_ptr<QVariantList> rows, RowsReady ready, Failure failure);
-    void preflight(const Credentials &connection, const QString &folder, const QString &id, qint64 version, std::function<void()> proceed);
+    void verifyNotebook(const Credentials &connection, const QString &folder, StillCurrent current, std::function<void()> proceed, WriteDone done);
     // Checks that the draft's note is still in the draft's notebook, then activates the library.
     void verifyDraft(const std::shared_ptr<LibraryLoad> &library, const QVariantList &folders);
     void activateLibrary(const LibraryLoad &library, const QVariantList &folders);

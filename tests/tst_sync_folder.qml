@@ -1440,6 +1440,82 @@ TestCase {
         fixture.clearSettings()
     }
 
+    function test_apiUpdateSettlesBeforeDesktopSave() {
+        const path = richFolder()
+        const name = packing + ".md"
+        fixture.writeSyncFile(path, archive + ".md", notebook(archive, "Archive", {}))
+        openFolderWindow(path)
+        win.openNoteInNotebook(win.notes.get(packing))
+        tryVerify(() => win.current?.id === packing && !win.pending)
+        const original = win.current
+        win.edit(false)
+        tryCompare(win, "editing", true)
+        const body = control("draftBody")
+        body.text = "My desktop draft"
+
+        fixture.watchSyncCreations(path, "", true)
+        const accepted = fixture.queueApiNoteUpdate(lib, original, {title: "API title"})
+        win.save()
+        const stale = fixture.queueApiNoteUpdate(lib, original, {title: "Stale API title"})
+        verify(win.pending)
+        compare(fixture.apiNoteResult(accepted).status, undefined)
+        tryVerify(() => !win.pending && win.saveConflicted)
+        tryVerify(() => fixture.apiNoteResult(stale).status === "StaleRevision")
+        const confirmed = fixture.apiNoteResult(accepted)
+        compare(confirmed.id, accepted)
+        compare(confirmed.status, "Confirmed")
+        compare(confirmed.note.title, "API title")
+        compare(confirmed.note.body, original.body)
+        verify(/^"[a-f0-9]{64}"$/.test(confirmed.etag))
+        compare(fixture.apiNoteResult(stale).id, stale)
+        compare(fixture.syncCreations(), [name])
+        compare(tempEntries(path), [])
+        compare(fixture.readSyncFile(path, name).split("\n")[0], "API title")
+        compare(win.notes.get(packing).title, "API title")
+        compare(body.text, "My desktop draft")
+        win.reloadNote()
+        tryVerify(() => !win.pending && !!win.reloadedDraft)
+        win.reapplyDraft()
+        const title = control("draftTitle")
+        compare(title.text, original.title)
+        title.text = confirmed.note.title
+        win.save()
+        tryVerify(() => !win.pending && !win.editing)
+        compare(win.current.title, "API title")
+        compare(win.current.body, "My desktop draft")
+
+        // A separate writer changes the body without advancing the timestamp.
+        const queued = fixture.queueApiNoteUpdate(lib, win.current, {title: "Reject this title"})
+        const outside = fixture.readSyncFile(path, name).replace("My desktop draft", "Changed at the source")
+        fixture.writeSyncFile(path, name, outside)
+        tryVerify(() => fixture.apiNoteResult(queued).status === "StaleRevision")
+        compare(fixture.readSyncFile(path, name), outside)
+        compare(tempEntries(path), [])
+
+        const moved = fixture.queueApiNoteUpdate(lib, loaded(packing), {parent_id: archive})
+        tryVerify(() => fixture.apiNoteResult(moved).status === "Confirmed")
+        compare(win.book.id, archive)
+        compare(win.current.body, "Changed at the source")
+        compare(property(fixture.readSyncFile(path, name), "parent_id"), archive)
+        compare(property(fixture.readSyncFile(path, name), "plugin_future_key"), "kept value")
+
+        win.startSearch()
+        control("searchField").text = "Changed at the source"
+        tryVerify(() => win.searchPreviewNote?.id === packing)
+        const indexed = fixture.queueApiNoteUpdate(lib, win.current, {body: "Changed at the source again"})
+        tryVerify(() => fixture.apiNoteResult(indexed).status === "Confirmed")
+        tryVerify(() => win.searchPreviewNote?.body === "Changed at the source again")
+        control("searchField").text = "source again"
+        tryVerify(() => win.searchResults.notes.some(row => row.id === packing))
+        win.closeSearch()
+
+        const oldLibrary = fixture.queueApiNoteUpdate(lib, win.current, {title: "Wrong library"})
+        compare(lib.openSyncFolder(richFolder()), "")
+        tryVerify(() => fixture.apiNoteResult(oldLibrary).status === "LibraryChanged")
+        compare(property(fixture.readSyncFile(path, name), "parent_id"), archive)
+        compare(fixture.readSyncFile(path, name).split("\n")[0], "API title")
+    }
+
     // JOPL-0154: an end-to-end encrypted sync folder stays read-only and says why.
     function test_encryptedFolderStaysReadOnlyInTheWindow() {
         const files = {}

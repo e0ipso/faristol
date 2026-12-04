@@ -84,7 +84,7 @@ public:
     // every save.
     Q_INVOKABLE QString openSyncFolder(const QString &path);
 
-    Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits) override;
+    Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0) override;
 
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
@@ -152,6 +152,15 @@ private:
     int attachmentCount = 0;
     // Attach requests that the active source has not answered, by request ID.
     QHash<int, LibrarySource *> attaching;
+    struct ResourceMutation {
+        LibrarySource *source;
+        quint64 library;
+        std::optional<int> attachment;
+        QString deletion;
+        MutationDone settled;
+    };
+    std::optional<ResourceMutation> resourceMutation;
+    void finishResourceCreate(LibrarySource *source, int requestId, const QVariantMap &resource, const QString &reason);
     // The resources that attachFile stored, by resourceKey. Only these may be deleted.
     QSet<QString> storedResources;
 

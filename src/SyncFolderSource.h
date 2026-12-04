@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QMutex>
 #include <QPromise>
+#include <QSet>
 #include <functional>
 #include <optional>
 
@@ -52,6 +53,8 @@ public:
     void loadNotebook(QString id, int requestId) override;
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
+    void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
+    bool supportsApiWrites() const override;
     void discardCreateDraft() override;
     QString unconfirmedNote() const override;
     bool editable(const QVariantMap &note) const override;
@@ -77,13 +80,13 @@ public:
     // The item file content of a new resource, as Joplin writes one: the title line, then every
     // property a Joplin resource has, in Joplin's order, and no final newline.
     static QByteArray newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time);
-    static std::optional<QByteArray> editedNoteContent(const QByteArray &content, const QString &title, const QString &body, qint64 time);
+    static std::optional<QByteArray>
+    editedNoteContent(const QByteArray &content, const QString &title, const QString &body, qint64 time, const QString &parent = {});
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;
     void listNotes(RowsReady ready, Failure failure) override;
     void searchBodies(QVariantList notes) override;
-    void savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed) override;
 
 private:
     QString path;
@@ -145,6 +148,7 @@ private:
     QFutureWatcher<void> *searching = nullptr;
     // The notes whose bodies the last search body read could not read, for retrySearchLoad.
     QStringList searchFailed;
+    QSet<QString> writtenDuringSearch;
     // A note file as a worker read it. `stamp` is the file's stamp, or nothing when the file
     // changed during the read.
     struct NoteRead {
@@ -200,19 +204,16 @@ private:
         QByteArray content;
         Item item;
     };
-    // Save preflight: reads the note `id` in `folder` at `version` again, or the notebook
-    // `folder` when `id` is empty. Emits failed or saveConflict and returns nothing when Folio
-    // must not write.
-    std::optional<ItemFile> verifyTarget(const QString &folder, const QString &id, qint64 version);
-    void updateNote(const ItemFile &note, const QVariantMap &edits);
-    void createNote(const QString &folder, const QString &title, const QString &body);
-    // Writes `content` as the item file `id` through temp/, then reads it back. Emits saved and
-    // returns true only when the file holds exactly `content`; otherwise emits failed.
-    bool writeNote(const QString &id, const QByteArray &content, const QFileInfo &previous);
+    std::optional<ItemFile> readTarget(const QString &id) const;
+    bool writableNotebook(const QString &id) const;
+    WriteResult updateNote(const NoteWrite &write);
+    WriteResult createNote(const QString &folder, const QString &title, const QString &body);
+    // Checks the preflight bytes again before replacing the file, then verifies the saved bytes.
+    WriteResult commitNote(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before);
     // Writes `content` as the file `name`, a path in the folder, through temp/ in one rename. When
     // the file exists, `previous` describes it: the new file keeps its permissions and gets a later
     // mtime. Returns false, and removes the temporary file, when a step fails.
-    bool replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous) const;
+    bool replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous, std::function<bool()> unchanged = {}) const;
     // Stores a new resource and returns {id, title, mime}, or {reason} when it fails.
     QVariantMap writeResource(const QByteArray &data, const QVariantMap &file) const;
     // The resource deletes whose check runs on a worker thread. close cancels them.

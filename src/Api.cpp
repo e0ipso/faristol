@@ -48,7 +48,8 @@ bool matchesSavedNote(const QJsonObject &note, const QJsonObject &expected)
     return validNoteDetails(note) && note[u"id"_s] == expected[u"id"_s] && note[u"parent_id"_s] == expected[u"parent_id"_s]
         && note[u"title"_s] == expected[u"title"_s] && note[u"body"_s] == expected[u"body"_s]
         && note[u"updated_time"_s].toInteger() >= expected[u"updated_time"_s].toInteger() && note[u"markup_language"_s].toInteger() == 1
-        && note[u"encryption_applied"_s].toInteger() == 0 && note[u"is_locked"_s].toInteger() == 0 && note[u"deleted_time"_s].toInteger() == 0;
+        && note[u"encryption_applied"_s].toInteger() == 0 && note[u"is_locked"_s].toInteger() == 0 && note[u"deleted_time"_s].toInteger() == 0
+        && note[u"share_id"_s].toString().isEmpty();
 }
 
 QVariantMap noteForReader(const QJsonObject &note)
@@ -828,100 +829,162 @@ void Api::loadNotebook(QString id, int requestId)
 }
 void Api::saveNote(QString folder, QVariantMap original, QVariantMap edits)
 {
-    const bool creating = original.isEmpty();
+    const auto id = original.value(u"id"_s).toString();
+    writeNote(
+        {std::move(folder), id, std::move(original), std::move(edits), {}, false},
+        [] {
+            return true;
+        },
+        [this](const WriteResult &result) {
+            emitSaveResult(result);
+        });
+}
+
+bool Api::supportsApiWrites() const
+{
+    return true;
+}
+
+void Api::writeNote(NoteWrite write, StillCurrent current, WriteDone done)
+{
     const auto connection = credentials;
-    auto expected = QJsonObject::fromVariantMap(original);
-    const auto id = expected[u"id"_s].toString();
-    const auto version = expected[u"updated_time"_s].toInteger();
-    QJsonObject change;
+    const auto revision = libraryRevision;
+    const auto stillCurrent = [this, current, revision]() {
+        return current() && libraryRevision == revision;
+    };
+    const auto unavailable = [done](int status) {
+        done({status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, requestFailureMessage(status)});
+    };
+    const auto changed = [this, done]() {
+        done({WriteStatus::LibraryChanged, {}, tr("The Joplin library changed before Folio could save this note.")});
+    };
+    QJsonObject edits;
     for (const auto &field : {u"title"_s, u"body"_s}) {
-        if (edits.contains(field)) {
-            const auto value = QJsonValue::fromVariant(edits.value(field));
-            change.insert(field, value);
-            expected.insert(field, value);
-        }
+        if (write.edits.contains(field))
+            edits.insert(field, QJsonValue::fromVariant(write.edits.value(field)));
     }
-    if ((!creating && id.isEmpty()) || change.isEmpty() || !expected[u"title"_s].isString() || !expected[u"body"_s].isString()) {
-        Q_EMIT failed(tr("The draft is missing its original note or edited content."));
+    if (write.fromApi && write.edits.contains(u"parent_id"_s))
+        edits.insert(u"parent_id"_s, QJsonValue::fromVariant(write.edits.value(u"parent_id"_s)));
+    const auto title = edits.value(u"title"_s);
+    const auto body = edits.value(u"body"_s);
+    const bool creating = !write.fromApi && write.original.isEmpty();
+    if ((!creating && write.id.isEmpty()) || edits.isEmpty() || (edits.contains(u"title"_s) && !title.isString())
+        || (edits.contains(u"body"_s) && !body.isString()) || (creating && (!title.isString() || !body.isString()))) {
+        done({WriteStatus::InvalidRequest, {}, tr("The draft is missing its original note or edited content.")});
         return;
     }
     if (creating) {
-        createNote(folder, change);
+        createNote(write.notebook, std::move(edits), stillCurrent, std::move(done));
         return;
     }
-    expected.insert(u"parent_id"_s, folder);
 
-    auto unconfirmed = [this]() {
-        Q_EMIT failed(tr("Joplin did not confirm the save. Check the note in Joplin before retrying."));
+    const QString path = u"notes/"_s + write.id;
+    const auto unconfirmed = [this, done]() {
+        done({WriteStatus::WriteUnconfirmed, {}, tr("Joplin did not confirm the save. Check the note in Joplin before retrying.")});
     };
-    auto confirmByReading = [this, connection, id, expected, unconfirmed, version]() {
+    const auto preflight = [=, this]() {
         request(
             connection,
-            u"notes/"_s + id,
+            path,
             noteFields,
             0,
             "GET",
             {},
-            [this, expected, unconfirmed, version](QJsonObject note) {
-                if (matchesSavedNote(note, expected) && note[u"updated_time"_s].toInteger() > version)
-                    Q_EMIT saved(noteForReader(note));
-                else
-                    unconfirmed();
+            [=, this](QJsonObject head) {
+                if (!stillCurrent()) {
+                    changed();
+                    return;
+                }
+                if (!validNoteDetails(head) || head[u"id"_s].toString() != write.id) {
+                    done({WriteStatus::BackendUnavailable, {}, tr("The draft’s original note could not be verified in its notebook.")});
+                    return;
+                }
+                const auto note = noteForReader(head);
+                if (!matchesRevision(write, note)) {
+                    done({WriteStatus::StaleRevision,
+                          {},
+                          tr("This note changed in Joplin, so Folio did not save it. Reload to see the current version. Your draft stays available.")});
+                    return;
+                }
+                if (!editable(note)) {
+                    done({WriteStatus::ReadOnly, {}, tr("Folio cannot save this note. Edit it in Joplin Desktop.")});
+                    return;
+                }
+                if (!write.fromApi && head[u"parent_id"_s].toString() != write.notebook) {
+                    done({WriteStatus::StaleRevision, {}, tr("This note moved in Joplin. Reload to see the current version. Your draft stays available.")});
+                    return;
+                }
+                auto expected = head;
+                for (auto it = edits.constBegin(); it != edits.constEnd(); ++it)
+                    expected.insert(it.key(), it.value());
+                const auto confirm = [=, this]() {
+                    request(
+                        connection,
+                        path,
+                        noteFields,
+                        0,
+                        "GET",
+                        {},
+                        [=](QJsonObject saved) {
+                            if (stillCurrent() && matchesSavedNote(saved, expected)
+                                && saved[u"updated_time"_s].toInteger() > head[u"updated_time"_s].toInteger()) {
+                                done({WriteStatus::Confirmed, noteForReader(saved), {}});
+                            } else {
+                                unconfirmed();
+                            }
+                        },
+                        [unconfirmed](int) {
+                            unconfirmed();
+                        });
+                };
+                request(
+                    connection,
+                    path,
+                    {},
+                    0,
+                    "PUT",
+                    edits,
+                    [confirm](QJsonObject) {
+                        confirm();
+                    },
+                    [=](int status) {
+                        if (status && status / 100 != 2 && status < 500)
+                            unavailable(status);
+                        else
+                            confirm();
+                    });
             },
-            [unconfirmed](int) {
-                unconfirmed();
-            });
+            unavailable);
     };
-    auto write = [=, this]() {
-        request(
-            connection,
-            u"notes/"_s + id,
-            {},
-            0,
-            "PUT",
-            change,
-            [=, this](QJsonObject note) {
-                if (matchesSavedNote(note, expected))
-                    Q_EMIT saved(noteForReader(note));
-                else
-                    confirmByReading();
-            },
-            [=, this](int status) {
-                if (status && status / 100 != 2 && status < 500)
-                    requestFailed(status);
-                else
-                    confirmByReading();
-            });
-    };
-    preflight(connection, folder, id, version, write);
+    const auto destination = edits.value(u"parent_id"_s).toString();
+    if (destination.isEmpty())
+        preflight();
+    else
+        verifyNotebook(connection, destination, stillCurrent, preflight, done);
 }
-void Api::savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed)
+
+void Api::verifyNotebook(const Credentials &connection, const QString &folder, StillCurrent current, std::function<void()> proceed, WriteDone done)
 {
-    preflight(credentials, folder, id, version, std::move(proceed));
-}
-void Api::preflight(const Credentials &connection, const QString &folder, const QString &id, qint64 version, std::function<void()> proceed)
-{
-    if (id.isEmpty()) {
-        request(connection, u"folders/"_s + folder, u"id,deleted_time"_s, 0, "GET", {}, [this, folder, proceed](QJsonObject head) {
-            if (folder.isEmpty() || head[u"id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0) {
-                Q_EMIT failed(tr("The draft’s original notebook could not be verified in Joplin."));
-                return;
+    request(
+        connection,
+        u"folders/"_s + folder,
+        u"id,deleted_time,encryption_applied,share_id"_s,
+        0,
+        "GET",
+        {},
+        [=, this](QJsonObject head) {
+            if (!current()) {
+                done({WriteStatus::LibraryChanged, {}, tr("The Joplin library changed before Folio could save this note.")});
+            } else if (folder.isEmpty() || head[u"id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0
+                       || head[u"encryption_applied"_s].toInteger() != 0 || !head[u"share_id"_s].toString().isEmpty()) {
+                done({WriteStatus::InvalidParent, {}, tr("The draft’s notebook could not be verified in Joplin.")});
+            } else {
+                proceed();
             }
-            proceed();
+        },
+        [this, done](int status) {
+            done({status == 404 ? WriteStatus::InvalidParent : WriteStatus::BackendUnavailable, {}, requestFailureMessage(status)});
         });
-        return;
-    }
-    request(connection, u"notes/"_s + id, u"id,parent_id,updated_time,deleted_time"_s, 0, "GET", {}, [this, folder, id, version, proceed](QJsonObject head) {
-        if (folder.isEmpty() || head[u"id"_s].toString() != id || head[u"parent_id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0) {
-            Q_EMIT failed(tr("The draft’s original note could not be verified in its notebook."));
-            return;
-        }
-        if (version <= 0 || head[u"updated_time"_s].toInteger() != version) {
-            Q_EMIT saveConflict(tr("This note changed in Joplin, so Folio did not save it. Reload to see the current version. Your draft stays available."));
-            return;
-        }
-        proceed();
-    });
 }
 bool Api::editable(const QVariantMap &note) const
 {
@@ -954,7 +1017,7 @@ void Api::disconnectLibrary()
     ++libraryRevision;
 }
 
-void Api::createNote(const QString &folder, QJsonObject draft)
+void Api::createNote(const QString &folder, QJsonObject draft, StillCurrent current, WriteDone done)
 {
     const bool retrying = !submittedCreate.isEmpty();
     const auto id = retrying ? submittedCreate[u"id"_s].toString() : QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
@@ -962,15 +1025,15 @@ void Api::createNote(const QString &folder, QJsonObject draft)
     draft.insert(u"parent_id"_s, folder);
 
     const auto connection = credentials;
-    auto unconfirmed = [this](int status) {
-        if (status == 401 || status == 403)
-            Q_EMIT failed(tr("Joplin rejected the request. Check the authorization token and retry Save to confirm the new note."));
-        else
-            Q_EMIT failed(tr("Joplin did not confirm the new note. Retry Save to check its status."));
+    auto unconfirmed = [this, done](int status) {
+        const auto reason = status == 401 || status == 403
+            ? tr("Joplin rejected the request. Check the authorization token and retry Save to confirm the new note.")
+            : tr("Joplin did not confirm the new note. Retry Save to check its status.");
+        done({WriteStatus::WriteUnconfirmed, {}, reason});
     };
-    auto confirm = [this](const QJsonObject &note) {
+    auto confirm = [this, done](const QJsonObject &note) {
         discardCreateDraft();
-        Q_EMIT saved(noteForReader(note));
+        done({WriteStatus::Confirmed, noteForReader(note), {}});
     };
     auto readBack = [=, this](const QJsonObject &expected, RequestFailure onFailure) {
         request(
@@ -981,7 +1044,7 @@ void Api::createNote(const QString &folder, QJsonObject draft)
             "GET",
             {},
             [=](QJsonObject note) {
-                if (matchesSavedNote(note, expected))
+                if (current() && matchesSavedNote(note, expected))
                     confirm(note);
                 else
                     unconfirmed(0);
@@ -989,29 +1052,31 @@ void Api::createNote(const QString &folder, QJsonObject draft)
             onFailure);
     };
     auto write = [=, this]() {
-        preflight(connection, folder, {}, 0, [=, this]() {
-            submittedCreate = draft;
-            request(
-                connection,
-                u"notes"_s,
-                {},
-                0,
-                "POST",
-                draft,
-                [=](QJsonObject note) {
-                    if (matchesSavedNote(note, draft))
-                        confirm(note);
-                    else
+        verifyNotebook(
+            connection,
+            folder,
+            current,
+            [=, this]() {
+                submittedCreate = draft;
+                request(
+                    connection,
+                    u"notes"_s,
+                    {},
+                    0,
+                    "POST",
+                    draft,
+                    [=](QJsonObject) {
                         readBack(draft, unconfirmed);
-                },
-                unconfirmed);
-        });
+                    },
+                    unconfirmed);
+            },
+            done);
     };
 
     if (retrying) {
         // Compare with the last POST. The draft's text may have changed since that request.
         readBack(submittedCreate, [=](int status) {
-            if (status == 404)
+            if (status == 404 && current())
                 write();
             else
                 unconfirmed(status);

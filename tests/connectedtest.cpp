@@ -20,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMap>
+#include <QMetaEnum>
 #include <QMimeData>
 #include <QNetworkProxy>
 #include <QPointer>
@@ -502,6 +503,34 @@ public:
         return stored.toVariantMap();
     }
 
+    Q_INVOKABLE QString queueApiNoteUpdate(QObject *library, const QVariantMap &original, const QVariantMap &edits)
+    {
+        auto *operations = qobject_cast<LibraryOperations *>(library);
+        if (!operations)
+            qFatal("Expected Folio library operations");
+        const auto id = operations->updateNoteFromApi(operations->mutationLibraryId(),
+                                                      original.value(u"id"_s).toString(),
+                                                      LibrarySource::noteETag(original),
+                                                      edits,
+                                                      [self = QPointer<ConnectedFixture>(this)](LibraryOperations::ApiWriteResult result) {
+                                                          if (!self)
+                                                              return;
+                                                          const auto key = QString::number(result.operationId);
+                                                          const auto status = QMetaEnum::fromType<LibrarySource::WriteStatus>().valueToKey(int(result.status));
+                                                          self->apiResults.insert(key,
+                                                                                  QVariantMap{{u"id"_s, key},
+                                                                                              {u"status"_s, QString::fromLatin1(status)},
+                                                                                              {u"note"_s, result.note},
+                                                                                              {u"etag"_s, QString::fromLatin1(result.etag)}});
+                                                      });
+        return QString::number(id);
+    }
+
+    Q_INVOKABLE QVariantMap apiNoteResult(const QString &id) const
+    {
+        return apiResults.value(id);
+    }
+
     Q_INVOKABLE void setSecondNote(QVariantMap note)
     {
         secondNote = QJsonObject::fromVariantMap(note);
@@ -897,13 +926,14 @@ public:
     // Records the names of the files that are created in a directory of a disposable sync folder
     // (Linux inotify), until syncCreations reads them. A failed save removes its temporary file,
     // so this is how a test learns the ID of a note that Folio tried to write.
-    Q_INVOKABLE void watchSyncCreations(const QString &folder, const QString &name)
+    Q_INVOKABLE void watchSyncCreations(const QString &folder, const QString &name, bool replacement = false)
     {
         if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
             qFatal("Only disposable sync folders are watched");
         stopWatchingSyncCreations();
         creationWatch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-        if (creationWatch < 0 || inotify_add_watch(creationWatch, QFile::encodeName(QDir(folder).filePath(name)).constData(), IN_CREATE) < 0)
+        const auto mask = replacement ? IN_MOVED_TO : IN_CREATE;
+        if (creationWatch < 0 || inotify_add_watch(creationWatch, QFile::encodeName(QDir(folder).filePath(name)).constData(), mask) < 0)
             qFatal("Could not watch a disposable sync folder");
     }
 
@@ -1546,6 +1576,7 @@ private:
     bool denyDetails = false;
     QString handoff;
     QTemporaryDir syncFolders;
+    QHash<QString, QVariantMap> apiResults;
     QTemporaryDir emptyBin;
     const QByteArray originalPath = qgetenv("PATH");
     int syncFolderCount = 0;

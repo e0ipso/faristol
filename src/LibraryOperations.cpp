@@ -1,5 +1,8 @@
 #include "LibraryOperations.h"
-#include "LibrarySource.h"
+#include <QPointer>
+#include <QRegularExpression>
+#include <QScopedValueRollback>
+#include <QTimer>
 
 using namespace Qt::StringLiterals;
 
@@ -62,7 +65,10 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
         openIndex(source, indexName(), remote, noteModel.rows());
         Q_EMIT libraryListed();
     });
-    connect(source, &LibrarySource::failed, this, &LibraryOperations::failed);
+    connect(source, &LibrarySource::failed, this, [this, source](const QString &reason) {
+        if (!source->collectingLocalSave())
+            Q_EMIT failed(reason);
+    });
     connect(source, &LibrarySource::loadProgress, this, [this](bool loading, int loaded, int total) {
         const LoadProgress next{loading, loading ? loaded : 0, loading ? total : 0};
         if (next == load)
@@ -109,22 +115,23 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
     relay(source, &LibrarySource::notePreviewReady, &LibraryOperations::notePreviewReady);
     relay(source, &LibrarySource::notePreviewFailed, &LibraryOperations::notePreviewFailed);
     relay(source, &LibrarySource::notebookResolved, &LibraryOperations::notebookResolved);
-    // A saved note's row changes, or a new note's row comes first, before the window hears of it.
-    connect(source, &LibrarySource::saved, this, [this, source, remote](const QVariantMap &note) {
-        if (source != active)
+    connect(source, &LibrarySource::saved, this, [this, source](const QVariantMap &note) {
+        if (source != active || source->collectingLocalSave())
             return;
-        noteModel.upsert(note);
-        recordNote(note);
-        // The service searches its own copy, which the save changed (JOPL-0213).
-        if (remote)
-            index.notesEdited();
+        reconcileSavedNote(note);
         Q_EMIT saved(note);
     });
-    relay(source, &LibrarySource::saveConflict, &LibraryOperations::saveConflict);
+    connect(source, &LibrarySource::saveConflict, this, [this, source](const QString &reason) {
+        if (source == active && !source->collectingLocalSave())
+            Q_EMIT saveConflict(reason);
+    });
 }
 
 void LibraryOperations::start(LibrarySource *source, RemoteSearch *remote, const QVariantList &folders, const QVariantList &notes)
 {
+    // A source object can be reused for a different connection or sync target.
+    if (active == source)
+        ++libraryId;
     activate(source, remote);
     notebookModel.reset(folders);
     noteModel.reset(notes);
@@ -251,7 +258,9 @@ void LibraryOperations::activate(LibrarySource *source, RemoteSearch *remote)
 {
     if (active == source)
         return;
+    ++libraryId;
     active = source;
+    activeRemote = remote;
     index.setRemote(remote);
     // With no library open, no rows show. A library that becomes active sets its rows next.
     if (!source) {
@@ -321,12 +330,144 @@ void LibraryOperations::retrySearchLoad()
         active->retrySearchLoad();
 }
 
-void LibraryOperations::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits)
+quint64 LibraryOperations::mutationLibraryId() const
 {
-    if (active)
-        active->saveNote(folder, original, edits);
+    return active ? libraryId : 0;
+}
+
+void LibraryOperations::enqueueMutation(quint64 expectedLibrary, RunMutation run, MutationDone dropped)
+{
+    mutations.enqueue({expectedLibrary, std::move(run), std::move(dropped)});
+    drainMutations();
+}
+
+void LibraryOperations::drainMutations()
+{
+    if (drainingMutations)
+        return;
+    const QScopedValueRollback draining(drainingMutations, true);
+    while (!runningMutation && !mutations.isEmpty()) {
+        const auto mutation = mutations.dequeue();
+        if (!active || mutation.libraryId != libraryId) {
+            mutation.dropped();
+            continue;
+        }
+        runningMutation = true;
+        const QPointer<LibraryOperations> self(this);
+        mutation.run(
+            active,
+            [self, expected = mutation.libraryId]() {
+                return self && self->mutationLibraryId() == expected;
+            },
+            [self]() {
+                if (self) {
+                    self->runningMutation = false;
+                    self->drainMutations();
+                }
+            });
+    }
+}
+
+void LibraryOperations::reconcileSavedNote(const QVariantMap &note)
+{
+    noteModel.upsert(note);
+    recordNote(note);
+    if (activeRemote)
+        index.notesEdited();
+}
+
+void LibraryOperations::queueNoteWrite(quint64 expectedLibrary, LibrarySource::NoteWrite write, LibrarySource::WriteDone done)
+{
+    using Status = LibrarySource::WriteStatus;
+    using Result = LibrarySource::WriteResult;
+    const auto changed = [this, expectedLibrary]() -> Result {
+        if (!expectedLibrary)
+            return {Status::BackendUnavailable, {}, tr("No library is open, so Folio cannot save this note.")};
+        return {Status::LibraryChanged, {}, tr("The library changed before Folio could confirm the save.")};
+    };
+    enqueueMutation(
+        expectedLibrary,
+        [this, write, done, changed](LibrarySource *source, LibrarySource::StillCurrent current, MutationDone settled) {
+            const auto finish = [self = QPointer<LibraryOperations>(this), current, settled, done, changed, fromApi = write.fromApi](Result result) {
+                if (!self)
+                    return;
+                if (!current() && result.status != Status::WriteUnconfirmed)
+                    result = changed();
+                if (result.status == Status::Confirmed) {
+                    self->reconcileSavedNote(result.note);
+                    if (fromApi)
+                        Q_EMIT self->apiNoteChanged(result.note);
+                }
+                done(std::move(result));
+                settled();
+            };
+            const auto run = [source, write, current, finish, changed]() {
+                if (current())
+                    source->writeNote(write, current, finish);
+                else
+                    finish(changed());
+            };
+            // External callers get their admission ID before backend work or completion.
+            if (write.fromApi)
+                QTimer::singleShot(0, this, run);
+            else
+                run();
+        },
+        [done, changed]() {
+            done(changed());
+        });
+}
+
+void LibraryOperations::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId)
+{
+    const LibrarySource::NoteWrite write{folder, original.value(u"id"_s).toString(), original, edits, {}, false};
+    queueNoteWrite(mutationLibraryId(), write, [this, requestId](const LibrarySource::WriteResult &result) {
+        finishDesktopSave(requestId, result);
+    });
+}
+
+void LibraryOperations::finishDesktopSave(int requestId, const LibrarySource::WriteResult &result)
+{
+    using Status = LibrarySource::WriteStatus;
+    if (result.status == Status::Confirmed)
+        Q_EMIT saved(result.note);
+    else if (result.status == Status::StaleRevision)
+        Q_EMIT saveConflict(result.reason);
     else
-        Q_EMIT failed(tr("No library is open, so Folio cannot save this note."));
+        Q_EMIT failed(result.reason);
+    Q_EMIT desktopSaveFinished(requestId, result.note, result.reason, result.status == Status::StaleRevision);
+}
+
+quint64 LibraryOperations::updateNoteFromApi(quint64 expectedLibrary, const QString &id, const QByteArray &ifMatch, const QVariantMap &edits, ApiWriteDone done)
+{
+    using Status = LibrarySource::WriteStatus;
+    const auto operationId = ++nextApiOperation;
+    const auto reply = [operationId, done = std::move(done)](const LibrarySource::WriteResult &result) {
+        done({operationId, result.status, result.note, result.note.isEmpty() ? QByteArray() : LibrarySource::noteETag(result.note), result.reason});
+    };
+    const auto reject = [this, reply](Status status, const QString &why) {
+        QTimer::singleShot(0, this, [reply, status, why]() {
+            reply({status, {}, why});
+        });
+    };
+    static const QRegularExpression revision(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
+    if (!active || expectedLibrary != mutationLibraryId() || !active->supportsApiWrites())
+        reject(Status::BackendUnavailable, tr("The selected library is unavailable."));
+    else if (ifMatch.isNull())
+        reject(Status::PreconditionRequired, tr("The note revision is required."));
+    else if (!revision.match(QString::fromLatin1(ifMatch)).hasMatch() || !LibrarySource::validResourceId(id) || edits.isEmpty())
+        reject(Status::InvalidRequest, tr("The note update or revision is invalid."));
+    else {
+        for (auto it = edits.cbegin(); it != edits.cend(); ++it) {
+            if ((it.key() != u"title" && it.key() != u"body" && it.key() != u"parent_id") || it.value().typeId() != QMetaType::QString
+                || (it.key() == u"parent_id" && !LibrarySource::validResourceId(it.value().toString()))) {
+                reject(Status::InvalidRequest, tr("The note update is invalid."));
+                return operationId;
+            }
+        }
+        queueNoteWrite(expectedLibrary, {{}, id, {}, edits, ifMatch, true}, reply);
+    }
+    return operationId;
 }
 
 void LibraryOperations::discardCreateDraft()

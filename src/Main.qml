@@ -72,6 +72,8 @@ C.ApplicationWindow {
     property var current: null
     property var openingNote: null
     property int noteOpenRequestId: 0
+    property int saveRequestId: 0
+    property int pendingSaveId: 0
     readonly property bool noteOpenFailed: openingNote?.failed === true
     readonly property var readerNote: current ?? openingNote?.summary ?? null
     // The note last read in the open library, for Resume. A sync folder or Joplin service library
@@ -1591,6 +1593,8 @@ C.ApplicationWindow {
         problem = ""
         win.viewLibrary.updateNoteSummary(note)
         win.viewLibrary.recordNote(note)
+        if (win.book?.id !== note.parent_id && win.hasBook(note.parent_id))
+            win.book = win.bookById(note.parent_id)
         current = note
         titleInput.text = note.title
         bodyInput.text = typeof note.body === "string" ? note.body : ""
@@ -1642,8 +1646,12 @@ C.ApplicationWindow {
         if(creating||titleChanged)changes.title=titleInput.text.trim()
         if(creating||bodyChanged)changes.body=bodyInput.text
         const original=creating?{}:current
-        pending=true
-        win.viewLibrary.saveNote(book.id,original,changes)
+        submitSave(book.id, original, changes)
+    }
+    function submitSave(notebookId, original, changes) {
+        pending = true
+        pendingSaveId = ++saveRequestId
+        win.viewLibrary.saveNote(notebookId, original, changes, pendingSaveId)
     }
     // Library has already put the saved note in the note rows and the search index.
     function applySave(n){
@@ -1816,7 +1824,7 @@ C.ApplicationWindow {
     function saveImport() {
         const request = importRequest
         const body = request.total ? importer.wordFile.linkImages(request.body, request.links) : request.body
-        win.viewLibrary.saveNote(request.notebookId, {}, {title: request.title, body: body})
+        submitSave(request.notebookId, {}, {title: request.title, body: body})
     }
     function finishImport(n) {
         const skipped = importRequest ? importRequest.total - Object.keys(importRequest.links).length : 0
@@ -1934,6 +1942,7 @@ C.ApplicationWindow {
             } else {
                 win.book=null;win.current=null
             }
+            win.pendingSaveId = 0
             win.pending=false
             if(connected)connection.close()
         }
@@ -2010,15 +2019,46 @@ C.ApplicationWindow {
             win.pending = false
             retryOpen.forceActiveFocus(Qt.TabFocusReason)
         }
-        function onSaved(n){
-            if(win.importing){win.finishImport(n);return}
-            win.pending=false;win.applySave(n)
+        function onDesktopSaveFinished(requestId, note, reason, conflict) {
+            if (!requestId || requestId !== win.pendingSaveId)
+                return
+            win.pendingSaveId = 0
+            win.pending = false
+            if (win.importing) {
+                if (reason)
+                    win.failImport(reason)
+                else
+                    win.finishImport(note)
+            } else if (reason) {
+                if (conflict)
+                    win.saveConflicted = win.editing && !win.creating
+                win.problem = reason
+            } else {
+                win.applySave(note)
+            }
         }
-        function onSaveConflict(reason){
-            if(win.importing){win.failImport(reason);return}
-            win.pending=false
-            win.saveConflicted=win.editing&&!win.creating
-            win.problem=reason
+        function onApiNoteChanged(note) {
+            if (win.searchActive && win.searchSelection?.kind === "note" && win.searchSelection.id === note.id) {
+                ++win.searchPreviewRequest
+                win.searchPreviewNote = note
+                win.searchPreviewLoading = false
+                win.searchPreviewError = ""
+            }
+            if (win.current?.id !== note.id)
+                return
+            if (win.editing) {
+                if (!win.creating && !win.pending) {
+                    win.saveConflicted = true
+                    win.problem = qsTr("This note changed while you were editing. Reload to see the current version. Your draft stays available.")
+                }
+                return
+            }
+            if (win.book?.id !== note.parent_id && win.hasBook(note.parent_id)) {
+                win.showBook(win.bookById(note.parent_id))
+                win.readNote(note)
+            } else {
+                win.current = note
+            }
         }
         function onResourceCreated(requestId, resource) {
             if (!win.finishImportImage(requestId, resource))
@@ -2029,6 +2069,8 @@ C.ApplicationWindow {
                 win.finishAttach(requestId, null, reason)
         }
         function onFailed(reason){
+            if (win.pendingSaveId)
+                return
             if(win.importing){win.failImport(reason);return}
             win.pending=false
             if(connection.visible)connection.problem=reason

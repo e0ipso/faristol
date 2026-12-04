@@ -15,6 +15,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -121,27 +122,41 @@ void Library::attach(LibrarySource *source, RemoteSearch *remote)
             settleResource(source, id, ready);
         }
     });
-    // An answer reaches QML only from the source that took the request, while it is still active.
-    connect(source, &LibrarySource::resourceCreated, this, [this, source](int requestId, QVariantMap resource) {
-        if (attaching.value(requestId) != source)
-            return;
-        attaching.remove(requestId);
-        storedResources.insert(resourceKey(source, resource.value(u"id"_s).toString()));
-        Q_EMIT resourceCreated(requestId, resource);
+    connect(source, &LibrarySource::resourceCreated, this, [this, source](int requestId, const QVariantMap &resource) {
+        finishResourceCreate(source, requestId, resource, {});
     });
     connect(source, &LibrarySource::resourceCreateFailed, this, [this, source](int requestId, const QString &reason) {
-        if (attaching.value(requestId) != source)
-            return;
-        attaching.remove(requestId);
-        Q_EMIT resourceCreateFailed(requestId, reason);
+        finishResourceCreate(source, requestId, {}, reason);
     });
     connect(source, &LibrarySource::resourceDeleted, this, [this, source](const QString &id, bool deleted) {
-        if (source == activeSource())
+        if (!resourceMutation || resourceMutation->source != source || resourceMutation->deletion != id)
+            return;
+        const auto result = std::exchange(resourceMutation, std::nullopt);
+        if (result->library == mutationLibraryId())
             Q_EMIT resourceDeleted(id, deleted);
+        result->settled();
     });
     connect(source, &LibrarySource::resourceFailed, this, [this, source](const QString &id, const QString &title, const QString &reason) {
         settleResource(source, id, {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, reason}});
     });
+}
+
+void Library::finishResourceCreate(LibrarySource *source, int requestId, const QVariantMap &resource, const QString &reason)
+{
+    if (!resourceMutation || resourceMutation->source != source || resourceMutation->attachment != requestId)
+        return;
+    const auto result = std::exchange(resourceMutation, std::nullopt);
+    if (attaching.remove(requestId)) {
+        if (result->library != mutationLibraryId()) {
+            refuseAttach(requestId, tr("The library changed before the file was attached."));
+        } else if (resource.isEmpty()) {
+            Q_EMIT resourceCreateFailed(requestId, reason);
+        } else {
+            storedResources.insert(resourceKey(source, resource.value(u"id"_s).toString()));
+            Q_EMIT resourceCreated(requestId, resource);
+        }
+    }
+    result->settled();
 }
 
 QString Library::indexName(const LibrarySource *source) const
@@ -417,8 +432,19 @@ void Library::attachFile(const QUrl &file, int requestId)
         return;
     }
     const auto mime = QMimeDatabase().mimeTypeForFileNameAndData(name, data);
+    const QVariantMap details{{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}};
     attaching.insert(requestId, activeSource());
-    activeSource()->createResource(data, {{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}}, requestId);
+    const auto library = mutationLibraryId();
+    enqueueMutation(
+        library,
+        [this, library, data, details, requestId](LibrarySource *source, LibrarySource::StillCurrent, MutationDone settled) {
+            resourceMutation = ResourceMutation{source, library, requestId, {}, std::move(settled)};
+            source->createResource(data, details, requestId);
+        },
+        [this, requestId]() {
+            if (attaching.remove(requestId))
+                refuseAttach(requestId, tr("The library changed before the file was attached."));
+        });
 }
 
 void Library::deleteUnlinkedResource(const QString &id)
@@ -437,14 +463,33 @@ void Library::deletePendingResource(const QString &id, const QString &note)
 
 void Library::deleteResource(const QString &id, const QString &earlierNote, bool allowed)
 {
-    // The sync folder may have changed since it was opened, as before an attach.
-    if (!allowed || syncFolderReadOnly() || (!syncFolder.isEmpty() && !SyncTarget::writeProblem(syncFolder).isEmpty())) {
-        QTimer::singleShot(0, this, [this, id]() {
-            Q_EMIT resourceDeleted(id, false);
+    const auto library = mutationLibraryId();
+    const auto refused = [this, id, library](MutationDone settled) {
+        QTimer::singleShot(0, this, [this, id, library, settled = std::move(settled)]() {
+            if (!library || library == mutationLibraryId())
+                Q_EMIT resourceDeleted(id, false);
+            settled();
         });
+    };
+    if (!library) {
+        refused([]() { });
         return;
     }
-    activeSource()->deleteUnlinkedResource(id, earlierNote);
+    // Canceling a draft can forget its new note before queued cleanup reaches the backend.
+    const auto submitted = unconfirmedNote();
+    enqueueMutation(
+        library,
+        [this, library, id, earlierNote, submitted, refused, allowed](LibrarySource *source, LibrarySource::StillCurrent, MutationDone settled) {
+            const auto preserve = earlierNote.isEmpty() ? submitted : earlierNote;
+            if (!allowed || syncFolderReadOnly() || (!submitted.isEmpty() && submitted != preserve && submitted != unconfirmedNote())
+                || (!syncFolder.isEmpty() && !SyncTarget::writeProblem(syncFolder).isEmpty())) {
+                refused(std::move(settled));
+                return;
+            }
+            resourceMutation = ResourceMutation{source, library, std::nullopt, id, std::move(settled)};
+            source->deleteUnlinkedResource(id, preserve);
+        },
+        []() { });
 }
 
 void Library::setSyncFolder(const QString &path, bool encrypted)
@@ -517,16 +562,16 @@ QString Library::openSyncFolder(const QString &path)
     return status.problem;
 }
 
-void Library::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits)
+void Library::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId)
 {
     // Report target problems while the folder is still opening. Once active, the
     // backend checks the target before each save.
     if (!activeSource() && !syncFolder.isEmpty()) {
         const auto problem = SyncTarget::writeProblem(syncFolder);
         if (!problem.isEmpty()) {
-            Q_EMIT failed(problem);
+            finishDesktopSave(requestId, {LibrarySource::WriteStatus::BackendUnavailable, {}, problem});
             return;
         }
     }
-    LibraryOperations::saveNote(folder, original, edits);
+    LibraryOperations::saveNote(folder, original, edits, requestId);
 }

@@ -2021,6 +2021,84 @@ TestCase {
         compare(writes.map(request => request.path), ["/notes/" + noteId])
     }
 
+    function test_apiUpdateSettlesBeforeDesktopSave() {
+        open("Original Markdown")
+        const original = win.current
+        const body = findChild(win.contentItem, "draftBody")
+        win.edit(false)
+        tryCompare(win, "editing", true)
+        body.text = "My desktop draft"
+
+        const path = "/notes/" + noteId
+        const reads = () => fixture.requests.filter(request => request.method === "GET" && request.path === path).length
+        const writes = () => fixture.requests.filter(request => request.method === "PUT" && request.path === path).length
+        const priorReads = reads()
+        const accepted = fixture.queueApiNoteUpdate(win.viewLibrary, original, {title: "API title"})
+        fixture.holdNoteDetails(noteId)
+        let stale
+        try {
+            win.save()
+            stale = fixture.queueApiNoteUpdate(win.viewLibrary, original, {title: "Stale API title"})
+            tryCompare(win, "pending", true)
+            tryVerify(() => reads() === priorReads + 1)
+            compare(writes(), 0)
+            fixture.releaseNoteDetails(false)
+            fixture.holdNoteDetails(noteId)
+            tryVerify(() => reads() === priorReads + 2)
+            compare(writes(), 1)
+            compare(fixture.apiNoteResult(accepted).status, undefined)
+            compare(fixture.apiNoteResult(stale).status, undefined)
+            verify(win.pending)
+        } finally {
+            fixture.releaseNoteDetails(false)
+        }
+
+        tryVerify(() => !win.pending && win.saveConflicted)
+        tryVerify(() => fixture.apiNoteResult(stale).status === "StaleRevision")
+        const confirmed = fixture.apiNoteResult(accepted)
+        compare(confirmed.id, accepted)
+        compare(confirmed.status, "Confirmed")
+        compare(confirmed.note.title, "API title")
+        verify(/^"[a-f0-9]{64}"$/.test(confirmed.etag))
+        compare(fixture.apiNoteResult(stale).id, stale)
+        compare(writes(), 1)
+        compare(fixture.storedNote().title, "API title")
+        compare(win.notes.get(noteId).title, "API title")
+        compare(body.text, "My desktop draft")
+        win.reloadNote()
+        tryVerify(() => !win.pending && !!win.reloadedDraft)
+        compare(win.current.title, "API title")
+        win.reapplyDraft()
+        compare(body.text, "My desktop draft")
+        const title = findChild(win.contentItem, "draftTitle")
+        compare(title.text, original.title)
+        title.text = confirmed.note.title
+        win.save()
+        tryVerify(() => !win.pending && !win.editing)
+        compare(fixture.storedNote().title, "API title")
+        compare(fixture.storedNote().body, "My desktop draft")
+    }
+
+    function test_apiUpdateChecksFreshStateAndRequiresReadback() {
+        open("Original Markdown")
+        const original = win.current
+        const stale = fixture.queueApiNoteUpdate(win.viewLibrary, original, {body: "Stale API draft"})
+        fixture.editStoredNote({body: "Written independently in Joplin"})
+        tryVerify(() => fixture.apiNoteResult(stale).status === "StaleRevision")
+        compare(fixture.requests.filter(request => request.method === "PUT").length, 0)
+        compare(fixture.storedNote().body, "Written independently in Joplin")
+
+        // Model a successful-looking PUT response without a persisted write.
+        const current = Object.assign({}, original, {body: fixture.storedNote().body, updated_time: fixture.storedNote().updated_time})
+        fixture.setWriteReply("", false)
+        const lost = fixture.queueApiNoteUpdate(win.viewLibrary, current, {title: "Unconfirmed title"})
+        tryVerify(() => fixture.apiNoteResult(lost).status === "WriteUnconfirmed")
+        compare(fixture.requests.filter(request => request.method === "PUT").length, 1)
+        compare(fixture.apiNoteResult(lost).etag, "")
+        compare(win.notes.get(noteId).title, original.title)
+        compare(fixture.storedNote().body, "Written independently in Joplin")
+    }
+
     // A save that finds a newer version offers Reload, keeps the draft and writes nothing (JOPL-0136).
     function test_reloadAfterSaveConflict() {
         resetFixture("Original Markdown")
