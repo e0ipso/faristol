@@ -555,7 +555,14 @@ void ApiCreateTest::scopedAuthorization()
     const auto unrelated = u"22222222222222222222222222222222"_s;
     const auto hidden = u"33333333333333333333333333333333"_s;
     const auto visible = u"44444444444444444444444444444444"_s;
-    const QString originalBody = u"Visible search text [file](:/"_s + resourceId + u").\n\n`[example](:/"_s + unrelated + u")`"_s;
+    const auto inlineImage = u"66666666666666666666666666666666"_s;
+    const auto htmlImage = u"77777777777777777777777777777777"_s;
+    const QString originalBody =
+        u"Visible search text ![image](:/%1). See <img src=\":/%2\" width=\"200\"> here.\n\n"
+        "<img src=\":/%3\" />\n\n"
+        "`<img src=\":/%4\">` and :/%4\n\n"
+        "```html\n<img src=\":/%4\">\n```"_s.arg(resourceId, inlineImage, htmlImage, unrelated);
+    const QString hiddenBody = u"Hidden search text <img src=\":/%1\">."_s.arg(unrelated);
 
     QTemporaryDir fixture;
     QVERIFY(fixture.isValid());
@@ -580,7 +587,7 @@ void ApiCreateTest::scopedAuthorization()
     QVERIFY(folderFile(blocked, folderId));
     QVERIFY(folderFile(blockedChild, blocked, u"shared-fixture"_s));
     QVERIFY(noteFile(visible, child, originalBody));
-    QVERIFY(noteFile(hidden, outside, u"Hidden search text"_s));
+    QVERIFY(noteFile(hidden, outside, hiddenBody));
 
     {
         SyncFolderSource sync;
@@ -600,7 +607,7 @@ void ApiCreateTest::scopedAuthorization()
         clipper.folders.insert(child, folder(child, folderId));
         clipper.folders.insert(blocked, folder(blocked, folderId));
         clipper.folders.insert(blockedChild, folder(blockedChild, blocked, u"shared-fixture"_s));
-        for (const auto &entry : {std::tuple{visible, child, originalBody}, std::tuple{hidden, outside, u"Hidden search text"_s}}) {
+        for (const auto &entry : {std::tuple{visible, child, originalBody}, std::tuple{hidden, outside, hiddenBody}}) {
             const auto &[id, parent, body] = entry;
             clipper.notes.insert(id,
                                  {{itemKey, id},
@@ -709,9 +716,9 @@ void ApiCreateTest::scopedAuthorization()
             ++loads;
             done({Status::Confirmed, {{itemKey, id}, {u"data"_s, QByteArray("resource bytes")}}, {}});
         };
-        const auto attachment = [&read, &visible, &fetch](const QString &id) {
+        const auto attachment = [&read, &fetch](const QString &noteId, const QString &id) {
             auto result = std::make_shared<std::optional<LibrarySource::WriteResult>>();
-            read.readAttachment(visible, id, fetch, [result](auto reply) {
+            read.readAttachment(noteId, id, fetch, [result](auto reply) {
                 *result = std::move(reply);
             });
             if (!QTest::qWaitFor([result] {
@@ -720,9 +727,12 @@ void ApiCreateTest::scopedAuthorization()
                 QTest::qFail("A scoped operation did not complete", __FILE__, __LINE__);
             return result->value_or(LibrarySource::WriteResult{Status::BackendUnavailable, {}, {}});
         };
-        QCOMPARE(attachment(resourceId).status, Status::Confirmed);
-        QCOMPARE(attachment(unrelated).status, Status::ItemNotFound);
-        QCOMPARE(loads, 1);
+        QCOMPARE(attachment(visible, resourceId).status, Status::Confirmed);
+        QCOMPARE(attachment(visible, inlineImage).status, Status::Confirmed);
+        QCOMPARE(attachment(visible, htmlImage).status, Status::Confirmed);
+        QCOMPARE(attachment(visible, unrelated).status, Status::ItemNotFound);
+        QCOMPARE(attachment(hidden, unrelated).status, Status::ItemNotFound);
+        QCOMPARE(loads, 3);
 
         const auto noteClient = clients.createClient(u"Note writer"_s, {identity, folderId, true, false}, error);
         QVERIFY2(!noteClient.isEmpty(), qPrintable(error));

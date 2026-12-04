@@ -1,5 +1,6 @@
 #include "FolioApiAccess.h"
 
+#include <QRegularExpression>
 #include <QSet>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -45,10 +46,19 @@ bool hasResource(const QVariantMap &note, const QString &id)
     auto font = document.defaultFont();
     font.setPixelSize(16);
     document.setDefaultFont(font);
-    if (note.value(u"markup_language"_s).toInt() == 2)
+    if (note.value(u"markup_language"_s).toInt() == 2) {
         document.setHtml(body);
-    else
-        document.setMarkdown(body, QTextDocument::MarkdownDialectGitHub);
+    } else {
+        // Qt's Markdown importer buffers an open inline HTML tag and loses an
+        // unclosed void image. Keep the token as HTML and close it explicitly so
+        // the Markdown parser still decides whether it is markup or literal text.
+        static const QRegularExpression openImage(
+            uR"rx((<img(?:\s++[a-z_:][a-z0-9_.:-]*+(?:\s*+=\s*+(?:"[^"]*+"|'[^']*+'|[^\s"'=<>`]++))?+)++\s*+)(?<!/)>)rx"_s,
+            QRegularExpression::CaseInsensitiveOption);
+        QString markdown = body;
+        markdown.replace(openImage, u"\\1 />"_s);
+        document.setMarkdown(markdown, QTextDocument::MarkdownDialectGitHub);
+    }
     for (auto block = document.begin(); block.isValid(); block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const auto format = it.fragment().charFormat();
