@@ -198,7 +198,8 @@ C.ApplicationWindow {
         {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value},
         {settings: shelfPrefs, key: "notebookOrder", defaultValue: "title-asc", apply: value => win.setSortOrder("notebookOrder", value)},
         {settings: shelfPrefs, key: "noteOrder", defaultValue: "updated-desc", apply: value => win.setSortOrder("noteOrder", value)},
-        {settings: layoutPrefs, key: "showSidebar", defaultValue: true, apply: value => win.sidebarPreferred = value}
+        {settings: layoutPrefs, key: "showSidebar", defaultValue: true, apply: value => win.sidebarPreferred = value},
+        {settings: layoutPrefs, key: "sidebarWidth", defaultValue: 0, apply: value => win.sidebarWidthPreference = value}
     ]
     function restoreDefaultPreferences() {
         for (const preference of appPreferences) {
@@ -208,22 +209,23 @@ C.ApplicationWindow {
     }
     // Shelf display preferences, read and written explicitly like connectionPrefs.
     Settings { id: shelfPrefs; category: "Shelf" }
-    // Layout preferences, read and written explicitly like connectionPrefs: whether the notebook
-    // sidebar shows beside the reader and the editor (JOPL-0202).
+    // Notebook sidebar preferences, read and written explicitly like connectionPrefs.
     Settings { id: layoutPrefs; category: "Layout" }
     // The user's choice to show the sidebar beside a note. The shelf of a notebook with child
     // notebooks always shows it; the choice applies to the reader and the editor.
     property bool sidebarPreferred: true
+    // Zero uses a width that follows the window and KDE sizing.
+    property real sidebarWidthPreference: 0
     // A note or an empty leaf notebook is open, where the sidebar can be hidden.
     readonly property bool noteView: !!book && !onShelf
-    // The one width below which search shows one pane at a time and the notebook view gives the
-    // note the whole width (JOPL-0203).
+    // Below this width, search shows one pane and the notebook sidebar opens over the note.
     readonly property bool narrow: width < 48*u
-    // In a narrow window the sidebar is hidden beside a note and opens over it on demand. Opening
-    // it there never changes sidebarPreferred.
+    // In a narrow window only the rail sits beside the note. Opening the sidebar over the note
+    // never changes sidebarPreferred.
     readonly property bool sidebarOverlay: narrow && noteView
     property bool sidebarOverlayOpen: false
     readonly property bool sidebarShown: !!book && (onShelf || (narrow ? sidebarOverlayOpen : sidebarPreferred))
+    readonly property bool sidebarHasContentFocus: activeFocusItem !== sidebarAction && contains(sidebar, activeFocusItem)
     onNoteViewChanged: if (!noteView) sidebarOverlayOpen = false
     // Crossing the breakpoint keeps the note's position and the keyboard focus. A focused sidebar
     // stays open over the note in a narrow window; a focused overlay that does not stay beside the
@@ -231,7 +233,7 @@ C.ApplicationWindow {
     // A crossing that shows or hides the sidebar is announced too, so the next toggle always
     // speaks a changed message.
     onNarrowChanged: {
-        const focusInSidebar = contains(sidebar, activeFocusItem)
+        const focusInSidebar = sidebarHasContentFocus
         // The value sidebarShown had on the other side of the breakpoint.
         const wasShown = !!book && (onShelf || (!narrow ? sidebarOverlayOpen : sidebarPreferred))
         keepNotePosition(() => {
@@ -245,7 +247,7 @@ C.ApplicationWindow {
             sidebarAnnouncement = nowShown ? qsTr("Sidebar shown") : qsTr("Sidebar hidden")
     }
     function setSidebarShown(shown) {
-        if (narrow)
+        if (sidebarOverlay)
             setSidebarOverlayOpen(shown)
         else
             setSidebarPreference(shown)
@@ -253,7 +255,7 @@ C.ApplicationWindow {
     function setSidebarOverlayOpen(open) {
         if (!sidebarOverlay || open === sidebarOverlayOpen)
             return
-        const focusInSidebar = contains(sidebar, activeFocusItem)
+        const focusInSidebar = sidebarHasContentFocus
         sidebarOverlayOpen = open
         sidebarAnnouncement = open ? qsTr("Sidebar shown") : qsTr("Sidebar hidden")
         if (open)
@@ -267,7 +269,7 @@ C.ApplicationWindow {
     // Runs a pick from the sidebar. A pick closes the sidebar that opened over the note, and the
     // note takes the focus when the sidebar no longer shows (JOPL-0203).
     function pickFromSidebar(pick) {
-        const focusInSidebar = contains(sidebar, activeFocusItem)
+        const focusInSidebar = sidebarHasContentFocus
         pick()
         if (sidebarOverlayOpen) {
             sidebarOverlayOpen = false
@@ -290,7 +292,7 @@ C.ApplicationWindow {
     function setSidebarPreference(shown) {
         if (shown === sidebarPreferred)
             return
-        const focusInSidebar = contains(sidebar, activeFocusItem)
+        const focusInSidebar = sidebarHasContentFocus
         layoutPrefs.setValue("showSidebar", shown)
         keepNotePosition(() => {
             sidebarPreferred = shown
@@ -302,6 +304,15 @@ C.ApplicationWindow {
     function toggleSidebar() {
         if (noteView && !searchActive)
             setSidebarShown(!sidebarShown)
+    }
+    function resizeSidebar(width, positions) {
+        const adjusted = sidebar.boundWidth(width)
+        if (adjusted === sidebar.width)
+            return
+        if (positions)
+            keepNotePosition(() => sidebarWidthPreference = adjusted, positions)
+        else
+            sidebarWidthPreference = adjusted
     }
     function contains(container, item) {
         for (let node = item; node; node = node.parent) {
@@ -528,6 +539,8 @@ C.ApplicationWindow {
                 win[name] = order
         }
         sidebarPreferred = storedFlag(layoutPrefs.value("showSidebar"), true)
+        const storedSidebarWidth = Number(layoutPrefs.value("sidebarWidth", 0))
+        sidebarWidthPreference = Number.isFinite(storedSidebarWidth) && storedSidebarWidth > 0 ? storedSidebarWidth : 0
         const folder = connectionPrefs.value("syncFolder", "")
         if (folder)
             openSyncFolder(String(folder))
@@ -2776,25 +2789,6 @@ C.ApplicationWindow {
                 spacing:K.Units.mediumSpacing
                 Layout.fillWidth:toolbar.stacked
                 Layout.preferredWidth:Math.max(0,naturalWidth)
-                Action {
-                    id:sidebarAction
-                    objectName:"sidebarAction"
-                    shortcut:sidebarShortcut
-                    visible:win.noteView
-                    checkable:true
-                    checked:win.sidebarShown
-                    // Assistive technology gets the checked state only when it is set here.
-                    Accessible.checkable:true
-                    Accessible.checked:checked
-                    display:C.AbstractButton.IconOnly
-                    text:qsTr("Show sidebar")
-                    icon.name:win.themedIcon("sidebar-show-symbolic")
-                    // A click changes `checked` itself, so the binding comes back after the change.
-                    onToggled: {
-                        win.setSidebarShown(checked)
-                        checked = Qt.binding(() => win.sidebarShown)
-                    }
-                }
                 // Hide navigation while a draft is open, so Save and Cancel keep the action space.
                 Action {
                     objectName:"backToSearchResults"
@@ -2901,25 +2895,24 @@ C.ApplicationWindow {
         RowLayout {
             visible:!win.searchActive&&!win.firstRun
             Layout.fillHeight:true;Layout.fillWidth:true;spacing:0
-            // The sidebar's place in the row. In a narrow window the sidebar opens over the note
-            // (JOPL-0203): the slot takes no width, and the sidebar draws past its edge, above the note.
+            // In a narrow window the slot reserves space for the rail and the sidebar opens over the note.
             Item {
                 id:sidebarSlot
-                readonly property real slotWidth:win.sidebarOverlay ? 0 : sidebar.fixedWidth
-                visible:win.sidebarShown
+                readonly property real slotWidth:win.sidebarOverlay ? sidebar.railWidth : sidebar.width
+                visible:!!win.book
                 z:1
                 Layout.preferredWidth:slotWidth;Layout.minimumWidth:slotWidth;Layout.maximumWidth:slotWidth
                 Layout.fillHeight:true
                 // A press on the note beside the open overlay closes it.
                 MouseArea {
                     objectName:"sidebarScrim"
-                    visible:win.sidebarOverlay
-                    x:sidebar.width;width:win.width;height:parent.height
+                    visible:win.sidebarOverlay && win.sidebarShown
+                    x:sidebar.width;width:sidebarSlot.parent.width-x;height:parent.height
                     onPressed:win.setSidebarShown(false)
                 }
-                K.Separator {visible:win.sidebarOverlay;x:sidebar.width;height:parent.height}
                 Rectangle {
                     id:sidebar
+                    objectName:"notebookSidebar"
                     readonly property var artwork:win.book ? win.artworkFor(win.book) : null
                     readonly property var parentBook:win.bookById(win.book?.parent_id)
                     readonly property color entryTextColor:K.Theme.textColor
@@ -2929,16 +2922,25 @@ C.ApplicationWindow {
                     readonly property int forwardSize:K.Units.iconSizes.sizeForLabels
                     // Match the list rows' text inset for the parent action, title and section headings.
                     readonly property real inset:K.Units.largeSpacing+K.Units.mediumSpacing
-                    // Depend only on the window width, so mixed and leaf notebooks keep one sidebar width,
-                    // also when it opens over the note.
-                    readonly property real fixedWidth:Math.round(Math.min(win.width*.29,20*win.u))
-                    width:fixedWidth
+                    readonly property real railWidth:Math.ceil(sidebarAction.implicitWidth)+2*K.Units.smallSpacing
+                    readonly property real defaultWidth:Math.round(Math.min(win.width*.29,20*win.u))
+                    readonly property real minimumWidth:Math.min(defaultWidth,12*win.u)
+                    readonly property real maximumWidth:win.width*.5
+                    function boundWidth(requested) {
+                        return Math.round(Math.max(minimumWidth, Math.min(requested, maximumWidth)))
+                    }
+                    readonly property real expandedWidth:boundWidth(win.sidebarWidthPreference || defaultWidth)
+                    width:win.sidebarShown ? expandedWidth : railWidth
                     height:parent.height
                     K.Theme.colorSet:K.Theme.Window
                     K.Theme.inherit:false
                     color:K.Theme.backgroundColor
                     ColumnLayout {
-                        anchors.fill:parent;spacing:0
+                        visible:win.sidebarShown
+                        anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right
+                        anchors.bottom:sidebarAction.visible ? sidebarAction.top : parent.bottom
+                        anchors.bottomMargin:sidebarAction.visible ? K.Units.smallSpacing : 0
+                        spacing:0
                         Action {
                             id:parentAction
                             readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
@@ -3143,9 +3145,84 @@ C.ApplicationWindow {
                             }
                         }
                     }
+                    Action {
+                        id:sidebarAction
+                        objectName:"sidebarAction"
+                        anchors.left:parent.left;anchors.bottom:parent.bottom
+                        anchors.leftMargin:K.Units.smallSpacing;anchors.bottomMargin:K.Units.smallSpacing
+                        shortcut:sidebarShortcut
+                        visible:win.noteView
+                        enabled:sidebarShortcut.enabled
+                        checkable:true
+                        checked:win.sidebarShown
+                        Accessible.checkable:true
+                        Accessible.checked:checked
+                        Accessible.name:text
+                        display:C.AbstractButton.IconOnly
+                        text:win.sidebarShown ? qsTr("Collapse sidebar") : qsTr("Expand sidebar")
+                        icon.name:win.themedIcon(win.sidebarShown ? "sidebar-collapse-left-symbolic" : "sidebar-expand-left-symbolic")
+                        onToggled: {
+                            win.setSidebarShown(checked)
+                            checked = Qt.binding(() => win.sidebarShown)
+                        }
+                    }
+                    MouseArea {
+                        id:sidebarDivider
+                        objectName:"sidebarDivider"
+                        property real dragStartX
+                        property real dragStartWidth
+                        property real dragStartPreference
+                        property var noteAnchor:null
+                        x:sidebar.width-Math.floor(width/2)
+                        width:K.Units.largeSpacing
+                        height:sidebar.height
+                        enabled:win.sidebarShown
+                        hoverEnabled:enabled
+                        cursorShape:enabled ? Qt.SplitHCursor : Qt.ArrowCursor
+                        activeFocusOnTab:true
+                        Accessible.role:Accessible.Splitter
+                        Accessible.name:qsTr("Resize sidebar")
+                        Accessible.description:qsTr("Use the Left and Right Arrow keys to resize the sidebar.")
+                        Accessible.ignored:!enabled
+                        function positionsBeforeResize() {
+                            return win.noteView && !win.sidebarOverlay ? win.currentNotePositions() : null
+                        }
+                        function resizeBy(delta) {
+                            win.resizeSidebar(sidebar.width + delta, positionsBeforeResize())
+                            layoutPrefs.setValue("sidebarWidth", win.sidebarWidthPreference)
+                        }
+                        Keys.onLeftPressed:resizeBy(-win.u)
+                        Keys.onRightPressed:resizeBy(win.u)
+                        onPressed: mouse => {
+                            dragStartX = mapToItem(sidebarSlot, mouse.x, mouse.y).x
+                            dragStartWidth = sidebar.width
+                            dragStartPreference = win.sidebarWidthPreference
+                            noteAnchor = positionsBeforeResize()
+                        }
+                        onPositionChanged: mouse => {
+                            if (pressed)
+                                win.resizeSidebar(dragStartWidth + mapToItem(sidebarSlot, mouse.x, mouse.y).x - dragStartX, noteAnchor)
+                        }
+                        onReleased: {
+                            if (win.sidebarWidthPreference !== dragStartPreference)
+                                layoutPrefs.setValue("sidebarWidth", win.sidebarWidthPreference)
+                            noteAnchor = null
+                        }
+                        onCanceled: {
+                            win.sidebarWidthPreference = dragStartPreference
+                            noteAnchor = null
+                        }
+                        K.Separator {anchors.horizontalCenter:parent.horizontalCenter;height:parent.height}
+                        Rectangle {
+                            anchors.horizontalCenter:parent.horizontalCenter
+                            width:Math.max(1, K.Units.smallSpacing/2)
+                            height:parent.height
+                            visible:sidebarDivider.activeFocus || sidebarDivider.containsMouse || sidebarDivider.pressed
+                            color:sidebarDivider.activeFocus || sidebarDivider.pressed ? K.Theme.focusColor : K.Theme.hoverColor
+                        }
+                    }
                 }
             }
-            K.Separator {visible:win.sidebarShown&&!win.sidebarOverlay;Layout.fillHeight:true}
             C.ScrollView {
                 id:shelfScroll;objectName:"shelf";visible:win.onShelf;Layout.fillWidth:true;Layout.fillHeight:true
                 // The list's content height is no size request: the shelf fills the window's

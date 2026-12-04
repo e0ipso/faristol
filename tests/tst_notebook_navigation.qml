@@ -819,7 +819,7 @@ TestCase {
         focusByTab(handoff, "Note")
         keyClick(Qt.Key_Space)
         tryVerify(() => win.current?.id === "handoff")
-        // At 720 px the note takes the whole width, and F9 opens the sidebar over it (JOPL-0203).
+        // At 720 px a thin rail sits beside the note and F9 opens the sidebar over it.
         verify(win.narrow)
         tryCompare(list, "visible", false)
         keyClick(Qt.Key_F9)
@@ -1343,7 +1343,7 @@ TestCase {
         return [{tag: "reader", editing: false}, {tag: "editor", editing: true}]
     }
 
-    // F9 and Show sidebar hide and show the sidebar beside the reader and the editor (JOPL-0202).
+    // F9 and the bottom-left toggle collapse and expand the sidebar in the reader and editor.
     function test_sidebarToggle(data) {
         openWindow(longNoteLibrary())
         const shortcut = windowContent("sidebarShortcut")
@@ -1352,6 +1352,13 @@ TestCase {
         tryVerify(() => win.current?.id === "long" && !win.pending)
         const sidebar = sidebarList()
         expectSidebar(true, "Shown by default")
+        const panel = findChild(win.contentItem, "notebookSidebar")
+        const action = findChild(win.contentItem, "sidebarAction")
+        const expandedWidth = panel.width
+        const expandedTogglePosition = action.mapToItem(win.contentItem, 0, 0)
+        const statusBar = findChild(win.contentItem, "statusBar")
+        const statusTop = statusBar.mapToItem(win.contentItem, 0, 0).y
+        verify(Math.abs(statusTop - expandedTogglePosition.y - action.height) <= K.Units.largeSpacing)
         const longRow = sidebarEntry("long", sidebar)
         verify(longRow.highlighted)
         const sidebarY = sidebar.contentY
@@ -1378,6 +1385,10 @@ TestCase {
         verify(longRow.activeFocus)
         keyClick(Qt.Key_F9)
         expectSidebar(false, "F9 hides the sidebar")
+        verify(action.visible, "The toggle stays visible")
+        compare(action.text, "Expand sidebar")
+        verify(panel.width > 0 && panel.width < expandedWidth / 2, "Collapsed to a thin rail")
+        compare(action.mapToItem(win.contentItem, 0, 0), expandedTogglePosition)
         compare(windowContent("sidebarStatus").Accessible.name, "Sidebar hidden")
         compare(String(fixture.settingsValues()["Layout/showSidebar"]), "false")
         expectCentredColumn(column, data.tag + " without the sidebar")
@@ -1392,7 +1403,6 @@ TestCase {
             verify(findChild(win.contentItem, "readerScroll").activeFocus, "The reader takes the focus from the hidden sidebar")
         }
 
-        const action = findChild(win.contentItem, "sidebarAction")
         mouseClick(action)
         expectSidebar(true, "The action shows the sidebar")
         compare(windowContent("sidebarStatus").Accessible.name, "Sidebar shown")
@@ -1410,6 +1420,60 @@ TestCase {
         expectSidebar(false, "F9 after a click")
         keyClick(Qt.Key_F9)
         expectSidebar(true, "F9 again")
+    }
+
+    function test_sidebarResizeKeepsItsWidth() {
+        openWindow(longNoteLibrary())
+        verify(!win.narrow)
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        const panel = findChild(win.contentItem, "notebookSidebar")
+        const divider = findChild(win.contentItem, "sidebarDivider")
+        const page = findChild(win.contentItem, "readerPage")
+        expectSidebar(true, "Shown before dragging")
+        const defaultWidth = panel.width
+        const draggedWidth = defaultWidth + 3 * win.u
+        const handle = divider.mapToItem(win.contentItem, divider.width / 2, divider.height / 2)
+        mouseDrag(win.contentItem, handle.x, handle.y, draggedWidth - defaultWidth, 0)
+        tryCompare(panel, "width", draggedWidth)
+        compare(Number(fixture.settingsValues()["Layout/sidebarWidth"]), draggedWidth)
+        tryCompare(page, "width", win.contentItem.width - draggedWidth)
+
+        keyClick(Qt.Key_F9)
+        expectSidebar(false, "Collapse the resized sidebar")
+        verify(!divider.enabled, "The rail is not resizable")
+        mouseClick(findChild(win.contentItem, "sidebarAction"))
+        expectSidebar(true, "Open it at the saved width")
+        compare(panel.width, draggedWidth)
+
+        divider.forceActiveFocus()
+        keyClick(Qt.Key_Left)
+        const keyboardWidth = draggedWidth - win.u
+        tryCompare(panel, "width", keyboardWidth)
+        compare(Number(fixture.settingsValues()["Layout/sidebarWidth"]), keyboardWidth)
+        win.destroy()
+        win = null
+        openWindow(longNoteLibrary())
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.current?.id === "long" && !win.pending)
+        const restoredPanel = findChild(win.contentItem, "notebookSidebar")
+        tryCompare(restoredPanel, "width", keyboardWidth)
+        win.restoreDefaultPreferences()
+        tryCompare(restoredPanel, "width", defaultWidth)
+
+        findChild(win.contentItem, "readerScroll").forceActiveFocus()
+        win.width = 720
+        tryCompare(win, "narrow", true)
+        expectSidebar(false, "At a narrow width, the sidebar starts collapsed")
+        keyClick(Qt.Key_F9)
+        expectSidebar(true, "Open the narrow sidebar over the note")
+        const overlayDivider = findChild(win.contentItem, "sidebarDivider")
+        const overlayHandle = overlayDivider.mapToItem(win.contentItem, overlayDivider.width / 2, overlayDivider.height / 2)
+        const overlayWidth = restoredPanel.width + 2 * win.u
+        mouseDrag(win.contentItem, overlayHandle.x, overlayHandle.y, 2 * win.u, 0)
+        tryCompare(restoredPanel, "width", overlayWidth)
+        const overlayPage = findChild(win.contentItem, "readerPage")
+        compare(overlayPage.width, win.contentItem.width - restoredPanel.railWidth)
     }
 
     // The choice survives a restart; the shelf of a notebook with child notebooks keeps its sidebar.
@@ -1444,8 +1508,8 @@ TestCase {
                 {tag: "editor at 720 px, 16 pt", editing: true, properties: narrow}]
     }
 
-    // Below the window breakpoint the note takes the whole width and the sidebar opens over it
-    // on demand (JOPL-0203). Crossing the breakpoint keeps the note, the focus and the stored choice.
+    // Below the breakpoint the rail stays visible and the sidebar opens over the note on demand.
+    // Crossing the breakpoint keeps the note, the focus and the stored choice.
     function test_narrowNotebookView(data) {
         openSizedWindow(Object.assign(longNoteLibrary(), data.properties))
         verify(win.narrow, "720 px is below the breakpoint")
@@ -1453,7 +1517,9 @@ TestCase {
         tryVerify(() => win.current?.id === "long" && !win.pending)
         const page = findChild(win.contentItem, "readerPage")
         expectSidebar(false, "Hidden by default in a narrow window")
-        compare(page.width, win.contentItem.width, "The note has the whole width")
+        const railWidth = findChild(win.contentItem, "notebookSidebar").width
+        verify(railWidth > 0 && findChild(win.contentItem, "sidebarAction").visible, "The rail keeps the toggle visible")
+        compare(page.width, win.contentItem.width - railWidth, "The note fills the area beside the rail")
         compare(fixture.settingsValues()["Layout/showSidebar"], undefined)
 
         let view
@@ -1479,7 +1545,7 @@ TestCase {
         // F9 opens the sidebar over the note and focuses the open note's row.
         keyClick(Qt.Key_F9)
         expectSidebar(true, "F9 opens the sidebar")
-        compare(page.width, win.contentItem.width, "The sidebar opens over the note")
+        compare(page.width, win.contentItem.width - railWidth, "The sidebar opens over the note")
         compare(windowContent("sidebarStatus").Accessible.name, "Sidebar shown")
         tryVerify(() => sidebarEntry("long", sidebarList()).activeFocus, 5000, "The open note's row takes the focus")
         // Escape closes it and returns the focus; it does not cancel a draft.
@@ -1612,7 +1678,9 @@ TestCase {
             const narrow = width < breakpoint
             compare(win.narrow, narrow, width + " px")
             compare(win.sidebarOverlay, narrow, width + " px: the sidebar opens over the note")
-            compare(page.width === win.contentItem.width, narrow, width + " px: note width")
+            const sidebar = findChild(win.contentItem, "notebookSidebar")
+            const reservedWidth = narrow ? sidebar.railWidth : sidebar.expandedWidth
+            compare(page.width, win.contentItem.width - reservedWidth, width + " px: space reserved for the sidebar")
         }
         win.startSearch()
         findChild(win.contentItem, "searchField").text = "procedure"
