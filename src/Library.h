@@ -52,8 +52,8 @@ class Library : public LibraryOperations
     Q_PROPERTY(Library *scratchpad READ scratchpad CONSTANT)
 public:
     // `indexDirectory` holds the search index of each library, and its "library" folder the sync
-    // folders' metadata caches (JOPL-0211); empty means the "search" and "library" folders in
-    // Folio's cache folder.
+    // folders' metadata caches (JOPL-0211). Empty uses Folio's cache folder. Tests supply a
+    // disposable directory that also isolates imported covers.
     explicit Library(Api *service, QObject *parent = nullptr, const QString &indexDirectory = QString());
 
     QString source() const;
@@ -68,6 +68,9 @@ public:
     Library *scratchpad();
     Q_INVOKABLE QString openScratchpad();
     Q_INVOKABLE QString deleteScratchNote(const QVariantMap &note);
+    Q_INVOKABLE QStringList importedCovers() const;
+    Q_INVOKABLE QUrl coverImageUrl(const QString &id) const;
+    Q_INVOKABLE QVariantMap importCoverImage(const QUrl &file);
 
     // Closes the shown library: no source is active and no rows show. A window that opens calls
     // it, so it never shows the rows of a library that an earlier window opened.
@@ -140,6 +143,7 @@ private:
     FixtureSource fixture;
     SyncFolderSource folder;
     const QString scratchDirectory;
+    const QString coverDirectory;
     std::unique_ptr<ScratchpadSource> scratchSource;
     std::unique_ptr<Library> scratchLibrary;
     QString syncFolder;

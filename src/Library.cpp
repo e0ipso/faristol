@@ -7,22 +7,36 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QImage>
+#include <QImageReader>
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QPromise>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
+#include <QUuid>
 #include <utility>
 
 using namespace Qt::StringLiterals;
+
+namespace
+{
+QString coverStorage(const QString &directory)
+{
+    const auto root = directory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) : directory;
+    return root.isEmpty() ? QString() : QDir(root).filePath(u"notebook-covers"_s);
+}
+}
 
 Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     : LibraryOperations(indexDirectory, parent)
     , service(service)
     , scratchDirectory(indexDirectory.isEmpty() ? ScratchpadSource::defaultDirectory() : QDir(indexDirectory).filePath(u"scratchpad"_s))
+    , coverDirectory(coverStorage(indexDirectory))
 {
     connectPresentation();
     if (service)
@@ -63,6 +77,64 @@ QString Library::openScratchpad()
 QString Library::deleteScratchNote(const QVariantMap &note)
 {
     return scratchSource ? scratchSource->deleteNote(note) : tr("This note is not in Scratchpad.");
+}
+
+QStringList Library::importedCovers() const
+{
+    if (coverDirectory.isEmpty())
+        return {};
+    const QDir directory(coverDirectory);
+    QStringList covers;
+    for (const auto &name : directory.entryList({u"*.png"_s}, QDir::Files | QDir::Readable | QDir::NoSymLinks, QDir::Time)) {
+        const QString id = u"image:"_s + QFileInfo(name).completeBaseName();
+        if (!coverImageUrl(id).isEmpty())
+            covers.append(id);
+    }
+    return covers;
+}
+
+QUrl Library::coverImageUrl(const QString &id) const
+{
+    if (!id.startsWith(u"image:") || coverDirectory.isEmpty())
+        return {};
+    const auto name = id.mid(6);
+    const auto uuid = QUuid::fromString(name);
+    if (uuid.isNull() || name != uuid.toString(QUuid::WithoutBraces))
+        return {};
+    const QFileInfo file(QDir(coverDirectory).filePath(name + u".png"_s));
+    return file.isFile() && !file.isSymLink() ? QUrl::fromLocalFile(file.absoluteFilePath()) : QUrl();
+}
+
+QVariantMap Library::importCoverImage(const QUrl &file)
+{
+    const auto failure = [](const QString &message) {
+        return QVariantMap{{u"error"_s, message}};
+    };
+    if (!file.isLocalFile())
+        return failure(tr("Choose an image file from this computer."));
+    QImageReader reader(file.toLocalFile());
+    reader.setDecideFormatFromContent(true);
+    const auto format = reader.format();
+    if (format != "png" && format != "jpeg" && format != "webp")
+        return failure(tr("Choose a PNG, JPEG, or WebP image."));
+    const auto size = reader.size();
+    if (size.isEmpty() || qint64(size.width()) * size.height() > 64'000'000)
+        return failure(tr("The cover image is invalid or too large."));
+    constexpr int maxCoverDimension = 1600;
+    if (size.width() > maxCoverDimension || size.height() > maxCoverDimension)
+        reader.setScaledSize(size.scaled(maxCoverDimension, maxCoverDimension, Qt::KeepAspectRatio));
+    reader.setAutoTransform(true);
+    const auto image = reader.read();
+    if (image.isNull())
+        return failure(tr("Folio could not read this cover image."));
+    if (coverDirectory.isEmpty() || !QDir().mkpath(coverDirectory))
+        return failure(tr("Folio could not create the cover folder."));
+    const auto name = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QSaveFile output(QDir(coverDirectory).filePath(name + u".png"_s));
+    if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG") || !output.commit())
+        return failure(tr("Folio could not save the cover image."));
+    const QString id = u"image:"_s + name;
+    return {{u"id"_s, id}};
 }
 
 void Library::connectPresentation()

@@ -7,6 +7,9 @@ Item {
     property color paper
     property color ink
     property color spot
+    property url imageSource
+    property int imageWidthLimit: 1600
+    readonly property bool imageReady: (customImage.item as Image)?.status === Image.Ready
     onPaperChanged: art.requestPaint()
     onInkChanged: art.requestPaint()
     onSpotChanged: art.requestPaint()
@@ -14,6 +17,7 @@ Item {
     clip: true
     Canvas {
         id: art
+        visible: !plate.imageReady
         anchors.fill: parent
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
@@ -264,6 +268,23 @@ Item {
                     }
                 }
                 break
+            }
+        }
+    }
+    Loader {
+        id: customImage
+        anchors.fill: parent
+        active: plate.imageSource.toString() !== ""
+        sourceComponent: Image {
+            source: plate.imageSource
+            sourceSize.width: plate.imageWidthLimit
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            visible: plate.imageReady
+            Rectangle {
+                anchors.fill: parent
+                z: -1
+                color: plate.paper
             }
         }
     }

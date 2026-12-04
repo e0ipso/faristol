@@ -49,7 +49,7 @@ The breadcrumb starts at **Library** and follows parent IDs through the current 
 
 Ship **at least 20 distinct predefined geometric patterns**. A notebook’s default cover is the pattern and associated artwork palette that its ID deterministically selects. Folio uses the default when the notebook has no cover override. Keep the assignment stable across restarts, renames, and moves. Repeat that identity on the shelf, in the sidebar header, and in the search preview swatch. Larger libraries can reuse covers, so the notebook title and path remain visible identifiers.
 
-Joplin’s custom notebook emoji is independent of the cover. Show it wherever the notebook is identified by name, including breadcrumbs and search paths. The user can override a notebook’s cover with another predefined pattern. Folio stores the override locally, keyed by notebook ID, and never writes it to Joplin. Each card has a **Reset cover** action that restores the default cover. User-uploaded covers are deferred. The catalog requirement establishes the count and behavior; the remaining artwork can be designed separately.
+Joplin’s custom notebook emoji is independent of the cover. Show it wherever the notebook is identified by name, including breadcrumbs and search paths. The user can choose another predefined pattern or import a PNG, JPEG, or WebP image from the cover picker. Folio stores imported images locally for reuse and records each override by notebook ID. Cover choices stay in Folio. Each card has a **Reset cover** action that restores the default cover. The catalog requirement establishes the count and behavior; the remaining artwork can be designed separately.
 
 #### KDE theming
 

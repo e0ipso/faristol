@@ -456,8 +456,8 @@ C.ApplicationWindow {
         connectionPrefs.setValue("port", port)
         connectedPort = port
     }
-    // Per-notebook cover overrides (JOPL-0069): a motif index keyed by notebook ID. Folio keeps them
-    // here only; it never writes them to Joplin or the sync folder. Restore defaults keeps them.
+    // Cover overrides keep a motif index or an imported image ID, keyed by notebook ID.
+    // Folio keeps them locally, and Restore Defaults keeps them.
     // A reset writes an empty value, which the artwork reads as no override.
     Settings { id: coverPrefs; category: "NotebookCovers" }
     // Settings values do not notify, so this revision makes cover bindings read them again.
@@ -466,16 +466,29 @@ C.ApplicationWindow {
         return coverRevision >= 0 && id ? coverPrefs.value(id) : undefined
     }
     function hasCoverOverride(book) {
-        return !!book && NotebookArtwork.motifIndex(coverOverride(book.id)) >= 0
+        if (!book)
+            return false
+        const override = coverOverride(book.id)
+        return NotebookArtwork.motifIndex(override) >= 0 || coverImageUrl(override).toString() !== ""
     }
+    // qmllint disable unqualified
+    function coverImageUrl(id) {
+        return typeof id === "string" && id.startsWith("image:") ? library.coverImageUrl(id) : ""
+    }
+    // qmllint enable unqualified
     // The shelf card, the sidebar header and the search swatch all use this, so they stay identical.
     function artworkFor(book) {
-        return NotebookArtwork.forNotebook(book, undefined, coverOverride(book.id))
+        const override = coverOverride(book.id)
+        const artwork = NotebookArtwork.forNotebook(book, undefined, override)
+        const imageSource = coverImageUrl(override)
+        if (imageSource.toString())
+            artwork.imageSource = imageSource
+        return artwork
     }
-    function setCover(book, motif) {
-        if (!book || NotebookArtwork.motifIndex(motif) < 0)
+    function setCover(book, cover) {
+        if (!book || (NotebookArtwork.motifIndex(cover) < 0 && coverImageUrl(cover).toString() === ""))
             return
-        coverPrefs.setValue(book.id, motif)
+        coverPrefs.setValue(book.id, cover)
         ++coverRevision
     }
     // Returns keyboard focus to a notebook card on the shelf, for example after the cover picker.
@@ -3177,6 +3190,7 @@ C.ApplicationWindow {
                                 ink:sidebar.artwork?.ink ?? "transparent"
                                 spot:sidebar.artwork?.spot ?? "transparent"
                                 motif:sidebar.artwork?.motif ?? 0
+                                imageSource:sidebar.artwork?.imageSource ?? ""
                             }
                             Item {
                                 Layout.fillWidth:true;Layout.leftMargin:sidebar.inset;Layout.rightMargin:sidebar.inset
@@ -3636,6 +3650,7 @@ C.ApplicationWindow {
                                                 ink:cover.artwork.ink
                                                 spot:cover.artwork.spot
                                                 motif:cover.artwork.motif
+                                                imageSource:cover.artwork.imageSource ?? ""
                                             }
                                         }
                                         Rectangle {visible:win.showCardArtwork;x:K.Units.smallSpacing;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24}
@@ -4210,6 +4225,8 @@ C.ApplicationWindow {
                                     paper:artwork?.paper ?? K.Theme.backgroundColor
                                     ink:artwork?.ink ?? K.Theme.textColor
                                     spot:artwork?.spot ?? K.Theme.highlightColor
+                                    imageSource:artwork?.imageSource ?? ""
+                                    imageWidthLimit:160
                                 }
                                 Caption {
                                     objectName:"searchPreviewPath"
@@ -4441,55 +4458,151 @@ C.ApplicationWindow {
         modal:true;anchors.centerIn:parent
         width:Math.min(30*win.u,win.width-2*K.Units.largeSpacing)
         title:book ? qsTr("Cover for %1").arg(win.label(book)) : ""
-        standardButtons:C.Dialog.Cancel
         property var book:null
-        readonly property int current:book ? win.artworkFor(book).motif : -1
+        property var imported:[]
+        property string importError:""
+        readonly property var artwork:book ? win.artworkFor(book) : NotebookArtwork.forMotif(0)
+        readonly property string currentImage:book && artwork.imageSource?.toString() ? win.coverOverride(book.id) : ""
+        // qmllint disable unqualified
         function choose(notebook) {
             book = notebook
+            imported = library.importedCovers()
+            importError = ""
             open()
         }
-        contentItem:GridLayout {
-            id:motifGrid
-            columns:4
-            columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.largeSpacing
-            Repeater {
-                id:motifRepeater
-                model:NotebookArtwork.palettes.length
-                C.AbstractButton {
-                    id:motifChoice
-                    required property int index
-                    readonly property var artwork:NotebookArtwork.forMotif(index)
-                    Layout.fillWidth:true
-                    Layout.preferredHeight:3*win.u
-                    focusPolicy:Qt.StrongFocus
-                    checkable:true
-                    checked:index === coverPicker.current
-                    Accessible.role:Accessible.RadioButton
-                    Accessible.name:qsTr("Cover %1").arg(index + 1)
-                    Keys.onReturnPressed:clicked()
-                    Keys.onEnterPressed:clicked()
-                    onClicked: {
-                        win.setCover(coverPicker.book, index)
-                        coverPicker.close()
-                    }
-                    contentItem:Jacket {
-                        motif:motifChoice.artwork.motif
-                        paper:motifChoice.artwork.paper
-                        ink:motifChoice.artwork.ink
-                        spot:motifChoice.artwork.spot
-                    }
-                    // The system selection and focus colors mark the choice, never the artwork colors.
-                    background:Rectangle {
-                        color:"transparent"
-                        border.width:motifChoice.checked || motifChoice.visualFocus || motifChoice.hovered ? K.Units.smallSpacing/2 : 0
-                        border.color:motifChoice.visualFocus ? K.Theme.focusColor
-                            : motifChoice.checked ? K.Theme.highlightColor : K.Theme.hoverColor
+        function importImage(file) {
+            const result = library.importCoverImage(file)
+            importError = result.error ?? ""
+            if (result.id)
+                applyCover(result.id)
+            else
+                importCoverButton.forceActiveFocus(Qt.TabFocusReason)
+        }
+        // qmllint enable unqualified
+        function applyCover(cover) {
+            win.setCover(book, cover)
+            close()
+        }
+        D.FileDialog {
+            id:coverFileDialog
+            objectName:"coverImageFileDialog"
+            title:qsTr("Choose a notebook cover image")
+            nameFilters:[qsTr("Images (*.png *.jpg *.jpeg *.webp)"), qsTr("All files (*)")]
+            onAccepted:coverPicker.importImage(selectedFile)
+            onRejected:Qt.callLater(() => {
+                if (coverPicker.opened)
+                    importCoverButton.forceActiveFocus(Qt.TabFocusReason)
+            })
+        }
+        footer:C.DialogButtonBox {
+            standardButtons:C.DialogButtonBox.Cancel
+            C.Button {
+                id:importCoverButton
+                objectName:"importCoverImage"
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.ActionRole
+                text:qsTr("Import image…")
+                icon.name:win.themedIcon("document-open")
+                onClicked:coverFileDialog.open()
+            }
+        }
+        contentItem:ColumnLayout {
+            spacing:K.Units.smallSpacing
+            Alert {
+                Layout.fillWidth:true
+                visible:text !== ""
+                text:coverPicker.importError
+            }
+            C.ScrollView {
+                Layout.fillWidth:true
+                Layout.preferredHeight:Math.min(coverGrid.implicitHeight, win.height * .65)
+                contentWidth:availableWidth
+                C.ScrollBar.horizontal.policy:C.ScrollBar.AlwaysOff
+                Flickable {
+                    id:coverFlick
+                    contentHeight:coverGrid.height
+                    boundsBehavior:Flickable.StopAtBounds
+                    clip:true
+                    GridLayout {
+                        id:coverGrid
+                        width:coverFlick.width
+                        columns:4
+                        columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.largeSpacing
+                        Repeater {
+                            id:motifRepeater
+                            model:NotebookArtwork.palettes.length
+                            CoverChoice {
+                                required property int index
+                                viewport:coverFlick
+                                artwork:NotebookArtwork.forMotif(index)
+                                checked:!coverPicker.currentImage && index === coverPicker.artwork.motif
+                                Accessible.name:qsTr("Cover %1").arg(index + 1)
+                                onClicked:coverPicker.applyCover(index)
+                            }
+                        }
+                        Caption {
+                            visible:coverPicker.imported.length > 0
+                            Layout.columnSpan:4
+                            text:qsTr("Imported covers")
+                        }
+                        Repeater {
+                            id:imageCoverRepeater
+                            model:coverPicker.imported
+                            CoverChoice {
+                                required property int index
+                                required property string modelData
+                                viewport:coverFlick
+                                artwork:coverPicker.artwork
+                                imageSource:win.coverImageUrl(modelData)
+                                checked:modelData === coverPicker.currentImage
+                                Accessible.name:qsTr("Imported cover %1").arg(index + 1)
+                                onClicked:coverPicker.applyCover(modelData)
+                            }
+                        }
                     }
                 }
             }
         }
-        onOpened:(motifRepeater.itemAt(Math.max(0, current)) as Item)?.forceActiveFocus(Qt.TabFocusReason)
+        onOpened: {
+            const importedIndex = imported.indexOf(currentImage)
+            const choice = importedIndex >= 0 ? imageCoverRepeater.itemAt(importedIndex) : motifRepeater.itemAt(artwork.motif)
+            choice?.forceActiveFocus(Qt.TabFocusReason)
+        }
         onClosed:win.focusCover(book?.id)
+    }
+    component CoverChoice:C.AbstractButton {
+        id:coverChoice
+        required property var artwork
+        required property Flickable viewport
+        property url imageSource
+        Layout.fillWidth:true
+        Layout.preferredHeight:3*win.u
+        focusPolicy:Qt.StrongFocus
+        checkable:true
+        Accessible.role:Accessible.RadioButton
+        Keys.onReturnPressed:clicked()
+        Keys.onEnterPressed:clicked()
+        onActiveFocusChanged: {
+            if (!activeFocus)
+                return
+            if (y < viewport.contentY)
+                viewport.contentY = y
+            else if (y + height > viewport.contentY + viewport.height)
+                viewport.contentY = y + height - viewport.height
+        }
+        contentItem:Jacket {
+            motif:coverChoice.artwork.motif
+            paper:coverChoice.artwork.paper
+            ink:coverChoice.artwork.ink
+            spot:coverChoice.artwork.spot
+            imageSource:coverChoice.imageSource
+            imageWidthLimit:320
+        }
+        background:Rectangle {
+            color:"transparent"
+            border.width:coverChoice.checked || coverChoice.visualFocus || coverChoice.hovered ? K.Units.smallSpacing/2 : 0
+            border.color:coverChoice.visualFocus ? K.Theme.focusColor
+                : coverChoice.checked ? K.Theme.highlightColor : K.Theme.hoverColor
+        }
     }
     // Speaks the sidebar change, which moves no focus (JOPL-0202).
     Item {

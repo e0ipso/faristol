@@ -15,6 +15,7 @@ TestCase {
     // qmllint disable unqualified
     readonly property var service: harnessService
     readonly property var fixture: harnessFixture
+    readonly property var backend: harnessScratchpad
     // qmllint enable unqualified
 
     property var win
@@ -310,6 +311,72 @@ TestCase {
         cardAction("🦐 Work", "resetCover")
         compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
         compare(win.emoji(win.byId.get("work")), "🦐")
+    }
+
+    function test_importedCoverPersistsAndCanBeReused() {
+        openFixtureLibrary()
+        cardAction("🦐 Work", "changeCover")
+        let picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        const importButton = findChild(picker, "importCoverImage")
+        verify(importButton?.visible && importButton.enabled)
+        picker.importImage(Qt.resolvedUrl("tst_cover_override.qml"))
+        verify(picker.importError.length > 0)
+        verify(picker.opened)
+        verify(!win.hasCoverOverride(win.byId.get("work")))
+
+        const original = fixture.attachmentFileUrl("whiteboard.png")
+        const dialog = findChild(picker, "coverImageFileDialog")
+        verify(dialog)
+        importButton.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        tryCompare(dialog, "visible", true)
+        dialog.reject()
+        tryCompare(dialog, "visible", false)
+        verify(picker.opened)
+        // Feed the picked URL through the same handler the native dialog uses.
+        picker.importImage(original)
+        compare(picker.importError, "")
+        tryCompare(picker, "visible", false)
+        let jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Folio.Jacket)
+        tryCompare(jacket, "imageReady", true)
+        const imported = jacket.imageSource.toString()
+        verify(imported !== original.toString(), "The cover has its own local copy")
+
+        win.destroy()
+        win = null
+        wait(0)
+        verify(backend.restartScratchpadFixture(false))
+        openFixtureLibrary()
+        jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Folio.Jacket)
+        tryCompare(jacket, "imageReady", true)
+        compare(jacket.imageSource.toString(), imported)
+
+        win.openBook(win.byId.get("work"))
+        tryVerify(() => win.book?.id === "work" && !win.pending)
+        const header = findChild(win.contentItem, "sidebarJacket")
+        tryCompare(header, "imageReady", true)
+        compare(header.imageSource.toString(), imported)
+        win.home()
+        tryVerify(() => win.onShelf && !win.book)
+
+        cardAction("Personal", "changeCover")
+        picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === "Imported cover 1")
+        verify(choice)
+        choice.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        tryCompare(picker, "visible", false)
+        const personalJacket = findVisibleItem(card("Personal"), item => item instanceof Folio.Jacket)
+        tryCompare(personalJacket, "imageReady", true)
+        compare(personalJacket.imageSource.toString(), imported)
+
+        cardAction("🦐 Work", "resetCover")
+        jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Folio.Jacket)
+        tryCompare(jacket, "imageReady", false)
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
+        compare(personalJacket.imageSource.toString(), imported)
     }
 
     function test_sidebarGearChangesAndResetsCurrentCover() {
