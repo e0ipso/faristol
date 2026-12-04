@@ -12,7 +12,7 @@ qt_add_library(folio-library STATIC
     SyncTarget.cpp SyncTarget.h
 )
 target_include_directories(folio-library PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(folio-library PUBLIC Qt6::Core Qt6::Network PRIVATE Qt6::Qml Qt6::Sql)
+target_link_libraries(folio-library PUBLIC Qt6::Core Qt6::Network PRIVATE Qt6::HttpServer Qt6::Qml Qt6::Sql)
 # The scripts run in the search workers' JS engines.
 qt_add_resources(folio-library "folio_search_scripts"
     PREFIX "/folio/search"

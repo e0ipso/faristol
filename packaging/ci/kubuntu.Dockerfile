@@ -15,7 +15,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -q \
     && apt-get install -y -q --no-install-recommends \
         build-essential cmake extra-cmake-modules git \
-        qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools libkirigami-dev libqt6sql6-sqlite \
+        qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qt6-httpserver-dev qt6-websockets-dev \
+        libkirigami-dev libqt6sql6-sqlite libssl3t64 \
         qml6-module-org-kde-kirigami qml6-module-org-kde-kirigamiaddons-formcard \
         qml6-module-org-kde-desktop qml6-module-qtmultimedia \
         qml6-module-qtqml-models qml6-module-qtqml-workerscript qml6-module-qtquick \

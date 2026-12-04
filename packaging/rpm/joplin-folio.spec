@@ -18,8 +18,9 @@ BuildRequires:  cmake >= 3.25
 BuildRequires:  gcc-c++
 BuildRequires:  make
 BuildRequires:  extra-cmake-modules >= 6.0
-BuildRequires:  cmake(Qt6Core) >= 6.6
+BuildRequires:  cmake(Qt6Core) >= 6.10
 BuildRequires:  cmake(Qt6DBus)
+BuildRequires:  cmake(Qt6HttpServer) >= 6.10
 BuildRequires:  cmake(Qt6Network)
 BuildRequires:  cmake(Qt6Quick)
 BuildRequires:  cmake(Qt6QuickControls2)
@@ -54,10 +55,12 @@ BuildRequires:  qt6qml(QtTest)
 Requires:       breeze-icon-theme
 Requires:       hicolor-icon-theme
 Requires:       plasma-breeze-qt6
-Requires:       qt6-qtbase%{?_isa} >= 6.6
-Requires:       qt6-qtmultimedia%{?_isa} >= 6.6
-Requires:       qt6-qtsvg%{?_isa} >= 6.6
-Requires:       qt6-qtwayland%{?_isa} >= 6.6
+Requires:       openssl-libs%{?_isa}
+Requires:       qt6-qtbase%{?_isa} >= 6.10
+Requires:       qt6-qthttpserver%{?_isa} >= 6.10
+Requires:       qt6-qtmultimedia%{?_isa} >= 6.10
+Requires:       qt6-qtsvg%{?_isa} >= 6.10
+Requires:       qt6-qtwayland%{?_isa} >= 6.10
 Requires:       qt6qml(org.kde.desktop)
 Requires:       qt6qml(org.kde.kirigami)
 Requires:       qt6qml(org.kde.kirigamiaddons.formcard)

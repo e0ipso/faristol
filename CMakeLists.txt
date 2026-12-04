@@ -29,7 +29,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network DBus Sql)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network HttpServer DBus Sql)
 find_package(KF6Kirigami 6.0 REQUIRED)
 # The settings and form dialogs use the kirigami-addons FormCard QML module. Only its run-time
 # QML module is needed, not the KF6KirigamiAddons development package.
@@ -37,7 +37,7 @@ ecm_find_qmlmodule(org.kde.kirigamiaddons.formcard 1.11 REQUIRED)
 # The reader plays video attachments with the QtMultimedia QML module (JOPL-0129). Only the
 # run-time QML module and a media backend are needed, not the Qt6Multimedia development package.
 ecm_find_qmlmodule(QtMultimedia 6.0 REQUIRED)
-qt_standard_project_setup(REQUIRES 6.6)
+qt_standard_project_setup(REQUIRES 6.10)
 
 add_subdirectory(src)
 # QCoreApplication::applicationVersion.

@@ -25,7 +25,9 @@ Folio opens the folder again at every start, and remembers your display settings
 
 ## Build and run
 
-Requirements: a C++20 compiler, CMake 3.25+, Qt 6.6+ (Widgets, Quick, Quick Controls, QML, Network, DBus and Quick Test development files), KDE Extra CMake Modules 6 and Kirigami 6 development packages, and these QML runtime modules: Qt Quick, Controls, Dialogs, Layouts, QtTest, Kirigami, the KDE desktop style and kirigami-addons 1.11+ FormCard (`org.kde.kirigamiaddons.formcard`). CMake checks for the FormCard module when it configures.
+Build with a C++20 compiler, CMake 3.25+, Qt 6.10+ and the KDE Extra CMake Modules 6 and Kirigami 6 development packages. Install the Qt development files for Widgets, Quick, Quick Controls, QML, Network, HTTP Server, WebSockets, DBus, SQL and Quick Test. TLS uses Qt's OpenSSL backend and the system OpenSSL runtime libraries.
+
+Install the QML runtime modules for Qt Quick, Controls, Dialogs, Layouts, QtMultimedia, QtTest, Kirigami, the KDE desktop style and kirigami-addons 1.11+ FormCard (`org.kde.kirigamiaddons.formcard`). CMake checks for FormCard and QtMultimedia when it configures.
 
 ```sh
 cmake --preset dev
