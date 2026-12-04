@@ -1,0 +1,1343 @@
+openapi: 3.1.1
+info:
+  title: Joplin Folio Automation API
+  version: 1.0.0
+  description: |
+    Use the HTTPS URL and certificate from Folio's connection settings export.
+    Item IDs and Markdown resource links use Joplin's format. This contract
+    applies to the selected library on either supported backend.
+
+    See the [API behavior guide](README.md) for conditional writes, retries,
+    authorization, error codes, and trash and restore rules.
+servers:
+  - url: /
+    description: HTTPS origin from the Folio connection settings export.
+security:
+  - FolioOAuth: [library:read]
+paths:
+  /oauth/token:
+    post:
+      operationId: issueToken
+      summary: Exchange client credentials for a Folio token
+      description: Use HTTP Basic with the locally registered client ID and secret, encoded as specified
+        by OAuth 2.0 section 2.3.1. The requested scope must be a subset of the registration and must
+        include library:read. Omit scope to request all registered scopes.
+      security:
+      - ClientCredentials: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: A short-lived bearer token.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Pragma:
+              $ref: '#/components/headers/NoCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '400':
+          $ref: '#/components/responses/TokenFailure'
+        '401':
+          $ref: '#/components/responses/TokenUnauthorized'
+        '429':
+          $ref: '#/components/responses/TokenThrottled'
+        '503':
+          $ref: '#/components/responses/TokenUnavailable'
+        default:
+          $ref: '#/components/responses/TokenFailure'
+  /v1/notebooks:
+    get:
+      operationId: listNotebooks
+      summary: List root notebooks
+      description: List visible roots of the granted notebook forest. Use a notebook contents URL for
+        its children.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotebookPage'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+    post:
+      operationId: createNotebook
+      summary: Create a notebook
+      description: Create under a live notebook or use null for the library root. Root creation requires
+        a library-wide grant.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notebooks:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/NotebookCreate'
+      responses:
+        '201':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notebook'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notebooks/{notebookId}:
+    get:
+      operationId: readNotebook
+      summary: Read a notebook
+      description: Read a visible live notebook by ID.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/NotebookId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notebook'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+    patch:
+      operationId: updateNotebook
+      summary: Rename or move a notebook
+      description: Update title, parentId, or both. Use null to move to the library root with a library-wide
+        grant. Check source, destination and the full affected subtree before writing. Reject cycles.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notebooks:write
+      parameters:
+      - $ref: '#/components/parameters/NotebookId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/NotebookPatch'
+      responses:
+        '200':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notebook'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notebooks/{notebookId}/contents:
+    get:
+      operationId: listNotebookContents
+      summary: List immediate notebook contents
+      description: List visible live child notebooks and note summaries. Descend using each child notebook
+        ID.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/NotebookId'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContentsPage'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notes:
+    post:
+      operationId: createNote
+      summary: Create a Markdown note
+      description: Create a note in a writable live notebook.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notes:write
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/NoteCreate'
+      responses:
+        '201':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notes/{noteId}:
+    get:
+      operationId: readNote
+      summary: Read a note
+      description: Read a visible live note by ID, including its Markdown and current notebook path.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+    patch:
+      operationId: updateNote
+      summary: Edit or move a note
+      description: Update the supplied fields only. An explicit Markdown replacement may change its
+        resource links. Moves preserve the note ID and require permission in both notebooks.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notes:write
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/NotePatch'
+      responses:
+        '200':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/search:
+    get:
+      operationId: searchLibrary
+      summary: Search notebook names and note text
+      description: Search visible live notebook titles, note titles and Markdown bodies. Apply permissions
+        before matching, projecting paths, or constructing excerpts.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/Query'
+      - $ref: '#/components/parameters/SearchField'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchPage'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/trash:
+    get:
+      operationId: listTrash
+      summary: List items in trash
+      description: List each visible trashed notebook and note with its current revision and projected
+        original notebook path. Use the revision in If-Match to restore the entry.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashPage'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notes/{noteId}/trash:
+    post:
+      operationId: trashNote
+      summary: Trash a note
+      description: Trash the note and keep its last notebook relationship, Markdown and resources.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notes:write
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateChange'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notes/{noteId}/restore:
+    post:
+      operationId: restoreNote
+      summary: Restore a note
+      description: Restore the note to its original live notebook or an explicit eligible destination.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notes:write
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/NoteRestore'
+      responses:
+        '200':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateChange'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notebooks/{notebookId}/trash:
+    post:
+      operationId: trashNotebook
+      summary: Trash a notebook
+      description: Trash the notebook and its live descendants as one confirmed Folio outcome. Keep
+        earlier trash entries separate.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notebooks:write
+      parameters:
+      - $ref: '#/components/parameters/NotebookId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateChange'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notebooks/{notebookId}/restore:
+    post:
+      operationId: restoreNotebook
+      summary: Restore a notebook
+      description: Restore the notebook and remaining members of its Folio trash batch. For a notebook
+        trashed outside Folio, restore the requested notebook alone.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notebooks:write
+      parameters:
+      - $ref: '#/components/parameters/NotebookId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/NotebookRestore'
+      responses:
+        '200':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StateChange'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notes/{noteId}/attachments:
+    get:
+      operationId: listAttachments
+      summary: List note attachments
+      description: List resources linked by the readable live note, once per resource ID.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentPage'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+    post:
+      operationId: uploadAttachment
+      summary: Upload and link an attachment
+      description: Upload one file up to 33554432 bytes and append a Joplin Markdown resource link to
+        the note. Confirm the resource data and saved link before returning 201.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notes:write
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        $ref: '#/components/requestBodies/AttachmentUpload'
+      responses:
+        '201':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            Folio-Note-ETag:
+              $ref: '#/components/headers/NoteETag'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '413':
+          $ref: '#/components/responses/Failure'
+        '415':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /v1/notes/{noteId}/attachments/{resourceId}:
+    get:
+      operationId: downloadAttachment
+      summary: Download a note attachment
+      description: Stream a resource only through a readable live note that links it. The size limit
+        is 33554432 bytes for images and 2147483648 bytes for other files.
+      security:
+      - FolioOAuth:
+        - library:read
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            Content-Disposition:
+              $ref: '#/components/headers/AttachmentDisposition'
+            Content-Length:
+              $ref: '#/components/headers/AttachmentLength'
+          content:
+            application/octet-stream:
+              schema:
+                $ref: '#/components/schemas/Binary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '413':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+    delete:
+      operationId: unlinkAttachment
+      summary: Unlink a note attachment
+      description: Remove active Markdown references to this resource from the note. Keep the resource
+        and its links in other notes. Return the saved note.
+      security:
+      - FolioOAuth:
+        - library:read
+        - notes:write
+      parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/ResourceId'
+      - $ref: '#/components/parameters/IfMatch'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The write was confirmed by the selected backend.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Failure'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '422':
+          $ref: '#/components/responses/Failure'
+        '428':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+components:
+  securitySchemes:
+    ClientCredentials:
+      type: http
+      scheme: basic
+      description: Folio client ID and secret for the token endpoint only.
+    FolioOAuth:
+      type: oauth2
+      description: Send the opaque access token as an Authorization Bearer credential.
+      flows:
+        clientCredentials:
+          tokenUrl: /oauth/token
+          scopes:
+            library:read: Read authorized notebooks, notes, trash and linked attachments.
+            notes:write: Create, edit, move, trash and restore notes and manage their attachments.
+            notebooks:write: Create, rename, move, trash and restore notebooks.
+  parameters:
+    NotebookId:
+      name: notebookId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ItemId'
+    NoteId:
+      name: noteId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ItemId'
+    ResourceId:
+      name: resourceId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ItemId'
+    Cursor:
+      name: cursor
+      in: query
+      description: Omit for the first page. Pass nextCursor with the same filters and limit for the next page.
+      schema: {type: string, minLength: 1}
+    Limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+    Query:
+      name: q
+      in: query
+      required: true
+      description: Case-insensitive literal substring after trimming leading and trailing whitespace.
+      schema: {type: string, minLength: 1, maxLength: 256}
+    SearchField:
+      name: field
+      in: query
+      description: Select one field or search all three.
+      schema:
+        type: string
+        enum: [all, notebookTitle, noteTitle, noteBody]
+        default: all
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: One current strong ETag for the affected item. Use the note revision for attachment writes.
+      schema:
+        $ref: '#/components/schemas/Revision'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated request ID. Retain the key and request before sending a mutation.
+      schema: {type: string, pattern: '^[A-Za-z0-9._~-]{1,128}$'}
+  headers:
+    ETag:
+      required: true
+      description: Strong revision of the item in the response.
+      schema:
+        $ref: '#/components/schemas/Revision'
+    NoteETag:
+      required: true
+      description: New strong revision of the note that now links the uploaded attachment.
+      schema:
+        $ref: '#/components/schemas/Revision'
+    RequestId:
+      required: true
+      description: Server-generated correlation ID for this HTTP exchange, including a replay.
+      schema: {type: string, minLength: 1}
+    Location:
+      required: true
+      description: Origin-relative URL of the created item or note-scoped attachment download.
+      schema: {type: string, format: uri-reference}
+    RetryAfter:
+      description: Seconds to wait before retrying a request with the same idempotency key, if applicable.
+      schema: {type: integer, minimum: 1}
+    BearerChallenge:
+      required: true
+      description: Bearer authentication challenge.
+      schema: {type: string}
+    BasicChallenge:
+      required: true
+      description: Basic authentication challenge for Folio client credentials.
+      schema: {type: string}
+    NoStore:
+      required: true
+      schema: {type: string, const: no-store}
+    NoCache:
+      required: true
+      schema: {type: string, const: no-cache}
+    AttachmentDisposition:
+      required: true
+      description: Attachment disposition with a sanitized download filename.
+      schema: {type: string}
+    AttachmentLength:
+      required: true
+      schema: {type: integer, format: int64, minimum: 0, maximum: 2147483648}
+  requestBodies:
+    NotebookCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NotebookCreate'
+    NotebookPatch:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NotebookPatch'
+    NoteCreate:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NoteCreate'
+    NotePatch:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NotePatch'
+    NoteRestore:
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            properties:
+              parentId:
+                $ref: '#/components/schemas/ItemId'
+    NotebookRestore:
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            properties:
+              parentId:
+                $ref: '#/components/schemas/NullableItemId'
+    AttachmentUpload:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [file]
+            properties:
+              file:
+                type: string
+                format: binary
+                description: A single part with a filename. Its decoded file payload may be at most 33554432 bytes.
+          encoding:
+            file:
+              contentType: application/octet-stream
+  responses:
+    Failure:
+      description: Folio error. See the response status and stable code.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing, expired, revoked or invalid access token.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        WWW-Authenticate:
+          $ref: '#/components/headers/BearerChallenge'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Cursor, idempotency, item state or recovery conflict. Follow the specific error code.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unavailable:
+      description: Backend unavailable or Folio cannot confirm a write outcome yet.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TokenFailure:
+      description: OAuth token error.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Pragma:
+          $ref: '#/components/headers/NoCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TokenError'
+    TokenUnauthorized:
+      description: Invalid client credentials.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        WWW-Authenticate:
+          $ref: '#/components/headers/BasicChallenge'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Pragma:
+          $ref: '#/components/headers/NoCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TokenError'
+    TokenThrottled:
+      description: Token request rate limit reached.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Pragma:
+          $ref: '#/components/headers/NoCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TokenError'
+    TokenUnavailable:
+      description: Token service temporarily unavailable.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Pragma:
+          $ref: '#/components/headers/NoCache'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TokenError'
+  schemas:
+    ItemId:
+      type: string
+      pattern: '^[a-f0-9]{32}$'
+      description: Stable Joplin item ID using lower-case hexadecimal digits.
+    NullableItemId:
+      description: Joplin notebook ID or null for the library root.
+      anyOf:
+        - $ref: '#/components/schemas/ItemId'
+        - type: 'null'
+    Revision:
+      type: string
+      pattern: '^"[A-Za-z0-9_-]+"$'
+      description: Opaque quoted strong revision token, including the quotation marks.
+    NotebookPathEntry:
+      type: object
+      required: [id, title]
+      properties:
+        id:
+          $ref: '#/components/schemas/ItemId'
+        title: {type: string}
+    NotebookPath:
+      type: object
+      required: [entries, complete]
+      properties:
+        entries:
+          type: array
+          description: Visible ancestors in root-to-leaf order, ending at the notebook named by this path where visible.
+          items:
+            $ref: '#/components/schemas/NotebookPathEntry'
+        complete:
+          type: boolean
+          description: True when the path reaches the real library root.
+    Notebook:
+      type: object
+      required: [kind, id, title, parentId, path]
+      properties:
+        kind: {const: notebook}
+        id:
+          $ref: '#/components/schemas/ItemId'
+        title: {type: string}
+        parentId:
+          $ref: '#/components/schemas/NullableItemId'
+          description: Null at a true root or at the boundary of the caller's visible forest.
+        path:
+          $ref: '#/components/schemas/NotebookPath'
+    NoteSummary:
+      type: object
+      required: [kind, id, title, notebookId, notebookPath, updatedAt]
+      properties:
+        kind: {const: note}
+        id:
+          $ref: '#/components/schemas/ItemId'
+        title: {type: string}
+        notebookId:
+          $ref: '#/components/schemas/ItemId'
+        notebookPath:
+          $ref: '#/components/schemas/NotebookPath'
+        updatedAt: {type: string, format: date-time}
+    Note:
+      allOf:
+        - $ref: '#/components/schemas/NoteSummary'
+        - type: object
+          required: [body]
+          properties:
+            body:
+              type: string
+              description: Full Markdown body with Joplin resource links of the form :/<resourceId>.
+    NotebookCreate:
+      type: object
+      additionalProperties: false
+      required: [title, parentId]
+      properties:
+        title: {type: string, minLength: 1}
+        parentId:
+          $ref: '#/components/schemas/NullableItemId'
+    NotebookPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: {type: string, minLength: 1}
+        parentId:
+          $ref: '#/components/schemas/NullableItemId'
+    NoteCreate:
+      type: object
+      additionalProperties: false
+      required: [title, notebookId, body]
+      properties:
+        title: {type: string}
+        notebookId:
+          $ref: '#/components/schemas/ItemId'
+        body: {type: string, description: Markdown, including an empty body if desired.}
+    NotePatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        title: {type: string}
+        notebookId:
+          $ref: '#/components/schemas/ItemId'
+        body: {type: string, description: Replacement Markdown, including an empty body.}
+    SearchHit:
+      type: object
+      required: [item, matchedFields]
+      properties:
+        item:
+          oneOf:
+            - $ref: '#/components/schemas/Notebook'
+            - $ref: '#/components/schemas/NoteSummary'
+        matchedFields:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: {type: string, enum: [notebookTitle, noteTitle, noteBody]}
+        excerpt:
+          type: string
+          maxLength: 240
+          description: Plain-text excerpt when the note body matched. Otherwise omitted.
+    TrashEntry:
+      type: object
+      required: [kind, id, title, originalParentId, path, trashedAt, etag]
+      properties:
+        kind: {type: string, enum: [note, notebook]}
+        id:
+          $ref: '#/components/schemas/ItemId'
+        title: {type: string}
+        originalParentId:
+          $ref: '#/components/schemas/NullableItemId'
+          description: Last visible parent when known. Null for a root, missing parent or restricted parent.
+        path:
+          $ref: '#/components/schemas/NotebookPath'
+          description: Visible path to the original parent, which may itself be in trash.
+        trashedAt: {type: string, format: date-time}
+        etag:
+          $ref: '#/components/schemas/Revision'
+    StateChange:
+      type: object
+      required: [kind, id, state, parentId, changedCount]
+      properties:
+        kind: {type: string, enum: [note, notebook]}
+        id:
+          $ref: '#/components/schemas/ItemId'
+        state: {type: string, enum: [live, trashed]}
+        parentId:
+          $ref: '#/components/schemas/NullableItemId'
+          description: Visible parent ID or null for a true root, missing parent or restricted parent.
+        changedCount:
+          type: integer
+          minimum: 0
+          description: Number of items transitioned by the mutation, including the requested item when changed.
+    Attachment:
+      type: object
+      required: [id, title, mediaType, sizeBytes, downloadPath]
+      properties:
+        id:
+          $ref: '#/components/schemas/ItemId'
+        title: {type: string}
+        mediaType: {type: string}
+        sizeBytes: {type: integer, format: int64, minimum: 0}
+        downloadPath:
+          type: string
+          format: uri-reference
+          description: Origin-relative download URL through the referencing note.
+    Binary:
+      type: string
+      format: binary
+    Page:
+      type: object
+      required: [nextCursor]
+      properties:
+        nextCursor:
+          type: [string, 'null']
+          description: Opaque continuation token or null at the end of the list.
+    NotebookPage:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Notebook'
+    ContentsPage:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                oneOf:
+                  - $ref: '#/components/schemas/Notebook'
+                  - $ref: '#/components/schemas/NoteSummary'
+    SearchPage:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/SearchHit'
+    TrashPage:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/TrashEntry'
+    AttachmentPage:
+      allOf:
+        - $ref: '#/components/schemas/Page'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Attachment'
+    Error:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code:
+          type: string
+          enum:
+            - invalid_request
+            - invalid_cursor
+            - invalid_token
+            - permission_denied
+            - not_found
+            - invalid_move
+            - invalid_state
+            - restore_parent_unavailable
+            - content_restricted
+            - idempotency_key_reused
+            - operation_in_progress
+            - recovery_required
+            - stale_revision
+            - attachment_too_large
+            - unsupported_media_type
+            - precondition_required
+            - backend_unavailable
+            - write_unconfirmed
+            - internal_error
+        message: {type: string}
+        requestId:
+          type: string
+          description: Same correlation ID as X-Request-ID.
+    TokenRequest:
+      type: object
+      required: [grant_type]
+      additionalProperties: false
+      properties:
+        grant_type: {const: client_credentials}
+        scope: {type: string, description: Space-delimited Folio scope names.}
+    Token:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: {type: string, minLength: 1}
+        token_type: {const: Bearer}
+        expires_in: {type: integer, const: 900}
+        scope: {type: string, description: Space-delimited granted Folio scope names.}
+    TokenError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, invalid_client, unauthorized_client, unsupported_grant_type, invalid_scope, rate_limited, temporarily_unavailable]
+        error_description: {type: string}

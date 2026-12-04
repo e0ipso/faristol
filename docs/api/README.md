@@ -1,0 +1,79 @@
+# Folio Automation API v1
+
+The [OpenAPI document](openapi.yaml) defines the HTTP interface. These rules apply to both the file-system sync target and Joplin Desktop's Web Clipper. Use the HTTPS URL and public certificate from Folio's connection settings export.
+
+## Authentication and library access
+
+Send the registered client ID and secret using HTTP Basic to `POST /oauth/token` with the form field `grant_type=client_credentials`. Send the returned opaque token as `Authorization: Bearer <token>` on v1 requests. Tokens expire after 900 seconds. Obtain a fresh token with the client credentials. Secret rotation invalidates the old secret and that client's tokens. Revocation applies on the next request. Restarting Folio clears access tokens and preserves client registrations. The token endpoint rate-limits attempts and returns `429 rate_limited` with `Retry-After` when throttled. [OAuth 2.0 client authentication and client credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)
+
+Every v1 operation requires `library:read`. New registrations grant read access in a selected subtree. `notes:write` adds note and attachment mutations. `notebooks:write` adds notebook mutations, including changing the trash state of a notebook and its contents. A notebook trash or restore does not grant separate edits to descendant notes. Scopes supplement the registration's library, subtree and content permissions. Folio resolves the active registration and authorization on every request. Serving a different library requires the owner's explicit selection and grants for that library.
+
+Folio checks the source, destination and all affected descendants before a tree mutation. Creating or moving a notebook at the library root requires a library-wide grant. A scoped client can create or move items under a writable notebook in its grant. Folio refuses changes to locked, encrypted, shared or unsupported items when the library's rules prevent the change. Every attachment lookup checks for a link in the specified readable note. Wrong-library, out-of-scope and absent item IDs get the same `404 not_found` on direct lookup. A known, visible item with insufficient write permission gets `403 permission_denied`. An invisible descendant can block a requested tree mutation with a generic denial that gives away neither its identity nor its fields.
+
+## Browse and search
+
+List the visible roots with `GET /v1/notebooks`. List a notebook's immediate child notebooks and note summaries with `GET /v1/notebooks/{notebookId}/contents`, then follow child IDs to descend. Notes and notebooks have separate direct lookup URLs. Paths show IDs and titles in root-to-leaf order. When an ancestor is outside the grant, the path starts at the first visible notebook and reports `complete: false`. Use IDs to distinguish duplicate titles. A projected root has `parentId: null` even if it has a parent outside the grant.
+
+Listings and search use `limit` and an opaque `nextCursor`. Start with no cursor. Keep the same URL, filters and limit when following it. Results use ascending item ID order, with item kind as the tie-breaker in mixed lists. Cursors are bound to the client, library, grant and query. If the dataset changes during a listing, Folio may invalidate its cursor with `400 invalid_cursor`. Restart from the first page when a cursor is invalid. The final page returns `nextCursor: null`.
+
+Search trims leading and trailing whitespace, then looks for a case-insensitive Unicode substring in the selected notebook title, note title or Markdown body. An empty trimmed query is invalid. `field=all` searches all three fields and returns each matching item once. A body match may include a plain-text excerpt of up to 240 characters. Folio filters permissions before it matches or builds paths and excerpts. Normal browse, search, direct reads and attachment URLs exclude trash, including items under an ancestor in trash. Use `GET /v1/trash` to discover trash entries and their revisions.
+
+## Conditional writes and retries
+
+Save the quoted strong `ETag` from the last read and send it as `If-Match` on edits, moves, trash, restore and attachment changes. Get a trashed item's `etag` from the trash list. Attachment mutations use the note revision. An upload also returns the new note revision in `Folio-Note-ETag`. A missing condition returns `428 precondition_required`, a wildcard, list or weak condition returns `400 invalid_request`, and a stale condition returns `412 stale_revision`. Read the item again and reconcile the change before submitting a fresh request. A PATCH changes only the supplied fields. IDs, existing links and unrelated fields survive other changes, including moves. A Markdown replacement can intentionally change its links.
+
+Folio routes desktop and API mutations through one write queue per process. It checks the current state before writing and confirms the result by reading the selected backend before sending success. With a sync folder, Folio uses its existing preflight, atomic file replacement and readback. A confirmed sync-folder write is available for Joplin to import on its next sync. With Web Clipper, Folio uses narrow upstream updates and rereads affected items. Joplin can write independently, and Web Clipper offers no conditional compare-and-swap. Folio reports a detected stale preflight as `stale_revision` and returns `write_unconfirmed` if it cannot establish the outcome of an attempted write. Folio reconciles confirmed writes into its notebook tree and search index and keeps open drafts recoverable.
+
+Send an `Idempotency-Key` on every v1 mutation. A UUID is a suitable key. Save the method, URL, payload and original `If-Match` with the key. Folio binds the key to the client registration and library, and matches the method, route and arguments, condition, and payload. For uploads, the payload comparison uses the file bytes and part metadata, independent of the multipart boundary. A completed retry returns the saved status, body, `Location` and revision headers even if the original `If-Match` is now stale. Authorization is checked before any replay, including access to the saved response and affected items. Every exchange gets a new `X-Request-ID`, which also appears in an error body. Reusing the key for a different mutation returns `409 idempotency_key_reused`.
+
+Folio stores the key, request fingerprint and planned item IDs before the first backend write. It records confirmed outcomes and terminal failures once admitted, keeps them for 24 hours after completion, and preserves them across restarts. Pending operations keep their records until resolved. A request rejected before admission, such as a missing condition or denied grant, does not reserve the key. A matching request still running returns `409 operation_in_progress`. If a response was lost or Folio returns `503 write_unconfirmed`, retry the same request and key. After the retention window, inspect the library before attempting another create because the key may now be treated as new.
+
+## Attachments
+
+Pass a single `file` part with a filename to the note's attachment collection. The upload limit is 33,554,432 bytes of file content. Folio stores the bytes in the Joplin resource format, appends the Joplin Markdown link, and verifies both before returning `201`. Downloads stream as `application/octet-stream` through the note URL with a sanitized filename. The download limit is 33,554,432 bytes for images and 2,147,483,648 bytes for other files. The attachment record includes the original media type. Use bounded buffers for transfers, including size checks while reading the body.
+
+Unlink removes active Markdown links and embeds to that resource in the specified note. Keep the visible label or alt text when present and preserve unrelated Markdown, including literal links inside code. Duplicate occurrences of the same resource in the note are removed together. The resource bytes and any links from other notes remain. A failed upload may leave a resource pending cleanup. Use Folio's existing ownership and reference checks before deleting bytes created during the failed request. If a link or its absence cannot be verified, retain the resource for recovery.
+
+## Trash and restore
+
+A trash operation preserves item IDs, parent relationships, Markdown and resources. A notebook trash changes the live notebook and its live descendants, including nested notebooks and notes. Entries already in trash keep their original trash state and remain outside the new batch. Folio records which entries it moved as a batch. A correctly conditioned request to trash an already trashed item succeeds with `changedCount: 0` and keeps its revision and batch.
+
+A restore with no `parentId` returns the item to its original live parent, or to the library root if the notebook was originally a true root. An explicit `parentId` must resolve to a live, writable notebook. `null` explicitly requests the library root for a notebook and requires a library-wide grant. A missing, trashed or inaccessible original parent produces `422 restore_parent_unavailable` without identifying a hidden parent. A denied but visible destination returns `403 permission_denied`. A destination in the restored subtree returns `422 invalid_move`. Folio never selects an alternate parent for the caller. A trash entry with a missing or restricted parent is visible only if the item's scope can still be established, for example from its authorized journal history or a library-wide grant.
+
+When Folio restores a notebook it trashed, it restores the still-trashed members of that batch beneath it and preserves their internal parent IDs. A member previously restored or moved into a separate trash operation stays in its current state. Purged members stay absent. If the remaining batch cannot be restored as a valid tree, return `409 invalid_state` without starting the change. When trash originated outside Folio and batch membership is unknown, restoring the notebook restores that notebook alone. Clients can list the remaining trash and restore descendants individually, with parents first. A correctly conditioned restore of an already live item succeeds with `changedCount: 0` if no other parent is requested. Use the move operation to change a live item's parent.
+
+### Interrupted operations
+
+Folio persists the operation intent and per-item plan before changing the backend. The plan includes the affected IDs and parent links, preflight revisions, desired trash state and enough operation-owned state to recognize a completed step on readback. The trash batch record lasts as long as members may still be restored, independent of the request key's replay window.
+
+On restart or retry, Folio reads each affected item. It records steps already confirmed, completes only pending steps whose expected state still matches, then verifies every affected item and confirms the saved outcome. It reapplies neither completed steps nor an entire upstream recursive delete. While an authorized read or write intersects an unfinished subtree, Folio returns `503 write_unconfirmed` for that request to avoid exposing a partial result. If outside changes, missing items or changed permissions make continuation unsafe, Folio leaves the intent pending and returns `409 recovery_required` on an authorized retry. Folio retains the state needed for the owner to reconcile the affected items and resume the original operation. Recovery never overwrites newer or unauthorized data. Folio's write queue and read behavior provide one Folio outcome. Joplin Desktop may see intermediate sync-folder states if it syncs between file replacements.
+
+The [Joplin round-trip evidence](joplin-trash-restore.md) records why the adapters need explicit item-level confirmation. [Joplin Data API](https://joplinapp.org/help/api/references/rest_api/)
+
+## Error codes
+
+Except for OAuth token errors, errors return `code`, `message` and `requestId`. Branch on the code. Detail messages may change.
+
+| HTTP status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_request` | Invalid arguments, request body or conditional header syntax. |
+| 400 | `invalid_cursor` | Continuation is invalid for this request. Fetch the first page. |
+| 401 | `invalid_token` | The token is missing, invalid, expired or revoked. |
+| 403 | `permission_denied` | The current grant forbids the operation. |
+| 403 | `content_restricted` | Library content rules forbid the operation. |
+| 404 | `not_found` | The requested item or note-scoped link is absent or not visible. |
+| 409 | `invalid_state` | The item cannot make the requested transition from its current state. |
+| 409 | `idempotency_key_reused` | The key belongs to a different mutation. |
+| 409 | `operation_in_progress` | The matching mutation is still running. Retry with the same key. |
+| 409 | `recovery_required` | Reconciliation requires owner intervention before the pending operation can continue. |
+| 412 | `stale_revision` | The supplied revision is stale. Read again before submitting a new mutation. |
+| 413 | `attachment_too_large` | The file exceeds the operation's byte limit. |
+| 415 | `unsupported_media_type` | The request uses an unsupported content type. |
+| 422 | `invalid_move` | The proposed parent is ineligible or would create a cycle. |
+| 422 | `restore_parent_unavailable` | No eligible original parent can be used. Specify an authorized live destination. |
+| 428 | `precondition_required` | An existing-item mutation lacks `If-Match`. |
+| 503 | `backend_unavailable` | The selected library cannot service the request. |
+| 503 | `write_unconfirmed` | Write outcome is pending verification or recovery. Retry a mutation with the same key. |
+| 500 | `internal_error` | Folio could not process the request. |
+
+For a temporary interruption Folio may send `Retry-After` in seconds. Token errors use the OAuth `error` and optional `error_description` fields. The token endpoint uses 400 for invalid requests, grants or scopes, 401 with a Basic challenge for invalid client authentication, 429 for throttling, and 503 when token issuance is temporarily unavailable.
