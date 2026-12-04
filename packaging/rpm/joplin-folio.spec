@@ -7,8 +7,7 @@ Name:           joplin-folio
 Version:        %{folio_rpm_version}
 Release:        1%{?dist}
 Summary:        Browse and edit local Joplin notebooks
-# The project states no license yet; see the Packaging section of README.md.
-License:        NOASSERTION
+License:        GPL-3.0-or-later
 URL:            https://canpicasoft.com/
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
@@ -96,8 +95,9 @@ with its Qt 6 and KDE Frameworks 6 libraries.
 %check
 LANG=en_US.UTF-8 ctest --test-dir %{__cmake_builddir} --output-on-failure --label-exclude benchmark
 
-# The rows of packaging/installed-files.txt; packaging/facts.test.mjs keeps them in step.
+# The license and the application files listed in packaging/installed-files.txt.
 %files
+%license LICENSE
 %{_bindir}/joplin-folio
 %{_datadir}/applications/%{app_id}.desktop
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg

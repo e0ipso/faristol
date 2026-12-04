@@ -91,11 +91,13 @@ test('every Dockerfile pins its base image by digest and has target and build st
   }
 });
 
-test('the RPM %files list is packaging/installed-files.txt', () => {
+test('the RPM %files list includes the license and the application files', () => {
   const spec = readFileSync(join(packaging, 'rpm/joplin-folio.spec'), 'utf8');
-  const files = spec.split('%files\n')[1].split('\n').filter(Boolean)
+  const files = spec.split('%files\n')[1].trim().split('\n');
+  assert.ok(files.includes('%license LICENSE'));
+  const applicationFiles = files.filter(line => line !== '%license LICENSE')
     .map(line => line.replace('%{_bindir}', 'bin').replace('%{_datadir}', 'share').replace(/%\{app_id\}/g, 'com.canpicasoft.joplin-folio'));
-  assert.deepEqual(files, rows('installed-files.txt'));
+  assert.deepEqual(applicationFiles, rows('installed-files.txt'));
 });
 
 test('the CMake install rules install the files of packaging/installed-files.txt', () => {

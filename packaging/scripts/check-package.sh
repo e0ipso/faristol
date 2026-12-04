@@ -6,7 +6,8 @@
 #   check-package.sh --format <id> --version <semver> --package <file> --probe <file>
 #
 # 1. The package's own metadata names joplin-folio, the native version and the architecture.
-# 2. Its payload is packaging/installed-files.txt, plus what pkg_extra allows.
+# 2. Its payload is packaging/installed-files.txt plus any package-specific license
+#    files and what pkg_extra allows.
 # 3. It installs with its declared dependencies only.
 # 4. appstreamcli and desktop-file-validate accept the installed metadata, and the AppStream
 #    file names the release version.
@@ -57,12 +58,19 @@ identity=$(pkg_identity "$package") || fail "cannot read the identity of $packag
     || fail "$package is $identity, expected joplin-folio|$native|$architecture"
 pass "identity $identity"
 
-expected=$(rows "$packaging/installed-files.txt" | sed 's|^|usr/|' | LC_ALL=C sort)
+expected=$(
+    {
+        rows "$packaging/installed-files.txt" | sed 's|^|usr/|'
+        case "$family" in
+            rpm|arch) echo 'usr/share/licenses/joplin-folio/LICENSE' ;;
+        esac
+    } | LC_ALL=C sort
+)
 payload=$(pkg_files "$package") || fail "cannot list the payload of $package"
 actual=$(grep -Ev "$(pkg_extra)" <<<"$payload" | LC_ALL=C sort || true)
 if [ "$actual" != "$expected" ]; then
     diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") >&2 || true
-    fail "the payload differs from packaging/installed-files.txt (< expected, > packaged)"
+    fail "the payload differs from the expected files (< expected, > packaged)"
 fi
 pass "payload matches packaging/installed-files.txt"
 

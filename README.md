@@ -46,8 +46,6 @@ The CI matrix targets x86-64 packages for Kubuntu 26.04, Fedora 44 and Arch Linu
 | Fedora 44 | `sudo dnf install ./joplin-folio-*.rpm` |
 | Arch Linux | `sudo pacman -U joplin-folio-*.pkg.tar.zst` |
 
-The repository has no declared license. The RPM uses `NOASSERTION` and the Arch package uses `unknown` in its license metadata.
-
 Build and check all three packages locally with Docker and jq.
 
 ```sh
@@ -55,6 +53,12 @@ packaging/scripts/container-check.sh --version "$(jq -r .version package.json)" 
 ```
 
 Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Folio in a clean container. Set `FOLIO_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FOLIO_PACKAGE_JOBS=2` to limit local resource use.
+
+## License
+
+You may redistribute or modify Joplin Folio under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text of version 3.
+
+The [AppStream metadata](data/com.canpicasoft.joplin-folio.metainfo.xml) is available under `CC0-1.0`.
 
 ## Contribute
 

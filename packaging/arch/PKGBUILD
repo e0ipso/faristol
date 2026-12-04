@@ -6,8 +6,7 @@ pkgrel=1
 pkgdesc='Browse and edit local Joplin notebooks'
 arch=('x86_64')
 url='https://canpicasoft.com/'
-# The project states no license yet; see the Packaging section of README.md.
-license=('unknown')
+license=('GPL-3.0-or-later')
 # The linked libraries, and the QML modules, style, SQLite driver (in qt6-base), media backend
 # and SVG icon engine that load at run time: packaging/runtime-modules.txt lists them and
 # packaging/scripts/check-package.sh checks them.
@@ -39,4 +38,5 @@ check() {
 
 package() {
     DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+    install -Dm644 "$srcdir/joplin-folio/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
