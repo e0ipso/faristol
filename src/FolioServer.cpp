@@ -1,4 +1,5 @@
 #include "FolioServer.h"
+#include "FolioApiAccess.h"
 #include "FolioTlsIdentity.h"
 #include <QCoreApplication>
 #include <QHttpServer>
@@ -79,6 +80,21 @@ bool FolioServer::isRunning() const
 FolioClientCredentials &FolioServer::clientCredentials()
 {
     return credentials;
+}
+
+FolioApiAccess FolioServer::requestAccess(const QHttpHeaders &headers)
+{
+    return FolioApiAccess(library, credentials, headers);
+}
+
+QVariantMap FolioServer::createScopedClient(const QString &name, const QString &notebookId, QString &error)
+{
+    const auto *source = library.activeSource();
+    if (!source || !library.apiMetadataReady() || !library.notebooks()->has(notebookId)) {
+        error = QCoreApplication::translate("FolioServer", "Select an available notebook for the client.");
+        return {};
+    }
+    return credentials.createClient(name, {source->mutationIdentity(), notebookId}, error);
 }
 
 FolioHttpsListener::FolioHttpsListener() = default;

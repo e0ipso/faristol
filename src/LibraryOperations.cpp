@@ -43,6 +43,7 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
         // The index opens before the source reads its bodies, so the source can skip the
         // unchanged ones.
         openIndex(source, indexName(), remote, notes);
+        listedIdentity = source->mutationIdentity();
         Q_EMIT libraryReady(folders, notes);
         Q_EMIT libraryListed();
     });
@@ -67,6 +68,7 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
         if (source != active)
             return;
         openIndex(source, indexName(), remote, noteModel.rows());
+        listedIdentity = source->mutationIdentity();
         Q_EMIT libraryListed();
     });
     connect(source, &LibrarySource::failed, this, [this, source](const QString &reason) {
@@ -133,6 +135,7 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
 
 void LibraryOperations::start(LibrarySource *source, RemoteSearch *remote, const QVariantList &folders, const QVariantList &notes)
 {
+    listedIdentity.clear();
     // A source object can be reused for a different connection or sync target.
     if (active == source)
         ++libraryId;
@@ -263,6 +266,7 @@ void LibraryOperations::activate(LibrarySource *source, RemoteSearch *remote)
     if (active == source)
         return;
     ++libraryId;
+    listedIdentity.clear();
     active = source;
     activeRemote = remote;
     index.setRemote(remote);
@@ -339,6 +343,13 @@ quint64 LibraryOperations::mutationLibraryId() const
     return active ? libraryId : 0;
 }
 
+bool LibraryOperations::apiMetadataReady() const
+{
+    // A source can start opening another library before emitting its first
+    // rows. The preceding library's rows cannot authorize the new identity.
+    return active && !listedIdentity.isEmpty() && active->mutationIdentity() == listedIdentity;
+}
+
 void LibraryOperations::enqueueMutation(quint64 expectedLibrary, RunMutation run, MutationDone dropped)
 {
     mutations.enqueue({expectedLibrary, std::move(run), std::move(dropped)});
@@ -406,10 +417,18 @@ void LibraryOperations::queueNoteWrite(quint64 expectedLibrary, LibrarySource::N
                 settled();
             };
             const auto run = [source, write, current, finish, changed]() {
-                if (current())
-                    source->writeNote(write, current, finish);
-                else
+                if (!current()) {
                     finish(changed());
+                    return;
+                }
+                if (write.authorize) {
+                    const auto status = write.authorize({});
+                    if (status != Status::Confirmed) {
+                        finish({status, {}, {}});
+                        return;
+                    }
+                }
+                source->writeNote(write, current, finish);
             };
             // External callers get their admission ID before backend work or completion.
             if (write.fromApi)
@@ -442,7 +461,12 @@ void LibraryOperations::finishDesktopSave(int requestId, const LibrarySource::Wr
     Q_EMIT desktopSaveFinished(requestId, result.note, result.reason, result.status == Status::StaleRevision);
 }
 
-quint64 LibraryOperations::updateNoteFromApi(quint64 expectedLibrary, const QString &id, const QByteArray &ifMatch, const QVariantMap &edits, ApiWriteDone done)
+quint64 LibraryOperations::updateNoteFromApi(quint64 expectedLibrary,
+                                             const QString &id,
+                                             const QByteArray &ifMatch,
+                                             const QVariantMap &edits,
+                                             ApiWriteDone done,
+                                             LibrarySource::NoteAuthorization authorize)
 {
     using Status = LibrarySource::WriteStatus;
     const auto operationId = ++nextApiOperation;
@@ -469,7 +493,7 @@ quint64 LibraryOperations::updateNoteFromApi(quint64 expectedLibrary, const QStr
                 return operationId;
             }
         }
-        queueNoteWrite(expectedLibrary, {{}, id, {}, edits, ifMatch, true}, reply);
+        queueNoteWrite(expectedLibrary, {{}, id, {}, edits, ifMatch, true, std::move(authorize)}, reply);
     }
     return operationId;
 }

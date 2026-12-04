@@ -38,6 +38,7 @@ public:
     QByteArray mutationIdentity() const override;
     void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
     void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done) override;
+    void verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done) override;
     void discardCreateDraft() override;
     QString unconfirmedNote() const override;
     // Joplin's REST rows carry the `editable` flag that noteForReader sets.

@@ -922,6 +922,23 @@ QByteArray SyncFolderSource::mutationIdentity() const
     return folder.isEmpty() ? QByteArray() : "folder:" + QFile::encodeName(folder);
 }
 
+void SyncFolderSource::verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done)
+{
+    if (!current()) {
+        done(false);
+        return;
+    }
+    for (const auto &[id, parent] : path) {
+        const auto item = readTarget(id);
+        if (!item || item->item.type != folderType || flag(item->item.fields, u"deleted_time"_s)
+            || item->item.fields.value(u"parent_id"_s).toString() != parent) {
+            done(false);
+            return;
+        }
+    }
+    done(true);
+}
+
 void SyncFolderSource::readNoteForWrite(const QString &id, StillCurrent current, WriteDone done)
 {
     const auto note = current() ? readTarget(id) : std::nullopt;
@@ -1026,6 +1043,11 @@ SyncFolderSource::WriteResult SyncFolderSource::updateNote(const NoteWrite &writ
         return {WriteStatus::ItemNotFound, {}, tr("The draft’s original note could not be verified in its notebook.")};
     const auto &fields = note->item.fields;
     const auto reader = forReader(fields);
+    if (write.authorize) {
+        const auto status = write.authorize(reader);
+        if (status != WriteStatus::Confirmed)
+            return {status, {}, {}};
+    }
     if (flag(fields, u"encryption_applied"_s))
         return {WriteStatus::ReadOnly, {}, tr("This note is encrypted, so Folio cannot save it. Edit it in Joplin Desktop.")};
     if (!write.fromApi && (write.original.value(u"parent_id"_s).toString() != write.notebook || flag(fields, u"deleted_time"_s)))

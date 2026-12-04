@@ -38,6 +38,9 @@ constexpr auto clientIdBytes = 16;
 constexpr auto saltBytes = 16;
 constexpr auto secretBytes = 32;
 constexpr auto readScope = "library:read";
+constexpr auto notesScope = "notes:write";
+constexpr auto notebooksScope = "notebooks:write";
+using Grant = FolioClientCredentials::Grant;
 
 struct CredentialMessages {
     Q_DECLARE_TR_FUNCTIONS(FolioClientCredentials)
@@ -57,6 +60,31 @@ bool isHex(const QString &value, qsizetype bytes)
 {
     const auto hex = value.toLatin1();
     return hex.size() == bytes * 2 && QString::fromLatin1(QByteArray::fromHex(hex).toHex()) == value;
+}
+
+bool validGrant(const Grant &grant)
+{
+    return !grant.library.isEmpty() && (grant.root.isEmpty() || isHex(grant.root, clientIdBytes));
+}
+
+QJsonObject storedGrant(const Grant &grant)
+{
+    return {{u"library"_s, QString::fromLatin1(grant.library.toHex())},
+            {u"root"_s, grant.root},
+            {u"notesWrite"_s, grant.notesWrite},
+            {u"notebooksWrite"_s, grant.notebooksWrite}};
+}
+
+std::optional<Grant> readGrant(const QJsonValue &value)
+{
+    const auto grant = value.toObject();
+    const auto identity = grant.value(u"library"_s).toString().toLatin1();
+    const auto library = QByteArray::fromHex(identity);
+    if (identity != library.toHex() || !grant.value(u"root"_s).isString() || !grant.value(u"notesWrite"_s).isBool()
+        || !grant.value(u"notebooksWrite"_s).isBool())
+        return std::nullopt;
+    Grant result{library, grant.value(u"root"_s).toString(), grant.value(u"notesWrite"_s).toBool(), grant.value(u"notebooksWrite"_s).toBool()};
+    return validGrant(result) ? std::optional(result) : std::nullopt;
 }
 
 class ClientRegistry
@@ -100,7 +128,8 @@ public:
             const auto name = client.value(u"name"_s).toString();
             if (!isHex(it.key(), clientIdBytes) || name.trimmed().isEmpty() || name.size() > maxNameSize
                 || !isHex(client.value(u"salt"_s).toString(), saltBytes)
-                || !isHex(client.value(u"verifier"_s).toString(), QCryptographicHash::hashLength(QCryptographicHash::Sha256))) {
+                || !isHex(client.value(u"verifier"_s).toString(), QCryptographicHash::hashLength(QCryptographicHash::Sha256))
+                || (client.contains(u"grant"_s) && !readGrant(client.value(u"grant"_s)))) {
                 return false;
             }
         }
@@ -230,9 +259,23 @@ QVariantList FolioClientCredentials::clients(QString &error) const
 
 QVariantMap FolioClientCredentials::createClient(const QString &name, QString &error)
 {
+    return createClient(name, std::nullopt, error);
+}
+
+QVariantMap FolioClientCredentials::createClient(const QString &name, Grant grant, QString &error)
+{
+    return createClient(name, std::optional(std::move(grant)), error);
+}
+
+QVariantMap FolioClientCredentials::createClient(const QString &name, std::optional<Grant> grant, QString &error)
+{
     const auto trimmed = name.trimmed();
     if (trimmed.isEmpty() || trimmed.size() > maxNameSize) {
         error = CredentialMessages::tr("Use a name between 1 and %1 characters for the client.").arg(maxNameSize);
+        return {};
+    }
+    if (grant && !validGrant(*grant)) {
+        error = CredentialMessages::tr("Choose a valid library and notebook for the client.");
         return {};
     }
     const auto id = QString::fromLatin1(randomHex(clientIdBytes));
@@ -240,15 +283,15 @@ QVariantMap FolioClientCredentials::createClient(const QString &name, QString &e
         error = CredentialMessages::tr("Folio could not generate client credentials.");
         return {};
     }
-    return writeClient(id, trimmed, error);
+    return writeClient(id, trimmed, grant, error);
 }
 
 QVariantMap FolioClientCredentials::rotateClient(const QString &id, QString &error)
 {
-    return writeClient(id, {}, error);
+    return writeClient(id, {}, std::nullopt, error);
 }
 
-QVariantMap FolioClientCredentials::writeClient(const QString &id, const QString &name, QString &error)
+QVariantMap FolioClientCredentials::writeClient(const QString &id, const QString &name, const std::optional<Grant> &grant, QString &error)
 {
     ClientRegistry registry(registryPath);
     if (!registry.lockForWrite()) {
@@ -268,6 +311,8 @@ QVariantMap FolioClientCredentials::writeClient(const QString &id, const QString
     }
     if (!name.isEmpty())
         record.insert(u"name"_s, name);
+    if (grant)
+        record.insert(u"grant"_s, storedGrant(*grant));
     record.insert(u"salt"_s, QString::fromLatin1(salt));
     record.insert(u"verifier"_s, QString::fromLatin1(secretVerifier(secret, salt)));
     registry.clients.insert(id, record);
@@ -278,6 +323,34 @@ QVariantMap FolioClientCredentials::writeClient(const QString &id, const QString
     clearClientTokens(id);
     error.clear();
     return {{u"id"_s, id}, {u"name"_s, record.value(u"name"_s).toString()}, {u"secret"_s, QString::fromLatin1(secret)}};
+}
+
+bool FolioClientCredentials::setGrant(const QString &id, std::optional<Grant> grant, QString &error)
+{
+    ClientRegistry registry(registryPath);
+    if (!registry.lockForWrite()) {
+        error = registryError();
+        return false;
+    }
+    auto record = registry.clients.value(id).toObject();
+    if (record.isEmpty() || (grant && !validGrant(*grant))) {
+        error = CredentialMessages::tr("The client or the selected grant is invalid.");
+        return false;
+    }
+    const auto previous = readGrant(record.value(u"grant"_s));
+    if (grant)
+        record.insert(u"grant"_s, storedGrant(*grant));
+    else
+        record.remove(u"grant"_s);
+    registry.clients.insert(id, record);
+    if (!registry.save()) {
+        error = registryError();
+        return false;
+    }
+    if (!previous || !grant || previous->library != grant->library)
+        clearClientTokens(id);
+    error.clear();
+    return true;
 }
 
 bool FolioClientCredentials::revokeClient(const QString &id, QString &error)
@@ -331,11 +404,14 @@ QHttpServerResponse FolioClientCredentials::exchange(const QHttpServerRequest &r
     if (stored.isEmpty() || supplied.size() != stored.size() || CRYPTO_memcmp(stored.constData(), supplied.constData(), stored.size()) != 0)
         return tokenError(Status::Unauthorized, u"invalid_client"_s);
 
+    const auto grant = readGrant(client.value(u"grant"_s));
     const auto requestedScope = form->value("scope");
     const auto scopes = requestedScope.split(' ');
-    if (!requestedScope.isEmpty() && !std::all_of(scopes.cbegin(), scopes.cend(), [](const auto &name) {
-            return name == readScope;
-        }))
+    const bool notes = grant && grant->notesWrite && (requestedScope.isEmpty() || scopes.contains(notesScope));
+    const bool notebooks = grant && grant->notebooksWrite && (requestedScope.isEmpty() || scopes.contains(notebooksScope));
+    if (!requestedScope.isEmpty() && (!scopes.contains(readScope) || !std::all_of(scopes.cbegin(), scopes.cend(), [notes, notebooks](const auto &name) {
+            return name == readScope || (notes && name == notesScope) || (notebooks && name == notebooksScope);
+        })))
         return tokenError(Status::BadRequest, u"invalid_scope"_s);
 
     tokens.removeIf([time](auto it) {
@@ -345,15 +421,24 @@ QHttpServerResponse FolioClientCredentials::exchange(const QHttpServerRequest &r
     const auto digest = tokenDigest(token);
     if (token.isEmpty() || tokens.contains(digest))
         return tokenError(Status::ServiceUnavailable, u"temporarily_unavailable"_s, 1);
-    tokens.insert(digest, {clientId, salt, now() + tokenLifetime});
-    return tokenResponse(Status::Ok,
-                         {{u"access_token"_s, QString::fromLatin1(token)},
-                          {u"token_type"_s, u"Bearer"_s},
-                          {u"expires_in"_s, int(tokenLifetime.count())},
-                          {u"scope"_s, QString::fromLatin1(readScope)}});
+    tokens.insert(digest, {clientId, salt, now() + tokenLifetime, grant ? grant->library : QByteArray(), notes, notebooks});
+    QString scope = QString::fromLatin1(readScope);
+    if (notes)
+        scope += u" notes:write"_s;
+    if (notebooks)
+        scope += u" notebooks:write"_s;
+    return tokenResponse(
+        Status::Ok,
+        {{u"access_token"_s, QString::fromLatin1(token)}, {u"token_type"_s, u"Bearer"_s}, {u"expires_in"_s, int(tokenLifetime.count())}, {u"scope"_s, scope}});
 }
 
 QString FolioClientCredentials::authenticateBearer(const QHttpHeaders &headers) const
+{
+    const auto client = authenticatedClient(headers);
+    return client ? client->id : QString();
+}
+
+std::optional<FolioClientCredentials::Client> FolioClientCredentials::authenticatedClient(const QHttpHeaders &headers) const
 {
     const auto token = credential(headers, "Bearer ", secretBytes * 2 + 8);
     if (token.size() != secretBytes * 2)
@@ -365,7 +450,16 @@ QString FolioClientCredentials::authenticateBearer(const QHttpHeaders &headers) 
     if (!registry.read())
         return {};
     const auto registration = registry.clients.value(match->clientId).toObject();
-    return registration.value(u"salt"_s).toString() == match->secretVersion ? match->clientId : QString();
+    if (registration.value(u"salt"_s).toString() != match->secretVersion)
+        return std::nullopt;
+    auto grant = readGrant(registration.value(u"grant"_s));
+    if (grant && grant->library != match->library)
+        grant.reset();
+    if (grant) {
+        grant->notesWrite &= match->notesWrite;
+        grant->notebooksWrite &= match->notebooksWrite;
+    }
+    return Client{match->clientId, grant};
 }
 
 void FolioClientCredentials::clearTokens()

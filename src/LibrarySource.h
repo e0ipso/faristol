@@ -43,6 +43,7 @@ public:
         OperationInProgress,
         RecoveryRequired,
         PayloadTooLarge,
+        AuthenticationRequired,
     };
     Q_ENUM(WriteStatus)
     struct WriteResult {
@@ -50,6 +51,7 @@ public:
         QVariantMap note;
         QString reason;
     };
+    using NoteAuthorization = std::function<WriteStatus(const QVariantMap &)>;
     struct NoteWrite {
         QString notebook;
         QString id;
@@ -57,9 +59,12 @@ public:
         QVariantMap edits;
         QByteArray ifMatch;
         bool fromApi = false;
+        NoteAuthorization authorize = {};
     };
     using WriteDone = std::function<void(WriteResult)>;
     using StillCurrent = std::function<bool()>;
+    using NotebookPath = QList<QPair<QString, QString>>;
+    using PathVerified = std::function<void(bool)>;
     virtual void writeNote(NoteWrite write, StillCurrent current, WriteDone done);
     virtual bool supportsApiWrites() const;
     // The persistent backend identity complements the in-process library generation.
@@ -81,6 +86,9 @@ public:
     };
     virtual void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done);
     virtual void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done);
+    // Verify the known notebook/parent pairs against the backend. A moved or
+    // missing notebook invalidates the authorization based on that path.
+    virtual void verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done);
     // The sample library and Scratchpad complete their legacy saves synchronously.
     bool collectingLocalSave() const;
     static QByteArray noteETag(const QVariantMap &note);

@@ -43,6 +43,11 @@ void LibrarySource::readNoteForWrite(const QString &, StillCurrent, WriteDone do
     done({WriteStatus::BackendUnavailable, {}, tr("The selected library does not support this write.")});
 }
 
+void LibrarySource::verifyApiNotebookPath(NotebookPath, StillCurrent, PathVerified done)
+{
+    done(false);
+}
+
 bool LibrarySource::collectingLocalSave() const
 {
     return collectingSave;

@@ -8,6 +8,7 @@
 #include <memory>
 
 class LibraryOperations;
+class FolioApiAccess;
 class QHttpServer;
 
 struct FolioListenerSettings {
@@ -50,6 +51,8 @@ public:
     void stop();
     bool isRunning() const;
     FolioClientCredentials &clientCredentials();
+    FolioApiAccess requestAccess(const QHttpHeaders &headers);
+    QVariantMap createScopedClient(const QString &name, const QString &notebookId, QString &error);
 
 private:
     LibraryOperations &library;

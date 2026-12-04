@@ -1,5 +1,7 @@
 #include "Api.h"
+#include "FolioApiAccess.h"
 #include "FolioClientCredentials.h"
+#include "FolioServer.h"
 #include "LibraryOperations.h"
 #include "SyncFolderSource.h"
 #include <QDateTime>
@@ -21,6 +23,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#include <tuple>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -239,7 +242,9 @@ private:
                 if (std::exchange(refuseLink, false))
                     return QHttpServerResponse(HttpStatus::ServiceUnavailable);
                 ++links;
-                found->insert(bodyKey, QJsonDocument::fromJson(request.body()).object().value(bodyKey));
+                const auto edits = QJsonDocument::fromJson(request.body()).object();
+                for (auto it = edits.constBegin(); it != edits.constEnd(); ++it)
+                    found->insert(it.key(), it.value());
                 found->insert(u"updated_time"_s, ++time);
                 if (std::exchange(missLinkConfirmation, false))
                     missGet = id;
@@ -262,6 +267,8 @@ class ApiCreateTest : public QObject
 private Q_SLOTS:
     void syncReplayAndIsolation();
     void clipperReconcilesUnconfirmedWrites();
+    void scopedAuthorization_data();
+    void scopedAuthorization();
 };
 
 class ApiCreateWorker : public QObject
@@ -525,6 +532,278 @@ void ApiCreateTest::clipperReconcilesUnconfirmedWrites()
         QCOMPARE(replay.item, recovered.item);
         QCOMPARE(replay.location, recovered.location);
         QCOMPARE(replay.noteEtag, recovered.noteEtag);
+    }
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+    QVERIFY(fixture.remove());
+}
+
+void ApiCreateTest::scopedAuthorization_data()
+{
+    QTest::addColumn<bool>("remote");
+    QTest::newRow("sync folder") << false;
+    QTest::newRow("Web Clipper") << true;
+}
+
+void ApiCreateTest::scopedAuthorization()
+{
+    QFETCH(bool, remote);
+    const auto outside = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto child = u"cccccccccccccccccccccccccccccccc"_s;
+    const auto blocked = u"dddddddddddddddddddddddddddddddd"_s;
+    const auto blockedChild = u"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"_s;
+    const auto resourceId = u"11111111111111111111111111111111"_s;
+    const auto unrelated = u"22222222222222222222222222222222"_s;
+    const auto hidden = u"33333333333333333333333333333333"_s;
+    const auto visible = u"44444444444444444444444444444444"_s;
+    const QString originalBody = u"Visible search text [file](:/"_s + resourceId + u").\n\n`[example](:/"_s + unrelated + u")`"_s;
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const QDir first(root.filePath(u"first"_s));
+    const QDir second(root.filePath(u"second"_s));
+    QVERIFY(seed(first));
+    QVERIFY(seed(second));
+    const auto folderFile = [&first](const QString &id, const QString &parent, const QString &share = {}) {
+        return writeFile(first.filePath(id + u".md"_s),
+                         (u"Fixture notebook\n\nid: "_s + id + u"\nparent_id: "_s + parent + u"\nshare_id: "_s + share + u"\ntype_: 2"_s).toUtf8());
+    };
+    const auto noteFile = [&first](const QString &id, const QString &parent, const QString &body) {
+        return writeFile(first.filePath(id + u".md"_s),
+                         (u"Fixture note\n\n"_s + body + u"\n\nid: "_s + id + u"\nparent_id: "_s + parent
+                          + u"\ncreated_time: 2023-11-14T22:13:20.000Z\nupdated_time: 2023-11-14T22:13:20.000Z\nmarkup_language: 1\ntype_: 1"_s)
+                             .toUtf8());
+    };
+    QVERIFY(folderFile(outside, {}));
+    QVERIFY(folderFile(folderId, outside));
+    QVERIFY(folderFile(child, folderId));
+    QVERIFY(folderFile(blocked, folderId));
+    QVERIFY(folderFile(blockedChild, blocked, u"shared-fixture"_s));
+    QVERIFY(noteFile(visible, child, originalBody));
+    QVERIFY(noteFile(hidden, outside, u"Hidden search text"_s));
+
+    {
+        SyncFolderSource sync;
+        Api api;
+        auto &source = remote ? static_cast<LibrarySource &>(api) : static_cast<LibrarySource &>(sync);
+        LibraryOperations library(source, fixture.path(), u"scope"_s, remote ? &api : nullptr);
+        FolioHttpsListener listener;
+        FolioServer server(library, listener, {}, {root.filePath(u"clients.json"_s), {}, {}});
+        auto &clients = server.clientCredentials();
+        ClipperFixture clipper;
+        QVERIFY(clipper.start(clients));
+        const auto folder = [](const QString &id, const QString &parent, const QString &share = {}) -> QJsonObject {
+            return {{itemKey, id}, {parentKey, parent}, {titleKey, u"Fixture notebook"_s}, {u"share_id"_s, share}};
+        };
+        clipper.folders.insert(outside, folder(outside, {}));
+        clipper.folders.insert(folderId, folder(folderId, outside));
+        clipper.folders.insert(child, folder(child, folderId));
+        clipper.folders.insert(blocked, folder(blocked, folderId));
+        clipper.folders.insert(blockedChild, folder(blockedChild, blocked, u"shared-fixture"_s));
+        for (const auto &entry : {std::tuple{visible, child, originalBody}, std::tuple{hidden, outside, u"Hidden search text"_s}}) {
+            const auto &[id, parent, body] = entry;
+            clipper.notes.insert(id,
+                                 {{itemKey, id},
+                                  {parentKey, parent},
+                                  {titleKey, u"Fixture note"_s},
+                                  {bodyKey, body},
+                                  {u"updated_time"_s, 1700000000000LL},
+                                  {u"markup_language"_s, 1},
+                                  {u"encryption_applied"_s, 0},
+                                  {u"is_locked"_s, 0},
+                                  {u"deleted_time"_s, 0},
+                                  {u"share_id"_s, QString()}});
+        }
+        if (remote)
+            api.connectLibrary(u"loopback-scope-fixture"_s, clipper.port());
+        else
+            sync.open(first.path(), true);
+        QTRY_VERIFY(library.apiMetadataReady());
+        const auto identity = source.mutationIdentity();
+
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy::NoProxy);
+        const auto token = [&network, &clipper](const QVariantMap &registration, const QByteArray &scope = {}) {
+            QNetworkRequest exchange(QUrl(u"http://127.0.0.1:%1/oauth/token"_s.arg(clipper.port())));
+            exchange.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-www-form-urlencoded"_s);
+            const QByteArray basic = registration.value(itemKey).toByteArray() + ':' + registration.value(u"secret"_s).toByteArray();
+            exchange.setRawHeader("Authorization", "Basic " + basic.toBase64());
+            QHttpHeaders headers;
+            auto *reply = network.post(exchange, "grant_type=client_credentials" + scope);
+            if (QTest::qWaitFor([reply] {
+                    return reply->isFinished();
+                })
+                && reply->error() == QNetworkReply::NoError) {
+                const auto token = QJsonDocument::fromJson(reply->readAll()).object().value(u"access_token"_s).toString().toLatin1();
+                headers.append(QHttpHeaders::WellKnownHeader::Authorization, "Bearer " + token);
+            }
+            return headers;
+        };
+        QString error;
+        const auto reader = server.createScopedClient(u"Reader"_s, folderId, error);
+        QVERIFY2(!reader.isEmpty(), qPrintable(error));
+        const auto readHeaders = token(reader);
+        const auto read = server.requestAccess(readHeaders);
+        QVERIFY(read.status() == Status::Confirmed);
+        QCOMPARE(read.notebooks().size(), 4);
+        QCOMPARE(read.noteSummaries().size(), 1);
+        QVERIFY(read.noteSummary(hidden).isEmpty());
+        QVERIFY(read.noteSummary(u"55555555555555555555555555555555"_s).isEmpty());
+        QCOMPARE(server.requestAccess({}).status(), Status::AuthenticationRequired);
+
+        const auto readItem = [](const FolioApiAccess &access, const QString &id, bool notebook = false) {
+            auto result = std::make_shared<std::optional<LibrarySource::WriteResult>>();
+            const auto done = [result](auto reply) {
+                *result = std::move(reply);
+            };
+            if (notebook)
+                access.readNotebook(id, done);
+            else
+                access.readNote(id, done);
+            if (!QTest::qWaitFor([result] {
+                    return result->has_value();
+                }))
+                QTest::qFail("A scoped read did not complete", __FILE__, __LINE__);
+            return result->value_or(LibrarySource::WriteResult{Status::BackendUnavailable, {}, {}});
+        };
+        const auto projected = readItem(read, folderId, true);
+        QCOMPARE(projected.status, Status::Confirmed);
+        QCOMPARE(projected.note.value(parentKey).toString(), QString());
+        QCOMPARE(readItem(read, outside, true).status, Status::ItemNotFound);
+        // Build an excerpt only after the actual backend note passes the scope guard.
+        const auto found = readItem(read, visible);
+        QCOMPARE(found.status, Status::Confirmed);
+        QVERIFY(found.note.value(bodyKey).toString().contains(u"Visible search text"));
+        QCOMPARE(readItem(read, hidden).status, Status::ItemNotFound);
+
+        const auto run = [](const FolioApiAccess &access, const QByteArray &key, Request request) {
+            auto result = std::make_shared<std::optional<Result>>();
+            access.create(key, std::move(request), [result](Result reply) {
+                *result = std::move(reply);
+            });
+            if (!QTest::qWaitFor([result] {
+                    return result->has_value();
+                }))
+                QTest::qFail("A scoped operation did not complete", __FILE__, __LINE__);
+            return result->value_or(Result{0, Status::BackendUnavailable, {}, {}, {}, {}, {}});
+        };
+        auto noteRequest = newNote();
+        noteRequest.target = child;
+        QCOMPARE(run(read, "reader-create", noteRequest).status, Status::PermissionDenied);
+        const auto manageNotebook = [](const FolioApiAccess &access, const QString &id, std::optional<QString> destination = std::nullopt) {
+            auto result = std::make_shared<std::optional<Status>>();
+            access.manageNotebook(id, std::move(destination), [result](Status status) {
+                *result = status;
+            });
+            if (!QTest::qWaitFor([result] {
+                    return result->has_value();
+                }))
+                QTest::qFail("Notebook authorization did not complete", __FILE__, __LINE__);
+            return result->value_or(Status::BackendUnavailable);
+        };
+        QCOMPARE(manageNotebook(read, child), Status::PermissionDenied);
+
+        int loads = 0;
+        const auto fetch = [&loads, &source](LibrarySource &selected, const QString &id, FolioApiAccess::ReadDone done) {
+            QCOMPARE(&selected, &source);
+            ++loads;
+            done({Status::Confirmed, {{itemKey, id}, {u"data"_s, QByteArray("resource bytes")}}, {}});
+        };
+        const auto attachment = [&read, &visible, &fetch](const QString &id) {
+            auto result = std::make_shared<std::optional<LibrarySource::WriteResult>>();
+            read.readAttachment(visible, id, fetch, [result](auto reply) {
+                *result = std::move(reply);
+            });
+            if (!QTest::qWaitFor([result] {
+                    return result->has_value();
+                }))
+                QTest::qFail("A scoped operation did not complete", __FILE__, __LINE__);
+            return result->value_or(LibrarySource::WriteResult{Status::BackendUnavailable, {}, {}});
+        };
+        QCOMPARE(attachment(resourceId).status, Status::Confirmed);
+        QCOMPARE(attachment(unrelated).status, Status::ItemNotFound);
+        QCOMPARE(loads, 1);
+
+        const auto noteClient = clients.createClient(u"Note writer"_s, {identity, folderId, true, false}, error);
+        QVERIFY2(!noteClient.isEmpty(), qPrintable(error));
+        const auto writeHeaders = token(noteClient);
+        const auto write = server.requestAccess(writeHeaders);
+        const auto narrowedToken = server.requestAccess(token(noteClient, "&scope=library%3Aread"));
+        QCOMPARE(run(narrowedToken, "narrow-token", noteRequest).status, Status::PermissionDenied);
+        // The source can change before its desktop notebook model refreshes.
+        if (remote)
+            clipper.folders[child].insert(parentKey, outside);
+        else
+            QVERIFY(folderFile(child, outside));
+        QCOMPARE(readItem(read, visible).status, Status::ItemNotFound);
+        QCOMPARE(run(write, "owned-note", noteRequest).status, Status::ItemNotFound);
+        if (remote)
+            clipper.folders[child].insert(parentKey, folderId);
+        else
+            QVERIFY(folderFile(child, folderId));
+
+        const auto created = run(write, "owned-note", noteRequest);
+        QCOMPARE(created.status, Status::Confirmed);
+        QCOMPARE(run(write, "owned-note", noteRequest).item, created.item);
+        auto notebookRequest = newNotebook();
+        notebookRequest.target = child;
+        QCOMPARE(run(write, "denied-notebook", notebookRequest).status, Status::PermissionDenied);
+
+        const auto notebookClient = clients.createClient(u"Notebook manager"_s, {identity, folderId, false, true}, error);
+        QVERIFY2(!notebookClient.isEmpty(), qPrintable(error));
+        const auto manage = server.requestAccess(token(notebookClient));
+        QCOMPARE(run(manage, "denied-note", noteRequest).status, Status::PermissionDenied);
+        QCOMPARE(run(manage, "placed-notebook", notebookRequest).status, Status::Confirmed);
+        QCOMPARE(run(manage, "root-notebook", newNotebook()).status, Status::PermissionDenied);
+        QCOMPARE(manageNotebook(manage, child, outside), Status::ItemNotFound);
+        QCOMPARE(manageNotebook(manage, outside, child), Status::ItemNotFound);
+        QCOMPARE(manageNotebook(manage, child, folderId), Status::Confirmed);
+        QCOMPARE(manageNotebook(manage, blocked, child), Status::PermissionDenied);
+
+        const auto move = [&write, &created](const QString &parent) {
+            auto result = std::make_shared<std::optional<LibraryOperations::ApiWriteResult>>();
+            write.updateNote(id(created), created.etag, {{parentKey, parent}}, [result](auto reply) {
+                *result = std::move(reply);
+            });
+            if (!QTest::qWaitFor([result] {
+                    return result->has_value();
+                }))
+                QTest::qFail("A scoped operation did not complete", __FILE__, __LINE__);
+            return result->value_or(LibraryOperations::ApiWriteResult{0, Status::BackendUnavailable, {}, {}, {}});
+        };
+        QCOMPARE(move(outside).status, Status::ItemNotFound);
+        QCOMPARE(move(folderId).status, Status::Confirmed);
+        QVERIFY(clients.setGrant(noteClient.value(itemKey).toString(), FolioClientCredentials::Grant{identity, child, true, false}, error));
+        QCOMPARE(run(write, "owned-note", noteRequest).status, Status::PermissionDenied);
+        QVERIFY(readItem(write, id(created)).note.isEmpty());
+
+        FolioApiAccess::ReadDone completeResource;
+        std::optional<LibrarySource::WriteResult> late;
+        read.readAttachment(
+            visible,
+            resourceId,
+            [&completeResource](LibrarySource &, const QString &, FolioApiAccess::ReadDone done) {
+                completeResource = std::move(done);
+            },
+            [&late](auto result) {
+                late = std::move(result);
+            });
+        QTRY_VERIFY(completeResource);
+        if (remote)
+            api.connectLibrary(u"different-loopback-profile"_s, clipper.port());
+        else {
+            sync.open(second.path(), true);
+            QVERIFY(!library.apiMetadataReady());
+        }
+        QTRY_VERIFY(library.apiMetadataReady() && source.mutationIdentity() != identity);
+        completeResource({Status::Confirmed, {{itemKey, resourceId}}, {}});
+        QTRY_VERIFY(late.has_value());
+        QCOMPARE(late->status, Status::LibraryChanged);
+        QVERIFY(late->note.isEmpty());
+        const auto switched = server.requestAccess(readHeaders);
+        QCOMPARE(switched.status(), Status::ItemNotFound);
+        QVERIFY(switched.notebooks().isEmpty());
+        QCOMPARE(readItem(switched, visible).status, Status::ItemNotFound);
     }
     QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
     QVERIFY(fixture.remove());

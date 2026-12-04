@@ -58,7 +58,13 @@ public:
     // submitting it. The callback receives exactly one result, once the backend has settled.
     // Edits use Joplin field names. The API's notebookId is passed as parent_id.
     quint64 mutationLibraryId() const;
-    quint64 updateNoteFromApi(quint64 libraryId, const QString &id, const QByteArray &ifMatch, const QVariantMap &edits, ApiWriteDone done);
+    bool apiMetadataReady() const;
+    quint64 updateNoteFromApi(quint64 libraryId,
+                              const QString &id,
+                              const QByteArray &ifMatch,
+                              const QVariantMap &edits,
+                              ApiWriteDone done,
+                              LibrarySource::NoteAuthorization authorize = {});
 
     struct ApiCreateRequest {
         LibrarySource::CreateKind kind;
@@ -84,13 +90,15 @@ public:
     // check current access to the returned item (the resource is scoped through the upload note).
     // An empty item ID asks for authorization of the original request alone.
     using CreateAuthorization = std::function<bool(const QString &itemId)>;
+    using CreateNoteAuthorization = std::function<bool(const QVariantMap &note, const QString &resourceId)>;
     using ApiCreateDone = std::function<void(ApiCreateResult)>;
     quint64 createFromApi(quint64 libraryId,
                           const QString &clientId,
                           const QByteArray &key,
                           ApiCreateRequest request,
                           CreateAuthorization authorize,
-                          ApiCreateDone done);
+                          ApiCreateDone done,
+                          CreateNoteAuthorization authorizeNote = {});
     Q_INVOKABLE void discardCreateDraft();
     // The ID of the open library's new note whose save was not confirmed, or an empty string.
     // Folio keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
@@ -140,6 +148,7 @@ private:
     LibrarySource *active = nullptr;
     RemoteSearch *activeRemote = nullptr;
     quint64 libraryId = 0;
+    QByteArray listedIdentity;
     quint64 nextApiOperation = 0;
     struct Mutation {
         quint64 libraryId;

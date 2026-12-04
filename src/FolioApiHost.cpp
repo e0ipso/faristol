@@ -121,9 +121,10 @@ QVariantList FolioApiHost::registeredClients()
     return clients;
 }
 
-QVariantMap FolioApiHost::createClient(const QString &name)
+QVariantMap FolioApiHost::createClient(const QString &name, const QString &notebookId)
 {
-    const auto client = m_server.clientCredentials().createClient(name, m_error);
+    const auto client =
+        notebookId.isEmpty() ? m_server.clientCredentials().createClient(name, m_error) : m_server.createScopedClient(name, notebookId, m_error);
     Q_EMIT statusChanged();
     return client;
 }

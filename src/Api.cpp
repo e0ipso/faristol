@@ -21,8 +21,17 @@ namespace
 {
 const auto noteFields = u"id,parent_id,title,body,created_time,updated_time,markup_language,encryption_applied,is_locked,is_todo,deleted_time,share_id"_s;
 // The notebook and note sort orders need the times of every listed notebook and note (JOPL-0156).
-const auto notebookFields = u"id,parent_id,title,icon,created_time,updated_time"_s;
-const QStringList noteListFields{u"id"_s, u"parent_id"_s, u"title"_s, u"created_time"_s, u"updated_time"_s, u"is_todo"_s, u"deleted_time"_s};
+const auto notebookFields = u"id,parent_id,title,icon,created_time,updated_time,encryption_applied,share_id,deleted_time"_s;
+const QStringList noteListFields{u"id"_s,
+                                 u"parent_id"_s,
+                                 u"title"_s,
+                                 u"created_time"_s,
+                                 u"updated_time"_s,
+                                 u"is_todo"_s,
+                                 u"deleted_time"_s,
+                                 u"encryption_applied"_s,
+                                 u"is_locked"_s,
+                                 u"share_id"_s};
 // A /search result needs its body only for the excerpt (JOPL-0213).
 const auto searchFields = u"id,parent_id,title,body,markup_language,encryption_applied,is_locked,deleted_time"_s;
 // The note pages that load at once, which leaves room for opening notes and searching.
@@ -817,7 +826,7 @@ void Api::loadNotebook(QString id, int requestId)
     request(
         credentials,
         u"folders/"_s + id,
-        notebookFields + u",deleted_time"_s,
+        notebookFields,
         0,
         "GET",
         {},
@@ -855,6 +864,38 @@ QByteArray Api::mutationIdentity() const
 {
     // The Clipper token belongs to the Joplin profile. The listening port can change.
     return credentials.token.isEmpty() ? QByteArray() : "clipper:" + QCryptographicHash::hash(credentials.token.toUtf8(), QCryptographicHash::Sha256);
+}
+
+void Api::verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done)
+{
+    if (!current()) {
+        done(false);
+        return;
+    }
+    if (path.isEmpty()) {
+        done(true);
+        return;
+    }
+    const auto [id, parent] = path.takeLast();
+    const auto revision = libraryRevision;
+    request(
+        credentials,
+        u"folders/"_s + id,
+        u"id,parent_id,deleted_time"_s,
+        0,
+        "GET",
+        {},
+        [this, revision, id, parent, path = std::move(path), current, done](QJsonObject row) mutable {
+            if (libraryRevision != revision || row.value(u"id"_s).toString() != id || !row.value(u"parent_id"_s).isString()
+                || row.value(u"parent_id"_s).toString() != parent || row.value(u"deleted_time"_s).toInteger() != 0) {
+                done(false);
+                return;
+            }
+            verifyApiNotebookPath(std::move(path), current, done);
+        },
+        [done](int) {
+            done(false);
+        });
 }
 
 void Api::readNoteForWrite(const QString &id, StillCurrent current, WriteDone done)
@@ -1078,6 +1119,13 @@ void Api::writeNote(NoteWrite write, StillCurrent current, WriteDone done)
                     return;
                 }
                 const auto note = noteForReader(head);
+                if (write.authorize) {
+                    const auto status = write.authorize(note);
+                    if (status != WriteStatus::Confirmed) {
+                        done({status, {}, {}});
+                        return;
+                    }
+                }
                 if (!matchesRevision(write, note)) {
                     done({WriteStatus::StaleRevision,
                           {},

@@ -71,11 +71,17 @@ bool pending(Status status)
 class LibraryOperations::ApiCreate : public std::enable_shared_from_this<ApiCreate>
 {
 public:
-    ApiCreate(LibraryOperations *owner, quint64 operationId, ApiCreateRequest request, CreateAuthorization authorize, ApiCreateDone done)
+    ApiCreate(LibraryOperations *owner,
+              quint64 operationId,
+              ApiCreateRequest request,
+              CreateAuthorization authorize,
+              ApiCreateDone done,
+              CreateNoteAuthorization authorizeNote)
         : owner(owner)
         , operationId(operationId)
         , request(std::move(request))
         , authorize(std::move(authorize))
+        , authorizeNote(std::move(authorizeNote))
         , done(std::move(done))
     {
     }
@@ -126,7 +132,33 @@ public:
         done({operationId, status, item, etag, noteEtag, location, reason});
     }
 
-    void replay()
+    void replay(LibrarySource *backend, const LibrarySource::StillCurrent &current, MutationDone settled)
+    {
+        const auto status = Status(record.outcome.value(u"status"_s).toInt());
+        if (status != Status::Confirmed || !authorizeNote || request.kind == Kind::Notebook) {
+            replyToReplay();
+            settled();
+            return;
+        }
+        if (!authorize(record.itemId)) {
+            reply(Status::PermissionDenied, tr("The client cannot access this item."));
+            settled();
+            return;
+        }
+        const bool upload = request.kind == Kind::Attachment;
+        const auto self = shared_from_this();
+        backend->readNoteForWrite(upload ? request.target : record.itemId, current, [self, settled, upload](LibrarySource::WriteResult result) {
+            if (!self->owner)
+                return;
+            if (result.status == Status::Confirmed && self->authorizeNote(result.note, upload ? self->record.itemId : QString()))
+                self->replyToReplay();
+            else
+                self->reply(Status::PermissionDenied, tr("The client cannot access this item."));
+            settled();
+        });
+    }
+
+    void replyToReplay()
     {
         const auto &saved = record.outcome;
         const auto status = Status(saved.value(u"status"_s).toInt());
@@ -146,6 +178,7 @@ public:
     const quint64 operationId;
     const ApiCreateRequest request;
     const CreateAuthorization authorize;
+    const CreateNoteAuthorization authorizeNote;
     ApiCreateDone done;
     QByteArray identity;
     QByteArray key;
@@ -212,7 +245,12 @@ private:
                                                 {u"location"_s, location},
                                                 {u"reason"_s, reason}})) {
             reply(Status::WriteUnconfirmed, tr("Folio could not record the result of the write."));
-        } else if (!authorize({})) {
+        } else if (!authorize({})
+                   || (status == Status::Confirmed && authorizeNote
+                       && (!authorize(plan.id)
+                           || (request.kind != Kind::Notebook
+                               && !authorizeNote(request.kind == Kind::Attachment ? linkedNote : item,
+                                                 request.kind == Kind::Attachment ? plan.id : QString()))))) {
             reply(Status::PermissionDenied, tr("The client cannot write to this library."));
         } else {
             reply(status, reason, item, etag, noteEtag, location);
@@ -234,6 +272,10 @@ private:
             return;
         }
         const auto &note = result.note;
+        if (authorizeNote && !authorizeNote(note, {})) {
+            finish(Status::PermissionDenied, tr("The client cannot access this item."));
+            return;
+        }
         if (!source->editable(note)) {
             finish(record.resourceStarted ? Status::RecoveryRequired : Status::ReadOnly, tr("Folio cannot edit the attachment's note."));
             return;
@@ -298,7 +340,15 @@ private:
             return;
         }
         const auto self = shared_from_this();
-        source->writeNote({{}, request.target, {}, {{u"body"_s, body}}, request.ifMatch, true},
+        source->writeNote({{},
+                           request.target,
+                           {},
+                           {{u"body"_s, body}},
+                           request.ifMatch,
+                           true,
+                           [self](const QVariantMap &note) {
+                               return !self->authorizeNote || self->authorizeNote(note, {}) ? Status::Confirmed : Status::PermissionDenied;
+                           }},
                           writeAllowed(),
                           [self, resource](LibrarySource::WriteResult result) {
                               if (!self->owner)
@@ -318,10 +368,11 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
                                          const QByteArray &key,
                                          ApiCreateRequest request,
                                          CreateAuthorization authorize,
-                                         ApiCreateDone done)
+                                         ApiCreateDone done,
+                                         CreateNoteAuthorization authorizeNote)
 {
     const auto id = ++nextApiOperation;
-    const auto operation = std::make_shared<ApiCreate>(this, id, std::move(request), std::move(authorize), std::move(done));
+    const auto operation = std::make_shared<ApiCreate>(this, id, std::move(request), std::move(authorize), std::move(done), std::move(authorizeNote));
     const auto reject = [this, operation](Status status, const QString &reason) {
         QTimer::singleShot(0, this, [operation, status, reason]() {
             operation->reply(status, reason);
@@ -390,7 +441,8 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
                         } else if (!operation->authorize({})) {
                             operation->reply(Status::PermissionDenied, tr("The client cannot write to this library."));
                         } else {
-                            operation->replay();
+                            operation->replay(source, current, settled);
+                            return;
                         }
                         settled();
                     });
