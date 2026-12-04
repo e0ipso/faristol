@@ -768,10 +768,22 @@ TestCase {
         compare(batch[largeId("e", 7)].body, "Body 7 lighthouse")
     }
 
-    // JOPL-0211: the metadata cache of the folder `path`, once the read that wrote it is done.
-    function cacheOf(count) {
-        tryVerify(() => fixture.metadataCaches().length === count, 5000, "The read writes the metadata cache")
-        return fixture.metadataCaches()
+    // libraryListed can arrive before the atomic cache write commits. Wait for this folder's file.
+    function waitForMetadataCache(path, previousStamp) {
+        const cache = fixture.metadataCachePath(path)
+        try {
+            tryVerify(() => fixture.pathExists(cache)
+                            && (previousStamp === undefined || fixture.fileModified(cache) !== previousStamp),
+                      5000, "The read writes the metadata cache at " + cache)
+        } catch (error) {
+            console.warn("Metadata cache for " + path + ": expected " + cache
+                         + ", exists=" + fixture.pathExists(cache)
+                         + ", modified:size:changed=" + fixture.fileModified(cache)
+                         + ", previous stamp=" + (previousStamp ?? "none")
+                         + ", cache files=" + JSON.stringify(fixture.metadataCaches()))
+            throw error
+        }
+        return cache
     }
 
     // Closes the open folder, as quitting Folio does, by opening an empty one.
@@ -787,11 +799,10 @@ TestCase {
     // JOPL-0211: a warm start shows the cached library at once, and the background check then
     // applies the files that changed, arrived or went while Folio was closed.
     function test_warmStartAppliesChangesMadeWhileClosed() {
-        fixture.clearSearchIndexes()
         const path = libraryFolder()
         const cold = load(path)
         compare(ids(cold.notes), [packing, route, htmlNote, lockedNote])
-        cacheOf(1)
+        waitForMetadataCache(path)
         closeFolder()
 
         const added = "7123456789abcdef0123456789abcdef"
@@ -826,11 +837,10 @@ TestCase {
     // JOPL-0211: an unchanged folder opens from the cache with the same rows as a full read, and
     // Folio never writes to the sync folder for the cache.
     function test_warmStartMatchesAFullRead() {
-        fixture.clearSearchIndexes()
         const path = libraryFolder()
         const cold = load(path)
         const coldFailures = failures.count
-        cacheOf(1)
+        waitForMetadataCache(path)
         closeFolder()
         failures.clear()
         const before = fixture.syncFolderSnapshot(path)
@@ -856,11 +866,10 @@ TestCase {
     // JOPL-0211: a damaged or older cache reads the whole folder, with no message, and is
     // written again.
     function test_damagedCacheFallsBackToAFullRead(data) {
-        fixture.clearSearchIndexes()
         const path = libraryFolder()
         const cold = load(path)
         const coldFailures = failures.count
-        const [cache] = cacheOf(1)
+        const cache = waitForMetadataCache(path)
         closeFolder()
         verify(fixture.damageCache(cache, data.tag))
         const damaged = fixture.fileModified(cache)
@@ -878,7 +887,7 @@ TestCase {
             verify(args[0].startsWith("Folio skipped"), args[0])
 
         // The read wrote a sound cache again: the next start shows every row at once.
-        tryVerify(() => fixture.fileModified(cache) !== damaged, 5000, "The read writes the cache again")
+        waitForMetadataCache(path, damaged)
         closeFolder()
         compare(lib.openSyncFolder(path), "")
         tryCompare(ready, "count", 1)

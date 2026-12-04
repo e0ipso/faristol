@@ -1,6 +1,7 @@
 #include "Api.h"
 #include "FolioApiHost.h"
 #include "Library.h"
+#include "SyncFolderCache.h"
 #include "WindowStartup.h"
 
 #include <QAccessible>
@@ -617,8 +618,13 @@ public:
         QDir().mkpath(searchIndexFolder);
     }
 
-    // The sync folders' metadata caches (JOPL-0211), which Library keeps in the "library" folder of
-    // the search index folder.
+    // The committed cache for a particular disposable sync folder.
+    Q_INVOKABLE QString metadataCachePath(const QString &folder) const
+    {
+        return SyncFolderCache::fileFor(searchIndexFolder + u"/library"_s, folder);
+    }
+
+    // The files in the disposable search index folder's metadata cache directory.
     Q_INVOKABLE QStringList metadataCaches() const
     {
         const QDir folder(searchIndexFolder + u"/library"_s);
