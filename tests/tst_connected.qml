@@ -85,8 +85,7 @@ TestCase {
         resetFixture(body, overrides, omitted, forbidden)
         connectFixture()
         win.openBook(win.books.rows().find(book => book.id === folderId))
-        tryCompare(win, "pending", false)
-        compare(win.current.id, noteId)
+        tryVerify(() => !win.pending && win.current?.id === noteId)
     }
 
     function findVisibleItem(item, matches) {
@@ -541,8 +540,7 @@ TestCase {
         const defaultFont = win.font
         win.font = Qt.font({family: win.font.family, pointSize: 16})
         win.openBook(win.books.rows().find(book => book.id === folderId))
-        tryCompare(win, "pending", false)
-        compare(win.current.id, noteId)
+        tryVerify(() => !win.pending && win.current?.id === noteId)
         expectWidth(720, "720 px with a larger font")
         checkReaderLayout("720 px with a larger font")
         win.font = defaultFont
@@ -728,7 +726,7 @@ TestCase {
             // notes (JOPL-0101). Only the source label decides whether the handoff shows.
             win.librarySource = data.source
             win.openBook(win.books.at(0))
-            compare(win.current?.id, noteId)
+            tryVerify(() => !win.pending && win.current?.id === noteId)
         }
         compare(win.librarySource, data.source)
         compare(findChild(win.contentItem, "noteHandoff").visible, data.handoff)
@@ -2009,8 +2007,9 @@ TestCase {
     }
 
     function visibleArtwork(title) {
+        const view = win.onShelf ? findChild(win.contentItem, "shelf") : win.contentItem
         let jacket
-        tryVerify(() => !!(jacket = findVisibleItem(win.contentItem, item =>
+        tryVerify(() => !!(jacket = findVisibleItem(view, item =>
             item instanceof Folio.Jacket && !!findVisibleText(item.parent, title))), 5000, title)
         return [jacket.motif, String(jacket.paper), String(jacket.ink), String(jacket.spot)]
     }
@@ -2095,7 +2094,7 @@ TestCase {
         compare(win.book.id, archiveId)
         compare(visibleArtwork(label), artwork)
         clickVisibleText(label)
-        tryCompare(win, "pending", false)
+        tryVerify(() => !win.pending && win.current?.id === noteId)
         compare(win.book.id, folderId)
         compare(win.book.parent_id, archiveId)
         verify(!win.onShelf)
@@ -2168,17 +2167,14 @@ TestCase {
         verify(!findVisibleItem(win.contentItem, item => item.resumeLabel !== undefined))
 
         clickVisibleText("Fixture notebook")
-        tryCompare(win, "pending", false)
-        compare(win.current.id, newerId)
+        tryVerify(() => !win.pending && win.current?.id === newerId)
         clickVisibleText("Known title")
-        tryCompare(win, "pending", false)
-        compare(win.current.id, noteId)
+        tryVerify(() => !win.pending && win.current?.id === noteId)
         clickVisibleText("Library", "parentLabel")
         tryCompare(win, "onShelf", true)
         clickVisibleText("Resume · Known title", "resumeLabel")
-        tryCompare(win, "pending", false)
+        tryVerify(() => !win.pending && win.current?.id === noteId)
         compare(win.book.id, folderId)
-        compare(win.current.id, noteId)
         compare(win.current.body, olderBody)
     }
 

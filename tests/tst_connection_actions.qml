@@ -116,7 +116,7 @@ TestCase {
     function readSampleNote() {
         const book = win.books.rows().find(b => b.id === "proc")
         win.openBook(book)
-        verify(win.current)
+        tryVerify(() => !win.pending && !!win.current)
         const id = win.current.id
         win.home()
         compare(win.resumeNote.id, id)
@@ -456,7 +456,7 @@ TestCase {
     // back after Disconnect, because Disconnect never reloads that library.
     function test_disconnectNeverReloadsFixtureEdits() {
         win.openBook(win.books.rows().find(book => book.id === "proc"))
-        verify(win.current)
+        tryVerify(() => !win.pending && !!win.current)
         win.edit(false)
         verify(win.editing)
         findChild(win.contentItem, "draftBody").text = "Edited sample body"

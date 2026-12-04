@@ -177,7 +177,7 @@ TestCase {
         }
         compare(cardArtwork(title), expected(artwork), "shelf card")
         clickVisibleText(title)
-        tryVerify(() => win.book?.id === folderId && !win.pending)
+        tryVerify(() => win.book?.id === folderId && win.current?.id === noteId && !win.pending)
         const header = findChild(win.contentItem, "sidebarJacket")
         tryVerify(() => header.visible)
         compare(artworkOf(header), expected(artwork), "sidebar header")

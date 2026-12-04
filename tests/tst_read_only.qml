@@ -65,8 +65,7 @@ TestCase {
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
         win.openBook(win.books.rows().find(book => book.id === folderId))
-        tryCompare(win, "pending", false)
-        compare(win.current.id, noteId)
+        tryVerify(() => !win.pending && win.current?.id === noteId)
     }
 
     function test_serviceReasons_data() {
