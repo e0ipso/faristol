@@ -932,7 +932,11 @@ int Api::connectedPort() const
 void Api::disconnectLibrary()
 {
     connectingLibrary.reset();
-    notesLoad.reset();
+    // A load that the disconnect drops ends here; its later pages are ignored (JOPL-0236).
+    if (notesLoad) {
+        notesLoad.reset();
+        Q_EMIT loadProgress(false, 0, 0);
+    }
     cancelRemoteSearch(0);
     cancelRemoteSearch(1);
     submittedCreate = {};

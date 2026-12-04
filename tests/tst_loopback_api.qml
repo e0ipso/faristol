@@ -170,6 +170,23 @@ TestCase {
         compare(failed.count, 0)
     }
 
+    // JOPL-0236: a disconnect while the notes load ends the loading state.
+    function test_disconnectEndsLoading() {
+        fixture.useLargeLibrary(20, 20000)
+        // Slow replies keep the load running when the service disconnects.
+        fixture.delayReplies(20)
+        lib.connectService("fixture", fixture.port)
+        tryCompare(started, "count", 1, 20000)
+        tryVerify(() => lib.loading, 5000, "The notes load after the notebooks show")
+        lib.disconnectService()
+        compare(lib.source, "none")
+        compare(lib.loading, false, "Loading ends with the disconnect")
+        compare(lib.loadedItems, 0)
+        wait(500)
+        compare(lib.loading, false, "No page of the dropped load starts it again")
+        compare(listed.count, 0)
+    }
+
     // JOPL-0213: at most Api.maxRequests requests wait for the service at once.
     function test_requestsStayWithinTheLimit() {
         fixture.useLargeLibrary(10, 3000)

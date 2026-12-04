@@ -543,6 +543,11 @@ void Library::activate(LibrarySource *source)
         index.close();
         notebookModel.reset({});
         noteModel.reset({});
+        // With no library open, nothing loads (JOPL-0236).
+        if (load != LoadProgress{}) {
+            load = {};
+            Q_EMIT loadingChanged();
+        }
     }
     // A file stored in the previous library has no place in a note of this one.
     const auto unanswered = attaching.keys();
