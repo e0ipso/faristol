@@ -7,6 +7,7 @@
 #include <QLockFile>
 #include <QMimeDatabase>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
 #include <sys/stat.h>
@@ -39,6 +40,8 @@ ScratchpadSource::ScratchpadSource(const QString &path)
 
 QString ScratchpadSource::defaultDirectory()
 {
+    if (!qEnvironmentVariableIsEmpty("FLATPAK_ID"))
+        return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(u"scratchpad"_s);
     return QDir::temp().filePath(u"joplin-folio-scratchpad-"_s + QString::number(geteuid()));
 }
 
@@ -51,11 +54,12 @@ bool ScratchpadSource::privateDirectory() const
 
 QString ScratchpadSource::open()
 {
-    const auto path = QFile::encodeName(directory.absolutePath());
+    const QFileInfo path(directory.absolutePath());
     // mkdir applies the private mode at creation. Never follow a symlink or reuse a shared directory.
-    mkdir(path.constData(), 0700);
+    if (QDir().mkpath(path.absolutePath()))
+        mkdir(QFile::encodeName(path.absoluteFilePath()).constData(), 0700);
     if (!privateDirectory())
-        return tr("Folio could not open a private temporary directory for Scratchpad.");
+        return tr("Folio could not open a private directory for Scratchpad.");
 
     directory.refresh();
     listLibrary(
@@ -168,7 +172,7 @@ void ScratchpadSource::loadNotebook(QString id, int requestId)
 void ScratchpadSource::savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed)
 {
     if (folder != notebookId || !privateDirectory()) {
-        Q_EMIT failed(tr("Folio could not open the temporary directory to save this note."));
+        Q_EMIT failed(tr("Folio could not open the Scratchpad directory to save this note."));
         return;
     }
     QLockFile lock(directory.filePath(u"notes.lock"_s));

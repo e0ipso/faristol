@@ -113,7 +113,7 @@ C.ScrollView {
                 icon.name: "document-new"
                 enabled: !page.busy
                 Accessible.name: text
-                Accessible.description: qsTr("Temporary notebook")
+                Accessible.description: qsTr("Local drafts")
                 Keys.onReturnPressed: clicked()
                 Keys.onEnterPressed: clicked()
                 onClicked: page.openScratchpad()
