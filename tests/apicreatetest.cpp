@@ -1479,6 +1479,7 @@ void ApiCreateTest::httpsTrashAndRestore()
     }
 
     const auto parentFile = fixture.files.filePath(parent + u".md"_s);
+    const auto noteFile = fixture.files.filePath(note + u".md"_s);
     const auto oldNoteFile = fixture.files.filePath(oldNote + u".md"_s);
     const auto oldNoteBytes = readFile(oldNoteFile);
     const auto liveParent = readFile(parentFile);
@@ -1495,6 +1496,19 @@ void ApiCreateTest::httpsTrashAndRestore()
     QVERIFY(appliedParent != liveParent);
 
     fixture.sync.interruptedItem.clear();
+    const auto originalNote = readFile(noteFile);
+    auto externallyChangedNote = originalNote;
+    externallyChangedNote.replace(body.toUtf8(), "A newer edit made outside Folio.");
+    QVERIFY(externallyChangedNote != originalNote);
+    QVERIFY(writeFile(noteFile, externallyChangedNote));
+    const auto conflict = change(treeTrashPath, "subtree-trash", parentLive.etag);
+    QCOMPARE(conflict.status, 409);
+    QCOMPARE(conflict.body.value(u"code"_s).toString(), u"recovery_required"_s);
+    QCOMPARE(readFile(noteFile), externallyChangedNote);
+    QCOMPARE(readFile(parentFile), appliedParent);
+    QCOMPARE(client.send("GET", parentPath).status, 503);
+
+    QVERIFY(writeFile(noteFile, originalNote));
     const auto subtree = change(treeTrashPath, "subtree-trash", parentLive.etag);
     QCOMPARE(subtree.status, 200);
     QCOMPARE(subtree.body.value(u"changedCount"_s).toInt(), 3);
