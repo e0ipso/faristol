@@ -87,6 +87,15 @@ endfunction()
 target_link_libraries(joplin-folio PRIVATE
     Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::DBus KF6::Kirigami folio-desktop-library folio-markdownplugin
 )
+option(FOLIO_FLATPAK_THEME "Use the KDE Settings portal for live theme updates in Flatpak" OFF)
+if(FOLIO_FLATPAK_THEME)
+    find_package(KF6ColorScheme REQUIRED)
+    find_package(KF6Config REQUIRED)
+    find_package(KF6IconThemes REQUIRED)
+    target_sources(joplin-folio PRIVATE FlatpakTheme.cpp FlatpakTheme.h)
+    target_compile_definitions(joplin-folio PRIVATE FOLIO_FLATPAK_THEME)
+    target_link_libraries(joplin-folio PRIVATE KF6::ColorScheme KF6::ConfigCore KF6::IconThemes)
+endif()
 set_target_properties(joplin-folio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # Distribution Qt builds discover their shared QML plugins at runtime.

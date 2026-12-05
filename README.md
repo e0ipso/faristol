@@ -81,12 +81,18 @@ Download the x86-64 package for your distribution from [GitHub Releases](https:/
 | Fedora 44 | `sudo dnf install ./joplin-folio-*.rpm` |
 | Arch Linux | `sudo pacman -U joplin-folio-*.pkg.tar.zst` |
 
+### Flatpak on KDE Plasma
+
+The upstream x86-64 Flatpak uses KDE Platform 6.11. [Build and install the local bundle](packaging/flatpak/README.md).
+
 ## Use
 
 1. In Joplin Desktop, open **Tools → Options** on Linux or Windows, or **Joplin → Preferences** on macOS. Find the folder listed for the **File system** synchronisation target. [Joplin configuration guide](https://joplinapp.org/help/apps/config_screen)
 2. Launch Folio, click **Choose sync folder…** and select that folder. Your notebooks appear on the shelf. Folio remembers the folder, your display settings and the last note you read in each library.
 
-You can change libraries in **Configure Folio…** (**Ctrl+Shift+,**). To bring in a Markdown or Word document as a note, press **Ctrl+I**. Word import requires pandoc.
+You can change libraries in **Configure Folio…** (**Ctrl+Shift+,**). In the Flatpak, choose the sync folder through KDE's folder chooser. Folio remembers the access granted by the desktop portal across restarts. If Folio asks for the folder again, reconnect its drive if needed and use **Choose sync folder…** to select the original folder again.
+
+To bring in a Markdown or Word document as a note, press **Ctrl+I** to open the import wizard and click **Choose File…**. The Flatpak includes Pandoc 3.14 for Word (`.docx`) import. For a native install, install Pandoc on the host for Word import.
 
 | Open your Joplin library | Import a document |
 | --- | --- |
@@ -102,7 +108,9 @@ Enable the service in Joplin Desktop’s **Web Clipper** settings. In Folio, cho
 <details>
 <summary>Try a draft in Scratchpad</summary>
 
-Open **Scratchpad** to write outside your Joplin library. Its notes and attachments live in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Folio. If the system clears that directory, Scratchpad opens empty.
+Open **Scratchpad** to write outside your Joplin library. The Flatpak keeps Scratchpad notes and attachments in durable app-private storage under `~/.var/app/com.canpicasoft.joplin-folio/data/`, with its settings under `~/.var/app/com.canpicasoft.joplin-folio/config/`.
+
+Native installs keep Scratchpad notes and attachments in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Folio. If the system clears that directory, Scratchpad opens empty.
 
 </details>
 
@@ -136,6 +144,10 @@ local package builds. The build logs report cache hits. GitHub Actions caches co
 results for the desktop and each package format, and runs two CTest entries at a time.
 
 Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Folio in a clean container. Set `FOLIO_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FOLIO_PACKAGE_JOBS=2` to limit local resource use.
+
+### Build the Flatpak
+
+[Build the local bundle with Flatpak Builder and the KDE SDK](packaging/flatpak/README.md#build-the-upstream-bundle). GitHub Releases hosts the native packages.
 
 ## License
 

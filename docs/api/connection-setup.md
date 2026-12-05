@@ -15,6 +15,8 @@ Folio serves its automation API over HTTPS while the desktop app is running and 
 
 3. Click **Start** and check that the status shows **API server running** and an HTTPS URL. Click **Export connection settings…** and save the JSON file. It contains the `url` of the running listener and its public PEM `certificate`. Give the export to the agent operator through a channel they can authenticate.
 
+In the Flatpak, use KDE's save dialog to export to a host file. Folio keeps library consent, the TLS certificate and client registrations in app-private storage.
+
 ## Register the agent and choose its access
 
 1. Under **Registered clients**, click **Create client…**. Enter a recognizable **Client name** and select a **Notebook scope**. The client can read that notebook and its descendants. If the list is empty, create a notebook in the selected library first.

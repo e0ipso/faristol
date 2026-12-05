@@ -2911,7 +2911,7 @@ C.ApplicationWindow {
         icon.name:win.themedIcon("document-new")
         enabled:!win.pending && !win.editing
         Accessible.name:text
-        Accessible.description:qsTr("Temporary notebook")
+        Accessible.description:qsTr("Local drafts")
         C.ToolTip.text:Accessible.description
         C.ToolTip.visible:hovered || visualFocus
         Keys.onReturnPressed:clicked()
@@ -3234,7 +3234,7 @@ C.ApplicationWindow {
                                     objectName:"sidebarScratchpad"
                                     visible:!win.inScratchpad
                                     display:win.narrow ? C.AbstractButton.IconOnly : C.AbstractButton.TextBesideIcon
-                                    C.ToolTip.text:qsTr("Scratchpad · Temporary notebook")
+                                    C.ToolTip.text:qsTr("Scratchpad · Local drafts")
                                 }
                             }
                             Jacket {

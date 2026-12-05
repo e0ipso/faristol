@@ -66,6 +66,19 @@ set_tests_properties(folio.connected-reader folio.notebook-navigation folio.sear
     folio.configure folio.cover-override folio.first-run folio.scratchpad folio.import folio.startup PROPERTIES
     FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
+qt_add_executable(folio-scratchpad-storage-tests scratchpadstoragetest.cpp)
+target_link_libraries(folio-scratchpad-storage-tests PRIVATE Qt6::Test folio-desktop-library)
+set_target_properties(folio-scratchpad-storage-tests PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_test(NAME folio.scratchpad-storage COMMAND folio-scratchpad-storage-tests)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    qt_add_executable(folio-attachment-cache-tests attachmentcachetest.cpp)
+    folio_add_sample_attachments(folio-attachment-cache-tests)
+    target_link_libraries(folio-attachment-cache-tests PRIVATE Qt6::Test folio-desktop-library)
+    set_target_properties(folio-attachment-cache-tests PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+    add_test(NAME folio.attachment-cache COMMAND folio-attachment-cache-tests)
+endif()
+
 # Live colour scheme switching needs the KDE platform theme, a private session bus and a
 # disposable kdeglobals, which color-scheme-session.sh provides.
 add_test(NAME folio.color-scheme COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/color-scheme-session.sh"
