@@ -21,6 +21,13 @@
 #include <QUuid>
 #include <utility>
 
+#ifdef Q_OS_LINUX
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 using namespace Qt::StringLiterals;
 
 namespace
@@ -30,6 +37,53 @@ QString coverStorage(const QString &directory)
     const auto root = directory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) : directory;
     return root.isEmpty() ? QString() : QDir(root).filePath(u"notebook-covers"_s);
 }
+
+#ifdef Q_OS_LINUX
+QString flatpakAttachmentCache()
+{
+    const auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    return cache.isEmpty() ? QString() : QDir(cache).filePath(u"portal-attachments"_s);
+}
+
+bool lockDirectory(const QString &path, QFile &file, int operation)
+{
+    const auto name = QFile::encodeName(QDir(path).filePath(u".lock"_s));
+    const int fd = open(name.constData(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return false;
+    if (!file.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle)) {
+        close(fd);
+        return false;
+    }
+    int result;
+    do {
+        result = flock(fd, operation);
+    } while (result == -1 && errno == EINTR);
+    if (result == 0)
+        return true;
+    file.close();
+    return false;
+}
+
+void cleanFlatpakAttachmentCache()
+{
+    const auto path = flatpakAttachmentCache();
+    // Serialize the scan with creation so a new session directory is locked before we see it.
+    QFile cacheLock;
+    if (path.isEmpty() || !lockDirectory(path, cacheLock, LOCK_EX))
+        return;
+    const QDir cache(path);
+    for (const auto &name : cache.entryList({u"joplin-folio-attachments-??????"_s}, QDir::Dirs | QDir::NoSymLinks)) {
+        const auto session = cache.filePath(name);
+        QFile sessionLock;
+        // The kernel releases this lock when its owner exits, including after a crash.
+        if (lockDirectory(session, sessionLock, LOCK_EX | LOCK_NB)) {
+            sessionLock.close();
+            QDir(session).removeRecursively();
+        }
+    }
+}
+#endif
 }
 
 Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
@@ -38,6 +92,10 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     , scratchDirectory(indexDirectory.isEmpty() ? ScratchpadSource::defaultDirectory() : QDir(indexDirectory).filePath(u"scratchpad"_s))
     , coverDirectory(coverStorage(indexDirectory))
 {
+#ifdef Q_OS_LINUX
+    if (!qEnvironmentVariableIsEmpty("FLATPAK_ID"))
+        cleanFlatpakAttachmentCache();
+#endif
     connectPresentation();
     if (service)
         attach(service, service);
@@ -402,17 +460,26 @@ QString Library::attachmentPath(const QString &id, const QString &title, const Q
 {
     if (!attachmentDir) {
         auto root = QDir::tempPath();
+#ifdef Q_OS_LINUX
+        QFile cacheLock;
         if (!qEnvironmentVariableIsEmpty("FLATPAK_ID")) {
             // OpenURI needs a host-visible file. Flatpak's private /tmp cannot be shared through the portal.
-            root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-            if (root.isEmpty() || !QDir().mkpath(root))
+            root = flatpakAttachmentCache();
+            if (root.isEmpty() || !QDir().mkpath(root) || !lockDirectory(root, cacheLock, LOCK_EX))
                 return {};
         }
+#endif
         attachmentDir = std::make_unique<QTemporaryDir>(QDir(root).filePath(u"joplin-folio-attachments-XXXXXX"_s));
         if (!attachmentDir->isValid()) {
             attachmentDir.reset();
             return {};
         }
+#ifdef Q_OS_LINUX
+        if (cacheLock.isOpen() && !lockDirectory(attachmentDir->path(), attachmentDirLock, LOCK_EX)) {
+            attachmentDir.reset();
+            return {};
+        }
+#endif
     }
     // The title comes from the library, so only its last path part is a name. Characters that
     // desktop file systems refuse, and names that start with a dot, fall back to the ID.

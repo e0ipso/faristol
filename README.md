@@ -83,16 +83,17 @@ Download the x86-64 package for your distribution from [GitHub Releases](https:/
 
 ### Flatpak on KDE Plasma
 
-The upstream x86-64 Flatpak uses KDE Platform 6.11. With the tested `.flatpak` file in your current directory, run the following in a normal Plasma desktop session.
+The upstream x86-64 Flatpak uses KDE Platform 6.11. [Build the bundle from your checkout](#build-the-flatpak), then run these commands from that checkout in a normal Plasma session.
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.kde.Platform/x86_64/6.11
-flatpak install --user --bundle ./joplin-folio-efa6e74b6153957aa9d6721a2cbfbd67c402e5e5-x86_64.flatpak
+commit=$(git rev-parse HEAD)
+flatpak install --user --bundle "out/flatpak/joplin-folio-$commit-x86_64.flatpak"
 flatpak run --user com.canpicasoft.joplin-folio
 ```
 
-You can also launch **Joplin Folio** from Plasma's application menu. Flathub supplies the KDE runtime. [Build the upstream bundle or check its SHA-256](packaging/flatpak/README.md).
+You can also launch **Joplin Folio** from Plasma's application menu.
 
 ## Use
 
@@ -153,6 +154,10 @@ local package builds. The build logs report cache hits. GitHub Actions caches co
 results for the desktop and each package format, and runs two CTest entries at a time.
 
 Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Folio in a clean container. Set `FOLIO_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FOLIO_PACKAGE_JOBS=2` to limit local resource use.
+
+### Build the Flatpak
+
+On x86-64, run `packaging/flatpak/build.sh "$(git rev-parse HEAD)" out/flatpak` from a clean checkout after [installing Flatpak Builder and the KDE SDK](packaging/flatpak/README.md#build-the-upstream-bundle). The script writes the local bundle to `out/flatpak/` with the source commit in its filename. GitHub Releases currently hosts the native packages.
 
 ## License
 

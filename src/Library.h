@@ -6,6 +6,7 @@
 #include "ShelfRows.h"
 #include "SidebarRows.h"
 #include "SyncFolderSource.h"
+#include <QFile>
 #include <QHash>
 #include <QObject>
 #include <QSet>
@@ -154,6 +155,9 @@ private:
     QHash<QString, QVariantMap> resources;
     QSet<QString> loadingResources;
     // The session copies of loaded videos and files, one numbered folder each. Removed on exit.
+#ifdef Q_OS_LINUX
+    QFile attachmentDirLock; // Keep the Flatpak directory locked until attachmentDir is removed.
+#endif
     std::unique_ptr<QTemporaryDir> attachmentDir;
     int attachmentCount = 0;
     // Attach requests that the active source has not answered, by request ID.
