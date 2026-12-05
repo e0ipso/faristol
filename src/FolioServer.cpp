@@ -9,6 +9,7 @@
 #include <QHttpServer>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLibraryInfo>
 #include <QLoggingCategory>
 #include <QMap>
 #include <QMessageAuthenticationCode>
@@ -386,7 +387,8 @@ QFuture<Response> mutateAttachment(LibraryOperations &library,
     const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
     const auto operation = resource.isEmpty() ? Operation::UploadAttachment : Operation::DeleteAttachment;
     const auto finish = [promise, requestId, note, operation, sink, clientId, closeConnection = part.closeConnection](Response response, Outcome outcome) {
-        if (closeConnection) {
+        // Qt 6.10 leaves the Connection header on buffered responses to Folio.
+        if (closeConnection && QLibraryInfo::version() < QVersionNumber(6, 11)) {
             auto headers = response.headers();
             headers.append(QHttpHeaders::WellKnownHeader::Connection, "close");
             response.setHeaders(std::move(headers));

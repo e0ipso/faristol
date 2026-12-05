@@ -195,6 +195,7 @@ private:
 
 struct RequestHead {
     QByteArray wire;
+    QByteArray uploadConnectionHeaders;
     QByteArray contentType;
     qint64 length = 0;
     bool chunked = false;
@@ -270,7 +271,9 @@ std::optional<RequestHead> parseHead(QByteArrayView head)
         }
         // The resulting Qt request has no HTTP body. Keep its original headers
         // for authentication and mutation preconditions.
-        if (!result.upload || (field != "content-length" && field != "transfer-encoding" && field != "expect"))
+        if (result.upload && field == "connection")
+            result.uploadConnectionHeaders += line + "\r\n";
+        else if (!result.upload || (field != "content-length" && field != "transfer-encoding" && field != "expect"))
             result.wire += line + "\r\n";
     }
     return result;
@@ -321,7 +324,10 @@ public:
 
     void disconnectFromHost() override
     {
-        tls->disconnectFromHost();
+        // Qt closes the HTTP connection after writing a refusal. Leave TLS
+        // open until the bounded drain reaches its byte or time limit.
+        if (!drainingRejection)
+            tls->disconnectFromHost();
     }
 
     void close() override
@@ -354,7 +360,7 @@ protected:
             // Some clients keep writing the body before reading the response.
             // Keep reading and discarding while the error response is in flight.
             drainingRejection = true;
-            QTimer::singleShot(rejectedBodyTimeout, this, &FolioAttachmentSocket::disconnectFromHost);
+            QTimer::singleShot(rejectedBodyTimeout, tls, &QSslSocket::disconnectFromHost);
             scheduleRead();
         }
         return written;
@@ -426,6 +432,7 @@ private:
         }
 
         uploadHead = head->wire;
+        uploadConnectionHeaders = head->uploadConnectionHeaders;
         multipart = std::make_unique<MultipartUpload>(head->contentType, head->chunked ? -1 : head->length);
         if (!multipart->append({})) {
             finishUpload(false);
@@ -545,18 +552,23 @@ private:
         output = std::exchange(uploadHead, {});
         upload.closeConnection = stopParsing;
         if (stopParsing) {
+            // Qt 6.11+ generates the response's Connection header from the request.
+            output += "Connection: close\r\n";
             // Allow one upload's worth of excess data through in bounded reads,
             // without staging it or interpreting it as another request.
             discardRemaining = stage == State::Body ? std::clamp<qint64>(remaining - input.size(), 0, rejectedBodyLimit) : rejectedBodyLimit;
             input.clear();
+        } else {
+            output += uploadConnectionHeaders;
         }
+        uploadConnectionHeaders.clear();
         output += "\r\n";
     }
 
     void discardRejectedBody()
     {
         if (discardRemaining == 0) {
-            disconnectFromHost();
+            tls->disconnectFromHost();
             return;
         }
         // Reading also schedules decryption of pending ciphertext when the
@@ -566,7 +578,7 @@ private:
         if (discarded > 0)
             discardRemaining -= discarded;
         if (discarded < 0 || discardRemaining == 0)
-            disconnectFromHost();
+            tls->disconnectFromHost();
         else if (discarded > 0 && tls->bytesAvailable())
             scheduleRead();
     }
@@ -583,6 +595,7 @@ private:
     QByteArray input;
     QByteArray output;
     QByteArray uploadHead;
+    QByteArray uploadConnectionHeaders;
     QByteArray chunkedPrefix;
     qsizetype outputOffset = 0;
     qint64 remaining = 0;
