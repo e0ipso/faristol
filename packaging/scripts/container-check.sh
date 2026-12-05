@@ -10,7 +10,7 @@
 #   build   build-package.sh in the build image: the distribution's build, the full ctest, the
 #           staging install and the package, from the files Git tracks
 #   check   check-package.sh in a clean target container: identity, payload, install,
-#           metadata, run-time modules and an offscreen start
+#           metadata, run-time modules, an offscreen start and an HTTPS OAuth exchange
 # A later stage of a format runs only after the earlier ones passed. OUTPUT receives the
 # packages. Exit status: 0 every stage passed, 1 a stage failed, 2 usage error.
 #

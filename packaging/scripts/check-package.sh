@@ -15,6 +15,8 @@
 #    module with the installed Qt runtime.
 # 6. The installed app starts offscreen as an unprivileged user and is still running after
 #    FOLIO_START_SECONDS (default 30).
+# 7. The installed app exports its connection settings and issues an OAuth token over
+#    certificate-verified loopback HTTPS using the distribution's Qt TLS backend.
 #
 # Exit status: 0 every check passed, 1 a check failed, 2 usage error.
 set -euo pipefail
@@ -96,15 +98,16 @@ while IFS=$'\t' read -r kind path; do
 done < <(rows "$packaging/runtime-modules.txt")
 pass "every row of packaging/runtime-modules.txt is installed"
 
-# Run both programs with a disposable profile and the offscreen software renderer.
+# Run the checks as an unprivileged user with a disposable profile and software rendering.
 home=$(mktemp -d)
 runtime=$(mktemp -d)
 log=$(mktemp)
 trap 'rm -rf -- "$home" "$runtime" "$log"' EXIT
 chmod 0700 "$runtime"
 chown 65534:65534 "$home" "$runtime"
-offscreen=(setpriv --reuid=65534 --regid=65534 --clear-groups env -i PATH=/usr/bin:/bin HOME="$home"
-    XDG_RUNTIME_DIR="$runtime" LANG=C.UTF-8 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software)
+unprivileged=(setpriv --reuid=65534 --regid=65534 --clear-groups env -i PATH=/usr/bin:/bin HOME="$home"
+    XDG_RUNTIME_DIR="$runtime" LANG=C.UTF-8 QT_QUICK_BACKEND=software)
+offscreen=("${unprivileged[@]}" QT_QPA_PLATFORM=offscreen)
 "${offscreen[@]}" timeout --kill-after=10 "$seconds" "$probe" "${modules[@]}" || fail "cannot import the installed QML modules"
 pass "imported every QML module of packaging/runtime-modules.txt"
 
@@ -117,3 +120,8 @@ fi
 problems=$(grep -E 'is not installed|is not a type|Cannot start the window|Cannot load library|failed to load|module .* plugin .* not found|QQmlApplicationEngine failed' "$log" || true)
 [ -z "$problems" ] || { printf '%s\n' "$problems" >&2; fail "joplin-folio reported load errors"; }
 pass "joplin-folio started offscreen"
+
+# Xvfb and a private accessibility bus let the checker drive the ordinary API settings UI.
+"${unprivileged[@]}" QT_QPA_PLATFORM=xcb timeout --kill-after=10 120 \
+    xvfb-run -a dbus-run-session -- python3 -u "$packaging/smoke/https-oauth-check.py" "$plugin_dir" \
+    || fail "installed HTTPS and OAuth smoke check"

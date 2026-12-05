@@ -9,6 +9,8 @@ FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5
 ARG FOLIO_PACKAGE_REFRESH=
 ENV LANG=C.UTF-8
 RUN dnf install -y --setopt=install_weak_deps=False appstream desktop-file-utils findutils util-linux \
+        at-spi2-core dbus-daemon gobject-introspection python3-gobject-base \
+        xdotool xorg-x11-server-Xvfb xorg-x11-xauth \
     && dnf clean all
 
 # The build dependencies of the spec, the package tools and the unprivileged user that builds

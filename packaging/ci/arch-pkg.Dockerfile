@@ -9,6 +9,7 @@ FROM archlinux:base@sha256:dfc5be7be44cf1acf3d9b3b902e3e9c8a29f97ed41e35631823cd
 ARG FOLIO_PACKAGE_REFRESH=
 ENV LANG=C.UTF-8
 RUN pacman -Syu --noconfirm --needed archlinux-keyring appstream desktop-file-utils \
+        at-spi2-core dbus python-gobject xdotool xorg-server-xvfb xorg-xauth \
     && pacman -Scc --noconfirm
 
 # The depends, makedepends and checkdepends of the PKGBUILD, the package tools, the

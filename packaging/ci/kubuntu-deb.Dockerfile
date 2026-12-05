@@ -11,6 +11,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
 RUN apt-get update -q \
     && apt-get install -y -q --no-install-recommends appstream desktop-file-utils util-linux \
+        at-spi2-core dbus-daemon gir1.2-atspi-2.0 python3-gi xauth xdotool xvfb \
     && rm -rf /var/lib/apt/lists/*
 
 # The build dependencies of debian/control, the package tools, the en_US.UTF-8 locale the sort
