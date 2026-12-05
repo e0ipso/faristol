@@ -1,9 +1,8 @@
 #include "FolioApiAccess.h"
+#include "FolioResourceLinks.h"
 
 #include <QRegularExpression>
 #include <QSet>
-#include <QTextBlock>
-#include <QTextDocument>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -77,44 +76,6 @@ QVariantMap notebookWritePath(const LibrarySource::NotebookTree &tree, const QSt
     return {};
 }
 
-bool hasResource(const QVariantMap &note, const QString &id)
-{
-    if (!note.contains(u"body"_s) || !LibrarySource::validResourceId(id))
-        return false;
-    const auto url = u":/"_s + id;
-    const auto body = note.value(u"body"_s).toString();
-    if (!body.contains(url, Qt::CaseInsensitive))
-        return false;
-
-    // Parse destinations so literal links in code and unused link definitions do
-    // not count. A plain mention of the ID does not authorize reading bytes.
-    QTextDocument document;
-    auto font = document.defaultFont();
-    font.setPixelSize(16);
-    document.setDefaultFont(font);
-    if (note.value(u"markup_language"_s).toInt() == 2) {
-        document.setHtml(body);
-    } else {
-        // Qt's Markdown importer buffers an open inline HTML tag and loses an
-        // unclosed void image. Keep the token as HTML and close it explicitly so
-        // the Markdown parser still decides whether it is markup or literal text.
-        static const QRegularExpression openImage(
-            uR"rx((<img(?:\s++[a-z_:][a-z0-9_.:-]*+(?:\s*+=\s*+(?:"[^"]*+"|'[^']*+'|[^\s"'=<>`]++))?+)++\s*+)(?<!/)>)rx"_s,
-            QRegularExpression::CaseInsensitiveOption);
-        QString markdown = body;
-        markdown.replace(openImage, u"\\1 />"_s);
-        document.setMarkdown(markdown, QTextDocument::MarkdownDialectGitHub);
-    }
-    for (auto block = document.begin(); block.isValid(); block = block.next()) {
-        for (auto it = block.begin(); !it.atEnd(); ++it) {
-            const auto format = it.fragment().charFormat();
-            if ((format.isAnchor() && format.anchorHref().compare(url, Qt::CaseInsensitive) == 0)
-                || (format.isImageFormat() && format.toImageFormat().name().compare(url, Qt::CaseInsensitive) == 0))
-                return true;
-        }
-    }
-    return false;
-}
 }
 
 FolioApiAccess::FolioApiAccess(LibraryOperations &library, FolioClientCredentials &credentials, const QHttpHeaders &headers)
@@ -345,13 +306,13 @@ void FolioApiAccess::readNote(const QString &id, ReadDone done) const
 void FolioApiAccess::readAttachment(const QString &noteId, const QString &resourceId, ResourceReader read, ReadDone done) const
 {
     readNote(noteId, [request = *this, noteId, resourceId, read = std::move(read), done = std::move(done)](LibrarySource::WriteResult note) {
-        if (note.status != Status::Confirmed || !hasResource(note.note, resourceId)) {
+        if (note.status != Status::Confirmed || !FolioResourceLinks::contains(note.note, resourceId)) {
             done({note.status == Status::Confirmed ? Status::ItemNotFound : note.status, {}, {}});
             return;
         }
         read(*request.library->activeSource(), resourceId, [request, noteId, resourceId, done](LibrarySource::WriteResult resource) {
             request.readNote(noteId, [resourceId, done, resource = std::move(resource)](LibrarySource::WriteResult note) mutable {
-                if (note.status != Status::Confirmed || !hasResource(note.note, resourceId))
+                if (note.status != Status::Confirmed || !FolioResourceLinks::contains(note.note, resourceId))
                     done({note.status == Status::Confirmed ? Status::ItemNotFound : note.status, {}, {}});
                 else if (resource.status != Status::Confirmed || resource.note.value(idKey).toString().compare(resourceId, Qt::CaseInsensitive) != 0)
                     done({resource.status == Status::Confirmed ? Status::ItemNotFound : resource.status, {}, {}});
@@ -360,6 +321,29 @@ void FolioApiAccess::readAttachment(const QString &noteId, const QString &resour
             });
         });
     });
+}
+
+void FolioApiAccess::readAttachment(const QString &noteId, const QString &resourceId, bool download, LibrarySource::AttachmentDone done) const
+{
+    const auto file = std::make_shared<std::unique_ptr<QFile>>();
+    readAttachment(
+        noteId,
+        resourceId,
+        [request = *this, download, file](LibrarySource &source, const QString &id, ReadDone read) {
+            source.readApiAttachment(
+                id,
+                download,
+                [request] {
+                    return request.status() == Status::Confirmed;
+                },
+                [file, read](Status status, QVariantMap metadata, std::unique_ptr<QFile> opened) {
+                    *file = std::move(opened);
+                    read({status, std::move(metadata), {}});
+                });
+        },
+        [file, done = std::move(done)](LibrarySource::WriteResult result) {
+            done(result.status, std::move(result.note), result.status == Status::Confirmed ? std::move(*file) : nullptr);
+        });
 }
 
 FolioApiAccess::Status FolioApiAccess::writableParent(const FolioClientCredentials::Grant &grant, const QString &id, bool rootAllowed) const
@@ -594,7 +578,8 @@ void FolioApiAccess::patchNote(const QString &id,
                                const QByteArray &ifMatch,
                                const QVariantMap &edits,
                                LibraryOperations::ApiWriteDone done,
-                               LibraryOperations::SnapshotNotePath snapshotPath) const
+                               LibraryOperations::SnapshotNotePath snapshotPath,
+                               const QString &unlinkResource) const
 {
     const auto destination = edits.contains(parentKey) ? std::optional(edits.value(parentKey).toString()) : std::nullopt;
     const auto authorize = [request = *this, id, destination](const QVariantMap &note) {
@@ -614,7 +599,8 @@ void FolioApiAccess::patchNote(const QString &id,
         request.verifyPaths(parents, std::move(done));
     };
     verify(parents,
-           [request = *this, id, key, ifMatch, edits, authorize, verify, done = std::move(done), snapshotPath = std::move(snapshotPath)](Status checked) {
+           [request = *this, id, key, ifMatch, edits, authorize, verify, done = std::move(done), snapshotPath = std::move(snapshotPath), unlinkResource](
+               Status checked) {
                if (checked == Status::Confirmed)
                    checked = authorize({});
                if (checked != Status::Confirmed) {
@@ -625,7 +611,7 @@ void FolioApiAccess::patchNote(const QString &id,
                    request.generation,
                    request.clientId,
                    key,
-                   {false, id, edits, ifMatch, authorize},
+                   {false, id, edits, ifMatch, authorize, unlinkResource},
                    verify,
                    snapshotPath,
                    [request, id, authorize, verify, done](LibraryOperations::ApiWriteResult result) {
@@ -739,7 +725,7 @@ void FolioApiAccess::create(const QByteArray &key,
                             const auto current = note.isEmpty() ? row(scope.library->notes(), target.target) : note;
                             return scope.visibleNote(access.grant, current)
                                 && (target.kind != Kind::Attachment || current.value(parentKey).toString() == parent)
-                                && (resourceId.isEmpty() || hasResource(note, resourceId));
+                                && (resourceId.isEmpty() || FolioResourceLinks::contains(note, resourceId));
                         },
                         std::move(verify),
                         std::move(snapshotPath));

@@ -1,6 +1,8 @@
 #pragma once
+#include <QFile>
 #include <QObject>
 #include <QStringList>
+#include <QTemporaryFile>
 #include <QVariantList>
 #include <QVariantMap>
 #include <functional>
@@ -44,6 +46,7 @@ public:
         RecoveryRequired,
         PayloadTooLarge,
         AuthenticationRequired,
+        AttachmentTooLarge,
     };
     Q_ENUM(WriteStatus)
     struct WriteResult {
@@ -83,6 +86,10 @@ public:
         Notebook,
         Attachment
     };
+    struct StagedResource {
+        std::shared_ptr<QTemporaryFile> file;
+        QByteArray digest;
+    };
     struct PlannedCreate {
         CreateKind kind;
         QString id;
@@ -92,9 +99,16 @@ public:
         QString mime;
         QString extension;
         QByteArray data;
+        StagedResource staged{};
+        qint64 dataSize() const;
+        QByteArray dataDigest() const;
     };
     virtual void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done);
     virtual void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done);
+    // A non-null file is open at offset zero and owned by the recipient. Metadata reads
+    // return the same fields without fetching the contents.
+    using AttachmentDone = std::function<void(WriteStatus, QVariantMap, std::unique_ptr<QFile>)>;
+    virtual void readApiAttachment(const QString &id, bool download, StillCurrent current, AttachmentDone done);
     // Verify the known notebook/parent pairs against the backend. A moved or
     // missing notebook invalidates the authorization based on that path.
     virtual void verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done);

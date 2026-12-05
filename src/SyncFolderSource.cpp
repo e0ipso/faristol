@@ -2,7 +2,9 @@
 #include "SearchIndex.h"
 #include "SyncFolderCache.h"
 #include "SyncTarget.h"
+#include <QBuffer>
 #include <QCollator>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -1213,6 +1215,14 @@ SyncFolderSource::WriteResult SyncFolderSource::createNote(const QString &folder
 
 bool SyncFolderSource::replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous, std::function<bool()> unchanged) const
 {
+    QBuffer bytes;
+    bytes.setData(content);
+    bytes.open(QIODevice::ReadOnly);
+    return replaceFile(name, bytes, previous, std::move(unchanged));
+}
+
+bool SyncFolderSource::replaceFile(const QString &name, QIODevice &content, const QFileInfo &previous, std::function<bool()> unchanged) const
+{
     const QDir root(path);
     const QFileInfo tempDir(root.filePath(tempDirName));
     // The rename must stay on the target's file system, so temp/ must be a real folder in it.
@@ -1233,7 +1243,15 @@ bool SyncFolderSource::replaceFile(const QString &name, const QByteArray &conten
     if (!opened)
         return false;
     // Joplin may read the file at any time, so the file is replaced in one rename.
-    bool written = temp.write(content) == content.size() && temp.flush();
+    bool written = true;
+    const qint64 size = content.size();
+    qint64 copied = 0;
+    while (written && copied < size) {
+        const auto bytes = content.read(qMin<qint64>(64 * 1024, size - copied));
+        written = !bytes.isEmpty() && temp.write(bytes) == bytes.size();
+        copied += bytes.size();
+    }
+    written = written && temp.flush();
 #ifdef Q_OS_UNIX
     written = written && ::fsync(temp.handle()) == 0;
 #endif
@@ -1386,7 +1404,7 @@ SyncFolderSource::WriteResult SyncFolderSource::storePlannedResource(const Plann
             return false;
         const auto &fields = item->fields;
         return fields.value(u"title"_s).toString() == plan.title && fields.value(u"mime"_s).toString() == plan.mime
-            && fields.value(u"file_extension"_s).toString() == plan.extension && fields.value(u"size"_s).toLongLong() == plan.data.size()
+            && fields.value(u"file_extension"_s).toString() == plan.extension && fields.value(u"size"_s).toLongLong() == plan.dataSize()
             && !flag(fields, u"encryption_applied"_s) && !flag(fields, u"encryption_blob_encrypted"_s) && !flag(fields, u"is_locked"_s)
             && fields.value(u"share_id"_s).toString().isEmpty();
     };
@@ -1399,28 +1417,34 @@ SyncFolderSource::WriteResult SyncFolderSource::storePlannedResource(const Plann
     if (absent(blobName)) {
         if (confirmOnly || itemExists)
             return mismatch;
-        if (!replaceFile(blobName, plan.data, {}, [&]() {
-                return absent(blobName) && absent(itemName);
-            }))
+        const auto unchanged = [&]() {
+            return absent(blobName) && absent(itemName);
+        };
+        bool stored;
+        if (plan.staged.file) {
+            QFile staged(plan.staged.file->fileName());
+            stored = staged.open(QIODevice::ReadOnly) && replaceFile(blobName, staged, {}, unchanged);
+        } else {
+            stored = replaceFile(blobName, plan.data, {}, unchanged);
+        }
+        if (!stored)
             return unconfirmed;
     }
     const QFileInfo blob(root.filePath(blobName));
-    if (blob.isSymLink() || !blob.isFile() || blob.size() != plan.data.size())
+    if (blob.isSymLink() || !blob.isFile() || blob.size() != plan.dataSize())
         return mismatch;
     QFile contents(blob.filePath());
     if (!contents.open(QIODevice::ReadOnly))
         return unconfirmed;
-    constexpr qsizetype chunkSize = 64 * 1024;
-    for (qsizetype offset = 0; offset < plan.data.size(); offset += chunkSize) {
-        const auto count = std::min(chunkSize, plan.data.size() - offset);
-        const auto bytes = contents.read(count);
-        if (QByteArrayView(bytes) != QByteArrayView(plan.data).sliced(offset, count))
-            return mismatch;
-    }
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    if (!digest.addData(&contents))
+        return unconfirmed;
+    if (digest.result() != plan.dataDigest())
+        return mismatch;
     if (!itemExists) {
         if (confirmOnly)
             return mismatch;
-        const auto content = newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.data.size(), QDateTime::currentMSecsSinceEpoch());
+        const auto content = newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.dataSize(), QDateTime::currentMSecsSinceEpoch());
         if (!replaceFile(itemName, content, {}, [&]() {
                 return absent(itemName);
             }))
@@ -1536,6 +1560,43 @@ void SyncFolderSource::loadResource(QString id)
         else
             Q_EMIT resourceLoaded(id, resource);
     });
+}
+
+void SyncFolderSource::readApiAttachment(const QString &id, bool download, StillCurrent current, AttachmentDone done)
+{
+    if (!current()) {
+        done(WriteStatus::LibraryChanged, {}, {});
+        return;
+    }
+    if (!validResourceId(id)) {
+        done(WriteStatus::ItemNotFound, {}, {});
+        return;
+    }
+    const QDir folder(path);
+    const auto bytes = readItemFile(QFileInfo(folder.filePath(id + u".md"_s)));
+    const auto item = bytes ? parseItem(*bytes, id) : std::nullopt;
+    const QFileInfo directory(folder.filePath(resourceDirName));
+    const QFileInfo blob(folder.filePath(resourceDirName + u'/' + id));
+    if (!item || item->type != resourceType || directory.isSymLink() || blob.isSymLink() || !blob.isFile() || flag(item->fields, u"encryption_applied"_s)
+        || flag(item->fields, u"encryption_blob_encrypted"_s) || flag(item->fields, u"is_locked"_s)) {
+        done(WriteStatus::ItemNotFound, {}, {});
+        return;
+    }
+    auto file = std::make_unique<QFile>(blob.filePath());
+    if (!file->open(QIODevice::ReadOnly) || file->peek(5) == "JED01") {
+        done(WriteStatus::ItemNotFound, {}, {});
+        return;
+    }
+    auto metadata = resourceEntry(id, item->fields, {});
+    metadata.remove(u"data"_s);
+    const auto size = file->size();
+    const auto mime = metadata.value(u"mime"_s).toString().toLower();
+    if (download && size > (readsIntoMemory(mime) ? maxResourceSize : maxAttachmentSize)) {
+        done(WriteStatus::AttachmentTooLarge, {}, {});
+        return;
+    }
+    metadata.insert(u"size"_s, size);
+    done(WriteStatus::Confirmed, std::move(metadata), download ? std::move(file) : nullptr);
 }
 
 QVariantMap SyncFolderSource::readResource(const QString &id) const

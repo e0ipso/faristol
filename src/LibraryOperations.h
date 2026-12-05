@@ -76,6 +76,7 @@ public:
         QVariantMap edits;
         QByteArray ifMatch;
         LibrarySource::NoteAuthorization authorize;
+        QString unlinkResource{};
     };
     void patchFromApi(quint64 libraryId,
                       const QString &clientId,
@@ -94,6 +95,7 @@ public:
         QByteArray ifMatch;
         QString mediaType;
         QByteArray fileBytes;
+        LibrarySource::StagedResource stagedFile{};
     };
     struct ApiCreateResult {
         quint64 operationId;

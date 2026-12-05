@@ -67,6 +67,7 @@ public:
     bool editable(const QVariantMap &note) const override;
     // Reads the resource item <id>.md and its file .resource/<id>.
     void loadResource(QString id) override;
+    void readApiAttachment(const QString &id, bool download, StillCurrent current, AttachmentDone done) override;
     // Writes the blob .resource/<id>, then the resource item <id>.md, each atomically through
     // temp/, and reads both back. A folder that is not writable refuses.
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
@@ -224,6 +225,7 @@ private:
     // Writes `content` as the file `name`, a path in the folder, through temp/ in one rename. When
     // the file exists, `previous` describes it: the new file keeps its permissions and gets a later
     // mtime. Returns false, and removes the temporary file, when a step fails.
+    bool replaceFile(const QString &name, QIODevice &content, const QFileInfo &previous, std::function<bool()> unchanged) const;
     bool replaceFile(const QString &name, const QByteArray &content, const QFileInfo &previous, std::function<bool()> unchanged = {}) const;
     // Stores a new resource and returns {id, title, mime}, or {reason} when it fails.
     QVariantMap writeResource(const QByteArray &data, const QVariantMap &file) const;

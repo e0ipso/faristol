@@ -28,6 +28,7 @@ public:
     void readNote(const QString &id, ReadDone done) const;
     // The injected reader is called only after the current note proves the reference.
     void readAttachment(const QString &noteId, const QString &resourceId, ResourceReader read, ReadDone done) const;
+    void readAttachment(const QString &noteId, const QString &resourceId, bool download, LibrarySource::AttachmentDone done) const;
 
     // An empty destination selects the library root. A missing destination leaves
     // the parent unchanged. Use for notebook updates and other subtree mutations.
@@ -40,7 +41,8 @@ public:
                    const QByteArray &ifMatch,
                    const QVariantMap &edits,
                    LibraryOperations::ApiWriteDone done,
-                   LibraryOperations::SnapshotNotePath snapshotPath) const;
+                   LibraryOperations::SnapshotNotePath snapshotPath,
+                   const QString &unlinkResource = {}) const;
     void create(const QByteArray &key,
                 LibraryOperations::ApiCreateRequest request,
                 LibraryOperations::ApiCreateDone done,

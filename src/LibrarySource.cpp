@@ -7,6 +7,16 @@
 
 using namespace Qt::StringLiterals;
 
+qint64 LibrarySource::PlannedCreate::dataSize() const
+{
+    return staged.file ? staged.file->size() : data.size();
+}
+
+QByteArray LibrarySource::PlannedCreate::dataDigest() const
+{
+    return staged.file ? staged.digest : QCryptographicHash::hash(data, QCryptographicHash::Sha256);
+}
+
 QByteArray LibrarySource::noteETag(const QVariantMap &note)
 {
     const auto representation = QJsonDocument::fromVariant(note).toJson(QJsonDocument::Compact);
@@ -147,6 +157,11 @@ bool LibrarySource::validResourceId(const QString &id)
 {
     static const QRegularExpression pattern(u"^[0-9a-fA-F]{32}$"_s);
     return pattern.match(id).hasMatch();
+}
+
+void LibrarySource::readApiAttachment(const QString &, bool, StillCurrent, AttachmentDone done)
+{
+    done(WriteStatus::BackendUnavailable, {}, {});
 }
 
 QVariantMap LibrarySource::resourceEntry(const QString &id, const QVariantMap &metadata, const QByteArray &data)

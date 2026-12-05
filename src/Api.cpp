@@ -82,7 +82,8 @@ QVariantMap noteForReader(const QJsonObject &note)
     return result;
 }
 
-QHttpMultiPart *resourceForm(const QByteArray &data, const QString &title, const QString &mime, const QString &extension, const QString &id = {})
+QHttpMultiPart *
+resourceForm(const QByteArray &data, const QString &title, const QString &mime, const QString &extension, const QString &id = {}, QIODevice *stream = nullptr)
 {
     auto *form = new QHttpMultiPart(QHttpMultiPart::FormDataType);
     auto metadata = QJsonObject{{u"title"_s, title}};
@@ -98,7 +99,12 @@ QHttpMultiPart *resourceForm(const QByteArray &data, const QString &title, const
     const auto name = asciiExtension.match(extension).hasMatch() ? u"attachment."_s + extension : u"attachment"_s;
     content.setHeader(QNetworkRequest::ContentDispositionHeader, QString(u"form-data; name=\"data\"; filename=\""_s + name + u'"'));
     content.setHeader(QNetworkRequest::ContentTypeHeader, mime.isEmpty() ? u"application/octet-stream"_s : mime);
-    content.setBody(data);
+    if (stream) {
+        stream->setParent(form);
+        content.setBodyDevice(stream);
+    } else {
+        content.setBody(data);
+    }
     form->append(content);
     return form;
 }
@@ -362,6 +368,116 @@ void Api::createResource(QByteArray data, QVariantMap file, int requestId)
 QString Api::unconfirmedNote() const
 {
     return submittedCreate.value(u"id"_s).toString();
+}
+
+void Api::readApiAttachment(const QString &id, bool download, StillCurrent current, AttachmentDone done)
+{
+    if (!current() || !validResourceId(id)) {
+        done(WriteStatus::ItemNotFound, {}, {});
+        return;
+    }
+    const auto connection = credentials;
+    const QString path = u"resources/"_s + id;
+    const auto fail = [done](int status) {
+        done(status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, {});
+    };
+    request(
+        connection,
+        path,
+        u"id,title,filename,mime,size,encryption_applied,encryption_blob_encrypted,is_locked"_s,
+        0,
+        "GET",
+        {},
+        [=, this](QJsonObject resource) {
+            if (!current()) {
+                done(WriteStatus::LibraryChanged, {}, {});
+                return;
+            }
+            if (resource.value(u"id"_s).toString() != id || resource.value(u"encryption_applied"_s).toInteger() != 0
+                || resource.value(u"encryption_blob_encrypted"_s).toInteger() != 0 || resource.value(u"is_locked"_s).toInteger() != 0) {
+                fail(404);
+                return;
+            }
+            auto metadata = resourceEntry(id, resource.toVariantMap(), {});
+            metadata.remove(u"data"_s);
+            const auto size = resource.value(u"size"_s).toInteger(-1);
+            if (size < 0 && !download) {
+                fail(503);
+                return;
+            }
+            metadata.insert(u"size"_s, size);
+            if (!download) {
+                done(WriteStatus::Confirmed, std::move(metadata), {});
+                return;
+            }
+            const auto limit = readsIntoMemory(metadata.value(u"mime"_s).toString().toLower()) ? maxResourceSize : maxAttachmentSize;
+            if (size > limit) {
+                done(WriteStatus::AttachmentTooLarge, {}, {});
+                return;
+            }
+            auto file = std::make_shared<std::unique_ptr<QTemporaryFile>>(std::make_unique<QTemporaryFile>());
+            if (!(*file)->open()) {
+                fail(503);
+                return;
+            }
+            auto *reply = network.get(serviceRequest(connection, path + u"/file"_s, {}, 0));
+            constexpr qint64 chunkSize = 64 * 1024;
+            reply->setReadBufferSize(chunkSize);
+            auto status = std::make_shared<WriteStatus>(WriteStatus::Confirmed);
+            const auto consume = [reply, file, status, current, limit] {
+                if (*status != WriteStatus::Confirmed)
+                    return;
+                if (!current()) {
+                    *status = WriteStatus::LibraryChanged;
+                    return;
+                }
+                const auto size = reply->header(QNetworkRequest::ContentLengthHeader);
+                if (size.isValid() && size.toLongLong() > limit) {
+                    *status = WriteStatus::AttachmentTooLarge;
+                    return;
+                }
+                while (reply->bytesAvailable()) {
+                    const auto chunk = reply->read(chunkSize);
+                    if (chunk.isEmpty())
+                        break;
+                    if (chunk.size() > limit - (*file)->pos()) {
+                        *status = WriteStatus::AttachmentTooLarge;
+                        break;
+                    }
+                    if ((*file)->write(chunk) != chunk.size()) {
+                        *status = WriteStatus::BackendUnavailable;
+                        break;
+                    }
+                }
+            };
+            const auto received = [reply, status, consume] {
+                consume();
+                if (*status != WriteStatus::Confirmed)
+                    reply->abort();
+            };
+            connect(reply, &QNetworkReply::metaDataChanged, reply, received);
+            connect(reply, &QIODevice::readyRead, reply, received);
+            connect(reply, &QNetworkReply::finished, this, [reply, file, status, consume, done, fail, metadata = std::move(metadata)]() mutable {
+                reply->deleteLater();
+                consume();
+                if (*status != WriteStatus::Confirmed) {
+                    done(*status, {}, {});
+                    return;
+                }
+                const auto httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                if (reply->error() || httpStatus / 100 != 2 || !(*file)->flush() || !(*file)->seek(0)) {
+                    fail(httpStatus);
+                    return;
+                }
+                if ((*file)->peek(5) == "JED01") {
+                    fail(404);
+                    return;
+                }
+                metadata.insert(u"size"_s, (*file)->size());
+                done(WriteStatus::Confirmed, std::move(metadata), std::move(*file));
+            });
+        },
+        fail);
 }
 
 void Api::deleteUnlinkedResource(QString id, QString earlierNote)
@@ -1125,7 +1241,7 @@ void Api::storePlannedResource(PlannedCreate plan, bool confirmOnly, StillCurren
             done(unconfirmed);
             return;
         }
-        if (item[u"id"_s].toString() != plan.id || item[u"title"_s].toString() != plan.title || item[u"size"_s].toInteger(-1) != plan.data.size()
+        if (item[u"id"_s].toString() != plan.id || item[u"title"_s].toString() != plan.title || item[u"size"_s].toInteger(-1) != plan.dataSize()
             || item[u"encryption_applied"_s].toInteger(-1) != 0 || item[u"encryption_blob_encrypted"_s].toInteger(-1) != 0 || !item[u"share_id"_s].isString()
             || !item[u"share_id"_s].toString().isEmpty()) {
             done({WriteStatus::RecoveryRequired, {}, tr("The planned attachment does not match the stored Joplin item.")});
@@ -1139,7 +1255,15 @@ void Api::storePlannedResource(PlannedCreate plan, bool confirmOnly, StillCurren
             done(unconfirmed);
             return;
         }
-        auto *form = resourceForm(plan.data, plan.title, plan.mime, plan.extension, plan.id);
+        std::unique_ptr<QFile> stream;
+        if (plan.staged.file) {
+            stream = std::make_unique<QFile>(plan.staged.file->fileName());
+            if (!stream->open(QIODevice::ReadOnly)) {
+                done(unconfirmed);
+                return;
+            }
+        }
+        auto *form = resourceForm(plan.data, plan.title, plan.mime, plan.extension, plan.id, stream.release());
         auto *reply = network.post(serviceRequest(connection, u"resources"_s, {}, 0), form);
         form->setParent(reply);
         connect(reply, &QNetworkReply::finished, this, [=, this]() {
@@ -1160,18 +1284,19 @@ void Api::verifyResourceBytes(const Credentials &connection, const PlannedCreate
     auto *reply = network.get(serviceRequest(connection, u"resources/"_s + plan.id + u"/file"_s, {}, 0));
     reply->setReadBufferSize(64 * 1024);
     struct Comparison {
-        qsizetype offset = 0;
+        QCryptographicHash digest{QCryptographicHash::Sha256};
+        qint64 size = 0;
         bool mismatch = false;
     };
     const auto comparison = std::make_shared<Comparison>();
-    const auto consume = [reply, comparison, expected = plan.data]() {
+    const auto consume = [reply, comparison, size = plan.dataSize()]() {
         while (!comparison->mismatch && reply->bytesAvailable()) {
             const auto chunk = reply->read(64 * 1024);
             if (chunk.isEmpty())
                 break;
-            comparison->mismatch = chunk.size() > expected.size() - comparison->offset
-                || QByteArrayView(chunk) != QByteArrayView(expected).sliced(comparison->offset, chunk.size());
-            comparison->offset += chunk.size();
+            comparison->mismatch = chunk.size() > size - comparison->size;
+            comparison->size += chunk.size();
+            comparison->digest.addData(chunk);
         }
     };
     connect(reply, &QIODevice::readyRead, reply, [=]() {
@@ -1185,7 +1310,7 @@ void Api::verifyResourceBytes(const Credentials &connection, const PlannedCreate
         const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (!current() || status / 100 != 2 || (reply->error() && !comparison->mismatch))
             done({WriteStatus::WriteUnconfirmed, {}, tr("Joplin did not confirm the attachment bytes.")});
-        else if (comparison->mismatch || comparison->offset != plan.data.size())
+        else if (comparison->mismatch || comparison->size != plan.dataSize() || comparison->digest.result() != plan.dataDigest())
             done({WriteStatus::RecoveryRequired, {}, tr("The planned attachment has different bytes in Joplin.")});
         else
             done({WriteStatus::Confirmed, metadata, {}});

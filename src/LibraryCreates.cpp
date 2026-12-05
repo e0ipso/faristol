@@ -1,4 +1,5 @@
 #include "ApiCreateJournal.h"
+#include "FolioResourceLinks.h"
 #include "LibraryOperations.h"
 #include <QCborValue>
 #include <QCryptographicHash>
@@ -27,8 +28,13 @@ QByteArray fingerprint(const LibraryOperations::ApiCreateRequest &request)
 {
     // The operation identifies the POST route. Target includes its path or parent argument.
     // Hash the file bytes separately so the multipart encoding never enters the comparison.
-    const QVariantList
-        arguments{int(request.kind), request.target, request.title, request.markdown, request.ifMatch, request.mediaType, digest(request.fileBytes)};
+    const QVariantList arguments{int(request.kind),
+                                 request.target,
+                                 request.title,
+                                 request.markdown,
+                                 request.ifMatch,
+                                 request.mediaType,
+                                 request.stagedFile.file ? request.stagedFile.digest : digest(request.fileBytes)};
     return digest(QCborValue::fromVariant(arguments).toCbor());
 }
 
@@ -151,7 +157,7 @@ public:
         static const QRegularExpression extensionPattern(u"\\A[A-Za-z0-9]{1,16}\\z"_s);
         const auto suffix = QFileInfo(title).suffix().toLower();
         const auto extension = extensionPattern.match(suffix).hasMatch() ? suffix : QString();
-        plan = {request.kind, record.itemId, request.target, title, request.markdown, mime, extension, request.fileBytes};
+        plan = {request.kind, record.itemId, request.target, title, request.markdown, mime, extension, request.fileBytes, request.stagedFile};
         const auto self = shared_from_this();
         if (request.kind == Kind::Attachment) {
             source->readNoteForWrite(request.target, writeAllowed(), [self](LibrarySource::WriteResult note) {
@@ -274,7 +280,7 @@ private:
                     item = {{u"id"_s, plan.id},
                             {u"title"_s, plan.title},
                             {u"mediaType"_s, plan.mime},
-                            {u"sizeBytes"_s, plan.data.size()},
+                            {u"sizeBytes"_s, plan.dataSize()},
                             {u"downloadPath"_s, location}};
                 } else {
                     location = u"/v1/notes/"_s + plan.id;
@@ -387,6 +393,7 @@ private:
             finish(Status::PermissionDenied, tr("The client cannot write to this library."));
             return;
         }
+        const bool firstLinkAttempt = record.writeProof.isEmpty();
         record.writeProof = digest(body.toUtf8());
         if (!owner->createJournal->saveProgress(key, record)) {
             finish(Status::WriteUnconfirmed, tr("Folio could not record the planned attachment link."));
@@ -403,16 +410,34 @@ private:
                                return !self->authorizeNote || self->authorizeNote(note, {}) ? Status::Confirmed : Status::PermissionDenied;
                            }},
                           writeAllowed(),
-                          [self, resource](LibrarySource::WriteResult result) {
+                          [self, resource, firstLinkAttempt](LibrarySource::WriteResult result) {
                               if (!self->owner)
                                   return;
                               if (result.status == Status::Confirmed)
                                   self->finish(Status::Confirmed, {}, resource, result.note);
                               else if (pending(result.status))
                                   self->finish(result.status, result.reason);
+                              else if (firstLinkAttempt && result.status == Status::StaleRevision)
+                                  self->cleanAfterStaleLink(result.reason);
                               else
                                   self->finish(Status::RecoveryRequired, result.reason);
                           });
+    }
+
+    void cleanAfterStaleLink(const QString &reason)
+    {
+        const auto self = shared_from_this();
+        source->readNoteForWrite(request.target, writeAllowed(), [self, reason](LibrarySource::WriteResult note) {
+            if (!self->owner)
+                return;
+            // StaleRevision on the first attempt means the guarded write stopped
+            // before changing the note. Confirm absence before the source's
+            // separate checks for other saved or unconfirmed notes.
+            if (self->current() && note.status == Status::Confirmed && note.note.contains(u"body"_s)
+                && !note.note.value(u"body"_s).toString().contains(u":/"_s + self->plan.id, Qt::CaseInsensitive))
+                self->source->deleteUnlinkedResource(self->plan.id, {});
+            self->finish(Status::RecoveryRequired, reason);
+        });
     }
 };
 
@@ -570,9 +595,22 @@ private:
             finish(request.record.writeStarted ? Status::RecoveryRequired : Status::StaleRevision);
             return;
         }
+        auto edits = write.edits;
+        if (!write.unlinkResource.isEmpty()) {
+            if (!FolioResourceLinks::contains(note, write.unlinkResource)) {
+                finish(Status::ItemNotFound);
+                return;
+            }
+            const auto body = FolioResourceLinks::unlink(note, write.unlinkResource);
+            if (!body) {
+                finish(Status::InvalidRequest);
+                return;
+            }
+            edits.insert(u"body"_s, *body);
+        }
         if (!request.record.writeStarted) {
             auto expected = note;
-            for (auto it = write.edits.cbegin(); it != write.edits.cend(); ++it)
+            for (auto it = edits.cbegin(); it != edits.cend(); ++it)
                 expected.insert(it.key(), it.value());
             if (write.notebook && expected == note) {
                 finish(Status::Confirmed, note);
@@ -608,7 +646,7 @@ private:
                 return Status::StaleRevision;
             return allowed;
         };
-        source->writeNote({{}, write.id, {}, write.edits, write.ifMatch, true, guard}, current, written);
+        source->writeNote({{}, write.id, {}, std::move(edits), write.ifMatch, true, guard}, current, written);
     }
 
     void finish(Status status, const QVariantMap &note = {})
@@ -681,7 +719,7 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
         reject(Status::PreconditionRequired, tr("The note revision is required."));
     } else if (upload && !revision.match(QString::fromLatin1(input.ifMatch)).hasMatch()) {
         reject(Status::InvalidRequest, tr("The note revision is invalid."));
-    } else if (upload && input.fileBytes.size() > LibrarySource::maxResourceSize) {
+    } else if (upload && (input.stagedFile.file ? input.stagedFile.file->size() : input.fileBytes.size()) > LibrarySource::maxResourceSize) {
         reject(Status::PayloadTooLarge, tr("The attachment exceeds 32 MiB."));
     } else {
         auto admission = reserveRequest(*createJournal, clientId, operation->identity, key, fingerprint(input));
@@ -742,7 +780,9 @@ void LibraryOperations::patchFromApi(quint64 expectedLibrary,
         return;
     }
     const auto route = write.notebook ? u"PATCH /v1/notebooks"_s : u"PATCH"_s;
-    const auto hash = digest(QCborValue::fromVariant(QVariantList{route, write.id, write.ifMatch, write.edits}).toCbor());
+    const auto arguments = write.unlinkResource.isEmpty() ? QVariantList{route, write.id, write.ifMatch, write.edits}
+                                                          : QVariantList{u"DELETE /v1/notes/attachments"_s, write.id, write.ifMatch, write.unlinkResource};
+    const auto hash = digest(QCborValue::fromVariant(arguments).toCbor());
     auto admission = reserveRequest(*createJournal, clientId, identity, key, hash, write.id);
     if (admission.status != Status::Confirmed) {
         done({id, admission.status, {}, {}, admission.reason});

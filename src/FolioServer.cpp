@@ -1,5 +1,7 @@
 #include "FolioServer.h"
 #include "FolioApiAccess.h"
+#include "FolioAttachmentIngress.h"
+#include "FolioResourceLinks.h"
 #include "FolioTlsIdentity.h"
 #include "SearchIndex.h"
 #include <QCoreApplication>
@@ -62,6 +64,8 @@ const auto notebookTitle = u"notebookTitle"_s;
 const auto noteTitle = u"noteTitle"_s;
 const auto noteBody = u"noteBody"_s;
 const auto allFields = u"all"_s;
+const QRegularExpression keyPattern(uR"(\A[A-Za-z0-9._~-]{1,128}\z)"_s);
+const QRegularExpression conditionPattern(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
 
 bool validItemId(const QString &id)
 {
@@ -221,8 +225,6 @@ QFuture<Response> mutateItem(LibraryOperations &library,
     const auto contentTypes = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
     const auto keys = headers.values("Idempotency-Key");
     const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
-    static const QRegularExpression keyPattern(uR"(\A[A-Za-z0-9._~-]{1,128}\z)"_s);
-    static const QRegularExpression conditionPattern(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
 
     const auto process = [&] {
         if (const auto status = access.status(); status != Status::Confirmed) {
@@ -330,6 +332,182 @@ QFuture<Response> mutateItem(LibraryOperations &library,
     return future;
 }
 
+QString attachmentPath(const QString &note, const QString &resource = {})
+{
+    const QString collection = u"/v1/notes/"_s + note + u"/attachments"_s;
+    return resource.isEmpty() ? collection : QString(collection + u'/' + resource);
+}
+
+QJsonObject projectAttachment(const QString &note, const QVariantMap &metadata)
+{
+    const auto id = metadata.value(idKey).toString();
+    const auto mime = metadata.value(u"mime"_s).toString();
+    return {{idKey, id},
+            {titleKey, metadata.value(titleKey).toString()},
+            {u"mediaType"_s, mime.isEmpty() ? u"application/octet-stream"_s : mime},
+            {u"sizeBytes"_s, metadata.value(u"size"_s).toLongLong()},
+            {u"downloadPath"_s, attachmentPath(note, id)}};
+}
+
+WriteFailure attachmentFailure(Status status)
+{
+    if (status == Status::AttachmentTooLarge)
+        return {HttpStatus::PayloadTooLarge, u"attachment_too_large"_s, u"The attachment exceeds the operation's size limit."_s, Outcome::Denied};
+    return writeFailure(status, false);
+}
+
+Response errorResponse(const WriteFailure &failure, const QByteArray &requestId)
+{
+    return apiResponse({{u"code"_s, failure.code}, {u"message"_s, failure.message}, {u"requestId"_s, QString::fromLatin1(requestId)}},
+                       requestId,
+                       failure.status);
+}
+
+QFuture<Response> mutateAttachment(LibraryOperations &library,
+                                   const FolioApiAccess &access,
+                                   const QString &clientId,
+                                   const FolioHttpsListener::MutationSink &sink,
+                                   const QHttpServerRequest &request,
+                                   const QString &note,
+                                   const QString &resource,
+                                   FolioAttachmentIngress::Upload part)
+{
+    auto promise = std::make_shared<QPromise<Response>>();
+    promise->start();
+    const auto future = promise->future();
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto operation = resource.isEmpty() ? Operation::UploadAttachment : Operation::DeleteAttachment;
+    const auto finish = [promise, requestId, note, operation, sink, clientId](Response response, Outcome outcome) {
+        if (sink && !clientId.isEmpty())
+            sink({clientId, operation, validItemId(note) ? note : QString(), outcome});
+        promise->addResult(std::move(response));
+        promise->finish();
+    };
+    const auto fail = [finish, requestId](WriteFailure failure) {
+        finish(errorResponse(failure, requestId), failure.outcome);
+    };
+    const auto reject = [fail](Status status) {
+        fail(attachmentFailure(status));
+    };
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed) {
+            reject(status);
+            return;
+        }
+        const bool upload = operation == Operation::UploadAttachment;
+        if (!validItemId(note) || (!upload && !validItemId(resource))) {
+            reject(Status::ItemNotFound);
+            return;
+        }
+        const auto &headers = request.headers();
+        const auto keys = headers.values("Idempotency-Key");
+        const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+        if (conditions.isEmpty()) {
+            reject(Status::PreconditionRequired);
+            return;
+        }
+        if (request.url().hasQuery() || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
+            || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch()) {
+            reject(Status::InvalidRequest);
+            return;
+        }
+        if (upload) {
+            const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+            if (types.size() != 1 || types.constFirst().split(';').constFirst().trimmed().toLower() != "multipart/form-data") {
+                fail({HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use a multipart/form-data request body."_s, Outcome::Denied});
+                return;
+            }
+            if (part.status != Status::Confirmed) {
+                reject(part.status);
+                return;
+            }
+            access.create(keys.constFirst(),
+                          {LibrarySource::CreateKind::Attachment, note, part.filename, {}, conditions.constFirst(), part.mediaType, {}, std::move(part.file)},
+                          [finish, reject, requestId](const LibraryOperations::ApiCreateResult &result) {
+                              if (result.status != Status::Confirmed) {
+                                  reject(result.status);
+                                  return;
+                              }
+                              auto response = apiResponse(QJsonObject::fromVariantMap(result.item), requestId, HttpStatus::Created, {}, result.location);
+                              auto headers = response.headers();
+                              headers.append("Folio-Note-ETag", result.noteEtag);
+                              response.setHeaders(std::move(headers));
+                              finish(std::move(response), Outcome::Succeeded);
+                          });
+            return;
+        }
+        if (!request.body().isEmpty()) {
+            reject(Status::InvalidRequest);
+            return;
+        }
+        const auto libraryRef = QPointer<LibraryOperations>(&library);
+        access.patchNote(
+            note,
+            keys.constFirst(),
+            conditions.constFirst(),
+            {},
+            [libraryRef, access, finish, reject, requestId](const LibraryOperations::ApiWriteResult &result) {
+                if (result.status != Status::Confirmed || !libraryRef) {
+                    reject(libraryRef ? result.status : Status::LibraryChanged);
+                    return;
+                }
+                auto response = projectItem(*libraryRef, notebookCatalog(access), result.note, false);
+                response.insert(bodyKey, result.note.value(bodyKey).toString());
+                if (!result.notebookPath.isEmpty())
+                    response.insert(u"notebookPath"_s, QJsonObject::fromVariantMap(result.notebookPath));
+                finish(apiResponse(std::move(response), requestId, HttpStatus::Ok, result.etag), Outcome::Succeeded);
+            },
+            [libraryRef, access](const QVariantMap &item) {
+                return libraryRef ? notebookPath(*libraryRef, notebookCatalog(access), item.value(parentKey).toString()).toVariantMap() : QVariantMap();
+            },
+            resource);
+    };
+    process();
+    return future;
+}
+
+void downloadAttachment(const FolioApiAccess &access,
+                        const QString &note,
+                        const QString &resource,
+                        const QHttpServerRequest &request,
+                        QHttpServerResponder &&responder)
+{
+    const auto writer = std::make_shared<QHttpServerResponder>(std::move(responder));
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto reject = [writer, requestId](Status status) {
+        writer->sendResponse(errorResponse(attachmentFailure(status), requestId));
+    };
+    if (const auto status = access.status(); status != Status::Confirmed)
+        return reject(status);
+    if (!validItemId(note) || !validItemId(resource))
+        return reject(Status::ItemNotFound);
+    if (request.url().hasQuery())
+        return reject(Status::InvalidRequest);
+    access.readAttachment(note, resource, true, [writer, requestId, reject](Status status, QVariantMap metadata, std::unique_ptr<QFile> file) {
+        if (status != Status::Confirmed || !file)
+            return reject(file || status != Status::Confirmed ? status : Status::BackendUnavailable);
+        auto filename = metadata.value(titleKey).toString();
+        filename.replace(u'\\', u'/');
+        filename = filename.section(u'/', -1);
+        static const QRegularExpression unsafe(uR"rx([\x00-\x1f\x7f"\\])rx"_s);
+        filename.replace(unsafe, u"_"_s);
+        if (filename.isEmpty() || filename == u"." || filename == u"..")
+            filename = u"attachment"_s;
+        QByteArray ascii = filename.left(180).toLatin1();
+        for (auto &character : ascii) {
+            if (uchar(character) >= 127)
+                character = '_';
+        }
+        QHttpHeaders headers;
+        headers.append("X-Request-ID", requestId);
+        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/octet-stream");
+        headers.append(QHttpHeaders::WellKnownHeader::ContentDisposition,
+                       "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + QUrl::toPercentEncoding(filename.left(180)));
+        writer->write(file.release(), headers);
+    });
+}
+
 QByteArray newCursorKey()
 {
     QByteArray key;
@@ -345,7 +523,8 @@ enum class ReadRoute {
     Notebook,
     Contents,
     Note,
-    Search
+    Search,
+    Attachments,
 };
 
 struct Candidate {
@@ -393,12 +572,19 @@ public:
         const auto status = currentStatus();
         if (status != Status::Confirmed) {
             reject(status);
-        } else if (route == ReadRoute::Note || route == ReadRoute::Notebook || route == ReadRoute::Contents) {
+        } else if (route == ReadRoute::Note || route == ReadRoute::Notebook || route == ReadRoute::Contents || route == ReadRoute::Attachments) {
             if (!validItemId(id))
                 reject(Status::ItemNotFound);
-            else if (route == ReadRoute::Note)
+            else if (route == ReadRoute::Note || route == ReadRoute::Attachments)
                 access.readNote(id, [self = shared_from_this()](LibrarySource::WriteResult result) {
-                    self->directRead(std::move(result), false);
+                    if (self->route == ReadRoute::Attachments && result.status == Status::Confirmed) {
+                        if (!result.note.contains(bodyKey))
+                            self->reject(Status::ReadOnly);
+                        else
+                            self->startPage(result.note);
+                    } else {
+                        self->directRead(std::move(result), false);
+                    }
                 });
             else
                 access.readNotebook(
@@ -540,7 +726,7 @@ private:
         return true;
     }
 
-    bool parsePage()
+    bool parsePage(const QVariantMap &attachmentNote)
     {
         // Query serializers commonly encode spaces as '+'. Preserve encoded
         // plus signs so a literal search can still match them.
@@ -575,6 +761,8 @@ private:
                                                  field,
                                                  limit})
                             .toJson(QJsonDocument::Compact);
+        if (route == ReadRoute::Attachments)
+            cursorContext.append(LibrarySource::noteETag(attachmentNote));
         if (values.contains(u"cursor"_s) && !parseCursor(values.value(u"cursor"_s))) {
             error(HttpStatus::BadRequest, u"invalid_cursor"_s, u"Start again from the first page."_s);
             return false;
@@ -587,25 +775,30 @@ private:
         return field == allFields || field == selected;
     }
 
-    void startPage()
+    void startPage(const QVariantMap &attachmentNote = {})
     {
         if (!context)
             return;
         const auto status = currentStatus();
         if (status != Status::Confirmed)
             return reject(status);
-        if (!parsePage())
+        if (!parsePage(attachmentNote))
             return;
-        loadNotebooks();
-        for (auto it = notebooks.cbegin(); it != notebooks.cend(); ++it) {
-            if (route == ReadRoute::Search ? matches(notebookTitle) : it.value().value(parentKey).toString() == id)
-                candidates.append({it.key(), true});
-        }
-        if (route == ReadRoute::Contents || (route == ReadRoute::Search && (matches(noteTitle) || matches(noteBody)))) {
-            for (const auto &value : access.noteSummaries()) {
-                const auto row = value.toMap();
-                if (route == ReadRoute::Search || row.value(parentKey).toString() == id)
-                    candidates.append({row.value(idKey).toString(), false});
+        if (route == ReadRoute::Attachments) {
+            for (const auto &resource : FolioResourceLinks::ids(attachmentNote))
+                candidates.append({resource, false});
+        } else {
+            loadNotebooks();
+            for (auto it = notebooks.cbegin(); it != notebooks.cend(); ++it) {
+                if (route == ReadRoute::Search ? matches(notebookTitle) : it.value().value(parentKey).toString() == id)
+                    candidates.append({it.key(), true});
+            }
+            if (route == ReadRoute::Contents || (route == ReadRoute::Search && (matches(noteTitle) || matches(noteBody)))) {
+                for (const auto &value : access.noteSummaries()) {
+                    const auto row = value.toMap();
+                    if (route == ReadRoute::Search || row.value(parentKey).toString() == id)
+                        candidates.append({row.value(idKey).toString(), false});
+                }
             }
         }
         std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) {
@@ -634,7 +827,11 @@ private:
         auto collected = [self = shared_from_this(), candidate](LibrarySource::WriteResult result) {
             self->collect(candidate, std::move(result));
         };
-        if (candidate.notebook)
+        if (route == ReadRoute::Attachments)
+            access.readAttachment(id, candidate.id, false, [collected](Status status, QVariantMap metadata, std::unique_ptr<QFile>) {
+                collected({status, std::move(metadata), {}});
+            });
+        else if (candidate.notebook)
             access.readNotebook(candidate.id, std::move(collected));
         else
             access.readNote(candidate.id, std::move(collected));
@@ -650,7 +847,9 @@ private:
         if (result.status != Status::Confirmed && result.status != Status::ItemNotFound)
             return reject(result.status);
         if (result.status == Status::Confirmed && (route != ReadRoute::Contents || result.note.value(parentKey).toString() == id)) {
-            const auto item = route == ReadRoute::Search ? searchHit(result.note, candidate.notebook) : project(result.note, candidate.notebook);
+            const auto item = route == ReadRoute::Attachments ? projectAttachment(id, result.note)
+                : route == ReadRoute::Search                  ? searchHit(result.note, candidate.notebook)
+                                                              : project(result.note, candidate.notebook);
             if (!item.isEmpty()) {
                 // Verify one more visible match before offering a continuation.
                 if (items.size() == limit)
@@ -785,6 +984,8 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
     }();
     Q_UNUSED(filterInstalled);
     auto http = std::make_unique<QHttpServer>();
+    auto socket = std::make_unique<FolioAttachmentIngress>();
+    auto *const ingress = socket.get();
     auto *const context = http.get();
     if (!http->route(QStringLiteral("/oauth/token"), QHttpServerRequest::Method::Post, context, [&credentials](const QHttpServerRequest &request) {
             return credentials.exchange(request);
@@ -796,6 +997,10 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
         return std::make_shared<LibraryRead>(context, library, credentials, std::move(access), request, route, std::move(id), cursorKey)->start();
     };
     const auto get = QHttpServerRequest::Method::Get;
+    const auto download = [&library,
+                           &credentials](const QString &note, const QString &resource, const QHttpServerRequest &request, QHttpServerResponder &responder) {
+        downloadAttachment(FolioApiAccess(library, credentials, request.headers()), note, resource, request, std::move(responder));
+    };
     if (!http->route(u"/v1/notebooks"_s,
                      get,
                      context,
@@ -820,6 +1025,13 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
                         [read](const QString &id, const QHttpServerRequest &request) {
                             return read(ReadRoute::Note, request, id);
                         })
+        || !http->route(u"/v1/notes/<arg>/attachments"_s,
+                        get,
+                        context,
+                        [read](const QString &id, const QHttpServerRequest &request) {
+                            return read(ReadRoute::Attachments, request, id);
+                        })
+        || !http->route(u"/v1/notes/<arg>/attachments/<arg>"_s, get, context, download)
         || !http->route(u"/v1/search"_s, get, context, [read](const QHttpServerRequest &request) {
                return read(ReadRoute::Search, request);
            })) {
@@ -829,6 +1041,12 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
         [&library, &credentials, sink = mutationSink](const QHttpServerRequest &request, bool notebook, std::optional<QString> id = std::nullopt) {
             const FolioApiAccess access(library, credentials, request.headers());
             return mutateItem(library, access, access.clientId, sink, request, notebook, std::move(id));
+        };
+    const auto writeAttachment =
+        [&library, &credentials, sink = mutationSink, ingress](const QString &note, const QString &resource, const QHttpServerRequest &request) {
+            const FolioApiAccess access(library, credentials, request.headers());
+            auto upload = resource.isEmpty() ? ingress->takeUpload(request.remoteAddress(), request.remotePort()) : FolioAttachmentIngress::Upload{};
+            return mutateAttachment(library, access, access.clientId, sink, request, note, resource, std::move(upload));
         };
     if (!http->route(u"/v1/notes"_s,
                      QHttpServerRequest::Method::Post,
@@ -842,6 +1060,13 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
                         [write](const QString &id, const QHttpServerRequest &request) {
                             return write(request, false, id);
                         })
+        || !http->route(u"/v1/notes/<arg>/attachments"_s,
+                        QHttpServerRequest::Method::Post,
+                        context,
+                        [writeAttachment](const QString &note, const QHttpServerRequest &request) {
+                            return writeAttachment(note, {}, request);
+                        })
+        || !http->route(u"/v1/notes/<arg>/attachments/<arg>"_s, QHttpServerRequest::Method::Delete, context, writeAttachment)
         || !http->route(u"/v1/notebooks"_s,
                         QHttpServerRequest::Method::Post,
                         context,
@@ -853,7 +1078,6 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
            })) {
         return QCoreApplication::translate("FolioServer", "Could not register the HTTPS write endpoints.");
     }
-    auto socket = std::make_unique<QSslServer>();
     socket->setProxy(QNetworkProxy::NoProxy);
     const auto url = httpsUrl(address, settings.port).toDisplayString();
     if (!socket->listen(address, settings.port)) {
@@ -873,6 +1097,8 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
     auto tls = settings.tls;
     if (const auto error = configureFolioTls(address, paths, tls); !error.isEmpty())
         return error;
+    // The ingress adapter frames HTTP/1 requests. Advertise the same protocol to TLS clients.
+    tls.setAllowedNextProtocols({QByteArrayLiteral("http/1.1")});
     socket->setSslConfiguration(tls);
     if (!http->bind(socket.get()))
         return QCoreApplication::translate("FolioServer", "Could not attach the HTTP server to %1.").arg(url);
