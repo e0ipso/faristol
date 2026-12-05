@@ -4,18 +4,22 @@ Commands:
   wait-app SECONDS        wait until Folio is on the accessibility bus
   wait-name NAME SECONDS  wait until a showing object is called NAME, then print its role
   wait-gone NAME SECONDS  wait until no showing object is called NAME
+  wait-status-after-key NAME SECONDS KEY
+                          send KEY and wait for the named status bar's showing event
   value NAME              print the value of the spin button called NAME
   press NAME              run the default action of the object called NAME
   headings                print the role, level and name of each showing heading
 """
 
+import subprocess
 import sys
 import time
+from datetime import datetime
 
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi  # noqa: E402
+from gi.repository import Atspi, GLib  # noqa: E402
 
 APP = "Joplin Folio"
 
@@ -65,6 +69,37 @@ def wait_for(predicate, seconds, failure):
     sys.exit(failure)
 
 
+def wait_status_after_key(name, seconds, key):
+    app = application()
+    if app is None:
+        sys.exit(f"{APP} did not appear on the accessibility bus.")
+
+    event_type = "object:state-changed:showing"
+    loop = GLib.MainLoop()
+    observed_at = None
+
+    def on_showing(event, *_):
+        nonlocal observed_at
+        if (event.detail1 == 1 and event.source.get_role() == Atspi.Role.STATUS_BAR
+                and event.source.get_name() == name):
+            observed_at = datetime.now()
+            loop.quit()
+
+    listener = Atspi.EventListener.new(on_showing)
+    if not listener.register_with_app(event_type, None, app):
+        sys.exit(f"Could not subscribe to {APP}'s AT-SPI showing events.")
+    try:
+        subprocess.run(["xte", f"key {key}"], check=True)
+        timeout = GLib.timeout_add(int(seconds * 1000), loop.quit)
+        loop.run()
+        if observed_at is None:
+            sys.exit(f"No AT-SPI showing event for status bar {name!r} within {seconds:g}s.")
+        GLib.source_remove(timeout)
+        print(f"{observed_at:%H:%M:%S.%f}\t{event_type}\tstatus bar\t{name}")
+    finally:
+        listener.deregister(event_type)
+
+
 def value_of(node):
     """Return the number a spin button shows, from its value or its text field."""
     for candidate in walk(node):
@@ -98,6 +133,9 @@ def main(argv):
         return 0
     if command == "wait-gone" and len(argv) == 4:
         wait_for(lambda: lookup(argv[2]) is None, float(argv[3]), f"{argv[2]!r} did not close.")
+        return 0
+    if command == "wait-status-after-key" and len(argv) == 5:
+        wait_status_after_key(argv[2], float(argv[3]), argv[4])
         return 0
     if command == "value" and len(argv) == 3:
         node = find(argv[2], Atspi.Role.SPIN_BUTTON)

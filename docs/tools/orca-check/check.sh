@@ -125,8 +125,7 @@ orca_session() {
     sleep 2
 
     mark note-open-error
-    press 'key Return'
-    atspi wait-name "Opening note…" 10
+    atspi wait-status-after-key "Opening note…" 10 Return > "$out/opening-event.tsv"
     atspi wait-name "Joplin returned HTTP 500. Check Joplin and try again." 20
     sleep 2
 

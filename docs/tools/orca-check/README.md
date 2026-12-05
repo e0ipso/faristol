@@ -77,6 +77,12 @@ the port in the connection dialog before it sends a token.
 connection dialog, to wait for each state and to list the headings on
 screen. Key presses go through XTest, so Orca receives them as a user's keys.
 
+For the note-opening phase, the driver subscribes to Folio's AT-SPI events
+before sending Return. It records the exact **Opening note…** status bar's
+showing event in `opening-event.tsv`, so the phase can proceed even if the
+status is gone by the time the driver checks for the HTTP 500 alert. The
+speech check still requires Orca to speak the alert once in that phase.
+
 For the search selection phase, the driver waits for each expected Orca
 speech line before sending the next key. The private Orca preferences flush
 the debug log line by line. If an announcement is missing after 10 seconds,
