@@ -90,29 +90,27 @@ void verifyHttps(const QJsonObject &connection, const QSslCertificate &trust, bo
     }
 }
 
-struct TokenResponse {
+struct HttpsResponse {
     int status = 0;
     QJsonObject body;
     QByteArray cacheControl;
     QByteArray retryAfter;
 };
 
-TokenResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret)
+HttpsResponse requestHttps(const QJsonObject &connection, const QString &path, const QHttpHeaders &headers, const QByteArray &form = {})
 {
     QUrl url(connection.value(u"url"_s).toString());
     const auto trust = exportedCertificate(connection);
     if (url.scheme() != u"https"_s || trust.isNull())
         return {};
-    url.setPath(u"/oauth/token"_s);
+    url.setPath(path);
     auto request = httpsRequest(url, trust);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/x-www-form-urlencoded"_s);
-    const QByteArray credentials = id.toLatin1() + ':' + secret;
-    request.setRawHeader("Authorization", "Basic " + credentials.toBase64());
+    request.setHeaders(headers);
 
     QNetworkAccessManager client;
     client.setProxy(QNetworkProxy::NoProxy);
-    auto *reply = client.post(request, QByteArrayLiteral("grant_type=client_credentials&scope=library%3Aread"));
+    auto *reply = form.isEmpty() ? client.get(request) : client.post(request, form);
     QSignalSpy sslErrors(reply, &QNetworkReply::sslErrors);
     const bool finished = QTest::qWaitFor([reply] {
         return reply->isFinished();
@@ -125,7 +123,16 @@ TokenResponse requestToken(const QJsonObject &connection, const QString &id, con
             reply->rawHeader("Retry-After")};
 }
 
-QHttpHeaders bearer(const TokenResponse &response)
+HttpsResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret)
+{
+    const QByteArray credentials = id.toLatin1() + ':' + secret;
+    QHttpHeaders headers;
+    headers.append(QHttpHeaders::WellKnownHeader::Authorization, "Basic " + credentials.toBase64());
+    headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/x-www-form-urlencoded");
+    return requestHttps(connection, u"/oauth/token"_s, headers, QByteArrayLiteral("grant_type=client_credentials&scope=library%3Aread"));
+}
+
+QHttpHeaders bearer(const HttpsResponse &response)
 {
     QHttpHeaders headers;
     headers.append(QHttpHeaders::WellKnownHeader::Authorization, u"Bearer "_s + response.body.value(u"access_token"_s).toString());
@@ -145,6 +152,7 @@ private Q_SLOTS:
     void addressChangeAndInjectedIdentity();
     void unavailableIdentity();
     void scopedCredentialLifecycle();
+    void grantsStayWithSelectedLibrary();
 };
 
 void FolioApiServerTest::persistentIdentityAndCertificateRefresh()
@@ -268,6 +276,12 @@ void FolioApiServerTest::addressChangeAndInjectedIdentity()
         QVERIFY(exportedCertificate(changed) != exportedCertificate(original));
         verifyHttps(changed, exportedCertificate(changed));
 
+        QVERIFY(!server.start(u"invalid-address"_s, 0));
+        QVERIFY(server.errorString().contains(u"Select a specific local address"_s));
+        QVERIFY(!server.running());
+        QVERIFY(server.listeningUrl().isEmpty());
+        QVERIFY(server.exportConnectionSettings().isEmpty());
+
         // A bind refusal must leave the working identity available for retry.
         QTcpServer occupied;
         QVERIFY(occupied.listen(QHostAddress::LocalHost));
@@ -352,6 +366,9 @@ void FolioApiServerTest::scopedCredentialLifecycle()
     {
         SyncFolderSource source;
         LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QVERIFY(root.mkpath(u"library"_s));
+        source.open(root.filePath(u"library"_s), false);
+        QTRY_VERIFY(library.apiMetadataReady());
         QString error;
         QString id;
         QByteArray secret;
@@ -361,7 +378,7 @@ void FolioApiServerTest::scopedCredentialLifecycle()
             error = server.start();
             QVERIFY2(error.isEmpty(), qPrintable(error));
             auto &credentials = server.clientCredentials();
-            const auto created = credentials.createClient(name, error);
+            const auto created = credentials.createClient(name, {source.mutationIdentity(), {}, false, false}, error);
             QVERIFY2(error.isEmpty(), qPrintable(error));
             id = created.value(u"id"_s).toString();
             secret = created.value(u"secret"_s).toByteArray();
@@ -407,7 +424,12 @@ void FolioApiServerTest::scopedCredentialLifecycle()
         QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
         credentialTime += 899s;
         QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+        const auto notebooksPath = u"/v1/notebooks"_s;
+        QCOMPARE(requestHttps(connection, notebooksPath, bearer(issued)).status, 200);
         credentialTime += 1s;
+        const auto expired = requestHttps(connection, notebooksPath, bearer(issued));
+        QCOMPARE(expired.status, 401);
+        QCOMPARE(expired.body.value(u"code"_s).toString(), u"invalid_token"_s);
         QVERIFY(credentials.authenticateBearer(bearer(issued)).isEmpty());
 
         const auto renewed = requestToken(connection, id, secret);
@@ -442,6 +464,64 @@ void FolioApiServerTest::scopedCredentialLifecycle()
         credentialTime += 60s;
         QCOMPARE(requestToken(connection, throttledId, throttleSecret).status, 200);
         listener.stop();
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FolioApiServerTest::grantsStayWithSelectedLibrary()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto notebookPath = u"/v1/notebooks/"_s + notebookId;
+    const auto firstTitle = u"First library notebook"_s;
+    const auto secondTitle = u"Second library notebook"_s;
+    const auto seedNotebook = [&](const QString &directory, const QString &title) {
+        if (!root.mkpath(directory))
+            return false;
+        QFile notebook(root.filePath(directory + u'/' + notebookId + u".md"_s));
+        const auto data = u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, notebookId).toUtf8();
+        return notebook.open(QIODevice::WriteOnly) && notebook.write(data) == data.size();
+    };
+    QVERIFY(seedNotebook(u"library"_s, firstTitle));
+    QVERIFY(seedNotebook(u"other-library"_s, secondTitle));
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FolioApiHost server(library, statePaths(root), settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+        const auto client = server.createClient(u"Library switch fixture"_s, notebookId);
+        QVERIFY2(!client.isEmpty(), qPrintable(server.errorString()));
+        const auto id = client.value(u"id"_s).toString();
+        const auto secret = client.value(u"secret"_s).toByteArray();
+        QVERIFY2(server.start(u"127.0.0.1"_s, 0), qPrintable(server.errorString()));
+        const auto firstConnection = connectionSettings(server);
+        const auto firstToken = requestToken(firstConnection, id, secret);
+        QCOMPARE(firstToken.status, 200);
+        const auto firstNotebook = requestHttps(firstConnection, notebookPath, bearer(firstToken));
+        QCOMPARE(firstNotebook.status, 200);
+        QCOMPARE(firstNotebook.body.value(u"title"_s).toString(), firstTitle);
+
+        source.open(root.filePath(u"other-library"_s), false);
+        QTRY_VERIFY(library.apiMetadataReady());
+        QTRY_VERIFY(!server.running());
+        QVERIFY(server.selectCurrentLibrary());
+        QVERIFY2(server.start(u"127.0.0.1"_s, 0), qPrintable(server.errorString()));
+        const auto secondConnection = connectionSettings(server);
+        const auto secondToken = requestToken(secondConnection, id, secret);
+        QCOMPARE(secondToken.status, 200);
+        const auto denied = requestHttps(secondConnection, notebookPath, bearer(secondToken));
+        QCOMPARE(denied.status, 404);
+        QCOMPARE(denied.body.value(u"code"_s).toString(), u"not_found"_s);
+
+        QVERIFY2(server.setClientGrant(id, notebookId, false, false), qPrintable(server.errorString()));
+        const auto grantedToken = requestToken(secondConnection, id, secret);
+        QCOMPARE(grantedToken.status, 200);
+        const auto secondNotebook = requestHttps(secondConnection, notebookPath, bearer(grantedToken));
+        QCOMPARE(secondNotebook.status, 200);
+        QCOMPARE(secondNotebook.body.value(u"title"_s).toString(), secondTitle);
     }
     QVERIFY(fixture.remove());
 }
