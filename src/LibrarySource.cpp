@@ -23,6 +23,51 @@ QByteArray LibrarySource::noteETag(const QVariantMap &note)
     return '"' + QCryptographicHash::hash(representation, QCryptographicHash::Sha256).toHex() + '"';
 }
 
+void LibrarySource::readTrashTree(StillCurrent, NotebookTreeDone done)
+{
+    done(WriteStatus::BackendUnavailable, {});
+}
+
+void LibrarySource::readTrashItem(bool, const QString &, StillCurrent, WriteDone done)
+{
+    done({WriteStatus::BackendUnavailable, {}, {}});
+}
+
+void LibrarySource::writeTrashItem(const TrashStep &, StillCurrent, WriteDone done)
+{
+    done({WriteStatus::BackendUnavailable, {}, {}});
+}
+
+LibrarySource::WriteStatus LibrarySource::trashWriteStatus() const
+{
+    return WriteStatus::Confirmed;
+}
+
+QByteArray LibrarySource::trashProof(QVariantMap item, bool) const
+{
+    return noteETag(item);
+}
+
+QByteArray LibrarySource::plannedTrashProof(QVariantMap item, const TrashStep &step) const
+{
+    item.insert(u"parent_id"_s, step.parent);
+    item.insert(u"deleted_time"_s, step.deletedTime);
+    item.insert(u"updated_time"_s, step.updatedTime);
+    item.insert(u"user_updated_time"_s, step.updatedTime);
+    if (!step.notebook) {
+        item.insert(u"editable"_s, step.deletedTime == 0);
+        item.insert(u"read_only_reason"_s, step.deletedTime == 0 ? QString() : u"trash"_s);
+    }
+    return trashProof(std::move(item), step.notebook);
+}
+
+bool LibrarySource::matchesTrashStep(const QVariantMap &item, const TrashStep &step) const
+{
+    if (!step.confirmed.isEmpty())
+        return noteETag(item) == step.confirmed;
+    return item.value(u"updated_time"_s).toLongLong() > step.previousTime && trashProof(item, step.notebook) == step.after;
+}
+
 bool LibrarySource::matchesRevision(const NoteWrite &write, const QVariantMap &note)
 {
     if (write.fromApi)

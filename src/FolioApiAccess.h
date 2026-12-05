@@ -30,6 +30,13 @@ public:
     void readAttachment(const QString &noteId, const QString &resourceId, ResourceReader read, ReadDone done) const;
     void readAttachment(const QString &noteId, const QString &resourceId, bool download, LibrarySource::AttachmentDone done) const;
 
+    using TrashIntersection = LibraryOperations::TrashIntersection;
+    Status checkPendingTrash(const QString &id, TrashIntersection route) const;
+    using TrashListDone = std::function<void(Status, QVariantList)>;
+    void trashList(TrashListDone done) const;
+    void readTrashEntry(bool notebook, const QString &id, const QString &expectedRoot, ReadDone done) const;
+    void changeTrash(const QByteArray &key, LibraryOperations::TrashRequest request, LibraryOperations::ApiWriteDone done) const;
+
     // An empty destination selects the library root. A missing destination leaves
     // the parent unchanged. Use for notebook updates and other subtree mutations.
     void manageNotebook(const QString &id, std::optional<QString> destination, Checked done) const;

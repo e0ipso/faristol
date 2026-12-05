@@ -86,6 +86,35 @@ public:
                       SnapshotNotePath snapshotPath,
                       ApiWriteDone done);
 
+    struct TrashRequest {
+        bool notebook;
+        bool restore;
+        QString id;
+        std::optional<QString> parent;
+        QByteArray ifMatch;
+    };
+    struct TrashAccess {
+        LibrarySource::WriteStatus status;
+        QString root;
+        bool writable;
+    };
+    using TrashAuthorization = std::function<TrashAccess()>;
+    void changeTrashFromApi(quint64 libraryId,
+                            const QString &clientId,
+                            const QByteArray &key,
+                            TrashRequest request,
+                            TrashAuthorization authorize,
+                            ApiWriteDone done);
+    enum class TrashIntersection {
+        Note,
+        Notebook,
+        Contents,
+        Roots,
+        ScopedList,
+        WriteTree
+    };
+    LibrarySource::WriteStatus pendingTrash(const QString &root, const QString &id, TrashIntersection intersection) const;
+
     struct ApiCreateRequest {
         LibrarySource::CreateKind kind;
         // Destination notebook on creates, or the note ID on an upload. Empty means root for a notebook.
@@ -166,6 +195,7 @@ protected:
 private:
     class ApiCreate;
     class ApiPatch;
+    class ApiTrash;
     std::unique_ptr<ApiCreateJournal> createJournal;
     LibraryModel noteModel{LibraryModel::Kind::Notes, this};
     LibraryModel notebookModel{LibraryModel::Kind::Notebooks, this};

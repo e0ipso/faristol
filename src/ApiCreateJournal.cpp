@@ -1,6 +1,8 @@
 #include "ApiCreateJournal.h"
 #include "LibrarySource.h"
 #include <QCborValue>
+#include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -56,10 +58,56 @@ bool ApiCreateJournal::open()
         && query.exec(
             u"CREATE TABLE IF NOT EXISTS creates (key BLOB PRIMARY KEY, fingerprint BLOB NOT NULL, item TEXT NOT NULL, "
             u"resource_started INTEGER NOT NULL DEFAULT 0, linked_body_hash BLOB, outcome BLOB, expires INTEGER)"_s)
-        && query.exec(u"CREATE INDEX IF NOT EXISTS creates_expiry ON creates(expires) WHERE expires IS NOT NULL"_s);
+        && query.exec(u"CREATE INDEX IF NOT EXISTS creates_expiry ON creates(expires) WHERE expires IS NOT NULL"_s)
+        && query.exec(u"CREATE TABLE IF NOT EXISTS trash_intents (library BLOB NOT NULL, key BLOB PRIMARY KEY, plan BLOB NOT NULL)"_s)
+        && query.exec(u"CREATE INDEX IF NOT EXISTS trash_library ON trash_intents(library)"_s)
+        && query.exec(
+            u"CREATE TABLE IF NOT EXISTS trash_progress (key BLOB NOT NULL, item TEXT NOT NULL, revision BLOB NOT NULL, "
+            u"PRIMARY KEY(key, item))"_s)
+        && query.exec(
+            u"CREATE TABLE IF NOT EXISTS trash_members (library BLOB NOT NULL, item TEXT NOT NULL, stamp INTEGER NOT NULL, batch TEXT NOT NULL, parent TEXT "
+            u"NOT NULL, "
+            u"PRIMARY KEY(library, item))"_s)
+        && query.exec(u"CREATE INDEX IF NOT EXISTS trash_batch ON trash_members(library, batch)"_s);
     if (!ready)
         db.close();
     return ready;
+}
+
+ApiCreateJournal::Admission
+ApiCreateJournal::admit(const QString &clientId, const QByteArray &identity, const QByteArray &key, const QByteArray &hash, QString itemId, bool reserveNew)
+{
+    using Status = LibrarySource::WriteStatus;
+    const auto unavailable = [](const QString &reason) -> Admission {
+        return {{}, {}, {}, Status::BackendUnavailable, reason};
+    };
+    if (!open())
+        return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not open the request journal."));
+    const auto scopedKey =
+        QCryptographicHash::hash(QCborValue::fromVariant(QVariantList{clientId, identity, key}).toCbor(), QCryptographicHash::Sha256).toHex();
+    auto entryLock = lock(scopedKey);
+    const bool acquired = entryLock->tryLock(0);
+    auto previous = find(scopedKey);
+    if (!previous)
+        return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not read the request journal."));
+    if (!previous->itemId.isEmpty() && previous->fingerprint != hash)
+        return {{},
+                {},
+                {},
+                Status::IdempotencyKeyReused,
+                QCoreApplication::translate("LibraryOperations", "This request key belongs to a different mutation.")};
+    if (!acquired) {
+        if (entryLock->error() == QLockFile::LockFailedError)
+            return {{}, {}, {}, Status::OperationInProgress, QCoreApplication::translate("LibraryOperations", "This mutation is still running.")};
+        return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not lock the request journal."));
+    }
+    if (previous->itemId.isEmpty()) {
+        previous->itemId = itemId.isEmpty() ? QUuid::createUuid().toString(QUuid::Id128) : std::move(itemId);
+        previous->fingerprint = hash;
+        if (reserveNew && !reserve(scopedKey, *previous))
+            return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not record the planned item."));
+    }
+    return {scopedKey, std::move(entryLock), std::move(*previous), Status::Confirmed, {}};
 }
 
 std::unique_ptr<QLockFile> ApiCreateJournal::lock(const QByteArray &key) const
@@ -124,4 +172,124 @@ bool ApiCreateJournal::complete(const QByteArray &key, const QVariantMap &outcom
     query.addBindValue(QDateTime::currentDateTimeUtc().addDays(1).toMSecsSinceEpoch());
     query.addBindValue(key);
     return query.exec() && query.numRowsAffected() == 1;
+}
+
+std::optional<ApiCreateJournal::TrashIntents> ApiCreateJournal::trashIntents(const QByteArray &library) const
+{
+    QSqlQuery query(database());
+    if (!query.prepare(u"SELECT key, plan FROM trash_intents WHERE library = ?"_s))
+        return std::nullopt;
+    query.addBindValue(library);
+    if (!query.exec())
+        return std::nullopt;
+    TrashIntents plans;
+    while (query.next()) {
+        const auto plan = QCborValue::fromCbor(query.value(1).toByteArray()).toVariant().toMap();
+        if (!plan.contains(u"steps"_s) || !plan.contains(u"sourcePath"_s) || !plan.contains(u"destinationPath"_s))
+            return std::nullopt;
+        plans.insert(query.value(0).toByteArray(), plan);
+    }
+    return plans;
+}
+
+std::optional<QVariantMap> ApiCreateJournal::trashBatch(const QByteArray &library, const QString &item, qint64 deletedTime) const
+{
+    QSqlQuery query(database());
+    if (!query.prepare(u"SELECT item, stamp, parent FROM trash_members WHERE library = ? AND batch = "
+                       u"(SELECT batch FROM trash_members WHERE library = ? AND item = ? AND stamp = ?)"_s))
+        return std::nullopt;
+    query.addBindValue(library);
+    query.addBindValue(library);
+    query.addBindValue(item);
+    query.addBindValue(deletedTime);
+    if (!query.exec())
+        return std::nullopt;
+    QVariantMap members;
+    while (query.next())
+        members.insert(query.value(0).toString(), QVariantMap{{u"stamp"_s, query.value(1)}, {u"parent"_s, query.value(2)}});
+    return members;
+}
+
+bool ApiCreateJournal::beginTrash(const QByteArray &library, const QByteArray &key, Record record, const QVariantMap &plan) const
+{
+    auto db = database();
+    if (!db.transaction())
+        return false;
+    record.writeStarted = true;
+    record.writeProof = QCborValue::fromVariant(plan).toCbor();
+    QSqlQuery query(db);
+    if (reserve(key, record) && saveProgress(key, record) && query.prepare(u"INSERT INTO trash_intents (library, key, plan) VALUES (?, ?, ?)"_s)) {
+        query.addBindValue(library);
+        query.addBindValue(key);
+        query.addBindValue(record.writeProof);
+        if (query.exec() && db.commit())
+            return true;
+    }
+    db.rollback();
+    return false;
+}
+
+std::optional<ApiCreateJournal::TrashProgress> ApiCreateJournal::trashProgress(const QByteArray &key) const
+{
+    QSqlQuery query(database());
+    if (!query.prepare(u"SELECT item, revision FROM trash_progress WHERE key = ?"_s))
+        return std::nullopt;
+    query.addBindValue(key);
+    if (!query.exec())
+        return std::nullopt;
+    TrashProgress progress;
+    while (query.next())
+        progress.insert(query.value(0).toString(), query.value(1).toByteArray());
+    return progress;
+}
+
+bool ApiCreateJournal::recordTrashStep(const QByteArray &key, const QString &item, const QByteArray &revision) const
+{
+    QSqlQuery query(database());
+    if (!query.prepare(u"INSERT INTO trash_progress (key, item, revision) VALUES (?, ?, ?)"_s))
+        return false;
+    query.addBindValue(key);
+    query.addBindValue(item);
+    query.addBindValue(revision);
+    return query.exec();
+}
+
+bool ApiCreateJournal::finishTrash(const QByteArray &library, const QByteArray &key, const QVariantMap &plan, const QVariantMap &outcome) const
+{
+    auto db = database();
+    if (!db.transaction())
+        return false;
+    const auto commit = [&] {
+        QSqlQuery query(db);
+        const auto batch = plan.value(u"batch"_s).toString();
+        for (const auto &value : plan.value(u"steps"_s).toList()) {
+            const auto step = value.toMap();
+            const QString item = (step.value(u"notebook"_s).toBool() ? u"f"_s : u"n"_s) + step.value(u"id"_s).toString();
+            const auto deletedTime = step.value(u"deletedTime"_s).toLongLong();
+            const auto statement = deletedTime ? u"INSERT OR REPLACE INTO trash_members (library, item, stamp, batch, parent) VALUES (?, ?, ?, ?, ?)"_s
+                                               : u"DELETE FROM trash_members WHERE library = ? AND item = ?"_s;
+            if (!query.prepare(statement))
+                return false;
+            query.addBindValue(library);
+            query.addBindValue(item);
+            if (deletedTime) {
+                query.addBindValue(deletedTime);
+                query.addBindValue(batch);
+                query.addBindValue(step.value(u"parent"_s).toString());
+            }
+            if (!query.exec())
+                return false;
+        }
+        if (!query.prepare(u"DELETE FROM trash_progress WHERE key = ?"_s))
+            return false;
+        query.addBindValue(key);
+        if (!query.exec() || !query.prepare(u"DELETE FROM trash_intents WHERE key = ?"_s))
+            return false;
+        query.addBindValue(key);
+        return query.exec() && query.numRowsAffected() == 1 && complete(key, outcome) && db.commit();
+    };
+    if (commit())
+        return true;
+    db.rollback();
+    return false;
 }

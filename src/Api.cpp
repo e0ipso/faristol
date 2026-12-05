@@ -48,12 +48,13 @@ bool validFlag(QJsonValue value)
     return flag == 0 || flag == 1;
 }
 
-bool validNoteDetails(const QJsonObject &note)
+bool validNoteDetails(const QJsonObject &note, bool allowMissingParent = false)
 {
     const auto version = note[u"updated_time"_s].toInteger();
-    return !note[u"id"_s].toString().isEmpty() && !note[u"parent_id"_s].toString().isEmpty() && note[u"title"_s].isString() && note[u"body"_s].isString()
-        && version > 0 && version <= 8640000000000000LL && note[u"markup_language"_s].toInteger(-1) >= 0 && validFlag(note[u"encryption_applied"_s])
-        && validFlag(note[u"is_locked"_s]) && note[u"deleted_time"_s].toInteger(-1) >= 0 && note[u"share_id"_s].isString();
+    return !note[u"id"_s].toString().isEmpty() && (allowMissingParent ? note[u"parent_id"_s].isString() : !note[u"parent_id"_s].toString().isEmpty())
+        && note[u"title"_s].isString() && note[u"body"_s].isString() && version > 0 && version <= 8640000000000000LL
+        && note[u"markup_language"_s].toInteger(-1) >= 0 && validFlag(note[u"encryption_applied"_s]) && validFlag(note[u"is_locked"_s])
+        && note[u"deleted_time"_s].toInteger(-1) >= 0 && note[u"share_id"_s].isString();
 }
 
 bool matchesSavedNote(const QJsonObject &note, const QJsonObject &expected)
@@ -65,9 +66,9 @@ bool matchesSavedNote(const QJsonObject &note, const QJsonObject &expected)
         && note[u"share_id"_s].toString().isEmpty();
 }
 
-QVariantMap noteForReader(const QJsonObject &note)
+QVariantMap noteForReader(const QJsonObject &note, bool allowMissingParent = false)
 {
-    const bool valid = validNoteDetails(note);
+    const bool valid = validNoteDetails(note, allowMissingParent);
     const auto markup = note[u"markup_language"_s].toInteger();
     const bool locked = note[u"is_locked"_s].toInteger() != 0 || note[u"encryption_applied"_s].toInteger() != 0;
     const bool readable = valid && !locked && (markup == 1 || markup == 2);
@@ -1040,6 +1041,11 @@ void Api::readNoteForWrite(const QString &id, StillCurrent current, WriteDone do
 
 void Api::readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done)
 {
+    readApiNotebook(id, false, std::move(current), std::move(done));
+}
+
+void Api::readApiNotebook(const QString &id, bool includeTrash, StillCurrent current, WriteDone done)
+{
     const auto revision = libraryRevision;
     request(
         credentials,
@@ -1048,12 +1054,12 @@ void Api::readNotebookForWrite(const QString &id, StillCurrent current, WriteDon
         0,
         "GET",
         {},
-        [this, revision, id, current, done](QJsonObject folder) {
+        [this, revision, id, includeTrash, current, done](QJsonObject folder) {
             if (!current() || libraryRevision != revision)
                 done({WriteStatus::LibraryChanged, {}, {}});
             else if (folder.value(u"id"_s).toString() != id || !folder.value(u"title"_s).isString() || !folder.value(u"parent_id"_s).isString())
                 done({WriteStatus::BackendUnavailable, {}, {}});
-            else if (folder.value(u"deleted_time"_s).toInteger())
+            else if (!includeTrash && folder.value(u"deleted_time"_s).toInteger())
                 done({WriteStatus::ItemNotFound, {}, {}});
             else
                 done({WriteStatus::Confirmed, folder.toVariantMap(), {}});
@@ -1065,7 +1071,18 @@ void Api::readNotebookForWrite(const QString &id, StillCurrent current, WriteDon
 
 void Api::readNotebookTree(StillCurrent current, NotebookTreeDone done)
 {
+    readApiTree(false, std::move(current), std::move(done));
+}
+
+void Api::readTrashTree(StillCurrent current, NotebookTreeDone done)
+{
+    readApiTree(true, std::move(current), std::move(done));
+}
+
+void Api::readApiTree(bool includeTrash, StillCurrent current, NotebookTreeDone done)
+{
     readTreePage(
+        includeTrash,
         true,
         1,
         std::make_shared<NotebookTree>(),
@@ -1075,16 +1092,17 @@ void Api::readNotebookTree(StillCurrent current, NotebookTreeDone done)
         std::move(done));
 }
 
-void Api::readTreePage(bool folders, int page, std::shared_ptr<NotebookTree> tree, StillCurrent current, NotebookTreeDone done)
+void Api::readTreePage(bool includeTrash, bool folders, int page, std::shared_ptr<NotebookTree> tree, StillCurrent current, NotebookTreeDone done)
 {
     request(
         credentials,
         folders ? u"folders"_s : u"notes"_s,
-        folders ? notebookTreeFields : notebookTreeNoteFields,
+        folders ? notebookTreeFields + (includeTrash ? u",updated_time"_s : QString())
+                : notebookTreeNoteFields + (includeTrash ? u",title,markup_language,updated_time"_s : QString()),
         page,
         "GET",
         {},
-        [this, folders, page, tree, current, done](QJsonObject response) {
+        [this, includeTrash, folders, page, tree, current, done](QJsonObject response) {
             if (!current()) {
                 done(WriteStatus::LibraryChanged, {});
                 return;
@@ -1101,21 +1119,99 @@ void Api::readTreePage(bool folders, int page, std::shared_ptr<NotebookTree> tre
                     done(WriteStatus::BackendUnavailable, {});
                     return;
                 }
-                if (!item.value(u"deleted_time"_s).toInteger()) {
+                if (includeTrash || !item.value(u"deleted_time"_s).toInteger()) {
                     item.remove(u"body"_s);
                     rows.append(item.toVariantMap());
                 }
             }
             if (response.value(u"has_more"_s).toBool())
-                readTreePage(folders, page + 1, tree, current, done);
+                readTreePage(includeTrash, folders, page + 1, tree, current, done);
             else if (folders)
-                readTreePage(false, 1, tree, current, done);
+                readTreePage(includeTrash, false, 1, tree, current, done);
             else
                 done(WriteStatus::Confirmed, std::move(*tree));
         },
         [done](int) {
             done(WriteStatus::BackendUnavailable, {});
+        },
+        includeTrash ? QList<std::pair<QString, QString>>{{u"include_deleted"_s, u"1"_s}} : QList<std::pair<QString, QString>>{});
+}
+
+void Api::readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done)
+{
+    if (notebook) {
+        readApiNotebook(id, true, std::move(current), std::move(done));
+        return;
+    }
+    const auto revision = libraryRevision;
+    request(
+        credentials,
+        u"notes/"_s + id,
+        noteFields + u",user_updated_time,is_shared"_s,
+        0,
+        "GET",
+        {},
+        [this, revision, current, id, done](QJsonObject note) {
+            if (!current() || libraryRevision != revision || !validNoteDetails(note, true) || note.value(u"id"_s).toString() != id) {
+                done({WriteStatus::BackendUnavailable, {}, {}});
+                return;
+            }
+            auto details = noteForReader(note, true);
+            note.remove(u"user_updated_time"_s);
+            note.remove(u"is_shared"_s);
+            done({WriteStatus::Confirmed, std::move(details), {}, noteETag(noteForReader(note, true))});
+        },
+        [done](int status) {
+            done({status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, {}});
         });
+}
+
+QByteArray Api::trashProof(QVariantMap item, bool notebook) const
+{
+    // Clipper owns updated_time in both PUT routes. Folder PUT also generates
+    // user_updated_time. A nonzero deleted_time marks a trash step exactly.
+    // For folder restore, require the complete projected live state and a newer
+    // revision before recording the exact readback revision in the journal.
+    item.remove(u"updated_time"_s);
+    if (notebook)
+        item.remove(u"user_updated_time"_s);
+    return noteETag(item);
+}
+
+void Api::writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done)
+{
+    readTrashItem(step.notebook, step.id, current, [this, step, current, done](WriteResult head) {
+        if (!current() || head.status != WriteStatus::Confirmed || noteETag(head.note) != step.before) {
+            done({WriteStatus::RecoveryRequired, {}, {}});
+            return;
+        }
+        QJsonObject edits{{u"deleted_time"_s, step.deletedTime}};
+        if (!step.notebook)
+            edits.insert(u"user_updated_time"_s, step.updatedTime);
+        if (step.parent != step.originalParent)
+            edits.insert(u"parent_id"_s, step.parent);
+        const auto readBack = [this, step, current, done] {
+            readTrashItem(step.notebook, step.id, current, [this, step, done](WriteResult saved) {
+                if (saved.status == WriteStatus::Confirmed && matchesTrashStep(saved.note, step))
+                    done(std::move(saved));
+                else
+                    done({WriteStatus::WriteUnconfirmed, {}, {}});
+            });
+        };
+        request(
+            credentials,
+            (step.notebook ? u"folders/"_s : u"notes/"_s) + step.id,
+            {},
+            0,
+            "PUT",
+            edits,
+            [readBack](QJsonObject) {
+                readBack();
+            },
+            [readBack](int) {
+                readBack();
+            });
+    });
 }
 
 void Api::writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done)

@@ -56,6 +56,10 @@ public:
     void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
     void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
     void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
+    void readTrashTree(StillCurrent current, NotebookTreeDone done) override;
+    void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
+    void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override;
+    WriteStatus trashWriteStatus() const override;
     void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
     QByteArray mutationIdentity() const override;
@@ -97,6 +101,7 @@ protected:
     void searchBodies(QVariantList notes) override;
 
 private:
+    void readApiTree(bool includeTrash, StillCurrent current, NotebookTreeDone done);
     QString path;
     bool writable = false;
     quint64 generation = 0;

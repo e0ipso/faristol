@@ -7,9 +7,11 @@ qt_add_library(folio-library STATIC
     FolioResourceLinks.cpp FolioResourceLinks.h
     FolioServer.cpp FolioServer.h
     FolioTlsIdentity.cpp FolioTlsIdentity.h
+    FolioTrashTree.cpp FolioTrashTree.h
     LibraryModel.cpp LibraryModel.h
     LibraryOperations.cpp LibraryOperations.h
     LibraryCreates.cpp
+    LibraryTrash.cpp
     LibrarySource.cpp LibrarySource.h
     NoteCache.cpp NoteCache.h
     RemoteSearch.h

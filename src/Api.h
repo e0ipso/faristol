@@ -36,6 +36,10 @@ public:
     void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
     void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
     void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
+    void readTrashTree(StillCurrent current, NotebookTreeDone done) override;
+    void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
+    void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override;
+    QByteArray trashProof(QVariantMap item, bool notebook) const override;
     void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
     QByteArray mutationIdentity() const override;
@@ -122,7 +126,9 @@ private:
     void verifyResourceBytes(const Credentials &connection, const PlannedCreate &plan, QVariantMap metadata, StillCurrent current, WriteDone done);
     void
     pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page, std::shared_ptr<QVariantList> rows, RowsReady ready, Failure failure);
-    void readTreePage(bool folders, int page, std::shared_ptr<NotebookTree> tree, StillCurrent current, NotebookTreeDone done);
+    void readTreePage(bool includeTrash, bool folders, int page, std::shared_ptr<NotebookTree> tree, StillCurrent current, NotebookTreeDone done);
+    void readApiTree(bool includeTrash, StillCurrent current, NotebookTreeDone done);
+    void readApiNotebook(const QString &id, bool includeTrash, StillCurrent current, WriteDone done);
     void verifyNotebook(const Credentials &connection,
                         const QString &folder,
                         StillCurrent current,

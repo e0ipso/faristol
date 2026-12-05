@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
+#include <QMap>
 #include <QMessageAuthenticationCode>
 #include <QNetworkProxy>
 #include <QPromise>
@@ -173,6 +174,13 @@ WriteFailure writeFailure(Status status, bool notebook)
         return {HttpStatus::Conflict, u"operation_in_progress"_s, u"Retry the same request with the same key."_s, Outcome::Conflict};
     case Status::RecoveryRequired:
         return {HttpStatus::Conflict, u"recovery_required"_s, u"Folio could not reconcile the prior write."_s, Outcome::Conflict};
+    case Status::InvalidState:
+        return {HttpStatus::Conflict, u"invalid_state"_s, u"The requested state change could not preserve the notebook tree."_s, Outcome::Conflict};
+    case Status::RestoreParentUnavailable:
+        return {HttpStatus::UnprocessableEntity,
+                u"restore_parent_unavailable"_s,
+                u"Specify an authorized live notebook as the destination."_s,
+                Outcome::Denied};
     case Status::WriteUnconfirmed:
         return {HttpStatus::ServiceUnavailable, u"write_unconfirmed"_s, u"Retry the same request with the same key."_s, Outcome::Failed};
     case Status::PayloadTooLarge:
@@ -518,6 +526,80 @@ QByteArray newCursorKey()
     return key;
 }
 
+QFuture<Response> mutateTrash(const FolioApiAccess &access,
+                              const QString &clientId,
+                              const FolioHttpsListener::MutationSink &sink,
+                              const QHttpServerRequest &request,
+                              const QString &id,
+                              bool notebook,
+                              bool restore)
+{
+    auto promise = std::make_shared<QPromise<Response>>();
+    promise->start();
+    const auto future = promise->future();
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto operation =
+        notebook ? (restore ? Operation::RestoreNotebook : Operation::TrashNotebook) : (restore ? Operation::RestoreNote : Operation::TrashNote);
+    const auto finish = [promise, id, operation, sink, clientId](Response response, Outcome outcome) {
+        if (sink && !clientId.isEmpty())
+            sink({clientId, operation, validItemId(id) ? id : QString(), outcome});
+        promise->addResult(std::move(response));
+        promise->finish();
+    };
+    const auto reject = [finish, requestId, notebook](Status status) {
+        const auto failure = writeFailure(status, notebook);
+        finish(errorResponse(failure, requestId), failure.outcome);
+    };
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed)
+            return reject(status);
+        if (!validItemId(id))
+            return reject(Status::ItemNotFound);
+        const auto headers = request.headers();
+        const auto keys = headers.values("Idempotency-Key");
+        const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+        if (conditions.isEmpty())
+            return reject(Status::PreconditionRequired);
+        if (request.url().hasQuery() || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
+            || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch())
+            return reject(Status::InvalidRequest);
+        std::optional<QString> destination;
+        if (!request.body().isEmpty()) {
+            if (!restore)
+                return reject(Status::InvalidRequest);
+            const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+            if (types.size() != 1 || types.constFirst().split(';').constFirst().trimmed().toLower() != "application/json") {
+                const WriteFailure failure{HttpStatus::UnsupportedMediaType,
+                                           u"unsupported_media_type"_s,
+                                           u"Use an application/json request body."_s,
+                                           Outcome::Denied};
+                return finish(errorResponse(failure, requestId), failure.outcome);
+            }
+            const auto json = QJsonDocument::fromJson(request.body());
+            const auto object = json.object();
+            const auto parent = object.value(u"parentId"_s);
+            if (!json.isObject() || (!object.isEmpty() && (object.size() != 1 || parent.isUndefined())))
+                return reject(Status::InvalidRequest);
+            if (notebook && parent.isNull())
+                destination = QString();
+            else if (!parent.isUndefined()) {
+                if (!parent.isString() || !validItemId(parent.toString()))
+                    return reject(Status::InvalidRequest);
+                destination = parent.toString();
+            }
+        }
+        access.changeTrash(keys.constFirst(),
+                           {notebook, restore, id, destination, conditions.constFirst()},
+                           [finish, reject, requestId](LibraryOperations::ApiWriteResult result) {
+                               if (result.status != Status::Confirmed)
+                                   return reject(result.status);
+                               finish(apiResponse(QJsonObject::fromVariantMap(result.note), requestId, HttpStatus::Ok, result.etag), Outcome::Succeeded);
+                           });
+    };
+    process();
+    return future;
+}
+
 enum class ReadRoute {
     Roots,
     Notebook,
@@ -525,6 +607,7 @@ enum class ReadRoute {
     Note,
     Search,
     Attachments,
+    Trash,
 };
 
 struct Candidate {
@@ -596,6 +679,12 @@ public:
                             self->directRead(std::move(result), true);
                     },
                     route == ReadRoute::Notebook);
+        } else if (route == ReadRoute::Trash) {
+            access.trashList([self = shared_from_this()](Status status, QVariantList candidates) {
+                if (status != Status::Confirmed)
+                    return self->reject(status);
+                self->startTrash(std::move(candidates));
+            });
         } else {
             startPage();
         }
@@ -626,6 +715,9 @@ private:
     QByteArray cursorContext;
     QString lastPosition;
     QJsonArray items;
+    QMap<QString, QVariantMap> trashRows;
+    QByteArray trashSnapshot;
+    bool confirmingTrashPage = false;
 
     Status currentStatus() const
     {
@@ -638,6 +730,14 @@ private:
         // A subtree grant can change without invalidating the token.
         if (!client->grant || !latest->grant || latest->grant->root != client->grant->root || latest->grant->library != client->grant->library)
             return Status::ItemNotFound;
+        using Intersection = FolioApiAccess::TrashIntersection;
+        const auto intersection = route == ReadRoute::Contents        ? Intersection::Contents
+            : route == ReadRoute::Roots                               ? Intersection::Roots
+            : route == ReadRoute::Search || route == ReadRoute::Trash ? Intersection::ScopedList
+            : route == ReadRoute::Notebook                            ? Intersection::Notebook
+                                                                      : Intersection::Note;
+        if (const auto pending = access.checkPendingTrash(id, intersection); pending != Status::Confirmed)
+            return pending;
         if (library->notebooks()->revision() != notebooksRevision || library->notes()->revision() != notesRevision)
             return Status::BackendUnavailable;
         return Status::Confirmed;
@@ -658,6 +758,8 @@ private:
     void reject(Status status)
     {
         switch (status) {
+        case Status::WriteUnconfirmed:
+            return error(HttpStatus::ServiceUnavailable, u"write_unconfirmed"_s, u"Folio has an unfinished state change for this request."_s);
         case Status::AuthenticationRequired:
             return error(HttpStatus::Unauthorized, u"invalid_token"_s, u"A valid bearer token is required."_s);
         case Status::ReadOnly:
@@ -763,6 +865,8 @@ private:
                             .toJson(QJsonDocument::Compact);
         if (route == ReadRoute::Attachments)
             cursorContext.append(LibrarySource::noteETag(attachmentNote));
+        if (route == ReadRoute::Trash)
+            cursorContext.append(trashSnapshot);
         if (values.contains(u"cursor"_s) && !parseCursor(values.value(u"cursor"_s))) {
             error(HttpStatus::BadRequest, u"invalid_cursor"_s, u"Start again from the first page."_s);
             return false;
@@ -773,6 +877,53 @@ private:
     bool matches(const QString &selected) const
     {
         return field == allFields || field == selected;
+    }
+
+    static QMap<QString, QVariantMap> orderedTrash(const QVariantList &rows)
+    {
+        QMap<QString, QVariantMap> ordered;
+        for (const auto &value : rows) {
+            const auto row = value.toMap();
+            const Candidate candidate{row.value(idKey).toString(), row.value(u"notebook"_s).toBool()};
+            ordered.insert(candidate.position(), row);
+        }
+        return ordered;
+    }
+
+    void startTrash(QVariantList rows)
+    {
+        if (!context)
+            return;
+        if (const auto status = currentStatus(); status != Status::Confirmed)
+            return reject(status);
+        trashRows = orderedTrash(rows);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        for (const auto &row : std::as_const(trashRows))
+            hash.addData(QJsonDocument::fromVariant(row).toJson(QJsonDocument::Compact));
+        trashSnapshot = hash.result();
+        if (!parsePage({}))
+            return;
+        for (auto it = trashRows.upperBound(lastPosition); it != trashRows.cend(); ++it)
+            candidates.append({it->value(idKey).toString(), it->value(u"notebook"_s).toBool()});
+        advance();
+    }
+
+    QJsonObject trashItem(const Candidate &candidate, const QVariantMap &row, const QByteArray &etag) const
+    {
+        const auto summary = trashRows.value(candidate.position());
+        const auto stamp = row.value(u"deleted_time"_s).toLongLong();
+        if (row.value(idKey).toString() != candidate.id || stamp <= 0 || stamp != summary.value(u"deleted_time"_s).toLongLong()
+            || row.value(parentKey).toString() != summary.value(parentKey).toString())
+            return {};
+        const auto projection = summary.value(u"projection"_s).toMap();
+        const auto parent = projection.value(u"parent"_s).toString();
+        return {{u"kind"_s, candidate.notebook ? u"notebook"_s : u"note"_s},
+                {idKey, candidate.id},
+                {titleKey, row.value(titleKey).toString()},
+                {u"originalParentId"_s, parent.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(parent)},
+                {u"path"_s, QJsonObject::fromVariantMap(projection.value(u"path"_s).toMap())},
+                {u"trashedAt"_s, QDateTime::fromMSecsSinceEpoch(stamp, QTimeZone::UTC).toString(Qt::ISODateWithMs)},
+                {u"etag"_s, QString::fromLatin1(etag.isEmpty() ? LibrarySource::noteETag(row) : etag)}};
     }
 
     void startPage(const QVariantMap &attachmentNote = {})
@@ -831,6 +982,8 @@ private:
             access.readAttachment(id, candidate.id, false, [collected](Status status, QVariantMap metadata, std::unique_ptr<QFile>) {
                 collected({status, std::move(metadata), {}});
             });
+        else if (route == ReadRoute::Trash)
+            access.readTrashEntry(candidate.notebook, candidate.id, client->grant->root, std::move(collected));
         else if (candidate.notebook)
             access.readNotebook(candidate.id, std::move(collected));
         else
@@ -846,10 +999,15 @@ private:
             return reject(status);
         if (result.status != Status::Confirmed && result.status != Status::ItemNotFound)
             return reject(result.status);
+        if (route == ReadRoute::Trash && result.status != Status::Confirmed)
+            return reject(Status::BackendUnavailable);
         if (result.status == Status::Confirmed && (route != ReadRoute::Contents || result.note.value(parentKey).toString() == id)) {
             const auto item = route == ReadRoute::Attachments ? projectAttachment(id, result.note)
                 : route == ReadRoute::Search                  ? searchHit(result.note, candidate.notebook)
+                : route == ReadRoute::Trash                   ? trashItem(candidate, result.note, result.etag)
                                                               : project(result.note, candidate.notebook);
+            if (route == ReadRoute::Trash && item.isEmpty())
+                return reject(Status::BackendUnavailable);
             if (!item.isEmpty()) {
                 // Verify one more visible match before offering a continuation.
                 if (items.size() == limit)
@@ -886,6 +1044,21 @@ private:
 
     void page(bool more)
     {
+        if (route == ReadRoute::Trash && !confirmingTrashPage) {
+            confirmingTrashPage = true;
+            access.trashList([self = shared_from_this(), more](Status status, QVariantList rows) {
+                if (!self->context)
+                    return;
+                if (status == Status::Confirmed)
+                    status = self->currentStatus();
+                if (status != Status::Confirmed)
+                    return self->reject(status);
+                if (orderedTrash(rows) != self->trashRows)
+                    return self->reject(Status::BackendUnavailable);
+                self->page(more);
+            });
+            return;
+        }
         QJsonValue cursor(QJsonValue::Null);
         if (more) {
             const auto position = lastPosition.toLatin1();
@@ -1032,8 +1205,14 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
                             return read(ReadRoute::Attachments, request, id);
                         })
         || !http->route(u"/v1/notes/<arg>/attachments/<arg>"_s, get, context, download)
-        || !http->route(u"/v1/search"_s, get, context, [read](const QHttpServerRequest &request) {
-               return read(ReadRoute::Search, request);
+        || !http->route(u"/v1/search"_s,
+                        get,
+                        context,
+                        [read](const QHttpServerRequest &request) {
+                            return read(ReadRoute::Search, request);
+                        })
+        || !http->route(u"/v1/trash"_s, get, context, [read](const QHttpServerRequest &request) {
+               return read(ReadRoute::Trash, request);
            })) {
         return QCoreApplication::translate("FolioServer", "Could not register the HTTPS library read endpoints.");
     }
@@ -1042,6 +1221,19 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
             const FolioApiAccess access(library, credentials, request.headers());
             return mutateItem(library, access, access.clientId, sink, request, notebook, std::move(id));
         };
+    const auto trash = [&library, &credentials, sink = mutationSink](bool notebook, bool restore) {
+        return [&library, &credentials, sink, notebook, restore](const QString &id, const QHttpServerRequest &request) {
+            const FolioApiAccess access(library, credentials, request.headers());
+            return mutateTrash(access, access.clientId, sink, request, id, notebook, restore);
+        };
+    };
+    const auto post = QHttpServerRequest::Method::Post;
+    if (!http->route(u"/v1/notes/<arg>/trash"_s, post, context, trash(false, false))
+        || !http->route(u"/v1/notes/<arg>/restore"_s, post, context, trash(false, true))
+        || !http->route(u"/v1/notebooks/<arg>/trash"_s, post, context, trash(true, false))
+        || !http->route(u"/v1/notebooks/<arg>/restore"_s, post, context, trash(true, true))) {
+        return QCoreApplication::translate("FolioServer", "Could not register the HTTPS trash endpoints.");
+    }
     const auto writeAttachment =
         [&library, &credentials, sink = mutationSink, ingress](const QString &note, const QString &resource, const QHttpServerRequest &request) {
             const FolioApiAccess access(library, credentials, request.headers());

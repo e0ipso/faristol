@@ -1,5 +1,6 @@
 #include "FolioApiAccess.h"
 #include "FolioResourceLinks.h"
+#include "FolioTrashTree.h"
 
 #include <QRegularExpression>
 #include <QSet>
@@ -176,6 +177,10 @@ QVariantMap FolioApiAccess::projectNotebook(const FolioClientCredentials::Grant 
 
 void FolioApiAccess::readNotebook(const QString &id, ReadDone done, bool withRevision) const
 {
+    if (const auto checked = checkPendingTrash(id, TrashIntersection::Notebook); checked != Status::Confirmed) {
+        done({checked, {}, {}});
+        return;
+    }
     verifyPaths({id}, [request = *this, id, withRevision, done = std::move(done)](Status checked) {
         if (checked != Status::Confirmed) {
             done({checked, {}, {}});
@@ -262,6 +267,10 @@ QVariantList FolioApiAccess::noteSummaries() const
 
 void FolioApiAccess::readNote(const QString &id, ReadDone done) const
 {
+    if (const auto checked = checkPendingTrash(id, TrashIntersection::Note); checked != Status::Confirmed) {
+        done({checked, {}, {}});
+        return;
+    }
     const auto access = scope();
     if (access.status != Status::Confirmed) {
         done({access.status, {}, {}});
@@ -359,6 +368,12 @@ FolioApiAccess::Status FolioApiAccess::noteWrite(const Scope &access, const QVar
 {
     if (access.status != Status::Confirmed)
         return access.status;
+    if (const auto checked = checkPendingTrash(note.value(idKey).toString(), TrashIntersection::Note); checked != Status::Confirmed)
+        return checked;
+    if (destination) {
+        if (const auto checked = checkPendingTrash(*destination, TrashIntersection::Notebook); checked != Status::Confirmed)
+            return checked;
+    }
     if (!visibleNote(access.grant, note))
         return Status::ItemNotFound;
     if (!access.grant.notesWrite)
@@ -452,9 +467,15 @@ void FolioApiAccess::verifyNotebookMutation(const QString &id,
                                             const QStringList &paths,
                                             LibrarySource::NotebookTreeDone done) const
 {
-    if (const auto allowed = scope().status; allowed != Status::Confirmed) {
+    if (const auto allowed = checkPendingTrash(id, TrashIntersection::WriteTree); allowed != Status::Confirmed) {
         done(allowed, {});
         return;
+    }
+    if (destination && !destination->isEmpty()) {
+        if (const auto allowed = checkPendingTrash(*destination, TrashIntersection::Notebook); allowed != Status::Confirmed) {
+            done(allowed, {});
+            return;
+        }
     }
     library->activeSource()->readNotebookTree(
         [request = *this] {
@@ -521,6 +542,8 @@ void FolioApiAccess::updateNote(const QString &id, const QByteArray &ifMatch, co
 {
     const auto destination = edits.contains(parentKey) ? std::optional(edits.value(parentKey).toString()) : std::nullopt;
     const auto authorize = [request = *this, id, destination](const QVariantMap &note) {
+        if (const auto checked = request.checkPendingTrash(id, TrashIntersection::Note); checked != Status::Confirmed)
+            return checked;
         const auto access = request.scope();
         if (access.status != Status::Confirmed)
             return access.status;
@@ -583,6 +606,8 @@ void FolioApiAccess::patchNote(const QString &id,
 {
     const auto destination = edits.contains(parentKey) ? std::optional(edits.value(parentKey).toString()) : std::nullopt;
     const auto authorize = [request = *this, id, destination](const QVariantMap &note) {
+        if (const auto checked = request.checkPendingTrash(id, TrashIntersection::Note); checked != Status::Confirmed)
+            return checked;
         const auto access = request.scope();
         if (access.status != Status::Confirmed)
             return access.status;
@@ -642,6 +667,11 @@ FolioApiAccess::Status FolioApiAccess::createPermission(const LibraryOperations:
     const auto access = scope();
     if (access.status != Status::Confirmed)
         return access.status;
+    if (!request.target.isEmpty()) {
+        if (const auto checked = checkPendingTrash(request.target, request.kind == Kind::Attachment ? TrashIntersection::Note : TrashIntersection::Notebook);
+            checked != Status::Confirmed)
+            return checked;
+    }
     if (request.kind == Kind::Attachment)
         return noteWrite(access, row(library->notes(), request.target), {});
     const bool notebook = request.kind == Kind::Notebook;
@@ -680,14 +710,19 @@ void FolioApiAccess::create(const QByteArray &key,
                         done({0, verified, {}, {}, {}, {}, {}});
                         return;
                     }
-                    LibraryOperations::VerifyNoteParents verify;
-                    if (target.kind != Kind::Attachment) {
-                        verify = [scope](const QStringList &parents, Checked done) {
-                            auto paths = parents;
-                            paths.removeAll(QString());
-                            scope.verifyPaths(paths, std::move(done));
-                        };
-                    }
+                    const auto verify = [scope, target](const QStringList &parents, Checked done) {
+                        if (!target.target.isEmpty()) {
+                            const auto pending =
+                                scope.checkPendingTrash(target.target, target.kind == Kind::Attachment ? TrashIntersection::Note : TrashIntersection::Notebook);
+                            if (pending != Status::Confirmed)
+                                return done(pending);
+                        }
+                        if (target.kind == Kind::Attachment)
+                            return done(Status::Confirmed);
+                        auto paths = parents;
+                        paths.removeAll(QString());
+                        scope.verifyPaths(paths, std::move(done));
+                    };
                     scope.library->createFromApi(
                         scope.generation,
                         scope.clientId,
@@ -727,7 +762,74 @@ void FolioApiAccess::create(const QByteArray &key,
                                 && (target.kind != Kind::Attachment || current.value(parentKey).toString() == parent)
                                 && (resourceId.isEmpty() || FolioResourceLinks::contains(note, resourceId));
                         },
-                        std::move(verify),
+                        verify,
                         std::move(snapshotPath));
                 });
+}
+
+FolioApiAccess::Status FolioApiAccess::checkPendingTrash(const QString &id, TrashIntersection route) const
+{
+    const auto access = scope();
+    return access.status == Status::Confirmed ? library->pendingTrash(access.grant.root, id, route) : access.status;
+}
+
+void FolioApiAccess::trashList(TrashListDone done) const
+{
+    if (const auto status = checkPendingTrash({}, TrashIntersection::ScopedList); status != Status::Confirmed) {
+        done(status, {});
+        return;
+    }
+    library->activeSource()->readTrashTree(
+        [request = *this] {
+            return request.status() == Status::Confirmed;
+        },
+        [request = *this, done = std::move(done)](Status status, LibrarySource::NotebookTree rows) {
+            if (status == Status::Confirmed)
+                status = request.checkPendingTrash({}, TrashIntersection::ScopedList);
+            if (status != Status::Confirmed)
+                return done(status, {});
+            const FolioTrashTree tree(rows);
+            if (!tree.valid())
+                return done(Status::BackendUnavailable, {});
+            QVariantList candidates;
+            for (const auto &key : tree.trashItems(request.scope().grant.root)) {
+                auto candidate = tree.item(key);
+                candidate.insert(u"notebook"_s, FolioTrashTree::notebook(key));
+                candidate.insert(u"projection"_s, tree.projectParent(request.scope().grant.root, candidate.value(parentKey).toString()));
+                candidates.append(std::move(candidate));
+            }
+            done(Status::Confirmed, std::move(candidates));
+        });
+}
+
+void FolioApiAccess::readTrashEntry(bool notebook, const QString &id, const QString &expectedRoot, ReadDone done) const
+{
+    library->activeSource()->readTrashItem(
+        notebook,
+        id,
+        [request = *this] {
+            return request.status() == Status::Confirmed;
+        },
+        [request = *this, expectedRoot, done = std::move(done)](LibrarySource::WriteResult result) {
+            const auto access = request.scope();
+            if (access.status != Status::Confirmed || access.grant.root != expectedRoot)
+                return done({access.status == Status::Confirmed ? Status::ItemNotFound : access.status, {}, {}});
+            if (const auto checked = request.checkPendingTrash({}, TrashIntersection::ScopedList); checked != Status::Confirmed)
+                return done({checked, {}, {}});
+            done(std::move(result));
+        });
+}
+
+void FolioApiAccess::changeTrash(const QByteArray &key, LibraryOperations::TrashRequest write, LibraryOperations::ApiWriteDone done) const
+{
+    const auto access = scope();
+    if (access.status != Status::Confirmed) {
+        done({0, access.status, {}, {}, {}});
+        return;
+    }
+    const auto authorize = [request = *this, notebook = write.notebook] {
+        const auto access = request.scope();
+        return LibraryOperations::TrashAccess{access.status, access.grant.root, notebook ? access.grant.notebooksWrite : access.grant.notesWrite};
+    };
+    library->changeTrashFromApi(generation, clientId, key, std::move(write), authorize, std::move(done));
 }

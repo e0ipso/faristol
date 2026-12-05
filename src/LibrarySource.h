@@ -47,6 +47,8 @@ public:
         PayloadTooLarge,
         AuthenticationRequired,
         AttachmentTooLarge,
+        RestoreParentUnavailable,
+        InvalidState,
     };
     Q_ENUM(WriteStatus)
     struct WriteResult {
@@ -77,6 +79,25 @@ public:
     virtual void writeNote(NoteWrite write, StillCurrent current, WriteDone done);
     virtual void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done);
     virtual void readNotebookTree(StillCurrent current, NotebookTreeDone done);
+    virtual void readTrashTree(StillCurrent current, NotebookTreeDone done);
+    struct TrashStep {
+        bool notebook;
+        QString id;
+        QString originalParent;
+        QString parent;
+        qint64 deletedTime;
+        qint64 updatedTime;
+        qint64 previousTime;
+        QByteArray before;
+        QByteArray after;
+        QByteArray confirmed;
+    };
+    virtual void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done);
+    virtual void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done);
+    virtual WriteStatus trashWriteStatus() const;
+    virtual QByteArray trashProof(QVariantMap item, bool notebook) const;
+    QByteArray plannedTrashProof(QVariantMap item, const TrashStep &step) const;
+    bool matchesTrashStep(const QVariantMap &item, const TrashStep &step) const;
     virtual void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done);
     virtual bool supportsApiWrites() const;
     // The persistent backend identity complements the in-process library generation.

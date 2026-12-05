@@ -970,6 +970,16 @@ void SyncFolderSource::readNotebookForWrite(const QString &id, StillCurrent curr
 
 void SyncFolderSource::readNotebookTree(StillCurrent current, NotebookTreeDone done)
 {
+    readApiTree(false, std::move(current), std::move(done));
+}
+
+void SyncFolderSource::readTrashTree(StillCurrent current, NotebookTreeDone done)
+{
+    readApiTree(true, std::move(current), std::move(done));
+}
+
+void SyncFolderSource::readApiTree(bool includeTrash, StillCurrent current, NotebookTreeDone done)
+{
     auto promise = std::make_shared<QPromise<std::optional<NotebookTree>>>();
     auto *watcher = new QFutureWatcher<std::optional<NotebookTree>>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, current, done, expected = generation] {
@@ -983,7 +993,7 @@ void SyncFolderSource::readNotebookTree(StillCurrent current, NotebookTreeDone d
             done(WriteStatus::Confirmed, std::move(*tree));
     });
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, folder = path] {
+    QThreadPool::globalInstance()->start([promise, folder = path, includeTrash] {
         promise->start();
         NotebookTree tree;
         const QDir root(folder);
@@ -1002,7 +1012,7 @@ void SyncFolderSource::readNotebookTree(StillCurrent current, NotebookTreeDone d
                 promise->finish();
                 return;
             }
-            if (flag(item->fields, u"deleted_time"_s))
+            if (!includeTrash && flag(item->fields, u"deleted_time"_s))
                 continue;
             if (item->type == folderType)
                 tree.folders.append(std::move(item->fields));
@@ -1012,6 +1022,66 @@ void SyncFolderSource::readNotebookTree(StillCurrent current, NotebookTreeDone d
         promise->addResult(std::optional(std::move(tree)));
         promise->finish();
     });
+}
+
+void SyncFolderSource::readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done)
+{
+    if (!notebook) {
+        readNoteForWrite(id, std::move(current), std::move(done));
+        return;
+    }
+    if (!current()) {
+        done({WriteStatus::LibraryChanged, {}, {}});
+        return;
+    }
+    const auto item = readTarget(id);
+    if (!item || item->item.type != folderType)
+        done({WriteStatus::ItemNotFound, {}, {}});
+    else
+        done({WriteStatus::Confirmed, item->item.fields, {}});
+}
+
+SyncFolderSource::WriteStatus SyncFolderSource::trashWriteStatus() const
+{
+    if (!writable)
+        return WriteStatus::ReadOnly;
+    return SyncTarget::writeProblem(path).isEmpty() ? WriteStatus::Confirmed : WriteStatus::BackendUnavailable;
+}
+
+void SyncFolderSource::writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done)
+{
+    if (!current()) {
+        done({WriteStatus::LibraryChanged, {}, {}});
+        return;
+    }
+    if (const auto status = trashWriteStatus(); status != WriteStatus::Confirmed) {
+        done({status, {}, {}});
+        return;
+    }
+    const auto before = readTarget(step.id);
+    const auto type = step.notebook ? folderType : noteType;
+    if (!before || before->item.type != type || noteETag(step.notebook ? before->item.fields : forReader(before->item.fields)) != step.before) {
+        done({WriteStatus::RecoveryRequired, {}, {}});
+        return;
+    }
+    auto item = splitItem(before->content);
+    if (!item) {
+        done({WriteStatus::RecoveryRequired, {}, {}});
+        return;
+    }
+    setItemProperty(item->properties, u"deleted_time"_s, QString::number(step.deletedTime));
+    if (step.parent != step.originalParent)
+        setItemProperty(item->properties, u"parent_id"_s, step.parent);
+    const auto stamp = joplinTime(step.updatedTime);
+    setItemProperty(item->properties, u"updated_time"_s, stamp);
+    setItemProperty(item->properties, u"user_updated_time"_s, stamp);
+    const auto content = serializeItem(*item);
+    const auto planned = parseItem(content, step.id);
+    if (content.size() > maxItemSize || !planned || noteETag(step.notebook ? planned->fields : forReader(planned->fields)) != step.after) {
+        done({WriteStatus::RecoveryRequired, {}, {}});
+        return;
+    }
+    done(commitItem(step.id, content, before->file, before->content, type));
 }
 
 void SyncFolderSource::writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done)

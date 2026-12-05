@@ -68,48 +68,6 @@ bool hasAttachmentParagraph(const QString &body, const QString &id)
     return links.call({body, 1}).toVariant().toList().contains(id);
 }
 
-struct JournalRequest {
-    QByteArray key;
-    std::unique_ptr<QLockFile> lock;
-    ApiCreateJournal::Record record;
-    Status status;
-    QString reason;
-};
-
-JournalRequest reserveRequest(ApiCreateJournal &journal,
-                              const QString &clientId,
-                              const QByteArray &identity,
-                              const QByteArray &key,
-                              const QByteArray &hash,
-                              QString itemId = {})
-{
-    const auto unavailable = [](const QString &reason) -> JournalRequest {
-        return {{}, {}, {}, Status::BackendUnavailable, reason};
-    };
-    if (!journal.open())
-        return unavailable(LibraryOperations::tr("Folio could not open the request journal."));
-    const auto scopedKey = digest(QCborValue::fromVariant(QVariantList{clientId, identity, key}).toCbor()).toHex();
-    auto lock = journal.lock(scopedKey);
-    const bool acquired = lock->tryLock(0);
-    auto previous = journal.find(scopedKey);
-    if (!previous)
-        return unavailable(LibraryOperations::tr("Folio could not read the request journal."));
-    if (!previous->itemId.isEmpty() && previous->fingerprint != hash)
-        return {{}, {}, {}, Status::IdempotencyKeyReused, LibraryOperations::tr("This request key belongs to a different mutation.")};
-    if (!acquired) {
-        if (lock->error() == QLockFile::LockFailedError)
-            return {{}, {}, {}, Status::OperationInProgress, LibraryOperations::tr("This mutation is still running.")};
-        return unavailable(LibraryOperations::tr("Folio could not lock the request journal."));
-    }
-    if (previous->itemId.isEmpty()) {
-        previous->itemId = itemId.isEmpty() ? QUuid::createUuid().toString(QUuid::Id128) : std::move(itemId);
-        previous->fingerprint = hash;
-        if (!journal.reserve(scopedKey, *previous))
-            return unavailable(LibraryOperations::tr("Folio could not record the planned item."));
-    }
-    return {scopedKey, std::move(lock), std::move(*previous), Status::Confirmed, {}};
-}
-
 bool pending(Status status)
 {
     return status == Status::WriteUnconfirmed || status == Status::RecoveryRequired || status == Status::BackendUnavailable || status == Status::LibraryChanged
@@ -450,7 +408,7 @@ public:
              VerifyNoteParents verifyParents,
              SnapshotNotePath snapshotPath,
              ApiWriteDone done,
-             JournalRequest request)
+             ApiCreateJournal::Admission request)
         : owner(owner)
         , operationId(operationId)
         , write(std::move(write))
@@ -493,7 +451,7 @@ private:
     const VerifyNoteParents verifyParents;
     const SnapshotNotePath snapshotPath;
     const ApiWriteDone done;
-    JournalRequest request;
+    ApiCreateJournal::Admission request;
     LibrarySource *source = nullptr;
     LibrarySource::StillCurrent current;
     MutationDone settled;
@@ -722,7 +680,7 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
     } else if (upload && (input.stagedFile.file ? input.stagedFile.file->size() : input.fileBytes.size()) > LibrarySource::maxResourceSize) {
         reject(Status::PayloadTooLarge, tr("The attachment exceeds 32 MiB."));
     } else {
-        auto admission = reserveRequest(*createJournal, clientId, operation->identity, key, fingerprint(input));
+        auto admission = createJournal->admit(clientId, operation->identity, key, fingerprint(input));
         if (admission.status != Status::Confirmed) {
             reject(admission.status, admission.reason);
         } else {
@@ -783,7 +741,7 @@ void LibraryOperations::patchFromApi(quint64 expectedLibrary,
     const auto arguments = write.unlinkResource.isEmpty() ? QVariantList{route, write.id, write.ifMatch, write.edits}
                                                           : QVariantList{u"DELETE /v1/notes/attachments"_s, write.id, write.ifMatch, write.unlinkResource};
     const auto hash = digest(QCborValue::fromVariant(arguments).toCbor());
-    auto admission = reserveRequest(*createJournal, clientId, identity, key, hash, write.id);
+    auto admission = createJournal->admit(clientId, identity, key, hash, write.id);
     if (admission.status != Status::Confirmed) {
         done({id, admission.status, {}, {}, admission.reason});
         return;
