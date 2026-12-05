@@ -3,6 +3,8 @@
 #include "FolioApiMutation.h"
 #include "FolioServer.h"
 #include <QObject>
+#include <QPromise>
+#include <QTimer>
 
 class QSettings;
 
@@ -12,6 +14,9 @@ class FolioApiHost final : public QObject
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY statusChanged)
     Q_PROPERTY(QUrl listeningUrl READ listeningUrl NOTIFY statusChanged)
+    Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY statusChanged)
+    Q_PROPERTY(QUrl mcpUrl READ mcpUrl NOTIFY statusChanged)
+    Q_PROPERTY(bool mcpConsentPending READ mcpConsentPending NOTIFY mcpConsentChanged)
     Q_PROPERTY(QString errorString READ errorString NOTIFY statusChanged)
     Q_PROPERTY(QString refreshMessage READ refreshMessage NOTIFY statusChanged)
     Q_PROPERTY(QString currentLibrary READ currentLibrary NOTIFY libraryChanged)
@@ -24,6 +29,10 @@ public:
 
     bool running() const;
     QUrl listeningUrl() const;
+    bool mcpEnabled() const;
+    void setMcpEnabled(bool enabled);
+    QUrl mcpUrl() const;
+    bool mcpConsentPending() const;
     QString errorString() const;
     QString refreshMessage() const;
     QString currentLibrary() const;
@@ -35,6 +44,8 @@ public:
     Q_INVOKABLE bool selectCurrentLibrary();
     Q_INVOKABLE bool start(const QString &address = QString(), int port = 8443);
     Q_INVOKABLE void stop();
+    Q_INVOKABLE bool copyMcpUrl() const;
+    Q_INVOKABLE void resolveMcpConsent(const QString &notebookId);
     Q_INVOKABLE QString exportConnectionSettings();
     Q_INVOKABLE bool saveConnectionSettings(const QUrl &destination);
     Q_INVOKABLE QVariantList registeredClients();
@@ -48,22 +59,30 @@ public:
 
 Q_SIGNALS:
     void statusChanged();
+    void mcpConsentChanged();
     void libraryChanged();
     void notebooksChanged();
     void clientsChanged();
     void activityChanged();
 
 private:
+    using Grant = FolioClientCredentials::Grant;
+
     QByteArray activeLibraryIdentity() const;
     bool librarySelected() const;
     void checkLibrary();
-    std::optional<FolioClientCredentials::Grant> makeGrant(const QString &notebookId, bool notesWrite, bool notebooksWrite);
+    std::optional<Grant> makeGrant(const QString &notebookId, bool notesWrite, bool notebooksWrite);
+    QFuture<std::optional<Grant>> requestMcpConsent();
+    void finishMcpConsent(std::optional<Grant> grant = std::nullopt);
     void rememberConnectionExport(const QJsonObject &connection);
 
     LibraryOperations &m_library;
     FolioHttpsListener m_listener;
     FolioServer m_server;
     QSettings &m_preferences;
+    bool m_mcpEnabled;
+    QTimer m_mcpConsentTimer;
+    std::optional<QPromise<std::optional<Grant>>> m_mcpConsent;
     QByteArray m_selectedIdentity;
     QHostAddress m_requestedAddress;
     quint16 m_requestedPort = 0;

@@ -4826,6 +4826,70 @@ C.ApplicationWindow {
         onOpened:apiSettingsPage.focusFirstField()
         onClosed:configurePage.focusApiServer()
     }
+
+    Connections {
+        target: win.folioApiHost
+        function onMcpConsentChanged() {
+            if (win.folioApiHost.mcpConsentPending) {
+                mcpConsent.notebookId = ""
+                mcpConsent.open()
+            } else {
+                mcpConsent.close()
+            }
+        }
+    }
+
+    C.Dialog {
+        id: mcpConsent
+        objectName: "mcpConsentDialog"
+        modal: true
+        focus: true
+        anchors.centerIn: parent
+        width: Math.min(30 * K.Units.gridUnit, win.width - 2 * K.Units.largeSpacing)
+        title: qsTr("Allow local MCP access?")
+        closePolicy: C.Popup.CloseOnEscape
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        property string notebookId: ""
+
+        onOpened: {
+            const allow = standardButton(C.Dialog.Ok)
+            allow.text = qsTr("Allow read access")
+            allow.enabled = Qt.binding(() => mcpNotebook.currentIndex >= 0)
+            mcpNotebook.forceActiveFocus(Qt.TabFocusReason)
+        }
+        onAccepted: win.folioApiHost.resolveMcpConsent(mcpNotebook.currentValue ?? "")
+        onRejected: win.folioApiHost.resolveMcpConsent("")
+
+        contentItem: ColumnLayout {
+            spacing: K.Units.smallSpacing
+            C.Label {
+                id: mcpConsentMessage
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                text: qsTr("A local MCP client is requesting access to %1. If you started the connection, choose a notebook to let the client search and read notes in it and its subnotebooks.").arg(win.folioApiHost?.selectedLibrary ?? "")
+            }
+            C.Label {
+                text: qsTr("Notebook scope")
+            }
+            C.ComboBox {
+                id: mcpNotebook
+                objectName: "mcpNotebookScope"
+                Layout.fillWidth: true
+                model: win.folioApiHost?.notebooks ?? []
+                textRole: "text"
+                valueRole: "value"
+                currentIndex: model.findIndex(entry => entry.value === mcpConsent.notebookId)
+                Accessible.name: qsTr("Notebook scope")
+                Accessible.description: mcpConsentMessage.text
+                onActivated: {
+                    mcpConsent.notebookId = currentValue
+                    currentIndex = Qt.binding(() => model.findIndex(entry => entry.value === mcpConsent.notebookId))
+                }
+            }
+        }
+    }
+
     ImportWizard {
         id:importer
         anchors.centerIn:parent

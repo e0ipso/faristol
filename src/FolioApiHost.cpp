@@ -1,8 +1,10 @@
 #include "FolioApiHost.h"
 #include "LibraryOperations.h"
+#include <QClipboard>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QNetworkInterface>
 #include <QPointer>
@@ -13,10 +15,12 @@
 #include <utility>
 
 using namespace Qt::StringLiterals;
+using namespace std::chrono_literals;
 
 namespace
 {
 const auto lastExportKey = u"ApiServer/lastConnectionExport"_s;
+const auto mcpEnabledKey = u"ApiServer/mcpEnabled"_s;
 constexpr qsizetype maxActivityEntries = 20;
 
 bool isItemId(const QString &value)
@@ -33,13 +37,26 @@ QByteArray certificateFingerprint(const QJsonObject &connection)
 
 FolioApiHost::FolioApiHost(LibraryOperations &library, FolioServerPaths paths, QSettings &preferences)
     : m_library(library)
-    , m_listener([host = QPointer<FolioApiHost>(this)](const FolioApiMutation &mutation) {
-        if (host)
-            host->recordMutation(mutation);
-    })
+    , m_listener(
+          [host = QPointer<FolioApiHost>(this)](const FolioApiMutation &mutation) {
+              if (host)
+                  host->recordMutation(mutation);
+          },
+          FolioMcpOAuth::Configuration{
+              {u"folio-local-client"_s, tr("Local MCP client"), QUrl(u"http://127.0.0.1:49152/callback"_s)},
+              [this](const FolioMcpOAuth::Registration &) {
+                  return requestMcpConsent();
+              },
+          })
     , m_server(library, m_listener, {}, std::move(paths))
     , m_preferences(preferences)
+    , m_mcpEnabled(preferences.value(mcpEnabledKey, false).toBool())
 {
+    m_listener.setMcpEnabled(m_mcpEnabled);
+    m_mcpConsentTimer.setSingleShot(true);
+    connect(&m_mcpConsentTimer, &QTimer::timeout, this, [this] {
+        finishMcpConsent();
+    });
     connect(&library, &LibraryOperations::sourceChanged, this, &FolioApiHost::checkLibrary);
     connect(&library, &LibraryOperations::libraryReady, this, &FolioApiHost::checkLibrary);
     connect(&library, &LibraryOperations::libraryListed, this, &FolioApiHost::checkLibrary);
@@ -54,6 +71,78 @@ bool FolioApiHost::running() const
 QUrl FolioApiHost::listeningUrl() const
 {
     return m_listener.listeningUrl();
+}
+
+bool FolioApiHost::mcpEnabled() const
+{
+    return m_mcpEnabled;
+}
+
+void FolioApiHost::setMcpEnabled(bool enabled)
+{
+    if (m_mcpEnabled == enabled)
+        return;
+
+    m_mcpEnabled = enabled;
+    m_listener.setMcpEnabled(enabled);
+    if (!enabled)
+        finishMcpConsent();
+
+    m_preferences.setValue(mcpEnabledKey, enabled);
+    m_preferences.sync();
+    m_error = m_preferences.status() == QSettings::NoError ? QString() : tr("Could not save the MCP setting. Check that Folio's settings are writable.");
+    Q_EMIT statusChanged();
+}
+
+QUrl FolioApiHost::mcpUrl() const
+{
+    return m_listener.mcpUrl();
+}
+
+bool FolioApiHost::copyMcpUrl() const
+{
+    const auto url = mcpUrl();
+    if (url.isEmpty())
+        return false;
+    QGuiApplication::clipboard()->setText(url.toString(QUrl::FullyEncoded));
+    return true;
+}
+
+bool FolioApiHost::mcpConsentPending() const
+{
+    return m_mcpConsent.has_value();
+}
+
+QFuture<std::optional<FolioApiHost::Grant>> FolioApiHost::requestMcpConsent()
+{
+    if (mcpUrl().isEmpty() || !librarySelected() || !m_library.apiMetadataReady() || mcpConsentPending())
+        return QtFuture::makeReadyValueFuture(std::optional<Grant>());
+
+    m_mcpConsent.emplace();
+    m_mcpConsent->start();
+    auto future = m_mcpConsent->future();
+    m_mcpConsentTimer.start(90s);
+    Q_EMIT mcpConsentChanged();
+    return future;
+}
+
+void FolioApiHost::resolveMcpConsent(const QString &notebookId)
+{
+    if (!mcpConsentPending())
+        return;
+    finishMcpConsent(notebookId.isEmpty() || mcpUrl().isEmpty() ? std::nullopt : makeGrant(notebookId, false, false));
+}
+
+void FolioApiHost::finishMcpConsent(std::optional<Grant> grant)
+{
+    if (!m_mcpConsent)
+        return;
+    m_mcpConsentTimer.stop();
+    auto promise = std::move(*m_mcpConsent);
+    m_mcpConsent.reset();
+    promise.addResult(std::move(grant));
+    promise.finish();
+    Q_EMIT mcpConsentChanged();
 }
 
 QString FolioApiHost::errorString() const
@@ -171,6 +260,7 @@ bool FolioApiHost::start(const QString &address, int port)
         return true;
 
     m_server.stop();
+    finishMcpConsent();
     m_refresh.clear();
     if (port < 0 || port > std::numeric_limits<quint16>::max()) {
         m_error =
@@ -210,6 +300,7 @@ bool FolioApiHost::start(const QString &address, int port)
 void FolioApiHost::stop()
 {
     m_server.stop();
+    finishMcpConsent();
     m_error.clear();
     m_refresh.clear();
     Q_EMIT statusChanged();

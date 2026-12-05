@@ -71,12 +71,15 @@ class FolioHttpsListener final : public FolioServer::Listener
 public:
     using MutationSink = std::function<void(const FolioApiMutation &)>;
     explicit FolioHttpsListener(MutationSink mutationSink = {});
+    FolioHttpsListener(MutationSink mutationSink, FolioMcpOAuth::Configuration oauthConfiguration);
     ~FolioHttpsListener() override;
 
     QString
     start(LibraryOperations &library, FolioClientCredentials &credentials, const FolioListenerSettings &settings, const FolioServerPaths &paths) override;
     void stop() override;
     QUrl listeningUrl() const;
+    QUrl mcpUrl() const;
+    void setMcpEnabled(bool enabled);
     QJsonObject connectionSettings() const;
 
 private:
@@ -85,10 +88,9 @@ private:
     using McpClientResolver = std::function<std::optional<FolioClientCredentials::Client>(const QHttpHeaders &)>;
     FolioHttpsListener(MutationSink mutationSink, McpClientResolver fixtureMcpClient);
 
-    FolioHttpsListener(MutationSink mutationSink, FolioMcpOAuth::Configuration oauthConfiguration);
-
     const MutationSink mutationSink;
     const std::optional<FolioMcpOAuth::Configuration> oauthConfiguration;
+    bool mcpEnabled = true;
     std::shared_ptr<FolioMcpOAuth> mcpOAuth;
     const McpClientResolver fixtureMcpClient;
     std::unique_ptr<QHttpServer> httpServer;

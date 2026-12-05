@@ -1382,6 +1382,7 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
             if (!FolioMcpOAuth::valid(*oauthConfiguration))
                 return QCoreApplication::translate("FolioServer", "The local MCP client registration is incomplete.");
             oauth = std::make_shared<FolioMcpOAuth>(origin, *oauthConfiguration);
+            oauth->setEnabled(mcpEnabled);
             if (!FolioMcpOAuth::registerRoutes(*http, oauth))
                 return QCoreApplication::translate("FolioServer", "Could not register the HTTPS MCP authorization endpoints.");
         }
@@ -1393,6 +1394,8 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
         if (!http->route(u"/mcp"_s,
                          context,
                          [origin, oauth, resolveClient, &library, context, cursorKey = newCursorKey(), budget](const QHttpServerRequest &request) {
+                             if (oauth && !oauth->enabled())
+                                 return QtFuture::makeReadyValueFuture(Response(HttpStatus::NotFound));
                              const auto headers = request.headers();
                              if (const auto status = folioMcpHostStatus(headers, origin); status != HttpStatus::Ok)
                                  return QtFuture::makeReadyValueFuture(Response(status));
@@ -1461,6 +1464,22 @@ QUrl FolioHttpsListener::listeningUrl() const
         return {};
     const auto *socket = httpServer->servers().constFirst();
     return httpsUrl(socket->serverAddress(), socket->serverPort());
+}
+
+QUrl FolioHttpsListener::mcpUrl() const
+{
+    if (!mcpOAuth || !mcpOAuth->enabled())
+        return {};
+    auto url = listeningUrl();
+    url.setPath(u"/mcp"_s);
+    return url;
+}
+
+void FolioHttpsListener::setMcpEnabled(bool enabled)
+{
+    mcpEnabled = enabled;
+    if (mcpOAuth)
+        mcpOAuth->setEnabled(enabled);
 }
 
 QJsonObject FolioHttpsListener::connectionSettings() const

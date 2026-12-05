@@ -32,6 +32,8 @@ public:
     static bool registerRoutes(QHttpServer &http, const std::shared_ptr<FolioMcpOAuth> &self);
     std::optional<FolioClientCredentials::Client> authenticatedClient(const QHttpHeaders &headers) const;
     QByteArray challenge(bool invalidToken) const;
+    bool enabled() const;
+    void setEnabled(bool enabled);
     void revoke();
 
 private:
@@ -56,6 +58,7 @@ private:
     const Configuration configuration;
     QHash<QByteArray, Code> codes;
     QHash<QByteArray, Approval> tokens;
+    bool acceptingRequests = true;
     bool consentPending = false;
     quint64 consentGeneration = 0;
 };

@@ -97,10 +97,14 @@ bool FolioMcpOAuth::registerRoutes(QHttpServer &http, const std::shared_ptr<Foli
 {
     using Method = QHttpServerRequest::Method;
     return http.route(QString::fromLatin1(resourceMetadataPath), Method::Get, &http, [self](const QHttpServerRequest &request) {
+        if (!self->enabled())
+            return Response(Status::NotFound);
         if (const auto status = folioMcpHostStatus(request.headers(), self->origin); status != Status::Ok)
             return Response(status);
         return Response(self->resourceMetadata());
     }) && http.route(QString::fromLatin1(serverMetadataPath), Method::Get, &http, [self](const QHttpServerRequest &request) {
+        if (!self->enabled())
+            return Response(Status::NotFound);
         if (const auto status = folioMcpHostStatus(request.headers(), self->origin); status != Status::Ok)
             return Response(status);
         return Response(self->serverMetadata());
@@ -140,6 +144,8 @@ QByteArray FolioMcpOAuth::challenge(bool invalidToken) const
 
 QFuture<Response> FolioMcpOAuth::authorize(const QHttpServerRequest &request, QObject *context)
 {
+    if (!enabled())
+        return QtFuture::makeReadyValueFuture(Response(Status::NotFound));
     if (const auto status = folioMcpHostStatus(request.headers(), origin); status != Status::Ok)
         return QtFuture::makeReadyValueFuture(Response(status));
     const auto query = request.url().query(QUrl::FullyEncoded).toLatin1();
@@ -172,10 +178,11 @@ QFuture<Response> FolioMcpOAuth::authorize(const QHttpServerRequest &request, QO
                         return std::optional<Grant>();
                     })
         .then(context, [this, state, challenge, generation](std::optional<Grant> grant) {
-            consentPending = false;
             const auto &client = configuration.client;
-            if (generation != consentGeneration || !grant || grant->library.isEmpty()
-                || (!grant->root.isEmpty() && !LibrarySource::validResourceId(grant->root)))
+            if (generation != consentGeneration)
+                return redirect(client.redirect, state, origin, "error", "access_denied");
+            consentPending = false;
+            if (!grant || grant->library.isEmpty() || (!grant->root.isEmpty() && !LibrarySource::validResourceId(grant->root)))
                 return redirect(client.redirect, state, origin, "error", "access_denied");
             grant->notesWrite = false;
             grant->notebooksWrite = false;
@@ -194,6 +201,8 @@ QFuture<Response> FolioMcpOAuth::authorize(const QHttpServerRequest &request, QO
 
 QHttpServerResponse FolioMcpOAuth::exchange(const QHttpServerRequest &request)
 {
+    if (!enabled())
+        return Response(Status::NotFound);
     if (const auto status = folioMcpHostStatus(request.headers(), origin); status != Status::Ok)
         return Response(status);
     const auto headers = request.headers();
@@ -263,6 +272,19 @@ void FolioMcpOAuth::prune()
 void FolioMcpOAuth::revoke()
 {
     ++consentGeneration;
+    consentPending = false;
     codes.clear();
     tokens.clear();
+}
+
+bool FolioMcpOAuth::enabled() const
+{
+    return acceptingRequests;
+}
+
+void FolioMcpOAuth::setEnabled(bool enabled)
+{
+    acceptingRequests = enabled;
+    if (!enabled)
+        revoke();
 }

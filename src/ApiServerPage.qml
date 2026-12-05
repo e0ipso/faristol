@@ -9,7 +9,7 @@ import org.kde.kirigamiaddons.formcard as FormCard
 
 C.Page {
     id: page
-    required property QtObject host
+    required property var host
     property int port: 8443
     property string address: "127.0.0.1"
     property var addresses: []
@@ -168,6 +168,58 @@ C.Page {
                             icon.name: "document-export"
                             enabled: page.host?.running ?? false
                             onClicked: exportDialog.open()
+                        }
+                    }
+                }
+
+                FormCard.FormHeader {
+                    title: qsTr("MCP Server")
+                    maximumWidth: page.cardWidth
+                }
+                FormCard.FormCard {
+                    maximumWidth: page.cardWidth
+                    Controls {
+                        C.CheckBox {
+                            objectName: "apiMcpEnabled"
+                            text: qsTr("Enable MCP Server")
+                            checked: page.host?.mcpEnabled ?? false
+                            onToggled: {
+                                page.actionMessage = ""
+                                page.host.mcpEnabled = checked
+                            }
+                        }
+                    }
+                    Details {
+                        id: mcpStatus
+                        objectName: "apiMcpStatus"
+                        focusPolicy: Qt.TabFocus
+                        readonly property string url: String(page.host?.mcpUrl ?? "")
+                        text: url ? qsTr("MCP endpoint available")
+                            : page.host?.mcpEnabled ? qsTr("MCP endpoint unavailable") : qsTr("MCP is off")
+                        description: url || (page.host?.mcpEnabled
+                            ? qsTr("Start the API server on a loopback address with a library selected.")
+                            : qsTr("MCP gives approved local clients read access to a notebook. Keep Folio running to stay connected."))
+                        Accessible.role: Accessible.StatusBar
+                        Accessible.name: qsTr("%1. %2").arg(text).arg(description)
+                        background: Rectangle {
+                            visible: mcpStatus.visualFocus
+                            color: "transparent"
+                            border.color: K.Theme.focusColor
+                            border.width: Math.max(1, K.Units.smallSpacing / 2)
+                            radius: K.Units.smallSpacing
+                        }
+                        Announcer { target: mcpStatus }
+                    }
+                    Controls {
+                        C.Button {
+                            objectName: "apiCopyMcpUrl"
+                            text: qsTr("Copy MCP URL")
+                            icon.name: "edit-copy"
+                            enabled: mcpStatus.url !== ""
+                            onClicked: {
+                                if (page.host.copyMcpUrl())
+                                    page.actionMessage = qsTr("MCP URL copied.")
+                            }
                         }
                     }
                 }
