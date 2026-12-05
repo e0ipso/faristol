@@ -1,6 +1,9 @@
+#include "Api.h"
 #include "FolioApiHost.h"
 #include "LibraryOperations.h"
 #include "SyncFolderSource.h"
+#include "clipperfixture.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,6 +14,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
+#include <QPromise>
+#include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSslCertificate>
@@ -19,7 +24,9 @@
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QUrlQuery>
+#include <tuple>
 
 using namespace Qt::StringLiterals;
 
@@ -101,6 +108,8 @@ struct HttpsResponse {
     QByteArray contentType;
     QByteArray payload;
     QNetworkReply::NetworkError networkError = QNetworkReply::NoError;
+    QByteArray location;
+    QByteArray wwwAuthenticate;
 };
 
 HttpsResponse
@@ -140,7 +149,9 @@ requestHttps(const QJsonObject &connection, const QString &path, const QHttpHead
             reply->rawHeader("Allow"),
             reply->rawHeader("Content-Type"),
             payload,
-            reply->error()};
+            reply->error(),
+            reply->rawHeader("Location"),
+            reply->rawHeader("WWW-Authenticate")};
 }
 
 HttpsResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret)
@@ -159,6 +170,47 @@ QHttpHeaders bearer(const HttpsResponse &response)
     return headers;
 }
 
+using Header = QHttpHeaders::WellKnownHeader;
+const auto mcpProtocol = u"2026-07-28"_s;
+
+QByteArray mcpRequestBody(const QString &method, const QString &version, const QJsonValue &id, bool capabilities = true, QJsonObject params = {})
+{
+    QJsonObject meta{{u"io.modelcontextprotocol/protocolVersion"_s, version}};
+    if (capabilities)
+        meta.insert(u"io.modelcontextprotocol/clientCapabilities"_s, QJsonObject{});
+    params.insert(u"_meta"_s, meta);
+    QJsonObject request{{u"jsonrpc"_s, u"2.0"_s}, {u"method"_s, method}, {u"params"_s, params}};
+    if (!id.isUndefined())
+        request.insert(u"id"_s, id);
+    return QJsonDocument(request).toJson(QJsonDocument::Compact);
+}
+
+QHttpHeaders mcpHeaders(const QString &method, const QByteArray &authorization = {})
+{
+    QHttpHeaders headers;
+    if (!authorization.isEmpty())
+        headers.append(Header::Authorization, authorization);
+    headers.append(Header::ContentType, "application/json");
+    headers.append(Header::Accept, "application/json, text/event-stream");
+    headers.append("Mcp-Protocol-Version", mcpProtocol);
+    headers.append("Mcp-Method", method);
+    return headers;
+}
+
+HttpsResponse requestMcp(const QJsonObject &connection, const QString &method, const QByteArray &authorization = {}, const QJsonObject &params = {})
+{
+    auto headers = mcpHeaders(method, authorization);
+    if (method == u"tools/call")
+        headers.append("Mcp-Name", params.value(u"name"_s).toString());
+    return requestHttps(connection, u"/mcp"_s, headers, mcpRequestBody(method, mcpProtocol, 1, true, params));
+}
+
+bool writeFixtureFile(const QString &path, const QByteArray &bytes)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
 FolioClientCredentials::Clock::time_point credentialTime;
 } // namespace
 
@@ -174,6 +226,9 @@ private Q_SLOTS:
     void scopedCredentialLifecycle();
     void grantsStayWithSelectedLibrary();
     void mcpStreamableHttp();
+    void mcpOAuthAuthorization();
+    void guardedMcpReadTools_data();
+    void guardedMcpReadTools();
 };
 
 void FolioApiServerTest::persistentIdentityAndCertificateRefresh()
@@ -549,34 +604,16 @@ void FolioApiServerTest::grantsStayWithSelectedLibrary()
 
 void FolioApiServerTest::mcpStreamableHttp()
 {
-    using Header = QHttpHeaders::WellKnownHeader;
     QTemporaryDir fixture;
     QVERIFY(fixture.isValid());
     const QDir root(fixture.path());
     const auto paths = statePaths(root);
-    const auto protocol = u"2026-07-28"_s;
     const auto discover = u"server/discover"_s;
     const auto mcp = u"/mcp"_s;
     const QByteArray fixtureBearer("Bearer folio-mcp-transport-fixture");
 
-    QHttpHeaders headers;
-    headers.append(Header::Authorization, fixtureBearer);
-    headers.append(Header::ContentType, "application/json");
-    headers.append(Header::Accept, "application/json, text/event-stream");
-    headers.append("Mcp-Protocol-Version", protocol);
-    headers.append("Mcp-Method", discover);
-
-    const auto requestBody = [](const QString &method, const QString &version, const QJsonValue &id, bool capabilities = true, QJsonObject params = {}) {
-        QJsonObject meta{{u"io.modelcontextprotocol/protocolVersion"_s, version}};
-        if (capabilities)
-            meta.insert(u"io.modelcontextprotocol/clientCapabilities"_s, QJsonObject{});
-        params.insert(u"_meta"_s, meta);
-        QJsonObject request{{u"jsonrpc"_s, u"2.0"_s}, {u"method"_s, method}, {u"params"_s, params}};
-        if (!id.isUndefined())
-            request.insert(u"id"_s, id);
-        return QJsonDocument(request).toJson(QJsonDocument::Compact);
-    };
-    const auto body = requestBody(discover, protocol, 1);
+    const auto headers = mcpHeaders(discover, fixtureBearer);
+    const auto body = mcpRequestBody(discover, mcpProtocol, 1);
     const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
     const auto title = u"McpTransportFixture"_s;
     QVERIFY(root.mkpath(u"library"_s));
@@ -631,7 +668,7 @@ void FolioApiServerTest::mcpStreamableHttp()
         QCOMPARE(first.body.value(u"id"_s).toInt(), 1);
         const auto result = first.body.value(u"result"_s).toObject();
         QCOMPARE(result.value(u"resultType"_s).toString(), u"complete"_s);
-        QCOMPARE(result.value(u"supportedVersions"_s).toArray(), QJsonArray{protocol});
+        QCOMPARE(result.value(u"supportedVersions"_s).toArray(), QJsonArray{mcpProtocol});
         const auto toolsCapability = result.value(u"capabilities"_s).toObject().value(u"tools"_s);
         QCOMPARE(toolsCapability, QJsonValue(QJsonObject{{u"listChanged"_s, false}}));
         const auto info = result.value(u"_meta"_s).toObject().value(u"io.modelcontextprotocol/serverInfo"_s).toObject();
@@ -640,7 +677,7 @@ void FolioApiServerTest::mcpStreamableHttp()
 
         auto sameOrigin = headers;
         sameOrigin.append(Header::Origin, url.toEncoded());
-        const auto second = post(sameOrigin, requestBody(discover, protocol, u"fresh-connection"_s));
+        const auto second = post(sameOrigin, mcpRequestBody(discover, mcpProtocol, u"fresh-connection"_s));
         QCOMPARE(second.status, 200);
         QCOMPARE(second.body.value(u"id"_s).toString(), u"fresh-connection"_s);
 
@@ -669,14 +706,14 @@ void FolioApiServerTest::mcpStreamableHttp()
         const auto batch = post(headers, "[]");
         QCOMPARE(batch.status, 400);
         QCOMPARE(errorCode(batch), -32600);
-        const auto fractionalId = post(headers, requestBody(discover, protocol, 1.5));
+        const auto fractionalId = post(headers, mcpRequestBody(discover, mcpProtocol, 1.5));
         QCOMPARE(fractionalId.status, 400);
         QCOMPARE(errorCode(fractionalId), -32600);
         QVERIFY(!fractionalId.body.contains(u"id"_s));
-        const auto missingCapabilities = post(headers, requestBody(discover, protocol, 2, false));
+        const auto missingCapabilities = post(headers, mcpRequestBody(discover, mcpProtocol, 2, false));
         QCOMPARE(missingCapabilities.status, 400);
         QCOMPARE(errorCode(missingCapabilities), -32602);
-        const auto notification = post(headers, requestBody(u"notifications/initialized"_s, protocol, QJsonValue::Undefined));
+        const auto notification = post(headers, mcpRequestBody(u"notifications/initialized"_s, mcpProtocol, QJsonValue::Undefined));
         QCOMPARE(notification.status, 400);
         QVERIFY(notification.payload.isEmpty());
 
@@ -690,20 +727,20 @@ void FolioApiServerTest::mcpStreamableHttp()
         const auto mismatched = post(modified, body);
         QCOMPARE(mismatched.status, 400);
         QCOMPARE(errorCode(mismatched), -32020);
-        const auto unsupported = post(modified, requestBody(discover, u"2025-11-25"_s, 3));
+        const auto unsupported = post(modified, mcpRequestBody(discover, u"2025-11-25"_s, 3));
         QCOMPARE(unsupported.status, 400);
         QCOMPARE(errorCode(unsupported), -32022);
         const auto versionData = unsupported.body.value(u"error"_s).toObject().value(u"data"_s).toObject();
-        QCOMPARE(versionData.value(u"supported"_s).toArray(), QJsonArray{protocol});
+        QCOMPARE(versionData.value(u"supported"_s).toArray(), QJsonArray{mcpProtocol});
         QCOMPARE(versionData.value(u"requested"_s).toString(), u"2025-11-25"_s);
         modified = headers;
         modified.replaceOrAppend("Mcp-Method", "tools/list");
-        const auto list = post(modified, requestBody(u"tools/list"_s, protocol, 4));
+        const auto list = post(modified, mcpRequestBody(u"tools/list"_s, mcpProtocol, 4));
         QCOMPARE(list.status, 200);
         QCOMPARE(list.body.value(u"id"_s).toInt(), 4);
         QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 4);
         const auto name = u"Résumé"_s;
-        const auto call = requestBody(u"tools/call"_s, protocol, 5, true, {{u"name"_s, name}});
+        const auto call = mcpRequestBody(u"tools/call"_s, mcpProtocol, 5, true, {{u"name"_s, name}});
         modified.replaceOrAppend("Mcp-Method", "tools/call");
         const auto missingName = post(modified, call);
         QCOMPARE(missingName.status, 400);
@@ -734,6 +771,344 @@ void FolioApiServerTest::mcpStreamableHttp()
         QCOMPARE(post(headers, body).networkError, QNetworkReply::ConnectionRefusedError);
     }
     QVERIFY(fixture.remove());
+}
+
+void FolioApiServerTest::mcpOAuthAuthorization()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library"_s));
+    QVERIFY(root.mkpath(u"other"_s));
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    QVERIFY(
+        writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s), u"OAuth fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto identity = library.activeSource()->mutationIdentity();
+    const auto clientId = u"folio-oauth-fixture"_s;
+    const auto redirectUri = u"http://127.0.0.1:49152/callback"_s;
+    bool allow = false;
+    int decisions = 0;
+    credentialTime = FolioMcpOAuth::Clock::now();
+    FolioHttpsListener listener({},
+                                FolioMcpOAuth::Configuration{
+                                    {clientId, u"Folio OAuth fixture"_s, QUrl(redirectUri)},
+                                    [&](const FolioMcpOAuth::Registration &) {
+                                        ++decisions;
+                                        auto promise = std::make_shared<QPromise<std::optional<FolioMcpOAuth::Grant>>>();
+                                        promise->start();
+                                        auto future = promise->future();
+                                        const auto decision = allow ? std::optional(FolioMcpOAuth::Grant{identity, notebookId}) : std::nullopt;
+                                        QTimer::singleShot(0, this, [promise, decision] {
+                                            promise->addResult(decision);
+                                            promise->finish();
+                                        });
+                                        return future;
+                                    },
+                                    [] {
+                                        return credentialTime;
+                                    },
+                                });
+    FolioServer server(library, listener, {}, statePaths(root));
+    const auto error = server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto connection = listener.connectionSettings();
+    const auto origin = listener.listeningUrl().toString(QUrl::FullyEncoded);
+    const auto resource = origin + u"/mcp"_s;
+    const auto discover = [&](const QHttpHeaders &authorization) {
+        return requestMcp(connection, u"server/discover"_s, authorization.value(Header::Authorization).toByteArray());
+    };
+    const auto challenge = discover({});
+    QCOMPARE(challenge.status, 401);
+    const QByteArray resourceChallenge = "resource_metadata=\"" + origin.toUtf8() + "/.well-known/oauth-protected-resource/mcp\"";
+    QVERIFY(challenge.wwwAuthenticate.contains(resourceChallenge));
+    const auto prm = requestHttps(connection, u"/.well-known/oauth-protected-resource/mcp"_s, {});
+    QCOMPARE(prm.status, 200);
+    QCOMPARE(prm.body.value(u"resource"_s).toString(), resource);
+    const auto metadata = requestHttps(connection, u"/.well-known/oauth-authorization-server"_s, {});
+    QCOMPARE(metadata.status, 200);
+    QCOMPARE(metadata.body.value(u"issuer"_s).toString(), origin);
+
+    const auto verifier = QByteArray(64, 'V');
+    const auto pkce = QCryptographicHash::hash(verifier, QCryptographicHash::Sha256).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+    const auto authorize = [&](const QString &audience) {
+        QUrlQuery query;
+        query.addQueryItem(u"client_id"_s, clientId);
+        query.addQueryItem(u"redirect_uri"_s, redirectUri);
+        query.addQueryItem(u"response_type"_s, u"code"_s);
+        query.addQueryItem(u"code_challenge_method"_s, u"S256"_s);
+        query.addQueryItem(u"code_challenge"_s, QString::fromLatin1(pkce));
+        query.addQueryItem(u"state"_s, u"fixture-state"_s);
+        query.addQueryItem(u"resource"_s, audience);
+        return requestHttps(connection, u"/mcp/oauth/authorize"_s, {}, {}, query);
+    };
+    const auto exchange = [&](const QString &code, const QString &audience, const QByteArray &proof) {
+        QUrlQuery form;
+        form.addQueryItem(u"client_id"_s, clientId);
+        form.addQueryItem(u"redirect_uri"_s, redirectUri);
+        form.addQueryItem(u"grant_type"_s, u"authorization_code"_s);
+        form.addQueryItem(u"code"_s, code);
+        form.addQueryItem(u"code_verifier"_s, QString::fromLatin1(proof));
+        form.addQueryItem(u"resource"_s, audience);
+        QHttpHeaders requestHeaders;
+        requestHeaders.append(Header::ContentType, "application/x-www-form-urlencoded");
+        return requestHttps(connection, u"/mcp/oauth/token"_s, requestHeaders, form.query(QUrl::FullyEncoded).toLatin1());
+    };
+    const auto refused = authorize(resource);
+    QCOMPARE(refused.status, 303);
+    const QUrlQuery refusedQuery(QUrl::fromEncoded(refused.location));
+    QCOMPARE(refusedQuery.queryItemValue(u"error"_s), u"access_denied"_s);
+    QVERIFY(!refusedQuery.hasQueryItem(u"code"_s));
+    QCOMPARE(decisions, 1);
+    QCOMPARE(authorize(origin + u"/v1"_s).status, 400);
+    QCOMPARE(decisions, 1);
+
+    allow = true;
+    const auto accepted = authorize(resource);
+    QCOMPARE(accepted.status, 303);
+    const QUrlQuery approvedQuery(QUrl::fromEncoded(accepted.location));
+    QCOMPARE(approvedQuery.queryItemValue(u"state"_s), u"fixture-state"_s);
+    QCOMPARE(approvedQuery.queryItemValue(u"iss"_s, QUrl::FullyDecoded), origin);
+    const auto code = approvedQuery.queryItemValue(u"code"_s);
+    QVERIFY(!code.isEmpty());
+    QCOMPARE(decisions, 2);
+    QCOMPARE(exchange(code, origin + u"/v1"_s, verifier).status, 400);
+    QCOMPARE(exchange(code, resource, QByteArray(64, 'M')).status, 400);
+    const auto token = exchange(code, resource, verifier);
+    QCOMPARE(token.status, 200);
+    QCOMPARE(token.cacheControl, QByteArray("no-store"));
+    QCOMPARE(token.body.value(u"expires_in"_s).toInt(), 900);
+    QVERIFY(!token.body.contains(u"refresh_token"_s));
+    QCOMPARE(exchange(code, resource, verifier).status, 400);
+    QCOMPARE(discover(bearer(token)).status, 200);
+    QVERIFY(!listener.connectionSettings().contains(u"access_token"_s));
+
+    QString createError;
+    const auto rest = server.createScopedClient(u"REST fixture"_s, notebookId, createError);
+    QVERIFY2(createError.isEmpty(), qPrintable(createError));
+    const auto restToken = requestToken(connection, rest.value(u"id"_s).toString(), rest.value(u"secret"_s).toByteArray());
+    QCOMPARE(restToken.status, 200);
+    QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(restToken)).status, 200);
+    QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(token)).status, 401);
+    QCOMPARE(discover(bearer(restToken)).status, 401);
+
+    source.open(root.filePath(u"other"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady() && library.activeSource()->mutationIdentity() != identity);
+    const auto unapproved = discover(bearer(token));
+    QCOMPARE(unapproved.status, 403);
+    QVERIFY(unapproved.body.isEmpty());
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady() && library.activeSource()->mutationIdentity() == identity);
+    QCOMPARE(discover(bearer(token)).status, 200);
+
+    const auto expiring = authorize(resource);
+    QCOMPARE(expiring.status, 303);
+    const auto expiringCode = QUrlQuery(QUrl::fromEncoded(expiring.location)).queryItemValue(u"code"_s);
+    QVERIFY(!expiringCode.isEmpty());
+    credentialTime += std::chrono::minutes(2);
+    QCOMPARE(exchange(expiringCode, resource, verifier).status, 400);
+    QCOMPARE(discover(bearer(token)).status, 200);
+
+    credentialTime += std::chrono::minutes(13);
+    QCOMPARE(discover(bearer(token)).status, 401);
+    const auto renewed = authorize(resource);
+    QCOMPARE(renewed.status, 303);
+    const auto renewedCode = QUrlQuery(QUrl::fromEncoded(renewed.location)).queryItemValue(u"code"_s);
+    const auto renewedToken = exchange(renewedCode, resource, verifier);
+    QCOMPARE(renewedToken.status, 200);
+    QCOMPARE(discover(bearer(renewedToken)).status, 200);
+    listener.mcpOAuth->revoke();
+    QCOMPARE(discover(bearer(renewedToken)).status, 401);
+}
+
+void FolioApiServerTest::guardedMcpReadTools_data()
+{
+    QTest::addColumn<bool>("remote");
+    QTest::newRow("sync folder") << false;
+    QTest::newRow("Web Clipper") << true;
+}
+
+void FolioApiServerTest::guardedMcpReadTools()
+{
+    QFETCH(bool, remote);
+    const auto &grantRoot = FolioTest::ClipperFixture::folderId;
+    const auto itemKey = u"id"_s;
+    const auto parentKey = u"parent_id"_s;
+    const auto titleKey = u"title"_s;
+    const auto bodyKey = u"body"_s;
+    const auto outside = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto child = u"cccccccccccccccccccccccccccccccc"_s;
+    const auto firstNote = u"11111111111111111111111111111111"_s;
+    const auto secondNote = u"22222222222222222222222222222222"_s;
+    const auto hiddenNote = u"33333333333333333333333333333333"_s;
+    const auto restrictedNote = u"44444444444444444444444444444444"_s;
+    const auto needle = u"orchard+fixture"_s;
+    const auto matchBody = u"This orchard+fixture report has visible context."_s;
+    const auto hiddenBody = u"Outside orchard+fixture confidential fixture sentence."_s;
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library"_s));
+    const QDir files(root.filePath(u"library"_s));
+    Api api;
+    SyncFolderSource sync;
+    FolioTest::ClipperFixture clipper;
+    LibrarySource &source = remote ? static_cast<LibrarySource &>(api) : static_cast<LibrarySource &>(sync);
+    LibraryOperations library(source, root.filePath(u"search"_s), u"mcp-tools-fixture"_s, remote ? &api : nullptr);
+    FolioHttpsListener listener({}, [&](const QHttpHeaders &headers) -> std::optional<FolioClientCredentials::Client> {
+        const auto token = headers.value(QHttpHeaders::WellKnownHeader::Authorization);
+        if (token != "Bearer mcp-fixture-1" && token != "Bearer mcp-fixture-2")
+            return std::nullopt;
+        return FolioClientCredentials::Client{QString::fromLatin1(token.last(1)), FolioClientCredentials::Grant{source.mutationIdentity(), grantRoot}};
+    });
+    FolioServer server(library, listener, {}, statePaths(root));
+    if (remote)
+        QVERIFY(clipper.start(server.clientCredentials()));
+    else
+        QVERIFY(writeFixtureFile(files.filePath(u"info.json"_s), R"({"version":3})"));
+    for (const auto &[id, parent, title] : {std::tuple{outside, QString(), u"Outside fixture notebook"_s},
+                                            std::tuple{grantRoot, outside, u"Granted notebook"_s},
+                                            std::tuple{child, grantRoot, u"Child notebook"_s}}) {
+        if (remote)
+            clipper.seedItem(u"folders"_s, id, {{parentKey, parent}, {titleKey, title}});
+        else
+            QVERIFY(writeFixtureFile(files.filePath(id + u".md"_s), u"%1\n\nid: %2\nparent_id: %3\ntype_: 2"_s.arg(title, id, parent).toUtf8()));
+    }
+    for (const auto &[id, parent, title, body] : {std::tuple{firstNote, grantRoot, u"First report"_s, matchBody},
+                                                  std::tuple{secondNote, child, u"Second report"_s, matchBody},
+                                                  std::tuple{hiddenNote, outside, u"Hidden report"_s, hiddenBody},
+                                                  std::tuple{restrictedNote, grantRoot, u"Restricted report"_s, hiddenBody}}) {
+        if (remote) {
+            clipper.seedItem(u"notes"_s, id, {{parentKey, parent}, {titleKey, title}, {bodyKey, body}});
+            if (id == restrictedNote)
+                clipper.notes[id].insert(u"encryption_applied"_s, 1);
+        } else
+            QVERIFY(writeFixtureFile(
+                files.filePath(id + u".md"_s),
+                u"%1\n\n%2\n\nid: %3\nparent_id: %4\nupdated_time: 2023-11-14T22:13:20.000Z\nmarkup_language: 1\nencryption_applied: %5\ntype_: 1"_s
+                    .arg(title, body, id, parent, id == restrictedNote ? u"1"_s : u"0"_s)
+                    .toUtf8()));
+    }
+    if (remote)
+        api.connectLibrary(u"loopback-https-fixture"_s, clipper.port());
+    else
+        sync.open(files.path(), true);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto startup = server.start();
+    QVERIFY2(startup.isEmpty(), qPrintable(startup));
+    const auto connection = listener.connectionSettings();
+    const QByteArray firstClient("Bearer mcp-fixture-1");
+    const QByteArray secondClient("Bearer mcp-fixture-2");
+    const auto rpc = [&](const QString &method, const QJsonObject &params = {}, const QByteArray &authorization = {}) {
+        return requestMcp(connection, method, authorization.isEmpty() ? firstClient : authorization, params);
+    };
+    const auto call = [&](const QString &name, const QJsonObject &args = {}, const QByteArray &authorization = {}) {
+        return rpc(u"tools/call"_s, {{u"name"_s, name}, {u"arguments"_s, args}}, authorization);
+    };
+    const auto structuredResult = [](const HttpsResponse &response) {
+        return response.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject();
+    };
+    const auto toolError = [](const HttpsResponse &response) {
+        return response.status == 200 && response.body.value(u"result"_s).toObject().value(u"isError"_s).toBool()
+            && !response.body.value(u"result"_s).toObject().contains(u"structuredContent"_s);
+    };
+    const auto showIds = [&itemKey](const QJsonObject &page, bool hits = false) {
+        QSet<QString> ids;
+        for (const auto value : page.value(u"items"_s).toArray()) {
+            const auto row = hits ? value.toObject().value(u"item"_s).toObject() : value.toObject();
+            ids.insert(row.value(itemKey).toString());
+        }
+        return ids;
+    };
+    const auto noLeak = [&](const HttpsResponse &response) {
+        return !response.payload.contains(outside.toLatin1()) && !response.payload.contains(hiddenNote.toLatin1()) && !response.payload.contains("confidential")
+            && !response.payload.contains("Outside fixture notebook") && !response.payload.contains("Hidden report");
+    };
+
+    const auto discovery = rpc(u"server/discover"_s);
+    QCOMPARE(discovery.status, 200);
+    QVERIFY(discovery.body.value(u"result"_s).toObject().value(u"capabilities"_s).toObject().contains(u"tools"_s));
+
+    const auto list = rpc(u"tools/list"_s);
+    QCOMPARE(list.status, 200);
+    QSet<QString> toolNames;
+    const auto catalog = list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray();
+    QCOMPARE(catalog.size(), 4);
+    for (const auto &value : catalog) {
+        const auto tool = value.toObject();
+        toolNames.insert(tool.value(u"name"_s).toString());
+        QVERIFY(tool.value(u"annotations"_s).toObject().value(u"readOnlyHint"_s).toBool());
+    }
+    QCOMPARE(toolNames, (QSet<QString>{u"list_notebooks"_s, u"list_notebook_contents"_s, u"read_note"_s, u"search_library"_s}));
+
+    const auto roots = call(u"list_notebooks"_s);
+    QCOMPARE(roots.status, 200);
+    QCOMPARE(showIds(structuredResult(roots)), QSet<QString>{grantRoot});
+    QVERIFY(noLeak(roots));
+    const auto scopedPath = structuredResult(roots).value(u"items"_s).toArray().first().toObject().value(u"path"_s).toObject();
+    QVERIFY(!scopedPath.value(u"complete"_s).toBool(true));
+    QCOMPARE(scopedPath.value(u"entries"_s).toArray().size(), 1);
+    const auto contentsTool = u"list_notebook_contents"_s;
+    auto contentArgs = QJsonObject{{u"notebookId"_s, grantRoot}, {u"limit"_s, 1}};
+    const auto first = call(contentsTool, contentArgs);
+    const auto firstPage = structuredResult(first);
+    QCOMPARE(firstPage.value(u"items"_s).toArray().size(), 1);
+    const auto cursor = firstPage.value(u"nextCursor"_s).toString();
+    QVERIFY(!cursor.isEmpty());
+    QVERIFY(noLeak(first));
+    QVERIFY(!QByteArray::fromBase64(cursor.toLatin1(), QByteArray::Base64UrlEncoding).contains(outside.toLatin1()));
+    contentArgs.insert(u"cursor"_s, cursor);
+    const auto second = call(contentsTool, contentArgs);
+    const auto secondPage = structuredResult(second);
+    QCOMPARE(secondPage.value(u"items"_s).toArray().size(), 1);
+    QVERIFY(noLeak(second));
+    QCOMPARE(showIds(firstPage) + showIds(secondPage), (QSet<QString>{firstNote, restrictedNote}));
+    contentArgs.insert(u"cursor"_s, secondPage.value(u"nextCursor"_s));
+    const auto third = call(contentsTool, contentArgs);
+    QCOMPARE(showIds(structuredResult(third)), QSet<QString>{child});
+    QVERIFY(structuredResult(third).value(u"nextCursor"_s).isNull());
+    QVERIFY(noLeak(third));
+    QVERIFY(toolError(call(contentsTool, contentArgs, secondClient)));
+    const auto outsideContents = call(contentsTool, {{u"notebookId"_s, outside}});
+    QVERIFY(toolError(outsideContents));
+    QVERIFY(noLeak(outsideContents));
+
+    const auto readTool = u"read_note"_s;
+    const auto read = call(readTool, {{u"noteId"_s, firstNote}});
+    QCOMPARE(structuredResult(read).value(itemKey).toString(), firstNote);
+    QCOMPARE(structuredResult(read).value(bodyKey).toString(), matchBody);
+    QVERIFY(noLeak(read));
+    const auto hidden = call(readTool, {{u"noteId"_s, hiddenNote}});
+    const auto missing = call(readTool, {{u"noteId"_s, u"55555555555555555555555555555555"_s}});
+    QVERIFY(toolError(hidden));
+    QVERIFY(noLeak(hidden));
+    QVERIFY(toolError(missing));
+    QCOMPARE(hidden.body, missing.body);
+    const auto restricted = call(readTool, {{u"noteId"_s, restrictedNote}});
+    QVERIFY(toolError(restricted));
+    QVERIFY(noLeak(restricted));
+
+    auto searchArgs = QJsonObject{{u"query"_s, needle}, {u"field"_s, u"noteBody"_s}, {u"limit"_s, 1}};
+    const auto hits = call(u"search_library"_s, searchArgs);
+    const auto hit = structuredResult(hits);
+    const auto hitCursor = hit.value(u"nextCursor"_s).toString();
+    QVERIFY(!hitCursor.isEmpty());
+    QCOMPARE(hit.value(u"items"_s).toArray().size(), 1);
+    QVERIFY(hits.payload.contains(needle.toUtf8()));
+    QVERIFY(noLeak(hits));
+    searchArgs.insert(u"cursor"_s, hitCursor);
+    const auto moreHits = call(u"search_library"_s, searchArgs);
+    QCOMPARE(showIds(hit, true) + showIds(structuredResult(moreHits), true), (QSet<QString>{firstNote, secondNote}));
+    QVERIFY(structuredResult(moreHits).value(u"nextCursor"_s).isNull());
+    QVERIFY(noLeak(moreHits));
+    searchArgs.insert(u"query"_s, u"different fixture phrase"_s);
+    QVERIFY(toolError(call(u"search_library"_s, searchArgs)));
+    QVERIFY(toolError(call(u"list_notebooks"_s, {{u"limit"_s, 101}})));
 }
 
 QTEST_GUILESS_MAIN(FolioApiServerTest)

@@ -5,7 +5,7 @@ add_test(NAME folio.headless-library COMMAND "${CMAKE_COMMAND}" -E env --unset=D
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:folio-library-tests>")
 
 qt_add_executable(folio-api-server-tests folioapiservertest.cpp)
-target_link_libraries(folio-api-server-tests PRIVATE Qt6::Test folio-desktop-library)
+target_link_libraries(folio-api-server-tests PRIVATE Qt6::Test Qt6::HttpServer folio-desktop-library)
 add_test(NAME folio.headless-api-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:folio-api-server-tests>")
 
