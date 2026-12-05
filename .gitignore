@@ -7,6 +7,8 @@
 .env
 .env.*
 !.env.example
+__pycache__/
+*.pyc
 *.user
 # ECM creates the KDE formatting configuration at configure time.
 /.clang-format
