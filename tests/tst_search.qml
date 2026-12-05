@@ -802,8 +802,10 @@ TestCase {
         compare(win.searchHits.map(hit => hit.id), expectedIds, "Results stay in order as pages load")
         list.positionViewAtEnd()
         verify(waitForPolish(win))
+        // A layout pass can finish while the last row's asynchronous Loader is still building.
+        tryVerify(() => resultRows().some(row => row.modelData.id === "bulk-2999"),
+                  5000, "The last result shows at the end")
         verify(delegates() < 100, "The results made " + delegates() + " rows after scrolling")
-        verify(resultRows().some(row => row.modelData.id === "bulk-2999"), "The last result shows at the end")
     }
 
     // Until the search index is ready, and when it cannot open, a search finds note titles only
