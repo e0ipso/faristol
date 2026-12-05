@@ -16,6 +16,7 @@ public:
         QString filename;
         QString mediaType;
         LibrarySource::StagedResource file{};
+        bool closeConnection = false;
     };
 
     QTcpSocket *nextPendingConnection() override;

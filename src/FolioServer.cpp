@@ -385,7 +385,12 @@ QFuture<Response> mutateAttachment(LibraryOperations &library,
     const auto future = promise->future();
     const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
     const auto operation = resource.isEmpty() ? Operation::UploadAttachment : Operation::DeleteAttachment;
-    const auto finish = [promise, requestId, note, operation, sink, clientId](Response response, Outcome outcome) {
+    const auto finish = [promise, requestId, note, operation, sink, clientId, closeConnection = part.closeConnection](Response response, Outcome outcome) {
+        if (closeConnection) {
+            auto headers = response.headers();
+            headers.append(QHttpHeaders::WellKnownHeader::Connection, "close");
+            response.setHeaders(std::move(headers));
+        }
         if (sink && !clientId.isEmpty())
             sink({clientId, operation, validItemId(note) ? note : QString(), outcome});
         promise->addResult(std::move(response));

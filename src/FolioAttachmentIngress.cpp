@@ -3,7 +3,11 @@
 #include <QDir>
 #include <QRegularExpression>
 #include <QSslSocket>
+#include <QTimer>
 #include <QUrl>
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstring>
 #include <optional>
 #include <span>
@@ -20,6 +24,8 @@ constexpr qsizetype blockSize = 64 * 1024;
 constexpr qsizetype headerLimit = 64 * 1024;
 constexpr qsizetype partHeaderLimit = 8192;
 constexpr qint64 fileLimit = LibrarySource::maxResourceSize;
+constexpr qint64 rejectedBodyLimit = fileLimit + blockSize;
+constexpr auto rejectedBodyTimeout = std::chrono::seconds(5);
 
 std::optional<QHash<QString, QString>> headerParameters(QStringView rest)
 {
@@ -335,7 +341,7 @@ protected:
         if (outputOffset == output.size()) {
             output.clear();
             outputOffset = 0;
-            closeAfterResponse = stopReading;
+            closeAfterResponse = stopParsing;
             scheduleRead();
         }
         return count;
@@ -344,11 +350,12 @@ protected:
     qint64 writeData(const char *data, qint64 length) override
     {
         const auto written = tls->write(data, length);
-        if (closeAfterResponse && !closing) {
-            // Qt writes the complete error response synchronously. Finish the TLS
-            // write before closing, without waiting for any more request bytes.
-            closing = true;
-            QMetaObject::invokeMethod(this, &FolioAttachmentSocket::disconnectFromHost, Qt::QueuedConnection);
+        if (closeAfterResponse && !drainingRejection) {
+            // Some clients keep writing the body before reading the response.
+            // Keep reading and discarding while the error response is in flight.
+            drainingRejection = true;
+            QTimer::singleShot(rejectedBodyTimeout, this, &FolioAttachmentSocket::disconnectFromHost);
+            scheduleRead();
         }
         return written;
     }
@@ -365,7 +372,7 @@ private:
 
     void scheduleRead()
     {
-        if (readScheduled || stopReading || !output.isEmpty())
+        if (readScheduled || !output.isEmpty() || (stopParsing && !drainingRejection))
             return;
         readScheduled = true;
         QMetaObject::invokeMethod(
@@ -379,11 +386,16 @@ private:
 
     void receive()
     {
-        if (stopReading || !output.isEmpty() || state() != ConnectedState)
+        if (!output.isEmpty() || tls->state() != ConnectedState)
             return;
+        if (stopParsing) {
+            if (drainingRejection)
+                discardRejectedBody();
+            return;
+        }
         const auto received = tls->read(blockSize);
         input += received;
-        while (output.isEmpty() && !stopReading && advance()) { }
+        while (output.isEmpty() && !stopParsing && advance()) { }
         // During staging, each successful TLS read also refreshes Qt's connection
         // idle timer. Qt sees the sanitized request only once the upload settles.
         if (!output.isEmpty() || (multipart && !received.isEmpty()))
@@ -529,18 +541,39 @@ private:
     {
         upload = multipart->finish(complete);
         multipart.reset();
-        stopReading = !complete;
+        stopParsing = !complete;
         output = std::exchange(uploadHead, {});
-        if (stopReading) {
+        upload.closeConnection = stopParsing;
+        if (stopParsing) {
+            // Allow one upload's worth of excess data through in bounded reads,
+            // without staging it or interpreting it as another request.
+            discardRemaining = stage == State::Body ? std::clamp<qint64>(remaining - input.size(), 0, rejectedBodyLimit) : rejectedBodyLimit;
             input.clear();
-            output += "Connection: close\r\n";
         }
         output += "\r\n";
     }
 
+    void discardRejectedBody()
+    {
+        if (discardRemaining == 0) {
+            disconnectFromHost();
+            return;
+        }
+        // Reading also schedules decryption of pending ciphertext when the
+        // plaintext buffer is empty.
+        std::array<char, blockSize> discardedBytes;
+        const auto discarded = tls->read(discardedBytes.data(), qMin<qint64>(blockSize, discardRemaining));
+        if (discarded > 0)
+            discardRemaining -= discarded;
+        if (discarded < 0 || discardRemaining == 0)
+            disconnectFromHost();
+        else if (discarded > 0 && tls->bytesAvailable())
+            scheduleRead();
+    }
+
     bool rejectFraming()
     {
-        stopReading = true;
+        stopParsing = true;
         tls->disconnectFromHost();
         return false;
     }
@@ -553,12 +586,13 @@ private:
     QByteArray chunkedPrefix;
     qsizetype outputOffset = 0;
     qint64 remaining = 0;
+    qint64 discardRemaining = 0;
     std::unique_ptr<MultipartUpload> multipart;
     Upload upload;
     bool readScheduled = false;
-    bool stopReading = false;
+    bool stopParsing = false;
     bool closeAfterResponse = false;
-    bool closing = false;
+    bool drainingRejection = false;
 };
 
 QTcpSocket *FolioAttachmentIngress::nextPendingConnection()

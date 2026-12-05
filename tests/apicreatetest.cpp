@@ -6,6 +6,7 @@
 #include "SyncFolderSource.h"
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QHttpHeaders>
 #include <QHttpServer>
@@ -26,6 +27,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#include <QTimer>
 #include <QUrlQuery>
 #include <algorithm>
 #include <memory>
@@ -312,6 +314,7 @@ struct HttpsResponse {
     QByteArray etag;
     QByteArray bytes;
     QByteArray noteEtag;
+    QByteArray connection;
 };
 
 class FixtureHttpsClient
@@ -361,9 +364,14 @@ public:
         };
         QObject::connect(reply.get(), &QNetworkReply::encrypted, reply.get(), recordPeer);
         QObject::connect(reply.get(), &QNetworkReply::metaDataChanged, reply.get(), recordPeer);
-        if (!QTest::qWaitFor([&reply] {
-                return reply->isFinished();
-            })) {
+        if (!reply->isFinished()) {
+            // Let the client and listener dispatch I/O continuously during streaming.
+            QEventLoop wait;
+            QObject::connect(reply.get(), &QNetworkReply::finished, &wait, &QEventLoop::quit);
+            QTimer::singleShot(5000, &wait, &QEventLoop::quit);
+            wait.exec();
+        }
+        if (!reply->isFinished()) {
             reply->abort();
             qWarning() << "HTTPS fixture request timed out:" << method << path;
             return {};
@@ -378,7 +386,8 @@ public:
                 QJsonDocument::fromJson(bytes).object(),
                 reply->rawHeader("ETag"),
                 std::move(bytes),
-                reply->rawHeader("Folio-Note-ETag")};
+                reply->rawHeader("Folio-Note-ETag"),
+                reply->rawHeader("Connection")};
     }
 
     QByteArray authorization;
@@ -1307,6 +1316,7 @@ void ApiCreateTest::httpsAttachments()
     const auto rejected = upload("oversize-upload", "folio-oversize", QByteArray(tooLarge, 'f'));
     QCOMPARE(rejected.status, 413);
     QCOMPARE(rejected.body.value(u"code"_s).toString(), u"attachment_too_large"_s);
+    QCOMPARE(rejected.connection, "close");
     QCOMPARE(client.send("GET", firstPath).etag, before.etag);
     const auto uploaded = upload("upload", "folio-fixture", bytes);
     QCOMPARE(uploaded.status, 201);
