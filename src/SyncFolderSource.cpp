@@ -1349,6 +1349,7 @@ SyncFolderSource::WriteResult SyncFolderSource::commitNote(const QString &id, co
 SyncFolderSource::WriteResult
 SyncFolderSource::commitItem(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before, int type)
 {
+    const bool notebook = type == folderType;
     const bool replacing = previous.exists();
     const auto previousTime = replacing ? previous.lastModified().toMSecsSinceEpoch() : 0;
     bool changed = false;
@@ -1361,10 +1362,13 @@ SyncFolderSource::commitItem(const QString &id, const QByteArray &content, const
         if (changed)
             return {WriteStatus::StaleRevision,
                     {},
-                    tr("This note changed in the sync folder, so Folio did not save it. Reload to see the current version. Your draft stays available.")};
+                    notebook
+                        ? tr("This notebook changed in the sync folder before Folio could save it.")
+                        : tr("This note changed in the sync folder, so Folio did not save it. Reload to see the current version. Your draft stays available.")};
         return {WriteStatus::BackendUnavailable,
                 {},
-                tr("Folio could not save the note to the sync folder. Check the folder’s permissions and free space. Your draft stays available.")};
+                notebook ? tr("Folio could not save the notebook to the sync folder. Check the folder’s permissions and free space.")
+                         : tr("Folio could not save the note to the sync folder. Check the folder’s permissions and free space. Your draft stays available.")};
     }
 
     // Success means the item file holds exactly what Folio wrote, as Joplin will read it.
@@ -1372,6 +1376,12 @@ SyncFolderSource::commitItem(const QString &id, const QByteArray &content, const
     const auto readBack = readItemFile(result);
     const auto item = readBack && *readBack == content ? parseItem(*readBack, id) : std::nullopt;
     if (!item || item->type != type || result.lastModified().toMSecsSinceEpoch() <= previousTime) {
+        if (notebook) {
+            const auto reason = replacing
+                ? tr("Folio could not confirm the notebook changes in the sync folder. Check the notebook in Joplin Desktop before you try again.")
+                : tr("Folio could not confirm notebook creation in the sync folder. Check the notebook in Joplin Desktop before you try again.");
+            return {WriteStatus::WriteUnconfirmed, {}, reason};
+        }
         return {WriteStatus::WriteUnconfirmed,
                 {},
                 tr("Folio could not confirm the save in the sync folder. Your draft stays available. Check the note in Joplin Desktop before you save again.")};
