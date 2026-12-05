@@ -103,14 +103,8 @@ With the draft still open, switch from Breeze to Humanity using
 and the Markdown field used 14 pt. Ctrl+S returned to the reader with the
 updated body and the same note ID. Alt+Up returned to the library.
 
-## Evidence
+## Verification results
 
-Configure and build exited 0 on Sift attempt `event.W7uu9LBOz8`. The broad
-private session exited 0 with 57 passing checks. Fresh replays of JOPL-0029
-through JOPL-0032 exited 0 with 9 link, 4 focus, 3 font and 5 icon checks.
-Both exercised the same dev executable. The retained fixture scripts, D-Bus
-traces, captures and logs are under `/tmp/joplin-kde-final.MxmwR4N4/`.
-[Configure receipt](/tmp/sift-check-evidence/check.eNGCrbLTep/evidence.md),
-[build receipt](/tmp/sift-check-evidence/check.gkQYO1edxi/evidence.md),
-[matrix log](/tmp/joplin-kde-final.MxmwR4N4/acceptance/live.log),
-[focused replay log](/tmp/joplin-kde-final.MxmwR4N4/targeted/replay.log).
+Configure and build passed. The private desktop session passed 57 checks.
+Focused reruns with the same dev executable passed nine link, four focus,
+three font and five icon checks.

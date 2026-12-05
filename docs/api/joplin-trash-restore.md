@@ -37,6 +37,21 @@ The timestamp formats come from Joplin's item serializer. The probe started sync
 
 The combined probe passed 27 assertions and confirmed removal of the temporary profile, sync folder and sandbox processes. It exercised the upstream operations used to choose the contract.
 
+## Locked descendants in Web Clipper
+
+In a disposable Joplin Desktop 3.7.24 profile, a lock-protected live note
+disappeared from both the library and notebook note listings. Requesting the
+older trash and conflict entries did not bring it back. A direct read by
+its known ID still returned `is_locked: 1` and `deleted_time: 0`. Folder
+metadata gave no indication that a locked note had been omitted.
+[Notes route](https://github.com/laurent22/joplin/blob/v3.7.24/packages/lib/services/rest/routes/notes.ts#L490-L503) ·
+[Folder notes route](https://github.com/laurent22/joplin/blob/v3.7.24/packages/lib/services/rest/routes/folders.ts#L27-L35)
+
+A cascade built from those listings can miss a live note. Folio therefore
+[refuses Clipper notebook trash before any upstream writes](README.md#trash-and-restore).
+For a recorded restore batch, Folio can check omitted members by their known
+IDs before deciding whether restoration can proceed.
+
 ## Consequences for Folio
 
 Clipper's recursive delete changes several items in one call. A sync-folder change affects one item, and a partially changed subtree is visible upstream. Clipper's item update also restores only one item. Folio needs to persist the batch membership, confirm each item's intended state and recover any unfinished steps. Parent links and timestamps alone cannot identify every member of an older trash batch. Replay uses Folio's saved outcome and avoids repeating Clipper's recursive delete. See the [common API rules](README.md).

@@ -59,5 +59,5 @@ The interrupted subtree and recovery refusal live in
 [ApiCreateTest](../../tests/apicreatetest.cpp).
 
 See the [disposable file-system round trip](joplin-sync-folder-round-trip.md)
-for the sync setup and [locked descendants](joplin-locked-descendants.md)
+for the sync setup and [locked descendants in Web Clipper](../api/joplin-trash-restore.md#locked-descendants-in-web-clipper)
 for the Clipper inventory limitation.

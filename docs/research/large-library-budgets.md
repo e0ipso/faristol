@@ -209,7 +209,3 @@ search gap, and the first also measured 403 MiB warm steady memory.
   and sampled `MarkdownDocument::moveWindowTo` and caret restoration.
   [MarkdownDocument.cpp](../../src/MarkdownDocument.cpp#L2198) The single 56 ms stock
   typing gap needs another same-condition reproduction before attributing it to that path.
-
-The three stock receipts are `check.UJulZQWqkk`, `check.0fbN5o7cw5` and
-`check.eOlHbDqJTA`. The two timing trace receipts are `check.vjXTs8mllH` and
-`check.il5U67LuYm`.
