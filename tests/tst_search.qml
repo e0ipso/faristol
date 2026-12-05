@@ -814,6 +814,9 @@ TestCase {
         verify(fixture.lockSearchIndex(true))
         openSample()
         compare(lib.searchIndex.ready, false)
+        const splitWidth = Math.ceil(48 * K.Units.gridUnit)
+        win.width = splitWidth - 1
+        tryCompare(win.contentItem, "width", splitWidth - 1)
         startSearch()
         enterQuery("premiere")
         expectCountText(titleMatchCount + " results so far")
@@ -822,6 +825,21 @@ TestCase {
         const message = control("searchLoadMessage")
         verify(message.visible)
         compare(message.text, "Searching note titles only until the search index is ready.")
+
+        const preview = control("searchPreviewScroll")
+        tryCompare(preview, "visible", false)
+        verify(waitForPolish(win))
+        const fullWidth = message.width
+        const fullHeight = message.height
+
+        win.width = splitWidth
+        tryCompare(win.contentItem, "width", splitWidth)
+        tryCompare(preview, "visible", true)
+        verify(waitForPolish(win))
+        verify(message.visible)
+        verify(message.width < fullWidth, "The preview narrows the title-only status")
+        tryVerify(() => message.height > fullHeight, 5000, "The title-only status wraps")
+        compare(message.actions.length, 0, "An informational status has no Retry action")
     }
 
     // Typing waits for a pause before it searches, and the search for older text stops: its
@@ -1190,10 +1208,16 @@ TestCase {
         tryCompare(message, "text", "Some note contents could not be loaded.")
         compareAnnounced(message, Accessible.AlertMessage, "failure")
 
+        const retry = () => visibleItems(message, item => item.text === "Retry"
+            && typeof item.clicked === "function")[0]
+        tryVerify(() => !!retry(), 5000, "The failure shows a Retry button")
+        compare(message.actions.length, 1)
         fixture.clearDetailReplies()
-        win.retrySearch()
+        click(retry())
         tryCompare(count, "text", "2 results")
         compareAnnounced(count, Accessible.StatusBar, "final count")
+        tryCompare(message, "visible", false)
+        compare(message.actions.length, 0)
     }
 
     function test_connectedIgnoresLatePreview() {
