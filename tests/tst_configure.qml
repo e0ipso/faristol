@@ -147,6 +147,19 @@ TestCase {
         compare(listener.Accessible.name, "Start API server")
         verify(!listener.enabled)
         verify(!host.running)
+
+        const mcpToggle = apiControl(page, "apiMcpEnabled")
+        const mcpStatus = apiControl(page, "apiMcpStatus")
+        const mcpCopy = apiControl(page, "apiCopyMcpUrl")
+        verify(!mcpToggle.checked)
+        compare(mcpStatus.text, "MCP is off")
+        verify(!mcpCopy.enabled)
+        pressApiButton(page, "apiMcpEnabled")
+        verify(mcpToggle.checked)
+        verify(host.mcpEnabled)
+        compare(mcpStatus.text, "MCP endpoint unavailable")
+        verify(!mcpCopy.enabled)
+
         fixture.recordAnnouncements(true)
         pressApiButton(page, "apiUseCurrentLibrary")
         compare(host.selectedLibrary, first)
@@ -157,6 +170,28 @@ TestCase {
         const url = String(host.listeningUrl)
         verify(/^https:\/\/127\.0\.0\.1:\d+$/.test(url))
         tryVerify(() => fixture.announcements().some(entry => entry.message.includes("API server running at " + url)))
+
+        const mcpUrl = url + "/mcp"
+        compare(mcpStatus.text, "MCP endpoint available")
+        compare(mcpStatus.Accessible.role, Accessible.StatusBar)
+        verify(mcpStatus.Accessible.name.includes(mcpUrl))
+        tryVerify(() => fixture.announcements().some(entry => entry.message.includes("MCP endpoint available")))
+        mcpToggle.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(mcpToggle, "activeFocus", true)
+        keyClick(Qt.Key_Tab)
+        tryCompare(mcpStatus, "activeFocus", true)
+        keyClick(Qt.Key_Tab)
+        tryCompare(mcpCopy, "activeFocus", true)
+        const previousClipboard = fixture.clipboard
+        fixture.clipboard = "Clipboard fixture"
+        keyClick(Qt.Key_Space)
+        compare(fixture.clipboard, mcpUrl)
+        fixture.clipboard = previousClipboard
+        pressApiButton(page, "apiMcpEnabled")
+        verify(!host.mcpEnabled)
+        compare(mcpStatus.text, "MCP is off")
+        verify(!mcpCopy.enabled)
+        verify(host.running)
 
         const exportButton = apiControl(page, "apiExportConnection")
         verify(exportButton.enabled)

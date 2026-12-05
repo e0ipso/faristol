@@ -205,6 +205,43 @@ HttpsResponse requestMcp(const QJsonObject &connection, const QString &method, c
     return requestHttps(connection, u"/mcp"_s, headers, mcpRequestBody(method, mcpProtocol, 1, true, params));
 }
 
+struct McpOAuthFixture {
+    QString clientId;
+    QString redirectUri = u"http://127.0.0.1:49152/callback"_s;
+    QByteArray verifier = QByteArray(64, 'V');
+
+    HttpsResponse authorize(const QJsonObject &connection, const QString &resource) const
+    {
+        const auto pkce =
+            QCryptographicHash::hash(verifier, QCryptographicHash::Sha256).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QUrlQuery query{
+            {u"client_id"_s, clientId},
+            {u"redirect_uri"_s, redirectUri},
+            {u"response_type"_s, u"code"_s},
+            {u"code_challenge_method"_s, u"S256"_s},
+            {u"code_challenge"_s, QString::fromLatin1(pkce)},
+            {u"state"_s, u"fixture-state"_s},
+            {u"resource"_s, resource},
+        };
+        return requestHttps(connection, u"/mcp/oauth/authorize"_s, {}, {}, query);
+    }
+
+    HttpsResponse exchange(const QJsonObject &connection, const QString &code, const QString &resource, const QByteArray &proof) const
+    {
+        const QUrlQuery form{
+            {u"client_id"_s, clientId},
+            {u"redirect_uri"_s, redirectUri},
+            {u"grant_type"_s, u"authorization_code"_s},
+            {u"code"_s, code},
+            {u"code_verifier"_s, QString::fromLatin1(proof)},
+            {u"resource"_s, resource},
+        };
+        QHttpHeaders headers;
+        headers.append(Header::ContentType, "application/x-www-form-urlencoded");
+        return requestHttps(connection, u"/mcp/oauth/token"_s, headers, form.query(QUrl::FullyEncoded).toLatin1());
+    }
+};
+
 bool writeFixtureFile(const QString &path, const QByteArray &bytes)
 {
     QFile file(path);
@@ -227,6 +264,7 @@ private Q_SLOTS:
     void grantsStayWithSelectedLibrary();
     void mcpStreamableHttp();
     void mcpOAuthAuthorization();
+    void desktopMcpLifecycle();
     void guardedMcpReadTools_data();
     void guardedMcpReadTools();
 };
@@ -789,14 +827,13 @@ void FolioApiServerTest::mcpOAuthAuthorization()
     source.open(root.filePath(u"library"_s), false);
     QTRY_VERIFY(library.apiMetadataReady());
     const auto identity = library.activeSource()->mutationIdentity();
-    const auto clientId = u"folio-oauth-fixture"_s;
-    const auto redirectUri = u"http://127.0.0.1:49152/callback"_s;
+    const McpOAuthFixture oauth{u"folio-oauth-fixture"_s};
     bool allow = false;
     int decisions = 0;
     credentialTime = FolioMcpOAuth::Clock::now();
     FolioHttpsListener listener({},
                                 FolioMcpOAuth::Configuration{
-                                    {clientId, u"Folio OAuth fixture"_s, QUrl(redirectUri)},
+                                    {oauth.clientId, u"Folio OAuth fixture"_s, QUrl(oauth.redirectUri)},
                                     [&](const FolioMcpOAuth::Registration &) {
                                         ++decisions;
                                         auto promise = std::make_shared<QPromise<std::optional<FolioMcpOAuth::Grant>>>();
@@ -833,30 +870,12 @@ void FolioApiServerTest::mcpOAuthAuthorization()
     QCOMPARE(metadata.status, 200);
     QCOMPARE(metadata.body.value(u"issuer"_s).toString(), origin);
 
-    const auto verifier = QByteArray(64, 'V');
-    const auto pkce = QCryptographicHash::hash(verifier, QCryptographicHash::Sha256).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+    const auto &verifier = oauth.verifier;
     const auto authorize = [&](const QString &audience) {
-        QUrlQuery query;
-        query.addQueryItem(u"client_id"_s, clientId);
-        query.addQueryItem(u"redirect_uri"_s, redirectUri);
-        query.addQueryItem(u"response_type"_s, u"code"_s);
-        query.addQueryItem(u"code_challenge_method"_s, u"S256"_s);
-        query.addQueryItem(u"code_challenge"_s, QString::fromLatin1(pkce));
-        query.addQueryItem(u"state"_s, u"fixture-state"_s);
-        query.addQueryItem(u"resource"_s, audience);
-        return requestHttps(connection, u"/mcp/oauth/authorize"_s, {}, {}, query);
+        return oauth.authorize(connection, audience);
     };
     const auto exchange = [&](const QString &code, const QString &audience, const QByteArray &proof) {
-        QUrlQuery form;
-        form.addQueryItem(u"client_id"_s, clientId);
-        form.addQueryItem(u"redirect_uri"_s, redirectUri);
-        form.addQueryItem(u"grant_type"_s, u"authorization_code"_s);
-        form.addQueryItem(u"code"_s, code);
-        form.addQueryItem(u"code_verifier"_s, QString::fromLatin1(proof));
-        form.addQueryItem(u"resource"_s, audience);
-        QHttpHeaders requestHeaders;
-        requestHeaders.append(Header::ContentType, "application/x-www-form-urlencoded");
-        return requestHttps(connection, u"/mcp/oauth/token"_s, requestHeaders, form.query(QUrl::FullyEncoded).toLatin1());
+        return oauth.exchange(connection, code, audience, proof);
     };
     const auto refused = authorize(resource);
     QCOMPARE(refused.status, 303);
@@ -923,6 +942,125 @@ void FolioApiServerTest::mcpOAuthAuthorization()
     QCOMPARE(discover(bearer(renewedToken)).status, 200);
     listener.mcpOAuth->revoke();
     QCOMPARE(discover(bearer(renewedToken)).status, 401);
+}
+
+void FolioApiServerTest::desktopMcpLifecycle()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto siblingId = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto seedNotebook = [&](const QString &directory, const QString &id, const QString &title) {
+        return root.mkpath(directory)
+            && writeFixtureFile(root.filePath(directory + u'/' + id + u".md"_s), u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, id).toUtf8());
+    };
+    QVERIFY(seedNotebook(u"library"_s, notebookId, u"First library notebook"_s));
+    QVERIFY(seedNotebook(u"library"_s, siblingId, u"Unapproved notebook"_s));
+    QVERIFY(seedNotebook(u"other-library"_s, notebookId, u"Second library notebook"_s));
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FolioApiHost host(library, statePaths(root), settings);
+        QVERIFY(!host.mcpEnabled());
+        QVERIFY(selectFixtureLibrary(root, source, library, host));
+        const auto rest = host.createClient(u"Desktop REST fixture"_s, notebookId);
+        QVERIFY2(!rest.isEmpty(), qPrintable(host.errorString()));
+        QVERIFY2(host.start(u"127.0.0.1"_s, 0), qPrintable(host.errorString()));
+        const auto connection = connectionSettings(host);
+        const auto origin = host.listeningUrl();
+        const auto resource = origin.toString(QUrl::FullyEncoded) + u"/mcp"_s;
+        const auto restPath = u"/v1/notebooks/"_s + notebookId;
+        const auto restToken = requestToken(connection, rest.value(u"id"_s).toString(), rest.value(u"secret"_s).toByteArray());
+        QCOMPARE(restToken.status, 200);
+        QCOMPARE(requestHttps(connection, restPath, bearer(restToken)).status, 200);
+        QVERIFY(host.mcpUrl().isEmpty());
+        QCOMPARE(requestMcp(connection, u"server/discover"_s).status, 404);
+
+        host.setMcpEnabled(true);
+        QCOMPARE(settings.value(u"ApiServer/mcpEnabled"_s).toBool(), true);
+        QCOMPARE(host.mcpUrl(), QUrl(resource));
+        QCOMPARE(requestMcp(connection, u"server/discover"_s).status, 401);
+        const McpOAuthFixture oauth{u"folio-local-client"_s};
+        const auto authorize = [&] {
+            return oauth.authorize(connection, resource);
+        };
+        // Drive the same pending-consent signal and resolution API as the desktop
+        // dialog. Queue the decision so that the HTTP request is waiting for the
+        // owner.
+        const auto withOwner = [&](const auto &decide) {
+            const auto decision = connect(
+                &host,
+                &FolioApiHost::mcpConsentChanged,
+                &host,
+                [&host, decide] {
+                    if (host.mcpConsentPending())
+                        decide();
+                },
+                Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+            const auto response = authorize();
+            disconnect(decision);
+            return response;
+        };
+        QSignalSpy consent(&host, &FolioApiHost::mcpConsentChanged);
+        HttpsResponse concurrent;
+        const auto denied = withOwner([&] {
+            concurrent = authorize();
+            host.resolveMcpConsent({});
+        });
+        QCOMPARE(concurrent.status, 303);
+        QCOMPARE(QUrlQuery(QUrl::fromEncoded(concurrent.location)).queryItemValue(u"error"_s), u"temporarily_unavailable"_s);
+        QCOMPARE(denied.status, 303);
+        QCOMPARE(QUrlQuery(QUrl::fromEncoded(denied.location)).queryItemValue(u"error"_s), u"access_denied"_s);
+        QCOMPARE(consent.count(), 2);
+        QVERIFY(!host.mcpConsentPending());
+
+        const auto approve = [&] {
+            return withOwner([&] {
+                host.resolveMcpConsent(notebookId);
+            });
+        };
+        const auto exchange = [&](const HttpsResponse &approved) {
+            const QUrlQuery callback(QUrl::fromEncoded(approved.location));
+            return oauth.exchange(connection, callback.queryItemValue(u"code"_s), resource, oauth.verifier);
+        };
+        const auto approved = approve();
+        QCOMPARE(approved.status, 303);
+        const auto mcpToken = exchange(approved);
+        QCOMPARE(mcpToken.status, 200);
+        const auto authorization = QByteArray("Bearer ") + mcpToken.body.value(u"access_token"_s).toString().toLatin1();
+        const auto notebooks = requestMcp(connection, u"tools/call"_s, authorization, {{u"name"_s, u"list_notebooks"_s}});
+        QCOMPARE(notebooks.status, 200);
+        const auto items = notebooks.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject().value(u"items"_s).toArray();
+        QCOMPARE(items.size(), 1);
+        QCOMPARE(items.first().toObject().value(u"id"_s).toString(), notebookId);
+
+        host.setMcpEnabled(false);
+        QCOMPARE(settings.value(u"ApiServer/mcpEnabled"_s), QVariant(false));
+        QVERIFY(host.mcpUrl().isEmpty());
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, authorization).status, 404);
+        QCOMPARE(requestHttps(connection, restPath, bearer(restToken)).status, 200);
+        host.setMcpEnabled(true);
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, authorization).status, 401);
+
+        const auto renewed = exchange(approve());
+        QCOMPARE(renewed.status, 200);
+        const auto renewedAuthorization = QByteArray("Bearer ") + renewed.body.value(u"access_token"_s).toString().toLatin1();
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, renewedAuthorization).status, 200);
+        source.open(root.filePath(u"other-library"_s), false);
+        QTRY_VERIFY(!host.running() && library.apiMetadataReady());
+        QVERIFY(host.selectedLibrary().isEmpty());
+        QVERIFY(host.mcpUrl().isEmpty());
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, renewedAuthorization).networkError, QNetworkReply::ConnectionRefusedError);
+        QVERIFY(host.selectCurrentLibrary());
+        // Keep the HTTPS origin fixed so the old bearer must be refused even at its
+        // original audience.
+        QVERIFY2(host.start(u"127.0.0.1"_s, origin.port()), qPrintable(host.errorString()));
+        QCOMPARE(host.mcpUrl(), QUrl(resource));
+        QCOMPARE(requestMcp(connectionSettings(host), u"server/discover"_s, renewedAuthorization).status, 401);
+    }
+    QVERIFY(fixture.remove());
 }
 
 void FolioApiServerTest::guardedMcpReadTools_data()
