@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import QtQuick.Controls as Controls
 import "../src" as Folio
 import "../src/AnnouncementQueue.js" as AnnouncementQueue
 
@@ -1389,6 +1390,128 @@ TestCase {
     function saveDraftWithShortcut() {
         verify(control("saveDraft").enabled, win.draftState)
         keyClick(Qt.Key_S, Qt.ControlModifier)
+    }
+
+    function newNotebookDialog(parentId) {
+        const dialog = Array.from(win.contentData).find(item => item?.objectName === "newNotebookDialog")
+        verify(dialog)
+        tryCompare(dialog, "opened", true)
+        compare(dialog.parentId, parentId)
+        return dialog
+    }
+
+    function nameNewNotebook(dialog, title) {
+        const field = findChild(dialog.contentItem, "newNotebookName")
+        verify(field)
+        tryCompare(field, "activeFocus", true)
+        field.text = title
+        return field
+    }
+
+    function verifyNewNotebook(path, title, parentId) {
+        let book
+        tryVerify(() => !!(book = win.books.rows().find(row => row.title === title)))
+        compare(book.parent_id, parentId)
+        compare(property(fixture.readSyncFile(path, book.id + ".md"), "parent_id"), parentId)
+    }
+
+    function openCreationParent(path) {
+        openFolderWindow(path)
+        tryVerify(() => win.hasBook(travel))
+        win.openBook(win.bookById(travel))
+        tryVerify(() => win.book?.id === travel && !win.pending)
+    }
+
+    function test_creationActionsTargetTheirNotebook() {
+        const path = richFolder()
+        const other = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        fixture.writeSyncFile(path, other + ".md", notebook(other, "Other notebook", {}))
+        openCreationParent(path)
+        mouseClick(visibleControl("newNotebookAction"))
+        const dialog = newNotebookDialog(travel)
+        nameNewNotebook(dialog, "Toolbar child")
+        keyClick(Qt.Key_Return)
+        tryCompare(dialog, "visible", false)
+        verifyNewNotebook(path, "Toolbar child", travel)
+
+        const tree = control("notebookTree")
+        const list = control("notebookTreeList")
+        tryVerify(() => tree.visibleRows.some(row => row.id === other))
+        const index = tree.visibleRows.findIndex(row => row.id === other)
+        list.positionViewAtIndex(index, ListView.Contain)
+        tryVerify(() => !!list.itemAtIndex(index))
+        const entry = findChild(list.itemAtIndex(index), "notebookTreeEntry")
+        verify(entry)
+        verify(waitForPolish(win))
+        mouseClick(entry, entry.width / 2, entry.height / 2, Qt.RightButton)
+        const overlay = win.contentItem.Controls.Overlay.overlay
+        let newNotebook
+        tryVerify(() => !!(newNotebook = findChild(overlay, "treeNewNotebook")))
+        const menu = newNotebook.menu
+        tryCompare(menu, "opened", true)
+        compare(menu.notebookId, other)
+        verify(waitForPolish(win))
+        mouseClick(newNotebook)
+        nameNewNotebook(newNotebookDialog(other), "Mouse child")
+        keyClick(Qt.Key_Return)
+        tryCompare(dialog, "visible", false)
+        verifyNewNotebook(path, "Mouse child", other)
+        compare(win.book.id, travel)
+
+        tryCompare(list, "activeFocus", true)
+        compare(tree.visibleRows[list.currentIndex].id, other)
+        keyClick(Qt.Key_F10, Qt.ShiftModifier)
+        tryCompare(menu, "opened", true)
+        compare(menu.notebookId, other)
+        const newNote = Array.from({length: menu.count}, (_, i) => menu.itemAt(i))
+            .find(item => item?.objectName === "treeNewNote")
+        verify(newNote)
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        tryCompare(newNote, "highlighted", true)
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "editing", true)
+        compare(win.book.id, other)
+        const title = control("draftTitle")
+        tryCompare(title, "activeFocus", true)
+        title.text = "Keyboard note"
+        control("draftBody").text = "Written through the tree."
+        saveDraftWithShortcut()
+        tryVerify(() => !win.editing && win.current?.title === "Keyboard note", 5000, win.problem)
+        compare(property(fixture.readSyncFile(path, win.current.id + ".md"), "parent_id"), other)
+    }
+
+    function test_notebookWriteRefusalCanBeRetried() {
+        const path = richFolder()
+        openCreationParent(path)
+        mouseClick(visibleControl("newNotebookAction"))
+        const dialog = newNotebookDialog(travel)
+        const title = "Retry child"
+        const field = nameNewNotebook(dialog, title)
+        const before = fixture.syncFolderSnapshot(path)
+        const bookCount = win.books.count
+
+        fixture.setSyncFolderWritable(path, false)
+        try {
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !dialog.busy && dialog.problem.length > 0)
+            verify(dialog.opened)
+            verify(dialog.problem.includes("Folio could not save the notebook to the sync folder."), dialog.problem)
+            compare(field.text, title)
+            verify(!field.readOnly)
+            compare(win.books.count, bookCount)
+            compare(fixture.syncFolderSnapshot(path), before)
+        } finally {
+            fixture.setSyncFolderWritable(path, true)
+        }
+
+        const retry = findChild(dialog.footer, "createNotebookButton")
+        verify(retry)
+        verify(waitForPolish(win))
+        mouseClick(retry)
+        tryCompare(dialog, "visible", false)
+        verifyNewNotebook(path, title, travel)
+        compare(win.books.count, bookCount + 1)
     }
 
     // JOPL-0154: a writable sync folder library edits a note, creates one and offers Reload on a

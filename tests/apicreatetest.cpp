@@ -27,6 +27,7 @@
 #include <QTest>
 #include <QThreadPool>
 #include <QUrlQuery>
+#include <algorithm>
 #include <memory>
 #include <tuple>
 #include <utility>
@@ -47,6 +48,7 @@ const auto titleKey = u"title"_s;
 const auto itemKey = u"id"_s;
 const auto bodyKey = u"body"_s;
 const auto parentKey = u"parent_id"_s;
+const auto deletedKey = u"deleted_time"_s;
 
 QString id(const Result &result)
 {
@@ -178,8 +180,12 @@ public:
     bool missCreateConfirmation = false;
     bool missLinkConfirmation = false;
     bool refuseLink = false;
+    QString unavailableNote;
     int posts = 0;
     int links = 0;
+    int mutationRequests = 0;
+    int blobReads = 0;
+    int unavailableNoteReads = 0;
 
 private:
     QHttpServer server;
@@ -190,7 +196,8 @@ private:
     {
         input.insert(u"created_time"_s, ++time);
         input.insert(u"updated_time"_s, time);
-        input.insert(u"deleted_time"_s, 0);
+        if (!input.contains(deletedKey))
+            input.insert(deletedKey, 0);
         input.insert(u"encryption_applied"_s, 0);
         input.insert(u"encryption_blob_encrypted"_s, 0);
         input.insert(u"is_locked"_s, 0);
@@ -207,6 +214,18 @@ private:
         return collection == u"notes" ? notes : resources;
     }
 
+    static QJsonObject requestedFields(const QJsonObject &row, const QStringList &fields)
+    {
+        if (fields.isEmpty())
+            return row;
+        QJsonObject result;
+        for (const auto &field : fields) {
+            if (row.contains(field))
+                result.insert(field, row.value(field));
+        }
+        return result;
+    }
+
     bool routes()
     {
         return server.route(u"/ping"_s, &server, []() {
@@ -215,10 +234,17 @@ private:
             auto &records = items(collection);
             if (request.method() == Method::Get) {
                 QJsonArray rows;
-                for (const auto &row : std::as_const(records))
-                    rows.append(row);
+                const QUrlQuery query(request.url());
+                const bool includeDeleted = query.queryItemValue(u"include_deleted"_s) == u"1";
+                const auto fields = query.queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
+                for (const auto &row : std::as_const(records)) {
+                    if (collection == u"notes" && (row.value(itemKey).toString() == unavailableNote || (!includeDeleted && row.value(deletedKey).toInteger())))
+                        continue;
+                    rows.append(requestedFields(row, fields));
+                }
                 return QHttpServerResponse(QJsonObject{{u"items"_s, rows}, {u"has_more"_s, false}});
             }
+            ++mutationRequests;
             const auto bytes = request.body();
             auto row = item(QJsonDocument::fromJson(bytes).object());
             QByteArray blob;
@@ -245,6 +271,12 @@ private:
                 missGet = itemId;
             return QHttpServerResponse(row);
         }) && server.route(u"/<arg>/<arg>"_s, &server, [this](const QString &collection, const QString &id, const QHttpServerRequest &request) {
+            if (request.method() != Method::Get)
+                ++mutationRequests;
+            if (request.method() == Method::Get && collection == u"notes" && id == unavailableNote) {
+                ++unavailableNoteReads;
+                return QHttpServerResponse(HttpStatus::ServiceUnavailable);
+            }
             auto &records = items(collection);
             auto found = records.find(id);
             if (found == records.end())
@@ -256,15 +288,19 @@ private:
                 const auto edits = QJsonDocument::fromJson(request.body()).object();
                 for (auto it = edits.constBegin(); it != edits.constEnd(); ++it)
                     found->insert(it.key(), it.value());
-                found->insert(u"updated_time"_s, ++time);
+                time = std::max(QDateTime::currentMSecsSinceEpoch(), time + 1);
+                found->insert(u"updated_time"_s, time);
+                if (collection == u"folders")
+                    found->insert(u"user_updated_time"_s, time);
                 if (std::exchange(missLinkConfirmation, false))
                     missGet = id;
             } else if (missGet == id) {
                 missGet.clear();
                 return QHttpServerResponse(HttpStatus::ServiceUnavailable);
             }
-            return QHttpServerResponse(*found);
+            return QHttpServerResponse(requestedFields(*found, QUrlQuery(request.url()).queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts)));
         }) && server.route(u"/resources/<arg>/file"_s, &server, [this](const QString &id) {
+            ++blobReads;
             return QHttpServerResponse("application/octet-stream", blobs.value(id));
         });
     }
@@ -274,6 +310,8 @@ struct HttpsResponse {
     int status = 0;
     QJsonObject body;
     QByteArray etag;
+    QByteArray bytes;
+    QByteArray noteEtag;
 };
 
 class FixtureHttpsClient
@@ -291,7 +329,8 @@ public:
                        const QUrlQuery &query = {},
                        const QByteArray &body = {},
                        const QByteArray &key = {},
-                       const QByteArray &revision = {})
+                       const QByteArray &revision = {},
+                       const QByteArray &contentType = {})
     {
         if (origin.scheme() != u"https" || trust.isNull())
             return {};
@@ -306,14 +345,22 @@ public:
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         if (!authorization.isEmpty())
             request.setRawHeader("Authorization", authorization);
-        if (!body.isEmpty())
-            request.setRawHeader("Content-Type", path == u"/oauth/token" ? "application/x-www-form-urlencoded" : "application/json");
+        if (!body.isEmpty()) {
+            const auto defaultType = path == u"/oauth/token" ? "application/x-www-form-urlencoded" : "application/json";
+            request.setRawHeader("Content-Type", contentType.isEmpty() ? QByteArray(defaultType) : contentType);
+        }
         if (!key.isEmpty())
             request.setRawHeader("Idempotency-Key", key);
         if (!revision.isEmpty())
             request.setRawHeader("If-Match", revision);
 
+        bool verifiedPeer = false;
         const std::unique_ptr<QNetworkReply> reply(network.sendCustomRequest(request, method, body));
+        const auto recordPeer = [&] {
+            verifiedPeer |= reply->sslConfiguration().peerCertificate() == trust;
+        };
+        QObject::connect(reply.get(), &QNetworkReply::encrypted, reply.get(), recordPeer);
+        QObject::connect(reply.get(), &QNetworkReply::metaDataChanged, reply.get(), recordPeer);
         if (!QTest::qWaitFor([&reply] {
                 return reply->isFinished();
             })) {
@@ -321,13 +368,17 @@ public:
             qWarning() << "HTTPS fixture request timed out:" << method << path;
             return {};
         }
-        if (reply->sslConfiguration().peerCertificate() != trust) {
+        recordPeer();
+        if (!verifiedPeer) {
             qWarning() << "HTTPS fixture peer verification failed:" << method << path << reply->errorString();
             return {};
         }
+        auto bytes = reply->readAll();
         return {reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),
-                QJsonDocument::fromJson(reply->readAll()).object(),
-                reply->rawHeader("ETag")};
+                QJsonDocument::fromJson(bytes).object(),
+                reply->rawHeader("ETag"),
+                std::move(bytes),
+                reply->rawHeader("Folio-Note-ETag")};
     }
 
     QByteArray authorization;
@@ -349,6 +400,95 @@ QSet<QString> pageIds(const HttpsResponse &response, QStringView itemMember = {}
     return ids;
 }
 
+class InterruptedSyncFolder : public SyncFolderSource
+{
+public:
+    QString interruptedItem;
+
+    void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override
+    {
+        if (step.id == interruptedItem) {
+            done({WriteStatus::WriteUnconfirmed, {}, {}});
+            return;
+        }
+        SyncFolderSource::writeTrashItem(step, std::move(current), std::move(done));
+    }
+};
+
+struct HttpsLibraryFixture {
+    explicit HttpsLibraryFixture(bool remote)
+        : remote(remote)
+        , source(remote ? static_cast<LibrarySource &>(api) : static_cast<LibrarySource &>(sync))
+        , library(source, directory.path(), u"https-library"_s, remote ? &api : nullptr)
+        , server(library, listener, {}, {directory.filePath(u"clients.json"_s), directory.filePath(u"api/cert.pem"_s), directory.filePath(u"api/key.pem"_s)})
+    {
+    }
+
+    bool prepare()
+    {
+        return directory.isValid() && (remote ? clipper.start(server.clientCredentials()) : seed(files));
+    }
+
+    bool addNote(const QString &id, const QString &parent, const QString &body, qint64 deleted = 0)
+    {
+        if (remote) {
+            clipper.seedItem(u"notes"_s, id, {{parentKey, parent}, {titleKey, u"Fixture note"_s}, {bodyKey, body}, {deletedKey, deleted}});
+            return true;
+        }
+        return writeFile(files.filePath(id + u".md"_s),
+                         u"Fixture note\n\n%1\n\nid: %2\nparent_id: %3\nupdated_time: 2023-11-14T22:13:20.000Z\n"
+                         "deleted_time: %4\nmarkup_language: 1\ntype_: 1"_s.arg(body, id, parent)
+                             .arg(deleted)
+                             .toUtf8());
+    }
+
+    bool addNotebook(const QString &id, const QString &parent, qint64 deleted = 0)
+    {
+        if (remote) {
+            clipper.seedItem(u"folders"_s, id, {{parentKey, parent}, {titleKey, u"Nested notebook"_s}, {deletedKey, deleted}});
+            return true;
+        }
+        return writeFile(files.filePath(id + u".md"_s),
+                         u"Nested notebook\n\nid: %1\nparent_id: %2\nupdated_time: 2023-11-14T22:13:20.000Z\ndeleted_time: %3\ntype_: 2"_s.arg(id, parent)
+                             .arg(deleted)
+                             .toUtf8());
+    }
+
+    void open()
+    {
+        if (remote)
+            api.connectLibrary(u"loopback-https-fixture"_s, clipper.port());
+        else
+            sync.open(files.path(), true);
+    }
+
+    QVariantMap registerWriter(QString &error)
+    {
+        return server.clientCredentials().createClient(u"HTTPS fixture"_s, {source.mutationIdentity(), folderId, true, true}, error);
+    }
+
+    bool remote;
+    QTemporaryDir directory;
+    QDir files{directory.filePath(u"library"_s)};
+    InterruptedSyncFolder sync;
+    Api api;
+    LibrarySource &source;
+    LibraryOperations library;
+    ClipperFixture clipper;
+    FolioHttpsListener listener;
+    FolioServer server;
+};
+
+int signIn(FixtureHttpsClient &client, const QVariantMap &registration)
+{
+    const QByteArray basic = registration.value(itemKey).toByteArray() + ':' + registration.value(u"secret"_s).toByteArray();
+    client.authorization = "Basic " + basic.toBase64();
+    const auto token = client.send("POST", u"/oauth/token"_s, {}, "grant_type=client_credentials");
+    const auto accessToken = token.body.value(u"access_token"_s).toString().toLatin1();
+    client.authorization = "Bearer " + accessToken;
+    return accessToken.isEmpty() && token.status == 200 ? 0 : token.status;
+}
+
 void addLibraryBackendRows()
 {
     QTest::addColumn<bool>("remote");
@@ -368,6 +508,10 @@ private Q_SLOTS:
     void scopedAuthorization();
     void scopedHttpsRoutes_data();
     void scopedHttpsRoutes();
+    void httpsAttachments_data();
+    void httpsAttachments();
+    void httpsTrashAndRestore_data();
+    void httpsTrashAndRestore();
 };
 
 class ApiCreateWorker : public QObject
@@ -1099,6 +1243,266 @@ void ApiCreateTest::scopedHttpsRoutes()
     const auto updatedSearch = get(searchPath, QUrlQuery(u"q=marmalade&field=noteBody"_s));
     QCOMPARE(updatedSearch.status, 200);
     QCOMPARE(pageIds(updatedSearch, u"item"), QSet<QString>{newNoteId});
+}
+
+void ApiCreateTest::httpsAttachments_data()
+{
+    addLibraryBackendRows();
+}
+
+void ApiCreateTest::httpsAttachments()
+{
+    QFETCH(bool, remote);
+    HttpsLibraryFixture fixture(remote);
+    QVERIFY(fixture.prepare());
+    const auto first = u"11111111111111111111111111111111"_s;
+    const auto peer = u"22222222222222222222222222222222"_s;
+    const auto oversized = u"33333333333333333333333333333333"_s;
+    const QString firstPath = u"/v1/notes/"_s + first;
+    const QString peerPath = u"/v1/notes/"_s + peer;
+    const QString collection = firstPath + u"/attachments"_s;
+    const auto attachment = u"/attachments/"_s;
+    const auto original = u"# Field notes\n\nKeep this paragraph."_s;
+    const QString imageLink = u"![Large image](:/"_s + oversized + u')';
+    QVERIFY(fixture.addNote(first, folderId, original));
+    QVERIFY(fixture.addNote(peer, folderId, imageLink));
+
+    constexpr qint64 tooLarge = 33554433;
+    if (remote) {
+        fixture.clipper.seedItem(u"resources"_s, oversized, {{titleKey, u"large.png"_s}, {u"mime"_s, u"image/png"_s}, {u"size"_s, tooLarge}});
+    } else {
+        QVERIFY(fixture.files.mkdir(u".resource"_s));
+        QVERIFY(writeFile(fixture.files.filePath(oversized + u".md"_s),
+                          u"large.png\n\nid: %1\nmime: image/png\nfile_extension: png\ntype_: 4"_s.arg(oversized).toUtf8()));
+        QFile sparse(fixture.files.filePath(u".resource/"_s + oversized));
+        QVERIFY(sparse.open(QIODevice::WriteOnly));
+        QVERIFY(sparse.resize(tooLarge));
+    }
+
+    fixture.open();
+    QTRY_VERIFY(fixture.library.apiMetadataReady());
+    QString error;
+    const auto writer = fixture.registerWriter(error);
+    QVERIFY2(!writer.isEmpty(), qPrintable(error));
+    error = fixture.server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    FixtureHttpsClient client(fixture.listener.connectionSettings());
+    QCOMPARE(signIn(client, writer), 200);
+
+    const auto before = client.send("GET", firstPath);
+    QCOMPARE(before.status, 200);
+    QCOMPARE(before.body.value(bodyKey).toString(), original);
+    const auto tooBig = client.send("GET", peerPath + attachment + oversized);
+    QCOMPARE(tooBig.status, 413);
+    QCOMPARE(tooBig.body.value(u"code"_s).toString(), u"attachment_too_large"_s);
+    if (remote)
+        QCOMPARE(fixture.clipper.blobReads, 0);
+
+    const QByteArray bytes("Folio\nfixture\0bytes\r\n", 21);
+    const auto upload = [&](const QByteArray &key, const QByteArray &boundary, const QByteArray &content) {
+        const QByteArray multipart = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"example.txt\""
+            "\r\nContent-Type: text/plain\r\n\r\n" + content + "\r\n--" + boundary + "--\r\n";
+        return client.send("POST", collection, {}, multipart, key, before.etag, "multipart/form-data; boundary=" + boundary);
+    };
+    const auto rejected = upload("oversize-upload", "folio-oversize", QByteArray(tooLarge, 'f'));
+    QCOMPARE(rejected.status, 413);
+    QCOMPARE(rejected.body.value(u"code"_s).toString(), u"attachment_too_large"_s);
+    QCOMPARE(client.send("GET", firstPath).etag, before.etag);
+    const auto uploaded = upload("upload", "folio-fixture", bytes);
+    QCOMPARE(uploaded.status, 201);
+    const auto resourceId = uploaded.body.value(itemKey).toString();
+    QVERIFY(LibrarySource::validResourceId(resourceId));
+    QCOMPARE(uploaded.body.value(u"sizeBytes"_s).toInteger(), bytes.size());
+    QVERIFY(!uploaded.noteEtag.isEmpty());
+    const auto replay = upload("upload", "folio-fixture-retry", bytes);
+    QCOMPARE(replay.status, 201);
+    QCOMPARE(replay.body, uploaded.body);
+    QCOMPARE(replay.noteEtag, uploaded.noteEtag);
+    if (remote)
+        QCOMPARE(fixture.clipper.posts, 1);
+    else
+        QCOMPARE(QDir(fixture.files.filePath(u".resource"_s)).entryList(QDir::Files).size(), 2);
+
+    const QString link = u"[example.txt](:/"_s + resourceId + u')';
+    const auto linked = client.send("GET", firstPath);
+    QCOMPARE(linked.status, 200);
+    QCOMPARE(linked.etag, uploaded.noteEtag);
+    QCOMPARE(linked.body.value(bodyKey).toString(), original + u"\n\n" + link);
+    const auto listed = client.send("GET", collection);
+    QCOMPARE(listed.status, 200);
+    QCOMPARE(pageIds(listed), QSet<QString>{resourceId});
+    const QString resourcePath = collection + u'/' + resourceId;
+    const auto downloaded = client.send("GET", resourcePath);
+    QCOMPARE(downloaded.status, 200);
+    QCOMPARE(downloaded.bytes, bytes);
+
+    const auto peerRevision = client.send("GET", peerPath);
+    QCOMPARE(peerRevision.status, 200);
+    const QString peerBody = imageLink + u"\n\n" + link;
+    const auto saved = client.send("PATCH", peerPath, {}, QJsonDocument(QJsonObject{{bodyKey, peerBody}}).toJson(), "link-peer", peerRevision.etag);
+    QCOMPARE(saved.status, 200);
+    const auto unlinked = client.send("DELETE", resourcePath, {}, {}, "unlink", uploaded.noteEtag);
+    QCOMPARE(unlinked.status, 200);
+    QCOMPARE(unlinked.body.value(bodyKey).toString(), original + u"\n\nexample.txt");
+    QCOMPARE(client.send("GET", resourcePath).status, 404);
+    const auto preserved = client.send("GET", peerPath + attachment + resourceId);
+    QCOMPARE(preserved.status, 200);
+    QCOMPARE(preserved.bytes, bytes);
+}
+
+void ApiCreateTest::httpsTrashAndRestore_data()
+{
+    addLibraryBackendRows();
+}
+
+void ApiCreateTest::httpsTrashAndRestore()
+{
+    QFETCH(bool, remote);
+    HttpsLibraryFixture fixture(remote);
+    QVERIFY(fixture.prepare());
+    const auto parent = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto child = u"cccccccccccccccccccccccccccccccc"_s;
+    const auto note = u"11111111111111111111111111111111"_s;
+    const auto oldNote = u"22222222222222222222222222222222"_s;
+    const QString notePath = u"/v1/notes/"_s + note;
+    const QString oldNotePath = u"/v1/notes/"_s + oldNote;
+    const QString parentPath = u"/v1/notebooks/"_s + parent;
+    const QString childPath = u"/v1/notebooks/"_s + child;
+    const auto body = u"# Field notes\n\nThe original text."_s;
+    constexpr qint64 priorStamp = 1700000030000;
+    QVERIFY(fixture.addNotebook(parent, folderId));
+    QVERIFY(fixture.addNotebook(child, parent, remote ? priorStamp : 0));
+    QVERIFY(fixture.addNote(note, parent, body));
+    QVERIFY(fixture.addNote(oldNote, child, u"Already in trash."_s, priorStamp));
+    fixture.open();
+    QTRY_VERIFY(fixture.library.apiMetadataReady());
+    QString error;
+    const auto writer = fixture.registerWriter(error);
+    QVERIFY2(!writer.isEmpty(), qPrintable(error));
+    error = fixture.server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    FixtureHttpsClient client(fixture.listener.connectionSettings());
+    QCOMPARE(signIn(client, writer), 200);
+
+    const auto change = [&](const QString &path, const QByteArray &key, const QByteArray &tag) {
+        return client.send("POST", path, {}, {}, key, tag);
+    };
+    const auto trashTag = [&](const QString &id) {
+        const auto entries = client.send("GET", u"/v1/trash"_s);
+        for (const auto &entry : entries.body.value(u"items"_s).toArray()) {
+            const auto row = entry.toObject();
+            if (row.value(itemKey).toString() == id)
+                return row.value(u"etag"_s).toString().toLatin1();
+        }
+        return QByteArray();
+    };
+    const auto live = client.send("GET", notePath);
+    QCOMPARE(live.status, 200);
+    const auto trashed = change(notePath + u"/trash"_s, "note-trash", live.etag);
+    QCOMPARE(trashed.status, 200);
+    QCOMPARE(trashed.body.value(u"changedCount"_s).toInt(), 1);
+    QCOMPARE(client.send("GET", notePath).status, 404);
+    QCOMPARE(trashTag(note), trashed.etag);
+    const auto restored = change(notePath + u"/restore"_s, "note-restore", trashed.etag);
+    QCOMPARE(restored.status, 200);
+    const auto restoredNote = client.send("GET", notePath);
+    QCOMPARE(restoredNote.status, 200);
+    QCOMPARE(restoredNote.etag, restored.etag);
+    QCOMPARE(restoredNote.body.value(bodyKey).toString(), body);
+    QCOMPARE(restoredNote.body.value(u"notebookId"_s).toString(), parent);
+
+    const auto parentLive = client.send("GET", parentPath);
+    QCOMPARE(parentLive.status, 200);
+    if (remote) {
+        const auto writes = fixture.clipper.mutationRequests;
+        const auto denied = change(parentPath + u"/trash"_s, "notebook-trash", parentLive.etag);
+        QCOMPARE(denied.status, 403);
+        QCOMPARE(denied.body.value(u"code"_s).toString(), u"permission_denied"_s);
+        QVERIFY(!denied.body.contains(u"details"_s));
+        QVERIFY(!denied.bytes.contains(note.toUtf8()));
+        QVERIFY(denied.etag.isEmpty());
+        QCOMPARE(fixture.clipper.mutationRequests, writes);
+
+        const auto childTag = trashTag(child);
+        QVERIFY(!childTag.isEmpty());
+        const auto rootOnly = change(childPath + u"/restore"_s, "root-only", childTag);
+        QCOMPARE(rootOnly.status, 200);
+        QCOMPARE(rootOnly.body.value(u"changedCount"_s).toInt(), 1);
+        QCOMPARE(fixture.clipper.mutationRequests, writes + 1);
+        QCOMPARE(fixture.clipper.notes.value(oldNote).value(deletedKey).toInteger(), priorStamp);
+
+        // An older Folio release recorded a batch that included this note.
+        fixture.clipper.folders[parent].insert(deletedKey, priorStamp);
+        fixture.clipper.notes[note].insert(deletedKey, priorStamp);
+        {
+            const auto connection = u"prior-clipper-trash-batch"_s;
+            {
+                auto db = QSqlDatabase::addDatabase(u"QSQLITE"_s, connection);
+                db.setDatabaseName(fixture.directory.filePath(u"api-server/creates-v1.sqlite"_s));
+                QVERIFY(db.open());
+                QSqlQuery query(db);
+                QVERIFY(query.prepare(u"INSERT INTO trash_members (library, item, stamp, batch, parent) VALUES (?, ?, ?, ?, ?)"_s));
+                for (const auto &[id, originalParent] :
+                     {std::pair<QString, QString>{u"f"_s + parent, folderId}, std::pair<QString, QString>{u"n"_s + note, parent}}) {
+                    query.addBindValue(fixture.source.mutationIdentity());
+                    query.addBindValue(id);
+                    query.addBindValue(priorStamp);
+                    query.addBindValue(u"prior-batch"_s);
+                    query.addBindValue(originalParent);
+                    QVERIFY(query.exec());
+                }
+            }
+            QSqlDatabase::removeDatabase(connection);
+        }
+        fixture.clipper.unavailableNote = note;
+        const auto batchTag = trashTag(parent);
+        QVERIFY(!batchTag.isEmpty());
+        const auto omitted = change(parentPath + u"/restore"_s, "historical-batch", batchTag);
+        QCOMPARE(omitted.status, 403);
+        QCOMPARE(omitted.body.value(u"code"_s).toString(), u"permission_denied"_s);
+        QVERIFY(!omitted.bytes.contains(note.toUtf8()));
+        QCOMPARE(fixture.clipper.unavailableNoteReads, 1);
+        QCOMPARE(fixture.clipper.mutationRequests, writes + 1);
+        QCOMPARE(fixture.clipper.folders.value(parent).value(deletedKey).toInteger(), priorStamp);
+        QCOMPARE(fixture.clipper.notes.value(note).value(deletedKey).toInteger(), priorStamp);
+        return;
+    }
+
+    const auto parentFile = fixture.files.filePath(parent + u".md"_s);
+    const auto oldNoteFile = fixture.files.filePath(oldNote + u".md"_s);
+    const auto oldNoteBytes = readFile(oldNoteFile);
+    const auto liveParent = readFile(parentFile);
+    QVERIFY(!oldNoteBytes.isEmpty());
+    QVERIFY(!liveParent.isEmpty());
+    fixture.sync.interruptedItem = note;
+    const QString treeTrashPath = parentPath + u"/trash"_s;
+    const auto interrupted = change(treeTrashPath, "subtree-trash", parentLive.etag);
+    QCOMPARE(interrupted.status, 503);
+    QCOMPARE(interrupted.body.value(u"code"_s).toString(), u"write_unconfirmed"_s);
+    QCOMPARE(client.send("GET", parentPath).status, 503);
+    const auto appliedParent = readFile(parentFile);
+    QVERIFY(!appliedParent.isEmpty());
+    QVERIFY(appliedParent != liveParent);
+
+    fixture.sync.interruptedItem.clear();
+    const auto subtree = change(treeTrashPath, "subtree-trash", parentLive.etag);
+    QCOMPARE(subtree.status, 200);
+    QCOMPARE(subtree.body.value(u"changedCount"_s).toInt(), 3);
+    QCOMPARE(readFile(parentFile), appliedParent);
+    QCOMPARE(client.send("GET", notePath).status, 404);
+
+    const QString restorePath = parentPath + u"/restore"_s;
+    const auto restoredTree = change(restorePath, "subtree-restore", subtree.etag);
+    QCOMPARE(restoredTree.status, 200);
+    QCOMPARE(restoredTree.body.value(u"changedCount"_s).toInt(), 3);
+    const auto replay = change(restorePath, "subtree-restore", subtree.etag);
+    QCOMPARE(replay.status, 200);
+    QCOMPARE(replay.body, restoredTree.body);
+    QCOMPARE(client.send("GET", childPath).status, 200);
+    QCOMPARE(client.send("GET", notePath).body.value(bodyKey).toString(), body);
+    QCOMPARE(client.send("GET", oldNotePath).status, 404);
+    QVERIFY(!trashTag(oldNote).isEmpty());
+    QCOMPARE(readFile(oldNoteFile), oldNoteBytes);
 }
 
 int main(int argc, char **argv)
