@@ -5,7 +5,7 @@ import org.kde.kirigami as K
 import org.kde.kirigamiaddons.formcard as FormCard
 import "NotebookArtwork.js" as NotebookArtwork
 
-// The Configure Folio page (JOPL-0065), as FormCard groups (JOPL-0168). It shows Folio's own
+// The Configure Faristol page (JOPL-0065), as FormCard groups (JOPL-0168). It shows Faristol's own
 // preferences and reports changes through signals, so Main stores them at once.
 K.Page {
     id: page
@@ -109,7 +109,7 @@ K.Page {
         }
     }
 
-    title: qsTr("Configure Folio")
+    title: qsTr("Configure Faristol")
     padding: 0
     // The dialog draws the background; the cards sit on it.
     background: null
@@ -163,7 +163,7 @@ K.Page {
                 id: syncFolderSetting
                 label: qsTr("Sync folder")
                 description: !page.syncFolderEditable && page.lockedReason ? page.lockedReason
-                    : qsTr("Folio reads and saves notes here.")
+                    : qsTr("Faristol reads and saves notes here.")
                 C.Label {
                     id: syncFolderPath
                     objectName: "syncFolderPreference"

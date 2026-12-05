@@ -1,6 +1,6 @@
 # Large library budgets
 
-Folio must stay responsive with a very large Joplin library ([PRD.md](../../PRD.md),
+Faristol must stay responsive with a very large Joplin library ([PRD.md](../../PRD.md),
 requirement 7, Large libraries). This page records the budgets, the benchmark that measures
 them, and the baseline on `main`. The scale tickets JOPL-0208 to JOPL-0212 use this benchmark
 to show their progress. Change a budget only with the product owner.
@@ -41,11 +41,11 @@ the largest notebook and the 5 MB note.
 
 `tests/bench/run-large-library.sh` makes a new temporary directory, generates the library in it,
 reads every file once so the file cache is warm, runs the benchmark, and deletes the directory.
-The benchmark is `tests/bench/tst_large_library.qml`, run by the `folio-large-library-bench`
-harness (`tests/bench/largelibrarybench.cpp`). The harness keeps Folio's settings in the
+The benchmark is `tests/bench/tst_large_library.qml`, run by the `faristol-large-library-bench`
+harness (`tests/bench/largelibrarybench.cpp`). The harness keeps Faristol's settings in the
 temporary directory and sends every network request to a closed local port.
 
-The benchmark opens Folio's main window offscreen on a 1920 x 1080 screen, with the software
+The benchmark opens Faristol's main window offscreen on a 1920 x 1080 screen, with the software
 renderer and the basic render loop, so every frame is drawn on the GUI thread. It opens the
 window as the app does, through `WindowStartup` (JOPL-0229): a small progress window shows at
 once, and after its first frame the main window builds between event loop turns. Creating the
@@ -67,7 +67,7 @@ slices of about 10 ms. It then measures:
 A stall is the longest time in which a 5 ms timer on the GUI thread did not run. Each result
 prints as soon as it is measured, with its budget, as PASS, FAIL or INFO (no budget). A summary
 follows at the end. The benchmark exits nonzero when a budget fails or a step does not finish
-within `FOLIO_BENCH_STEP_LIMIT` seconds (default 1800).
+within `FARISTOL_BENCH_STEP_LIMIT` seconds (default 1800).
 
 Limits of the method:
 
@@ -85,9 +85,9 @@ cmake --build --preset dev --parallel 2
 # The dev test preset excludes the "benchmark" label; run it by label.
 ctest --test-dir build/dev -L benchmark --output-on-failure
 # A smaller library: 0.2 is 20,000 notes and 400 MB.
-FOLIO_BENCH_SCALE=0.2 ctest --test-dir build/dev -L benchmark --output-on-failure
+FARISTOL_BENCH_SCALE=0.2 ctest --test-dir build/dev -L benchmark --output-on-failure
 # Or directly, with a scale and a seed:
-sh tests/bench/run-large-library.sh build/dev/tests/folio-large-library-bench 0.2 207
+sh tests/bench/run-large-library.sh build/dev/tests/faristol-large-library-bench 0.2 207
 ```
 
 On a shared machine, limit its memory, for example with
@@ -139,7 +139,7 @@ On 4 December 2026, three isolated runs at `acfe9d2e629fb04308cd71fd058de9dba87d
 used the dev build with Qt 6.10.2. Every run used scale `0.002`, seed `207`, and the same
 offscreen KDE controls and software rendering as the Wave 17 reference. The runner generated a
 fresh 200-note, 10-notebook fixture with 40 resources and a 5 MB note for each run. Both starts
-had a warm OS file cache and warmed QML. The first start had fresh Folio metadata and a fresh
+had a warm OS file cache and warmed QML. The first start had fresh Faristol metadata and a fresh
 search index. The second reused both. Search ran after the index reported completion.
 The shared heavy-work lock serialized the runs. Each run recorded a two-CPU quota and a
 3 GiB memory cap.

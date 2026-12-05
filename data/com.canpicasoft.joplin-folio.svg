@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <title>Joplin Folio</title>
-  <rect x="7" y="4" width="50" height="56" rx="6" fill="#723746"/>
-  <path d="M17 4h34a6 6 0 0 1 6 6v31H17z" fill="#e9a58f"/>
-  <path d="M17 35 33 4h9L23 41h-6zm16 6L52 4q5 1 5 7L42 41z" fill="#723746"/>
-  <path d="M19 48h23m-23 5h16" fill="none" stroke="#f8e4d7" stroke-width="2.5" stroke-linecap="round"/>
-</svg>

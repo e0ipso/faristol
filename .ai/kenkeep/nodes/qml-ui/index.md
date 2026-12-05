@@ -10,7 +10,7 @@
 _None._
 
 ## Conventions (how we build)
-- Open [**Read and write stored Folio settings with value() and setValue()**](practice-read-and-write-folio-settings-explicitly.md) to learn about: Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values. #settings #qml #persistence
+- Open [**Read and write stored Faristol settings with value() and setValue()**](practice-read-and-write-faristol-settings-explicitly.md) to learn about: Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values. #settings #qml #persistence
 - Open [**Keep the import wizard a Qt Quick Controls Dialog**](practice-keep-the-import-wizard-a-qt-quick-controls-dialog.md) to learn about: FormCardDialog and Kirigami.Dialog drop the title-bar close button that JOPL-0167 relies on. #qml #kde #dialog #import
 - Open [**Qt's QML JavaScript engine lacks some modern JS features**](practice-qml-javascript-engine-limits.md) to learn about: QML JS lacks flat/flatMap, matchAll, regex lookbehind and Unicode property classes; .pragma library scripts cannot see Qt.ColorScheme. #qml #javascript #qt6 #regex #testing
 - Open [**Store a typed SpinBox value when editing finishes**](practice-store-typed-spinbox-values-when-editing-finishes.md) to learn about: The KDE desktop SpinBox applies each typed prefix as its value; store typed values on editingFinished. #qml #kde #spinbox #settings
@@ -34,7 +34,7 @@ _None yet._
 - Open [**Wait one frame before focusing an InlineMessage action button**](practice-wait-a-frame-before-focusing-an-inlinemessage-action.md) — Kirigami InlineMessage places its action buttons (ActionToolBar) on the next frame; focus them after frameSwapped.
 ### #settings
 - Open [**Store a typed SpinBox value when editing finishes**](practice-store-typed-spinbox-values-when-editing-finishes.md) — The KDE desktop SpinBox applies each typed prefix as its value; store typed values on editingFinished.
-- Open [**Read and write stored Folio settings with value() and setValue()**](practice-read-and-write-folio-settings-explicitly.md) — Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values.
+- Open [**Read and write stored Faristol settings with value() and setValue()**](practice-read-and-write-faristol-settings-explicitly.md) — Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values.
 - Open [**Build FormCard settings rows from AbstractFormDelegate with real controls**](practice-build-formcard-settings-rows-from-abstractformdelegate.md) — Stock FormCard spin/combo delegates leave the control unnamed; Setting rows hold real named controls.
 ### #accessibility
 - Open [**Announcer speaks status text that stays shown past one event-loop turn**](../accessibility/map-announcer-speaks-status-text-that-stays-shown.md) — src/Announcer.qml speaks a target's name via the shared AnnouncementQueue; same-turn messages join, and text cleared in one turn is never spoken.
@@ -68,7 +68,7 @@ _None yet._
 - Open [**QML tests run on Qt's offscreen platform**](../qml-testing/map-qml-tests-run-on-the-offscreen-platform.md) — ctest runs QML tests with QT_QPA_PLATFORM=offscreen: an 800 x 800 px screen, and StandardKey.Preferences is not KDE's Configure key.
 - Open [**Put a note drag source under its row, not over it**](practice-put-note-drag-sources-under-the-row.md) — A DragHandler takes every press it sees, so NoteDragSource sits under the row at z: -1; offscreen tests send the drop with dragMimeData.
 ### #persistence
-- Open [**Read and write stored Folio settings with value() and setValue()**](practice-read-and-write-folio-settings-explicitly.md) — Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values.
+- Open [**Read and write stored Faristol settings with value() and setValue()**](practice-read-and-write-faristol-settings-explicitly.md) — Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values.
 ### #qt6
 - Open [**Keep text positions, not QTextBlock handles, across document edits**](../editor-rendering/practice-keep-text-positions-not-qtextblock-handles-across-edits.md) — Removing a block separator next to a table frame invalidates a held QTextBlock; MarkdownDocument keeps a position and finds the block again.
 - Open [**MarkdownDocument registers each note image under two resource names**](../editor-rendering/map-markdowndocument-registers-images-under-two-resource-names.md) — Qt Quick sizes a TextEdit image by its name resolved against baseUrl, but QTextImageHandler paints ":/id" as qrc:/id; add both.

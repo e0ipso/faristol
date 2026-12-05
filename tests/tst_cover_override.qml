@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/NotebookArtwork.js" as NotebookArtwork
 import "../src/Sample.js" as Sample
 
@@ -20,7 +20,7 @@ TestCase {
 
     property var win
     property string syncFolder: ""
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     readonly property string folderId: "22222222222222222222222222222222"
     readonly property string archiveId: "33333333333333333333333333333333"
@@ -97,7 +97,7 @@ TestCase {
             win.destroy()
         if (source === "folder")
             fixture.setSetting("Connection/syncFolder", syncFolder)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         if (source === "service") {
             service.connectLibrary("fixture", fixture.port)
@@ -154,7 +154,7 @@ TestCase {
     }
 
     function cardArtwork(title) {
-        const jacket = findVisibleItem(card(title), item => item instanceof Folio.Jacket)
+        const jacket = findVisibleItem(card(title), item => item instanceof Faristol.Jacket)
         verify(jacket, title)
         return artworkOf(jacket)
     }
@@ -297,7 +297,7 @@ TestCase {
     function openFixtureLibrary() {
         if (win)
             win.destroy()
-        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         tryCompare(win, "librarySource", "fixture")
     }
@@ -338,7 +338,7 @@ TestCase {
         picker.importImage(original)
         compare(picker.importError, "")
         tryCompare(picker, "visible", false)
-        let jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Folio.Jacket)
+        let jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Faristol.Jacket)
         tryCompare(jacket, "imageReady", true)
         const imported = jacket.imageSource.toString()
         verify(imported !== original.toString(), "The cover has its own local copy")
@@ -348,7 +348,7 @@ TestCase {
         wait(0)
         verify(backend.restartScratchpadFixture(false))
         openFixtureLibrary()
-        jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Folio.Jacket)
+        jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Faristol.Jacket)
         tryCompare(jacket, "imageReady", true)
         compare(jacket.imageSource.toString(), imported)
 
@@ -368,12 +368,12 @@ TestCase {
         choice.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Return)
         tryCompare(picker, "visible", false)
-        const personalJacket = findVisibleItem(card("Personal"), item => item instanceof Folio.Jacket)
+        const personalJacket = findVisibleItem(card("Personal"), item => item instanceof Faristol.Jacket)
         tryCompare(personalJacket, "imageReady", true)
         compare(personalJacket.imageSource.toString(), imported)
 
         cardAction("🦐 Work", "resetCover")
-        jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Folio.Jacket)
+        jacket = findVisibleItem(card("🦐 Work"), item => item instanceof Faristol.Jacket)
         tryCompare(jacket, "imageReady", false)
         compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
         compare(personalJacket.imageSource.toString(), imported)

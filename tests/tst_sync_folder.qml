@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
 import QtQuick.Controls as Controls
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/AnnouncementQueue.js" as AnnouncementQueue
 
 // Reading a Joplin sync folder as the library (JOPL-0101) and saving notes into it (JOPL-0102).
@@ -19,9 +19,9 @@ TestCase {
     // qmllint enable unqualified
 
     property var win
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
-    // Text that must never reach a message: file contents stay out of what Folio shows.
+    // Text that must never reach a message: file contents stay out of what Faristol shows.
     readonly property string secret: "SECRET-MARKER-5b2e"
 
     readonly property string travel: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -151,7 +151,7 @@ TestCase {
         files["temp/" + "9999999999999999999999999999999a.md"] = note("9999999999999999999999999999999a", travel, "In temp", "x", "2026-11-01T10:00:00.000Z", {})
         files["notes/" + "8888888888888888888888888888888a.md"] = note("8888888888888888888888888888888a", travel, "In notes", "x", "2026-11-01T10:00:00.000Z", {})
         files["README.md"] = "Not an item"
-        files[packing + ".md.folio-tmp"] = note(packing, travel, "Temporary", "x", "2026-11-01T10:00:00.000Z", {})
+        files[packing + ".md.faristol-tmp"] = note(packing, travel, "Temporary", "x", "2026-11-01T10:00:00.000Z", {})
         for (const name of Object.keys(files))
             fixture.writeSyncFile(path, name, files[name])
         return path
@@ -402,7 +402,7 @@ TestCase {
         compare(fixture.syncFolderSnapshot(path), before)
     }
 
-    // JOPL-0137: each folder note says why Folio cannot edit it.
+    // JOPL-0137: each folder note says why Faristol cannot edit it.
     function test_readOnlyReasons() {
         const path = libraryFolder()
         const library = load(path)
@@ -456,7 +456,7 @@ TestCase {
         return load(path)
     }
 
-    // A note as Joplin Desktop writes it, with a key Folio does not know, escaped and empty
+    // A note as Joplin Desktop writes it, with a key Faristol does not know, escaped and empty
     // values, and resource references in the body.
     function richNote() {
         return item("Packing list", "# Packing\n\n![photo](:/" + resource + ")\n\n[Ticket](:/" + route + ")", {
@@ -529,7 +529,7 @@ TestCase {
         verify(modified(path, name) > secondTime)
 
         const library = reload(path)
-        compare(failures.count, 0, "Folio reads its own file as a valid item")
+        compare(failures.count, 0, "Faristol reads its own file as a valid item")
         compare(library.notes.find(row => row.id === packing).title, "Packing list, final")
         compare(loaded(packing).body, body)
     }
@@ -555,7 +555,7 @@ TestCase {
         compare(saves.count, 1)
     }
 
-    function test_refusesNotesFolioMustNotWrite() {
+    function test_refusesNotesFaristolMustNotWrite() {
         const path = libraryFolder()
         const before = fixture.syncFolderSnapshot(path)
         load(path)
@@ -644,7 +644,7 @@ TestCase {
         compare(failures.count, 2)
         verify(failures.signalArguments[0][0].indexOf("Your draft stays available") >= 0, failures.signalArguments[0][0])
         compare(fixture.readSyncFile(path, name), before)
-        compare(tempEntries(path), [], "Folio removes its temporary files")
+        compare(tempEntries(path), [], "Faristol removes its temporary files")
         compare(Object.keys(fixture.syncFolderSnapshot(path)).filter(entry => entry.endsWith(".md")), items)
 
         // Retrying the unconfirmed new note writes one note, not two.
@@ -787,7 +787,7 @@ TestCase {
         return cache
     }
 
-    // Closes the open folder, as quitting Folio does, by opening an empty one.
+    // Closes the open folder, as quitting Faristol does, by opening an empty one.
     function closeFolder() {
         // The open folder's body read ends first, so each read reports its end once.
         tryCompare(searchDone, "count", 1, 20000)
@@ -798,7 +798,7 @@ TestCase {
     }
 
     // JOPL-0211: a warm start shows the cached library at once, and the background check then
-    // applies the files that changed, arrived or went while Folio was closed.
+    // applies the files that changed, arrived or went while Faristol was closed.
     function test_warmStartAppliesChangesMadeWhileClosed() {
         const path = libraryFolder()
         const cold = load(path)
@@ -836,7 +836,7 @@ TestCase {
     }
 
     // JOPL-0211: an unchanged folder opens from the cache with the same rows as a full read, and
-    // Folio never writes to the sync folder for the cache.
+    // Faristol never writes to the sync folder for the cache.
     function test_warmStartMatchesAFullRead() {
         const path = libraryFolder()
         const cold = load(path)
@@ -885,7 +885,7 @@ TestCase {
         // No message tells of the cache; only the skipped files are reported, as on every read.
         compare(failures.count, coldFailures)
         for (const args of failures.signalArguments)
-            verify(args[0].startsWith("Folio skipped"), args[0])
+            verify(args[0].startsWith("Faristol skipped"), args[0])
 
         // The read wrote a sound cache again: the next start shows every row at once.
         waitForMetadataCache(path, damaged)
@@ -1018,7 +1018,7 @@ TestCase {
         // into a SignalSpy while measuring the GUI thread.
         recordReadySignal = false
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         const status = control("libraryLoading")
         verify(status.visible, "The status shows while the folder loads")
@@ -1071,7 +1071,7 @@ TestCase {
 
     function test_replacedFolderReadClearsLoadingStatus() {
         const path = largeFolder()
-        // Recording starts before the window opens, as the screen reader is there before Folio.
+        // Recording starts before the window opens, as the screen reader is there before Faristol.
         fixture.recordAnnouncements(true)
         openFolderWindow(libraryFolder())
         const spoken = () => fixture.announcements().filter(entry => entry.message.startsWith("Loading the sync folder")).length
@@ -1095,7 +1095,7 @@ TestCase {
         const path = libraryFolder()
         fixture.clearSettings()
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.librarySource, "folder")
         // The folder is read after Main finishes opening it.
@@ -1137,7 +1137,7 @@ TestCase {
             win.destroy()
             win = null
             fixture.setSetting("Connection/syncFolder", path)
-            win = folio.createObject(test)
+            win = faristol.createObject(test)
             tryVerify(() => win.books.count > 0)
             compare(win.books.rows().map(book => book.id), expected[order].books, order + " stored notebooks")
             compare(win.notes.rows().map(row => row.id), expected[order].notes, order + " stored notes")
@@ -1152,7 +1152,7 @@ TestCase {
         const path = libraryFolder()
         fixture.clearSettings()
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         // The search index holds the bodies once the folder's load finishes (JOPL-0209).
         tryVerify(() => win.books.count > 0)
@@ -1188,7 +1188,7 @@ TestCase {
     }
 
     // Orca can drop the second of two separate announcements. When the statuses appear together
-    // Folio speaks them as one. An unavailable index has its own status.
+    // Faristol speaks them as one. An unavailable index has its own status.
     function test_searchLoadingAnnouncements(data) {
         const path = libraryFolder()
         fixture.clearSettings()
@@ -1196,7 +1196,7 @@ TestCase {
         if (!data.indexReady)
             verify(fixture.lockSearchIndex(true))
         workerHold.enabled = true
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         tryCompare(listed, "count", 1)
         workerHold.enabled = false
@@ -1324,7 +1324,7 @@ TestCase {
     function openFolderWindow(path) {
         fixture.clearSettings()
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -1366,7 +1366,7 @@ TestCase {
         let reader
         tryVerify(() => !!(reader = findVisibleItem(control("readerScroll"), item => item.objectName === "noteBody")
                            ) && reader.links.length === 1)
-        compare(reader.links[0].href, "folio-tag:gear", "The tag inside code is not a link")
+        compare(reader.links[0].href, "faristol-tag:gear", "The tag inside code is not a link")
         for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
             keyClick(Qt.Key_Tab)
         compare(win.activeFocusItem.objectName, "readerLink")
@@ -1496,7 +1496,7 @@ TestCase {
             keyClick(Qt.Key_Return)
             tryVerify(() => !dialog.busy && dialog.problem.length > 0)
             verify(dialog.opened)
-            verify(dialog.problem.includes("Folio could not save the notebook to the sync folder."), dialog.problem)
+            verify(dialog.problem.includes("Faristol could not save the notebook to the sync folder."), dialog.problem)
             compare(field.text, title)
             verify(!field.readOnly)
             compare(win.books.count, bookCount)
@@ -1529,7 +1529,7 @@ TestCase {
         mouseClick(visibleControl("editNoteAction"))
         const body = control("draftBody")
         tryCompare(body, "activeFocus", true)
-        const edited = win.current.body + "\n\nEdited in Folio."
+        const edited = win.current.body + "\n\nEdited in Faristol."
         body.text = edited
         saveDraftWithShortcut()
         tryVerify(() => !win.editing && !win.pending, 5000, win.problem)
@@ -1555,14 +1555,14 @@ TestCase {
         compare(property(createdText, "parent_id"), travel)
         verify(win.notes.rows().some(row => row.id === created.id))
 
-        // Another writer changes the note while Folio edits it: Reload shows the current version.
+        // Another writer changes the note while Faristol edits it: Reload shows the current version.
         win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
         tryVerify(() => win.current?.id === packing && !win.pending)
         mouseClick(visibleControl("editNoteAction"))
         tryCompare(body, "activeFocus", true)
         body.text = "My draft"
         const outside = fixture.readSyncFile(path, name)
-            .replace("Edited in Folio.", "Changed by Joplin.")
+            .replace("Edited in Faristol.", "Changed by Joplin.")
             .replace(/^updated_time: .*$/m, "updated_time: 2030-01-01T00:00:00.000Z")
         fixture.writeSyncFile(path, name, outside)
         const before = fixture.syncFolderSnapshot(path)
@@ -1682,7 +1682,7 @@ TestCase {
         win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
         tryVerify(() => win.current?.id === packing && !win.pending)
         verify(!win.canEdit)
-        const text = "Folio does not edit notes in this library."
+        const text = "Faristol does not edit notes in this library."
         compare(win.readOnlyText, text)
         const notice = visibleControl("readOnlyNotice")
         compare(notice.text, text)
@@ -1769,7 +1769,7 @@ TestCase {
         fixture.clearSettings()
     }
 
-    // JOPL-0184: a video larger than 32 MiB in .resource/<id> plays from a session copy. Folio
+    // JOPL-0184: a video larger than 32 MiB in .resource/<id> plays from a session copy. Faristol
     // copies the file without reading it into memory and leaves it as it is. An image that large
     // still shows the placeholder.
     function test_folderLargeAttachments() {

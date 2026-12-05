@@ -17,7 +17,7 @@ kk_relates_to:
 kk_depends_on: []
 kk_confidence: high
 ---
-Configure Folio (`src/ConfigurePage.qml`) is a kirigami-addons FormCard page. Its rows use the local `Setting` component, a `FormCard.AbstractFormDelegate` that shows the setting name and a one-sentence description and holds a real QQC2 control (`C.SpinBox`, `C.ComboBox` and so on) in its `control` slot.
+Configure Faristol (`src/ConfigurePage.qml`) is a kirigami-addons FormCard page. Its rows use the local `Setting` component, a `FormCard.AbstractFormDelegate` that shows the setting name and a one-sentence description and holds a real QQC2 control (`C.SpinBox`, `C.ComboBox` and so on) in its `control` slot.
 
 Do not replace these rows with the stock `FormSpinBoxDelegate` or `FormComboBoxDelegate`. Those delegates do not give their inner control an `Accessible.name`, so Orca reads the focused spin box or combo box without a name.
 

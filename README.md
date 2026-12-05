@@ -1,16 +1,16 @@
-# Joplin Folio
+# Faristol
 
-**Your Joplin notebooks, at home on KDE Plasma.** Browse a shelf of notebook covers, play a clip inside a note, or sit down to write. Folio works offline with your local Joplin sync folder. No Folio account required.
+**Your Joplin notebooks, at home on KDE Plasma.** Browse a shelf of notebook covers, play a clip inside a note, or sit down to write. Faristol works offline with your local Joplin sync folder. No Faristol account required.
 
-[![Watch the one-minute Folio film. A video plays inside a Joplin note on Linux KDE.](docs/media/folio-showcase-poster.webp)](docs/media/folio-showcase.mp4?raw=true)
+[![Watch the one-minute Faristol film. A video plays inside a Joplin note on Linux KDE.](docs/media/faristol-showcase-poster.webp)](docs/media/faristol-showcase.mp4?raw=true)
 
-**[Watch the film · 1 min](docs/media/folio-showcase.mp4?raw=true)** · **[Get Folio for Linux](#install-folio)** · **[Connect your AI assistant](#connect-the-ai-assistant-of-your-choice)**
+**[Watch the film · 1 min](docs/media/faristol-showcase.mp4?raw=true)** · **[Get Faristol for Linux](#install-faristol)** · **[Connect your AI assistant](#connect-the-ai-assistant-of-your-choice)**
 
 ## Pick a shelf. Find the line.
 
 Recognise a notebook by its cover, follow the shelves into a project, or use **Resume** to return to the last note you read. Remember a phrase but forget where you wrote it? Press **Ctrl+K** to search across notebooks and preview the matching note.
 
-[![Six patterned notebook covers beside a full-text search for “chrome”. The result opens a preview of Studio notes.](docs/media/folio-shelf-search.webp)](docs/media/folio-shelf-search.webp)
+[![Six patterned notebook covers beside a full-text search for “chrome”. The result opens a preview of Studio notes.](docs/media/faristol-shelf-search.webp)](docs/media/faristol-shelf-search.webp)
 
 Give a notebook a cover you’ll recognise. Right-click its card on the shelf, choose **Change cover…**, then **Import image…**. Pick a PNG, JPEG, or WebP to use it on the shelf.
 
@@ -22,7 +22,7 @@ Give a notebook a cover you’ll recognise. Right-click its card on the shelf, c
 
 Press **F2** and edit the note where you read it. Format a heading, make a list, or add a link with the toolbar. **Ctrl+S** saves your work as Markdown in Joplin.
 
-[![Studio notes in the visual editor with an italic blockquote and a CSS code block with a blue left edge. Beside it, the dark reader shows Chromatic study.](docs/media/folio-editor-reader.webp)](docs/media/folio-editor-reader.webp)
+[![Studio notes in the visual editor with an italic blockquote and a CSS code block with a blue left edge. Beside it, the dark reader shows Chromatic study.](docs/media/faristol-editor-reader.webp)](docs/media/faristol-editor-reader.webp)
 
 | Visual editor | Light reader | Dark reader |
 | --- | --- | --- |
@@ -30,26 +30,26 @@ Press **F2** and edit the note where you read it. Format a heading, make a list,
 
 ## Open the proof. Make room.
 
-Play a video inside the note or open an attachment in its usual desktop app. Here, a print proof opens in Okular. Back in Folio, the note fits into a narrow window beside your other work.
+Play a video inside the note or open an attachment in its usual desktop app. Here, a print proof opens in Okular. Back in Faristol, the note fits into a narrow window beside your other work.
 
 <picture>
-  <source media="(prefers-reduced-motion: no-preference)" srcset="docs/media/folio-proof-and-resize.webp">
-  <img src="docs/media/folio-print-proof.webp" alt="Folio opens the Chroma print proof in Okular. The Folio window then narrows around the illustrated note.">
+  <source media="(prefers-reduced-motion: no-preference)" srcset="docs/media/faristol-proof-and-resize.webp">
+  <img src="docs/media/faristol-print-proof.webp" alt="Faristol opens the Chroma print proof in Okular. The Faristol window then narrows around the illustrated note.">
 </picture>
 
 ![The Warranty papers note with Open buttons beside a PDF and an OpenDocument attachment](docs/screenshots/attachments.png)
 
 ## Connect the AI assistant of your choice
 
-“What colour is the type in Studio notes?” In the film, the assistant reads the note and finds **Acid lime**. Ask it to change the entry to **Coral**, then open the same table in Folio to see the edit.
+“What colour is the type in Studio notes?” In the film, the assistant reads the note and finds **Acid lime**. Ask it to change the entry to **Coral**, then open the same table in Faristol to see the edit.
 
-[![The demo assistant reads “Acid lime” and updates the type colour to “Coral”. A matching outline marks “Coral” in the Folio note.](docs/media/folio-assistant-edit.webp)](docs/media/folio-assistant-edit.webp)
+[![The demo assistant reads “Acid lime” and updates the type colour to “Coral”. A matching outline marks “Coral” in the Faristol note.](docs/media/faristol-assistant-edit.webp)](docs/media/faristol-assistant-edit.webp)
 
-Use an assistant that can call Folio’s HTTPS API. You choose the notebook it can read, grant write access when you want edits, and revoke access from Folio. The connection is optional.
+Use an assistant that can call Faristol’s HTTPS API. You choose the notebook it can read, grant write access when you want edits, and revoke access from Faristol. The connection is optional.
 
 ### Start or stop the HTTPS server
 
-Open **Configure Folio… → API Server** and select **Use current library**. For an assistant on this computer, leave the listen address at `127.0.0.1` and click **Start**. Once the HTTPS address appears, export the connection settings for your assistant. Click **Stop** here to take the API offline.
+Open **API Server** in settings (**Ctrl+Shift+,**) and select **Use current library**. For an assistant on this computer, leave the listen address at `127.0.0.1` and click **Start**. Once the HTTPS address appears, export the connection settings for your assistant. Click **Stop** here to take the API offline.
 
 | Ready to start | Listening on this computer |
 | --- | --- |
@@ -65,21 +65,25 @@ Under **Registered clients**, click **Create client…**, name the assistant, an
 
 Save the client ID and one-time secret in your runner’s credential store. The runner exchanges them for an OAuth access token over HTTPS. Return to this screen to edit the grant, rotate the secret, or revoke access.
 
-**[Set up an assistant connection](docs/api/connection-setup.md)** · [Folio API skill for your runner](skills/folio-api/SKILL.md)
+**[Set up an assistant connection](docs/api/connection-setup.md)** · [Faristol API skill for your runner](skills/faristol-api/SKILL.md)
 
 ### Connect a read-only MCP client
 
-MCP is off by default. In **Configure Folio… → API Server**, select **Enable MCP Server**, copy the MCP URL, and approve a notebook when the client requests access. Turning MCP off revokes its access while HTTPS API clients stay connected. [Connect a local MCP client](docs/api/connect-mcp.md)
+MCP is off by default. Open settings (**Ctrl+Shift+,**), choose **API Server**, select **Enable MCP Server**, copy the MCP URL, and approve a notebook when the client requests access. Turning MCP off revokes its access while HTTPS API clients stay connected. [Connect a local MCP client](docs/api/connect-mcp.md)
 
-## Install Folio
+| MCP switched off | MCP listening on loopback |
+| --- | --- |
+| ![Faristol’s MCP settings with Enable MCP Server unchecked](docs/screenshots/mcp-off.png) | ![Enable MCP Server checked with the local MCP URL and Copy MCP URL button](docs/screenshots/mcp-on.png) |
 
-Download the x86-64 package for your distribution from [GitHub Releases](https://github.com/e0ipso/joplin-folio/releases). From the download directory, run the matching command.
+## Install Faristol
+
+The current launcher lists the app as **Faristol**, and its packages use the name `faristol`. Download the x86-64 package for your distribution from [GitHub Releases](https://github.com/e0ipso/faristol/releases). From the download directory, run the matching command.
 
 | Distribution | Install command |
 | --- | --- |
-| Kubuntu 26.04 | `sudo apt install ./joplin-folio_*.deb` |
-| Fedora 44 | `sudo dnf install ./joplin-folio-*.rpm` |
-| Arch Linux | `sudo pacman -U joplin-folio-*.pkg.tar.zst` |
+| Kubuntu 26.04 | `sudo apt install ./faristol_*.deb` |
+| Fedora 44 | `sudo dnf install ./faristol-*.rpm` |
+| Arch Linux | `sudo pacman -U faristol-*.pkg.tar.zst` |
 
 ### Flatpak on KDE Plasma
 
@@ -88,35 +92,35 @@ The upstream x86-64 Flatpak uses KDE Platform 6.11. [Build and install the local
 ## Use
 
 1. In Joplin Desktop, open **Tools → Options** on Linux or Windows, or **Joplin → Preferences** on macOS. Find the folder listed for the **File system** synchronisation target. [Joplin configuration guide](https://joplinapp.org/help/apps/config_screen)
-2. Launch Folio, click **Choose sync folder…** and select that folder. Your notebooks appear on the shelf. Folio remembers the folder, your display settings and the last note you read in each library.
+2. Launch Faristol, click **Choose sync folder…** and select that folder. Your notebooks appear on the shelf. Faristol remembers the folder, your display settings and the last note you read in each library.
 
-You can change libraries in **Configure Folio…** (**Ctrl+Shift+,**). In the Flatpak, choose the sync folder through KDE's folder chooser. Folio remembers the access granted by the desktop portal across restarts. If Folio asks for the folder again, reconnect its drive if needed and use **Choose sync folder…** to select the original folder again.
+You can change libraries in settings (**Ctrl+Shift+,**). In the Flatpak, choose the sync folder through KDE's folder chooser. Faristol remembers the access granted by the desktop portal across restarts. If Faristol asks for the folder again, reconnect its drive if needed and use **Choose sync folder…** to select the original folder again.
 
 To bring in a Markdown or Word document as a note, press **Ctrl+I** to open the import wizard and click **Choose File…**. The Flatpak includes Pandoc 3.14 for Word (`.docx`) import. For a native install, install Pandoc on the host for Word import.
 
 | Open your Joplin library | Import a document |
 | --- | --- |
-| ![Folio’s first-run screen with the Choose sync folder button](docs/screenshots/first-run.png) | ![The import wizard with a document selected and its format detected as Markdown](docs/screenshots/import-file-chosen.png) |
+| ![Faristol’s first-run screen with the Choose sync folder button](docs/screenshots/first-run.png) | ![The import wizard with a document selected and its format detected as Markdown](docs/screenshots/import-file-chosen.png) |
 
 <details>
 <summary>Connect through Joplin Desktop’s Web Clipper service</summary>
 
-Enable the service in Joplin Desktop’s **Web Clipper** settings. In Folio, choose **Connect to Joplin service** and enter the token shown in Joplin. The default port is 41184. Folio keeps the token only for the current session. Choose **Disconnect** to return to the sync folder.
+Enable the service in Joplin Desktop’s **Web Clipper** settings. In Faristol, choose **Connect to Joplin service** and enter the token shown in Joplin. The default port is 41184. Faristol keeps the token only for the current session. Choose **Disconnect** to return to the sync folder.
 
 </details>
 
 <details>
 <summary>Try a draft in Scratchpad</summary>
 
-Open **Scratchpad** to write outside your Joplin library. The Flatpak keeps Scratchpad notes and attachments in durable app-private storage under `~/.var/app/com.canpicasoft.joplin-folio/data/`, with its settings under `~/.var/app/com.canpicasoft.joplin-folio/config/`.
+Open **Scratchpad** to write outside your Joplin library. The Flatpak keeps Scratchpad notes and attachments in durable app-private storage under `~/.var/app/com.canpicasoft.faristol/data/`, with its settings under `~/.var/app/com.canpicasoft.faristol/config/`.
 
-Native installs keep Scratchpad notes and attachments in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Folio. If the system clears that directory, Scratchpad opens empty.
+Native installs keep Scratchpad notes and attachments in a private `faristol-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Faristol. If the system clears that directory, Scratchpad opens empty.
 
 </details>
 
 ## Build and run
 
-Build with a C++20 compiler, CMake 3.25+, Qt 6.10+, OpenSSL 3+ and the KDE Extra CMake Modules 6 and Kirigami 6 development packages. Install the Qt development files for Widgets, Quick, Quick Controls, QML, Network, HTTP Server, WebSockets, DBus, SQL and Quick Test. Folio uses OpenSSL's development files to build certificate generation and Qt's OpenSSL backend to serve HTTPS.
+Build with a C++20 compiler, CMake 3.25+, Qt 6.10+, OpenSSL 3+ and the KDE Extra CMake Modules 6 and Kirigami 6 development packages. Install the Qt development files for Widgets, Quick, Quick Controls, QML, Network, HTTP Server, WebSockets, DBus, SQL and Quick Test. Faristol uses OpenSSL's development files to build certificate generation and Qt's OpenSSL backend to serve HTTPS.
 
 Install the QML runtime modules for Qt Quick, Controls, Dialogs, Layouts, QtMultimedia, QtTest, Kirigami, the KDE desktop style and kirigami-addons 1.11+ FormCard (`org.kde.kirigamiaddons.formcard`). CMake checks for FormCard and QtMultimedia when it configures.
 
@@ -124,14 +128,14 @@ Install the QML runtime modules for Qt Quick, Controls, Dialogs, Layouts, QtMult
 cmake --preset dev
 cmake --build --preset dev --parallel
 ctest --preset dev
-./build/dev/bin/joplin-folio
+./build/dev/bin/faristol
 ```
 
 To install the app, icon, launcher and AppStream metadata for your user, run `cmake --install build/dev --prefix "$HOME/.local"` and make sure `~/.local/bin` is on your session's PATH.
 
 ## Packaging
 
-The CI matrix builds the three native packages listed under [Install Folio](#install-folio).
+The CI matrix builds the three native packages listed under [Install Faristol](#install-faristol).
 
 Build and check all three packages locally with Docker and jq.
 
@@ -139,11 +143,11 @@ Build and check all three packages locally with Docker and jq.
 packaging/scripts/container-check.sh --version "$(jq -r .version package.json)" --output out/packages
 ```
 
-Set `FOLIO_COMPILER_CACHE` to a host directory to reuse C++ compilation results across
+Set `FARISTOL_COMPILER_CACHE` to a host directory to reuse C++ compilation results across
 local package builds. The build logs report cache hits. GitHub Actions caches compiler
 results for the desktop and each package format, and runs two CTest entries at a time.
 
-Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Folio in a clean container. Set `FOLIO_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FOLIO_PACKAGE_JOBS=2` to limit local resource use.
+Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Faristol in a clean container. Set `FARISTOL_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FARISTOL_PACKAGE_JOBS=2` to limit local resource use.
 
 ### Build the Flatpak
 
@@ -151,9 +155,9 @@ Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to chec
 
 ## License
 
-You may redistribute or modify Joplin Folio under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text of version 3.
+You may redistribute or modify Faristol under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text of version 3.
 
-The [AppStream metadata](data/com.canpicasoft.joplin-folio.metainfo.xml) is available under `CC0-1.0`.
+The [AppStream metadata](data/com.canpicasoft.faristol.metainfo.xml) is available under `CC0-1.0`.
 
 The showcase uses “Funky Chunk” by Kevin MacLeod, edited for duration and mixed with sound effects. [Track credit](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500054) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
@@ -161,11 +165,11 @@ The showcase uses “Funky Chunk” by Kevin MacLeod, edited for duration and mi
 
 See the [product requirements](PRD.md) for release scope and planned features.
 
-- **Tests.** `ctest --preset dev` runs every suite on the Qt offscreen platform with fixture data. The `folio.color-scheme` test also needs `dbus-run-session` and the KDE Plasma platform theme (plasma-integration).
+- **Tests.** `ctest --preset dev` runs every suite on the Qt offscreen platform with fixture data. The `faristol.color-scheme` test also needs `dbus-run-session` and the KDE Plasma platform theme (plasma-integration).
 - **Commits.** Write [Conventional Commits](https://www.conventionalcommits.org/) messages (`fix: …`, `feat: …`) without co-author trailers, AI attribution, or Sift ticket IDs. CI and the commit-msg hook installed by `npm ci` run commitlint.
   For the rollout push to `main` from `a07c3369c78fc381ea34dbd227682e20080f78fe`, CI starts linting at `3741aff5147553761b078ec3856307eb1d7758b3` (inclusive) if the pushed history contains that commit. Pull requests and all other pushes use the event's commit range. If the range base is unavailable, CI lints `HEAD` only.
 - **CI.** GitHub Actions runs `packaging/ci/check.sh` (build, QML lint, C++ format, tool checks and `ctest --preset dev`) on every pull request and main push, in the Kubuntu image from `packaging/ci/kubuntu.Dockerfile`, with the clang-format and shellcheck versions pinned in `tools/`. The [workflow](.github/workflows/ci.yml) shows how to build the image and run the checks under the checkout owner's UID. One more CI leg per package format runs `packaging/scripts/container-check.sh` (see [Packaging](#packaging)).
-- **Releases.** Each main push with a `feat`, `fix`, `perf`, `refactor`, `revert` or breaking commit gets a `vX.Y.Z` tag, a CHANGELOG.md entry and a GitHub release once CI passes. The release includes the checked native packages and `SHA256SUMS`. CI selects the release version before building the packages. CMake reads the version from `package.json` for local builds and accepts `-DFOLIO_VERSION=<version>` for package builds.
+- **Releases.** Each main push with a `feat`, `fix`, `perf`, `refactor`, `revert` or breaking commit gets a `vX.Y.Z` tag, a CHANGELOG.md entry and a GitHub release once CI passes. The release includes the checked native packages and `SHA256SUMS`. CI selects the release version before building the packages. CMake reads the version from `package.json` for local builds and accepts `-DFARISTOL_VERSION=<version>` for package builds.
 - **Style.** `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The build writes a compilation database in `build/dev` for your IDE.
 - **Screenshots.** [docs/tools/design-capture](docs/tools/design-capture/README.md) captures native screens from a fixture library. The tour pairs footage from the showcase with native screenshots from a disposable library.
 - **Workflow tools.** Tickets (Sift, `.ai/sift`), project knowledge (Kenkeep, `.ai/kenkeep`) and plans (Strikethroo, `.ai/strikethroo`) are npm tools. With Node 22.14+, run `npm ci`, `npm run tools:init` and `npm run tools:check`. The native build does not need them.

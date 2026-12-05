@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
 // The app opens Main through WindowStartup (JOPL-0229): a small progress window shows at once
@@ -19,8 +19,8 @@ TestCase {
     property string startupError
     property int ticks: 0
 
-    Component { id: folio; Folio.Main { fixtureBooks: Sample.books; fixtureNotes: Sample.notes() } }
-    Component { id: progressWindow; Folio.StartupProgress {} }
+    Component { id: faristol; Faristol.Main { fixtureBooks: Sample.books; fixtureNotes: Sample.notes() } }
+    Component { id: progressWindow; Faristol.StartupProgress {} }
 
     Connections {
         target: test.startup
@@ -43,7 +43,7 @@ TestCase {
     function start() {
         ticks = 0
         ticker.start()
-        verify(startup.start(progressWindow, folio, test), "The startup begins")
+        verify(startup.start(progressWindow, faristol, test), "The startup begins")
     }
 
     function test_progressShowsUntilMainIsBuilt() {
@@ -54,8 +54,8 @@ TestCase {
         compare(progress.objectName, "startupProgress")
         const status = findChild(progress.contentItem, "startupProgressText")
         compare(status.Accessible.role, Accessible.StatusBar)
-        compare(status.Accessible.name, "Opening Joplin Folio…")
-        verify(!startup.start(progressWindow, folio, test), "A second start waits for the first")
+        compare(status.Accessible.name, "Opening Faristol…")
+        verify(!startup.start(progressWindow, faristol, test), "A second start waits for the first")
         verify(!win, "Main is not built at once")
         tryVerify(() => !!win || !!startupError, 30000, "Main is built")
         compare(startupError, "")

@@ -36,23 +36,23 @@ QVariantMap MarkdownFile::readFile(const QFileInfo &info) const
 {
     const auto fileName = info.fileName();
     if (!info.isFile())
-        return refused(fileName, tr("Folio cannot find this file."));
+        return refused(fileName, tr("Faristol cannot find this file."));
     if (!markdownSuffix(info.suffix())) {
         const auto kind = QMimeDatabase().mimeTypeForFile(info).comment();
-        return refused(fileName, tr("Folio imports Markdown files only. This file is: %1.").arg(kind));
+        return refused(fileName, tr("Faristol imports Markdown files only. This file is: %1.").arg(kind));
     }
     if (info.size() > maxSize)
-        return refused(fileName, tr("This file is larger than 16 MB, so Folio does not import it."));
+        return refused(fileName, tr("This file is larger than 16 MB, so Faristol does not import it."));
     QFile file(info.filePath());
     if (!file.open(QIODevice::ReadOnly))
-        return refused(fileName, tr("Folio cannot read this file."));
+        return refused(fileName, tr("Faristol cannot read this file."));
     const auto bytes = file.read(maxSize + 1);
     if (file.error() != QFileDevice::NoError || bytes.size() > maxSize)
-        return refused(fileName, tr("Folio cannot read this file."));
+        return refused(fileName, tr("Faristol cannot read this file."));
     QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
     QString text = decoder(bytes);
     if (decoder.hasError() || text.contains(QChar::Null))
-        return refused(fileName, tr("This file is not UTF-8 text, so Folio cannot import it as Markdown."));
+        return refused(fileName, tr("This file is not UTF-8 text, so Faristol cannot import it as Markdown."));
     if (text.startsWith(QChar::ByteOrderMark))
         text.remove(0, 1);
     return {{u"fileName"_s, fileName}, {u"type"_s, u"markdown"_s}, {u"text"_s, text}, {u"reason"_s, QString()}};

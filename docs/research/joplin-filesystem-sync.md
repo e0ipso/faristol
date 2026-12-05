@@ -1,6 +1,6 @@
 # Joplin sync-folder format
 
-Folio reads and writes the folder that Joplin Desktop uses as its File system
+Faristol reads and writes the folder that Joplin Desktop uses as its File system
 sync target. This document is the format contract for that folder. Each rule
 cites Joplin source at commit
 [`dc3d14ada27f`](https://github.com/laurent22/joplin/tree/dc3d14ada27fe83436a88d3e7c11be841f85728e)
@@ -115,8 +115,8 @@ and its lock methods throw when it is enabled
 Joplin's own upload is a plain `writeFile`, not an atomic replace.
 [file-api-driver-local.ts#L147-L156](https://github.com/laurent22/joplin/blob/dc3d14ada27f/packages/lib/file-api-driver-local.ts#L147-L156)
 
-Folio therefore cannot take a lock that Joplin respects. A Joplin sync can run
-while Folio writes.
+Faristol therefore cannot take a lock that Joplin respects. A Joplin sync can run
+while Faristol writes.
 
 ## Deletion
 
@@ -301,7 +301,7 @@ plain-text title or body.
 
 With E2EE on, Joplin accepts a plain-text item and leaves it plain
 on the target until a Joplin client changes it. The write rule in
-[What Folio must do](#what-folio-must-do) still applies. Folio must not write
+[What Faristol must do](#what-faristol-must-do) still applies. Faristol must not write
 plain text into an E2EE target, because the plain text stays on the target.
 
 ### Default sync interval
@@ -315,19 +315,19 @@ Synchronization**, the interval control showed `5 minutes` with the value
 
 The default interval at run time is 300 seconds, as the source says.
 Joplin Desktop also syncs soon after a change in the app, and when the user
-starts a sync. So a Folio write can show in Joplin a short time after the
+starts a sync. So a Faristol write can show in Joplin a short time after the
 write, or up to five minutes later.
 
 ### `temp/`
 
 At 10:59:46 the check put three fixtures in `temp/`:
 
-- `temp/159fd2ec659e4fc1b11e4e0cd3747b8d.md.folio-tmp`, new.
-- `temp/folio-old.tmp`, with its mtime set to 25 November 2026.
-- `temp/folio-subdir/nested.tmp`.
+- `temp/159fd2ec659e4fc1b11e4e0cd3747b8d.md.faristol-tmp`, new.
+- `temp/faristol-old.tmp`, with its mtime set to 25 November 2026.
+- `temp/faristol-subdir/nested.tmp`.
 
 Nine syncs followed. Two of them started on the timer, and one uploaded
-every item again with encryption. After all nine, `ls -A temp temp/folio-subdir`
+every item again with encryption. After all nine, `ls -A temp temp/faristol-subdir`
 listed the three fixtures, and `sha256sum` gave the same hashes as before.
 The log had no line that names `temp/` or `timeCheck`.
 
@@ -339,30 +339,30 @@ and then deletes that one file. The bundle has no code that lists or clears
 part of a normal sync.
 
 Joplin 3.7.24 does not clear `temp/`, and a normal sync does not
-delete a Folio temporary file in `temp/`, during a write or later. A file in
+delete a Faristol temporary file in `temp/`, during a write or later. A file in
 `temp/` is lost only when a user deletes the full sync target. Joplin also
 never reads `temp/` as items, because it lists only the folder root.
 
-## What Folio must do
+## What Faristol must do
 
 - Write atomically. Write a temporary file, then rename it over the item. Keep
   the temporary file where Joplin never reads it as an item: in `temp/`, or in
   the root with a name that has other than exactly one dot, such as
-  `<id>.md.folio-tmp`. The rename must stay on one file system.
+  `<id>.md.faristol-tmp`. The rename must stay on one file system.
 - On every write, advance `updated_time` and `user_updated_time` in the file,
   and the file mtime. Joplin skips a file with an unchanged mtime and ignores
   content whose `updated_time` is not newer than its own.
 - End the file with the last property value and no newline. Joplin skips a
   file that ends with a newline.
 - Give a new item a random 32-character lower-case hexadecimal id.
-- Keep every property that Folio does not change, including keys Folio does
+- Keep every property that Faristol does not change, including keys Faristol does
   not know, and keep `:/<id>` resource references in the body.
 - Never delete or rename an item file. Joplin reads a missing file as a
-  deletion on every client. The one exception is a resource that Folio
+  deletion on every client. The one exception is a resource that Faristol
   stored in this session for a Word import that ended without a note, when
-  no note links it (JOPL-0194). Folio then removes `<id>.md` first and
+  no note links it (JOPL-0194). Faristol then removes `<id>.md` first and
   `.resource/<id>` second, so no client reads a resource item whose file is
   already gone, and Joplin deletes the resource on its next sync.
 - Refuse to write when `info.json` has `e2ee` on, when `version` is not 3, or
-  when `appMinVersion` is newer than the Joplin version that Folio is
+  when `appMinVersion` is newer than the Joplin version that Faristol is
   validated against.

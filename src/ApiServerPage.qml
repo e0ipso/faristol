@@ -198,7 +198,7 @@ C.Page {
                             : page.host?.mcpEnabled ? qsTr("MCP endpoint unavailable") : qsTr("MCP is off")
                         description: url || (page.host?.mcpEnabled
                             ? qsTr("Start the API server on a loopback address with a library selected.")
-                            : qsTr("MCP gives approved local clients read access to a notebook. Keep Folio running to stay connected."))
+                            : qsTr("MCP gives approved local clients read access to a notebook. Keep Faristol running to stay connected."))
                         Accessible.role: Accessible.StatusBar
                         Accessible.name: qsTr("%1. %2").arg(text).arg(description)
                         background: Rectangle {
@@ -536,7 +536,7 @@ C.Page {
         }
         contentItem: C.Label {
             text: clientAction.rotating ? qsTr("Rotate the secret for %1? Its existing secret and tokens will expire immediately.").arg(clientAction.clientName)
-                : qsTr("Revoke %1? Its access to Folio will end immediately.").arg(clientAction.clientName)
+                : qsTr("Revoke %1? Its access to Faristol will end immediately.").arg(clientAction.clientName)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
         }
@@ -561,7 +561,7 @@ C.Page {
             C.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Save this secret in your agent’s credential store. Folio shows it only once.")
+                text: qsTr("Save this secret in your agent’s credential store. Faristol shows it only once.")
             }
             C.Label { text: qsTr("Client ID") }
             C.TextField {

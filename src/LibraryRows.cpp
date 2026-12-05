@@ -41,7 +41,7 @@ QString LibraryRows::order() const
 
 void LibraryRows::setOrder(const QString &order)
 {
-    // An order that Folio does not know sorts by title, as before.
+    // An order that Faristol does not know sorts by title, as before.
     const auto next = validOrder(order) ? order : u"title-asc"_s;
     if (next == sortOrder)
         return;

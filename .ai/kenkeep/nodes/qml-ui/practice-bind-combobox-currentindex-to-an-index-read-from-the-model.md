@@ -13,7 +13,7 @@ kk_schema_version: 3
 kk_id: practice-bind-combobox-currentindex-to-an-index-read-from-the-model
 kk_derived_from: []
 kk_relates_to:
-  - practice-read-and-write-folio-settings-explicitly
+  - practice-read-and-write-faristol-settings-explicitly
 kk_depends_on: []
 kk_confidence: high
 ---
@@ -24,5 +24,5 @@ Compute the index from the model in a property, for example `model.findIndex(ent
 <!-- kk:related:start -->
 # Related
 
-- Related: [practice-read-and-write-folio-settings-explicitly](practice-read-and-write-folio-settings-explicitly.md)
+- Related: [practice-read-and-write-faristol-settings-explicitly](practice-read-and-write-faristol-settings-explicitly.md)
 <!-- kk:related:end -->

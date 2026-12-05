@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Dialogs as D
 import org.kde.kirigami as K
 import org.kde.kirigamiaddons.formcard as FormCard
-import com.canpicasoft.folio.markdown
+import com.canpicasoft.faristol.markdown
 import "MarkdownSections.js" as MarkdownSections
 import "NotebookTreeRows.js" as NotebookTreeRows
 
@@ -170,7 +170,7 @@ C.Dialog {
         open()
     }
 
-    // Reads the file the file dialog returned, or starts to convert a Word document. A file Folio
+    // Reads the file the file dialog returned, or starts to convert a Word document. A file Faristol
     // cannot import shows why.
     function chooseFile(url) {
         if (busy)
@@ -324,7 +324,7 @@ C.Dialog {
                 type: K.PlaceholderMessage.Type.Actionable
                 icon.name: wizard.themedIcon("document-import")
                 text: qsTr("No file chosen")
-                explanation: wordFile.available ? qsTr("Folio imports a Markdown file or a Word document as a new note. The file stays as it is.") : qsTr("Folio imports a Markdown file as a new note. The file stays as it is.")
+                explanation: wordFile.available ? qsTr("Faristol imports a Markdown file or a Word document as a new note. The file stays as it is.") : qsTr("Faristol imports a Markdown file as a new note. The file stays as it is.")
                 // The step's own button rather than helpfulAction, so it keeps its name and takes
                 // the step's focus.
                 C.Button {
@@ -425,9 +425,9 @@ C.Dialog {
                 Layout.fillWidth: true
                 visible: wizard.fileReady
                 type: K.MessageType.Positive
-                text: wizard.file?.type === "word" ? qsTr("Folio converted the Word document to Markdown. Choose Next to import it.") : qsTr("Folio detected a Markdown document. Choose Next to import it as Markdown.")
+                text: wizard.file?.type === "word" ? qsTr("Faristol converted the Word document to Markdown. Choose Next to import it.") : qsTr("Faristol detected a Markdown document. Choose Next to import it as Markdown.")
             }
-            // A file Folio cannot import says why, and offers the file dialog again (KDE HIG:
+            // A file Faristol cannot import says why, and offers the file dialog again (KDE HIG:
             // actionable errors).
             K.InlineMessage {
                 id: fileProblem
@@ -624,14 +624,14 @@ C.Dialog {
                 Layout.fillWidth: true
                 visible: wizard.resourceLinks.length > 0
                 type: K.MessageType.Warning
-                text: qsTr("This file links %n Joplin attachment(s) that Folio does not import. The links stay in the note, but they open only where Joplin has those attachments.", "", wizard.resourceLinks.length)
+                text: qsTr("This file links %n Joplin attachment(s) that Faristol does not import. The links stay in the note, but they open only where Joplin has those attachments.", "", wizard.resourceLinks.length)
             }
             K.InlineMessage {
                 objectName: "importImageWarning"
                 Layout.fillWidth: true
                 visible: wizard.skippedImages > 0
                 type: K.MessageType.Warning
-                text: qsTr("Folio skipped %n image(s) in this Word document because they are not image files that it can attach.", "", wizard.skippedImages)
+                text: qsTr("Faristol skipped %n image(s) in this Word document because they are not image files that it can attach.", "", wizard.skippedImages)
             }
             K.Heading {
                 objectName: "importPreviewHeading"

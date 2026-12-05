@@ -1,8 +1,8 @@
-"""Read-only loopback fixture that makes Folio show progress, loading and error text.
+"""Read-only loopback fixture that makes Faristol show progress, loading and error text.
 
 The /folders reply waits so the connection shows its progress bar. Search returns
 results with excerpts, or fails for a dedicated query. Note detail replies wait so
-Folio shows preview and reader loading messages before the body arrives or fails.
+Faristol shows preview and reader loading messages before the body arrives or fails.
 """
 
 import json
@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-TOKEN = "folio-orca"
+TOKEN = "faristol-orca"
 FOLDERS_DELAY = 1.5
 BODY_DELAY = 4.0
 FAILING_NOTE = "checklist"
@@ -41,7 +41,7 @@ NOTES = {
     for i, (note_id, parent, title, body) in enumerate(ROWS)
 }
 
-# Folio sends a prefix query for each word typed by check.sh. Intermediate
+# Faristol sends a prefix query for each word typed by check.sh. Intermediate
 # queries may reach the fixture while the final query is still being typed.
 SEARCH_RESULTS = {
     "gate*": ("gate", "release"),
@@ -54,7 +54,7 @@ class OrcaFixture(BaseHTTPRequestHandler):
         try:
             super().handle()
         except (BrokenPipeError, ConnectionResetError):
-            # Folio can cancel an intermediate search before its reply arrives.
+            # Faristol can cancel an intermediate search before its reply arrives.
             pass
 
     def do_GET(self):

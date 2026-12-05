@@ -4,7 +4,7 @@
 #include <QVariantMap>
 #include <optional>
 
-// The metadata of a sync folder's item files, kept between runs in Folio's cache folder
+// The metadata of a sync folder's item files, kept between runs in Faristol's cache folder
 // (JOPL-0211), so a large folder opens from it at once. The cache is disposable: a file that is
 // missing, corrupt, of another format or for another folder reads as nothing, and the source reads
 // the folder in full. The cache never goes into the sync folder.

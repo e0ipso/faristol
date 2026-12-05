@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
 import org.kde.kirigami as K
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/NotebookArtwork.js" as NotebookArtwork
 import "../src/Sample.js" as Sample
 
@@ -17,10 +17,10 @@ TestCase {
     // qmllint enable unqualified
 
     property var win
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     function openWindow(properties) {
-        win = folio.createObject(test, properties)
+        win = faristol.createObject(test, properties)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -719,7 +719,7 @@ TestCase {
             width: 800
             height: 60
             visible: true
-            Folio.Breadcrumbs {
+            Faristol.Breadcrumbs {
                 id: crumbs
                 width: parent.width
                 trail: [{id: "alpha", label: "Alpha"}, {id: "bravo", label: "Bravo"},

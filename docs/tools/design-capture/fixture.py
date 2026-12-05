@@ -3,7 +3,7 @@
 Usage:
   fixture.py search   serve the search mockup's notebook tree (the default)
   fixture.py library  serve the notebooks and notes of src/Sample.js
-  fixture.py covers   print the src/Sample.js covers as Folio's NotebookCovers settings
+  fixture.py covers   print the src/Sample.js covers as Faristol's NotebookCovers settings
 
 A server prints its random loopback port on the first line of stdout.
 """
@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-TOKEN = "folio-capture"
+TOKEN = "faristol-capture"
 ROOT = Path(__file__).resolve().parents[3]
 ATTACHMENTS = ROOT / "tests" / "data" / "attachments"
 SAMPLE = ROOT / "src" / "Sample.js"
@@ -72,7 +72,7 @@ def notes(rows):
 def sample_library():
     """Read the books and note entries of src/Sample.js, one object or array per line.
 
-    The tests inject the same rows into Folio, so the captures and the tests share one source.
+    The tests inject the same rows into Faristol, so the captures and the tests share one source.
     """
     text = SAMPLE.read_text(encoding="utf-8")
     ids = dict(re.findall(r'^\s*(\w+): "([0-9a-f]{32})"', text, re.M))
@@ -100,7 +100,7 @@ def library_folders(books):
 
 
 def covers(books):
-    """The fixture covers as the per-notebook cover overrides that Folio stores (JOPL-0069)."""
+    """The fixture covers as the per-notebook cover overrides that Faristol stores (JOPL-0069)."""
     lines = [f"{book['id']}={book['cover']}" for book in books if "cover" in book]
     return "\n".join(["[NotebookCovers]", *lines]) + "\n"
 

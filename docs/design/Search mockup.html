@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Search · Joplin Folio</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Search · Faristol</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif}
 .app{color-scheme:light dark;--paper:#fff;--window:#eff0f1;--panel:#f8f9fa;--ink:#252a30;--muted:#58616b;--line:#cbd0d5;--focus:#1479ac;--select:#d8eaf7;--match:#f2dfa0;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:7px;overflow:hidden}
@@ -18,7 +18,7 @@ h1{font:normal clamp(31px,5vw,53px)/1.08 Georgia,serif;margin:13px 0 17px;overfl
 @media(max-width:540px){.workspace{display:block;height:550px}.left,.right{height:100%}.workspace:not(.detail) .right,.workspace.detail .left{display:none}.left{border:0}.back-small{display:inline-block}.detail .ct>span{display:none}.bar{gap:8px;padding:7px}.reading{margin:20px}.row{padding-block:11px}}
 </style></head>
 <body><div class="app">
-<header class="bar"><span class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h5v16H3z M9 4h4v16H9z M15 5l4-1 3 15-4 1z"/></svg> Folio</span><div class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="query" aria-label="Search all notebooks and notes" placeholder="Search all notebooks and notes…" value="gate" autocomplete="off"><button type="button" class="clear" aria-label="Clear search">×</button></div></header>
+<header class="bar"><span class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h5v16H3z M9 4h4v16H9z M15 5l4-1 3 15-4 1z"/></svg> Faristol</span><div class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="query" aria-label="Search all notebooks and notes" placeholder="Search all notebooks and notes…" value="gate" autocomplete="off"><button type="button" class="clear" aria-label="Clear search">×</button></div></header>
 <div class="workspace"><aside class="left"><div class="summary"><span id="count" aria-live="polite"></span><small>All notebooks</small></div><div class="rows" aria-label="Matching notes and notebooks"></div></aside>
 <section class="right" aria-label="Selected result"><div class="ct"><button class="btn back-small" id="mobileBack">← Results</button><span id="mode">Preview</span><button class="btn" id="action"></button></div><div class="page"></div></section></div></div>
 <script>

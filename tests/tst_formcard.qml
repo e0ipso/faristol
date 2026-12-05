@@ -18,7 +18,7 @@ TestCase {
 
             FormCard.FormTextDelegate {
                 objectName: "formcardText"
-                text: "Folio"
+                text: "Faristol"
             }
         }
     }
@@ -28,7 +28,7 @@ TestCase {
         verify(card, "FormCard.FormCard should instantiate")
         const text = findChild(card, "formcardText")
         verify(text, "the FormCard should hold its delegate")
-        compare(text.text, "Folio")
+        compare(text.text, "Faristol")
         verify(card.implicitHeight > 0, "the FormCard should lay out its delegate")
     }
 }

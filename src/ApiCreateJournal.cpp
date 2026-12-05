@@ -82,14 +82,14 @@ ApiCreateJournal::admit(const QString &clientId, const QByteArray &identity, con
         return {{}, {}, {}, Status::BackendUnavailable, reason};
     };
     if (!open())
-        return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not open the request journal."));
+        return unavailable(QCoreApplication::translate("LibraryOperations", "Faristol could not open the request journal."));
     const auto scopedKey =
         QCryptographicHash::hash(QCborValue::fromVariant(QVariantList{clientId, identity, key}).toCbor(), QCryptographicHash::Sha256).toHex();
     auto entryLock = lock(scopedKey);
     const bool acquired = entryLock->tryLock(0);
     auto previous = find(scopedKey);
     if (!previous)
-        return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not read the request journal."));
+        return unavailable(QCoreApplication::translate("LibraryOperations", "Faristol could not read the request journal."));
     if (!previous->itemId.isEmpty() && previous->fingerprint != hash)
         return {{},
                 {},
@@ -99,13 +99,13 @@ ApiCreateJournal::admit(const QString &clientId, const QByteArray &identity, con
     if (!acquired) {
         if (entryLock->error() == QLockFile::LockFailedError)
             return {{}, {}, {}, Status::OperationInProgress, QCoreApplication::translate("LibraryOperations", "This mutation is still running.")};
-        return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not lock the request journal."));
+        return unavailable(QCoreApplication::translate("LibraryOperations", "Faristol could not lock the request journal."));
     }
     if (previous->itemId.isEmpty()) {
         previous->itemId = itemId.isEmpty() ? QUuid::createUuid().toString(QUuid::Id128) : std::move(itemId);
         previous->fingerprint = hash;
         if (reserveNew && !reserve(scopedKey, *previous))
-            return unavailable(QCoreApplication::translate("LibraryOperations", "Folio could not record the planned item."));
+            return unavailable(QCoreApplication::translate("LibraryOperations", "Faristol could not record the planned item."));
     }
     return {scopedKey, std::move(entryLock), std::move(*previous), Status::Confirmed, {}};
 }

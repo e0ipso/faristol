@@ -123,7 +123,7 @@ void FixtureSource::savePreflight(const QString &folder, const QString &id, qint
     }
     if (version <= 0 || note.value(u"updated_time"_s).toLongLong() != version) {
         Q_EMIT saveConflict(
-            tr("This note changed in the sample library, so Folio did not save it. Reload to see the current version. Your draft stays available."));
+            tr("This note changed in the sample library, so Faristol did not save it. Reload to see the current version. Your draft stays available."));
         return;
     }
     proceed();
@@ -185,7 +185,7 @@ void FixtureSource::loadResource(QString id)
         return;
     }
     // The sample attachments from tests/data/attachments, compiled into the program (JOPL-0126).
-    const auto directory = u":/folio/attachments/"_s;
+    const auto directory = u":/faristol/attachments/"_s;
     QFile manifest(directory + u"attachments.json"_s);
     QVariantMap metadata;
     if (manifest.open(QIODevice::ReadOnly)) {

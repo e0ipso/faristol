@@ -1,12 +1,12 @@
 import QtQuick
 import QtQuick.Controls as C
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 
-// The Configure Folio page and its Restore defaults action (JOPL-0065).
+// The Configure Faristol page and its Restore defaults action (JOPL-0065).
 TestCase {
     id: test
-    name: "ConfigureFolio"
+    name: "ConfigureFaristol"
     when: windowShown
 
     // connectedtest.cpp exposes the harness objects as context properties.
@@ -18,7 +18,7 @@ TestCase {
 
     property var win
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     function init() {
         fixture.clearSettings()
@@ -46,7 +46,7 @@ TestCase {
     }
 
     function openWindow(properties = {}) {
-        win = folio.createObject(test, properties)
+        win = faristol.createObject(test, properties)
         verify(win)
         verify(waitForPolish(win))
     }
@@ -78,7 +78,7 @@ TestCase {
         openWindow()
         const action = findChild(win.contentItem, "configureAction")
         verify(action.visible)
-        compare(action.text, "Configure Folio…")
+        compare(action.text, "Configure Faristol…")
         compare(action.icon.name, "configure")
         compare(action.shortcut, windowObject("configureShortcut"))
         mouseClick(action)
@@ -130,7 +130,7 @@ TestCase {
         const first = apiLibrary("First notebook", notebookId)
         const second = apiLibrary("Second notebook", notebookId)
         fixture.setSetting("Connection/syncFolder", first)
-        openWindow({folioApiHost: host})
+        openWindow({faristolApiHost: host})
         tryCompare(host, "currentLibrary", first)
         const configure = openWithShortcut()
         pressApiButton(configure.contentItem, "apiServerSettings")
@@ -552,7 +552,7 @@ TestCase {
     function test_dialogFitsTheNarrowWindow() {
         fixture.setSetting("Window/width", 720)
         fixture.setSetting("Window/height", 600)
-        win = folio.createObject(test, {font: Qt.font({pointSize: 16})})
+        win = faristol.createObject(test, {font: Qt.font({pointSize: 16})})
         verify(win)
         verify(waitForPolish(win))
         const dialog = openWithShortcut()
@@ -591,7 +591,7 @@ TestCase {
         const dialog = openWithShortcut()
         const page = dialog.contentItem
         for (const text of ["Library", "Display",
-                "Folio reads and saves notes here.",
+                "Faristol reads and saves notes here.",
                 "Where Joplin's Web Clipper listens.",
                 "Choose a cover size or show just the title panel.",
                 "The order of notebooks on the shelf.",
@@ -609,7 +609,7 @@ TestCase {
         openWindow()
         const dialog = openWithShortcut()
         win.pending = true
-        const reason = "Wait until Folio finishes loading or saving."
+        const reason = "Wait until Faristol finishes loading or saving."
         verify(!findChild(dialog.contentItem, "portPreference").enabled)
         verify(!findChild(dialog.contentItem, "chooseSyncFolderPreference").enabled)
         let shown = 0

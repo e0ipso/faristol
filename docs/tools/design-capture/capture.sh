@@ -2,8 +2,8 @@
 set -euo pipefail
 
 capture_session() {
-    local capture_dir=$1 folio_binary=$2 tools_path=$3 window port desktop_weight fixed_weight
-    local settings="$XDG_CONFIG_HOME/Can Picasoft/Joplin Folio.conf"
+    local capture_dir=$1 faristol_binary=$2 tools_path=$3 window port desktop_weight fixed_weight
+    local settings="$XDG_CONFIG_HOME/Can Picasoft/Faristol.conf"
     app_pid='' fixture_pid=''
     kwin_x11 --no-kactivities > "$capture_dir/kwin.log" 2>&1 &
     wm_pid=$!
@@ -52,14 +52,14 @@ capture_session() {
 
     launch() {
         local name=$1 i candidate
-        "$folio_binary" > "$capture_dir/$name-app.log" 2>&1 &
+        "$faristol_binary" > "$capture_dir/$name-app.log" 2>&1 &
         app_pid=$!
-        # Folio first shows a startup progress window and then replaces it with the main
-        # window (JOPL-0229). Only the main window's title ends in " — Joplin Folio".
+        # Faristol first shows a startup progress window and then replaces it with the main
+        # window (JOPL-0229). Only the main window's title ends in " — Faristol".
         for ((i=0; i<100; i++)); do
             for candidate in $(xprop -root _NET_CLIENT_LIST | awk -F '[ ,]+' '{for (i=1; i<=NF; i++) if ($i ~ /^0x[0-9a-f]+$/) print $i}'); do
                 if [[ $(xprop -id "$candidate" _NET_WM_PID 2>/dev/null) == "_NET_WM_PID(CARDINAL) = $app_pid" &&
-                      $(xprop -id "$candidate" _NET_WM_NAME 2>/dev/null) == *' — Joplin Folio"' ]]; then
+                      $(xprop -id "$candidate" _NET_WM_NAME 2>/dev/null) == *' — Faristol"' ]]; then
                     window=$candidate
                     return
                 fi
@@ -68,7 +68,7 @@ capture_session() {
             sleep 0.1
         done
         xwininfo -root -tree
-        printf 'Folio window did not appear. See %s.\n' "$capture_dir/$name-app.log" >&2
+        printf 'Faristol window did not appear. See %s.\n' "$capture_dir/$name-app.log" >&2
         return 1
     }
 
@@ -88,7 +88,7 @@ capture_session() {
         local label=$1 expected_size=$2 state=$3 size
         xte 'mousemove 1500 900'
         sleep 0.35
-        # Every capture shows a fixture library. Stop if Folio shows its first-run page instead.
+        # Every capture shows a fixture library. Stop if Faristol shows its first-run page instead.
         if ! atspi wait-gone 'Open your Joplin notes' 5; then
             import -window "$window" "$capture_dir/$label-first-run.png"
             printf '%s shows the first-run page instead of the fixture library.\n' "$label" >&2
@@ -143,7 +143,7 @@ capture_session() {
         # A fresh profile opens on the first-run page. Seeing it here proves that the
         # screenshot check for that page can find it.
         if ! atspi wait-app 30 || ! atspi wait-name 'Open your Joplin notes' 30 > /dev/null; then
-            printf 'Folio did not open on its first-run page.\n' >&2
+            printf 'Faristol did not open on its first-run page.\n' >&2
             import -window "$window" "$capture_dir/connection-diagnostic.png"
             return 1
         fi
@@ -160,7 +160,7 @@ capture_session() {
         fi
         # The dialog moves focus to the token field when it has opened.
         sleep 0.5
-        type_keys 'str folio-capture' 'key Tab' 'keydown Control_L' 'key a' 'keyup Control_L' "str $port"
+        type_keys 'str faristol-capture' 'key Tab' 'keydown Control_L' 'key a' 'keyup Control_L' "str $port"
         type_keys 'key Tab' 'key Tab'
         # Confirm the typed port before submitting so a failed replay cannot use
         # the dialog's default Joplin port.
@@ -173,18 +173,18 @@ capture_session() {
         fi
         type_keys 'key space'
         if ! atspi wait-gone 'Open your Joplin notes' 10; then
-            printf 'Folio did not open the fixture library on port %s.\n' "$port" >&2
+            printf 'Faristol did not open the fixture library on port %s.\n' "$port" >&2
             import -window "$window" "$capture_dir/connection-diagnostic.png"
             return 1
         fi
         sleep 0.5
     }
 
-    # Opens Configure Folio through its toolbar action and captures the FormCard page (JOPL-0168).
+    # Opens Configure Faristol through its toolbar action and captures the FormCard page (JOPL-0168).
     capture_configure() {
         local label=$1 state=$2
-        if ! atspi press 'Configure Folio…' || ! atspi wait-name 'Web Clipper port' 10 > /dev/null; then
-            printf 'The Configure Folio dialog did not open.\n' >&2
+        if ! atspi press 'Configure Faristol…' || ! atspi wait-name 'Web Clipper port' 10 > /dev/null; then
+            printf 'The Configure Faristol dialog did not open.\n' >&2
             import -window "$window" "$capture_dir/$label-diagnostic.png"
             return 1
         fi
@@ -275,7 +275,7 @@ capture_session() {
     screenshot bravo 1240x812 'Library fixture · Work › Bravo · Procedures, Tickets and Project handoff'
     type_keys 'key Escape'
     screenshot shelf-light 1240x812 'Library fixture · six covers · Resume Gate a video'
-    capture_configure configure-light 'Configure Folio · Library and Display groups'
+    capture_configure configure-light 'Configure Faristol · Library and Display groups'
     capture_import_wizard
     # README states outside the Work notebooks: an image note, its draft, a note with file
     # attachments and a search.
@@ -302,7 +302,7 @@ capture_session() {
     screenshot bravo-dark 1240x812 'Library fixture · Work › Bravo · dark sidebar with Procedures, Tickets and Project handoff'
     type_keys 'key Escape'
     screenshot shelf-dark 1240x812 'Library fixture · six covers · Resume Gate a video'
-    capture_configure configure-dark 'Configure Folio · dark Library and Display groups'
+    capture_configure configure-dark 'Configure Faristol · dark Library and Display groups'
     capture_import_wizard -dark
     open_found 'planning session' 'Whiteboard photo'
     click_client 1085 128
@@ -327,7 +327,7 @@ capture_session() {
     close_app
     stop_fixture
 
-    # The search captures start from a clean Folio profile with no stored covers.
+    # The search captures start from a clean Faristol profile with no stored covers.
     rm -f -- "$settings"
     start_fixture search
 
@@ -375,7 +375,7 @@ if [[ "$output" == "$root" || "$output" == "$root/"* ]]; then
     printf 'Choose an output directory outside %s.\n' "$root" >&2
     exit 2
 fi
-app="$root/build/dev/bin/joplin-folio"
+app="$root/build/dev/bin/faristol"
 [[ -x "$app" ]] || { printf 'Build with the CMake dev preset first.\n' >&2; exit 2; }
 mkdir -m 700 "$output"
 printf 'Capture log: %s\n' "$output/capture.log"

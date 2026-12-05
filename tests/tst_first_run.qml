@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
 // The first-run state that asks for the sync folder (JOPL-0104). Every folder is a disposable
@@ -17,10 +17,10 @@ TestCase {
     // qmllint enable unqualified
 
     property var win
-    readonly property string missingFolder: "/nonexistent/folio-first-run"
+    readonly property string missingFolder: "/nonexistent/faristol-first-run"
     readonly property string travel: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     function init() {
         fixture.clearSettings()
@@ -64,7 +64,7 @@ TestCase {
     // A window whose stored folder no longer validates, so no library is open.
     function openFirstRunWindow() {
         fixture.setSetting("Connection/syncFolder", missingFolder)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -89,10 +89,10 @@ TestCase {
         return null
     }
 
-    // JOPL-0105: with nothing stored, Folio opens no library, so no sample notebooks show.
+    // JOPL-0105: with nothing stored, Faristol opens no library, so no sample notebooks show.
     function test_freshStartShowsFirstRunWithoutSampleLibrary() {
         compare(fixture.settingsKeys().length, 0)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         verify(waitForPolish(win))
         compare(win.librarySource, "none")
@@ -110,7 +110,7 @@ TestCase {
         const gate = Sample.notes().find(note => note.id === "gate")
         verify(gate)
         fixture.setSetting("SampleLibrary/last", gate.id)
-        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         compare(win.librarySource, "fixture")
         compare(win.resumeNote, null)
@@ -211,7 +211,7 @@ TestCase {
         win = null
         wait(0)
         // A restart opens the remembered folder.
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.librarySource, "folder")
         tryVerify(() => win.books.count === 1)
@@ -249,14 +249,14 @@ TestCase {
     }
 
     function test_localFolderPath(data) {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.localFolderPath(data.url), data.path)
     }
 
-    // Configure Folio changes the folder later.
+    // Configure Faristol changes the folder later.
     function test_configureChoosesAnotherFolder() {
-        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         verify(waitForPolish(win))
         compare(win.librarySource, "fixture")

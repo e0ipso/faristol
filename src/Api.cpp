@@ -288,7 +288,7 @@ void Api::loadResource(QString id)
             auto writeFailed = std::make_shared<bool>(false);
             if (!inMemory) {
                 // The temporary file is removed with the reply unless Library takes it over.
-                download = std::make_shared<QTemporaryFile>(QDir::tempPath() + u"/joplin-folio-download-XXXXXX"_s);
+                download = std::make_shared<QTemporaryFile>(QDir::tempPath() + u"/faristol-download-XXXXXX"_s);
                 *writeFailed = !download->open();
                 // Qt's network thread stops reading from the socket while this much waits here.
                 reply->setReadBufferSize(1024 * 1024);
@@ -320,7 +320,7 @@ void Api::loadResource(QString id)
                     data = reply->read(limit + 1);
                 }
                 if (*writeFailed)
-                    Q_EMIT resourceFailed(id, title, tr("Folio cannot make a copy of this attachment to show it."));
+                    Q_EMIT resourceFailed(id, title, tr("Faristol cannot make a copy of this attachment to show it."));
                 else if (reply->error() == QNetworkReply::OperationCanceledError || data.size() > limit)
                     Q_EMIT resourceFailed(id, title, tr("This attachment is too large to show."));
                 else if (reply->error() || status / 100 != 2)
@@ -485,7 +485,7 @@ void Api::deleteUnlinkedResource(QString id, QString earlierNote)
 {
     const auto revision = libraryRevision;
     const auto connection = credentials;
-    // A create that Folio could not confirm may have stored a note that links the resource: the
+    // A create that Faristol could not confirm may have stored a note that links the resource: the
     // one unconfirmed now, or the one of the import that stored the resource (JOPL-0201).
     QStringList unconfirmedNotes{earlierNote, unconfirmedNote()};
     unconfirmedNotes.removeAll(QString());
@@ -800,7 +800,7 @@ void Api::searchRemote(int channel, const QString &term, int offset, int count, 
     run->channel = channel;
     run->term = term;
     run->query = query;
-    // A note whose body Folio cannot read matches by its title only, so a result never tells what
+    // A note whose body Faristol cannot read matches by its title only, so a result never tells what
     // a locked or encrypted body holds. A tag is in the body, so such a note never matches one.
     const auto text = QString(term).remove(u'"').simplified();
     run->titleText = text.startsWith(u'#') ? QString() : text;
@@ -1459,7 +1459,7 @@ void Api::writeNote(NoteWrite write, StillCurrent current, WriteDone done)
         done({status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, requestFailureMessage(status)});
     };
     const auto changed = [this, done]() {
-        done({WriteStatus::LibraryChanged, {}, tr("The Joplin library changed before Folio could save this note.")});
+        done({WriteStatus::LibraryChanged, {}, tr("The Joplin library changed before Faristol could save this note.")});
     };
     QJsonObject edits;
     for (const auto &field : {u"title"_s, u"body"_s}) {
@@ -1513,11 +1513,11 @@ void Api::writeNote(NoteWrite write, StillCurrent current, WriteDone done)
                 if (!matchesRevision(write, note)) {
                     done({WriteStatus::StaleRevision,
                           {},
-                          tr("This note changed in Joplin, so Folio did not save it. Reload to see the current version. Your draft stays available.")});
+                          tr("This note changed in Joplin, so Faristol did not save it. Reload to see the current version. Your draft stays available.")});
                     return;
                 }
                 if (!editable(note)) {
-                    done({WriteStatus::ReadOnly, {}, tr("Folio cannot save this note. Edit it in Joplin Desktop.")});
+                    done({WriteStatus::ReadOnly, {}, tr("Faristol cannot save this note. Edit it in Joplin Desktop.")});
                     return;
                 }
                 if (!write.fromApi && head[u"parent_id"_s].toString() != write.notebook) {
@@ -1590,7 +1590,7 @@ void Api::verifyNotebook(const Credentials &connection,
         {},
         [=, this](QJsonObject head) {
             if (!current()) {
-                done({WriteStatus::LibraryChanged, {}, tr("The Joplin library changed before Folio could save this note.")});
+                done({WriteStatus::LibraryChanged, {}, tr("The Joplin library changed before Faristol could save this note.")});
             } else if (folder.isEmpty() || head[u"id"_s].toString() != folder || head[u"deleted_time"_s].toInteger() != 0
                        || head[u"encryption_applied"_s].toInteger() != 0 || (notebookWrite && head[u"is_shared"_s].toInteger() != 0)
                        || !head[u"share_id"_s].toString().isEmpty()) {

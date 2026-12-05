@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
 import org.kde.kirigami as K
-import "../src" as Folio
+import "../src" as Faristol
 
 TestCase {
     id: test
@@ -30,7 +30,7 @@ TestCase {
         "```markdown\r\n\tplugin markup  \r\n```\r\n\r\n" +
         "[Attachment](:/33333333333333333333333333333333) \r\n"
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
     TextMetrics { id: metrics }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
@@ -59,7 +59,7 @@ TestCase {
             fixture.setSetting("Window/width", size.width)
             fixture.setSetting("Window/height", size.height)
         }
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         if (size) {
             compare(win.width, size.width)
@@ -746,7 +746,7 @@ TestCase {
             connectFixture()
             openFixtureNotebook()
         } else {
-            win = folio.createObject(test, {
+            win = faristol.createObject(test, {
                 fixtureBooks: [{id: folderId, parent_id: "", title: "Fixture notebook"}],
                 fixtureNotes: [{id: noteId, parent_id: folderId, title: "Known title", body: body,
                                 updated_time: detailTime, markup_language: 1}]
@@ -1018,14 +1018,14 @@ TestCase {
         const body = findChild(win.contentItem, "draftBody")
         tryCompare(body, "activeFocus", true)
         const area = findChild(body, "markdownEditorArea")
-        const typed = "See docs [Folio](https://example.org)"
+        const typed = "See docs [Faristol](https://example.org)"
 
         area.cursorPosition = area.length
-        for (const character of " [Folio](https://example.org)")
+        for (const character of " [Faristol](https://example.org)")
             keyClick(character)
         wait(0)
         compare(body.text, typed)
-        compare(body.formatAt(area.text.indexOf("Folio")).link, "https://example.org")
+        compare(body.formatAt(area.text.indexOf("Faristol")).link, "https://example.org")
         for (const character of " now")
             keyClick(character)
         wait(0)
@@ -1045,7 +1045,7 @@ TestCase {
         keyClick(Qt.Key_Return)
         tryCompare(dialog, "visible", false)
         tryCompare(area, "activeFocus", true)
-        const linked = "See [docs](https://example.test/docs) [Folio](https://example.org) now"
+        const linked = "See [docs](https://example.test/docs) [Faristol](https://example.org) now"
         compare(body.text, linked)
         compare(body.formatAt(area.text.indexOf("docs")).link, "https://example.test/docs")
         // The caret at the end of the label, where JOPL-0197 ends the link.
@@ -1053,7 +1053,7 @@ TestCase {
         wait(0)
         keyClick(Qt.Key_Exclam)
         wait(0)
-        const extended = "See [docs](https://example.test/docs)! [Folio](https://example.org) now"
+        const extended = "See [docs](https://example.test/docs)! [Faristol](https://example.org) now"
         compare(body.text, extended, "text typed after the dialog's link is plain")
 
         keyClick(Qt.Key_Z, Qt.ControlModifier)
@@ -1860,7 +1860,7 @@ TestCase {
         return lines.join("\n")
     }
 
-    // Opens a window on a configured sync folder, as Folio does at start.
+    // Opens a window on a configured sync folder, as Faristol does at start.
     function openFolderWindow() {
         const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
         fixture.writeSyncFile(path, folderBook + ".md", syncItem("Field notes", "", {
@@ -1873,7 +1873,7 @@ TestCase {
             encryption_applied: 0, deleted_time: 0, type_: 1
         }))
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         tryVerify(() => win.librarySource === "folder" && win.notes.count === 1, 5000, "The sync folder library loads")
         return path
@@ -1924,7 +1924,7 @@ TestCase {
 
     function test_connectDialogFailureAndRetry(data) {
         resetFixture("Original Markdown")
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         const dialog = openConnectionDialog()
         submitConnection(dialog, data.token, data.closedPort ? fixture.closedPort : fixture.port)
@@ -1947,7 +1947,7 @@ TestCase {
 
     function test_closingConnectDialogClearsTokenAndProblem(data) {
         resetFixture("Original Markdown")
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         let dialog = openConnectionDialog()
         submitConnection(dialog, "rejected", fixture.port)
@@ -1988,7 +1988,7 @@ TestCase {
 
     function test_recoverDraftAfterRejectedSave() {
         resetFixture("Original Markdown")
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         connectThroughDialog("fixture", true)
         openFixtureNotebook()
@@ -2149,7 +2149,7 @@ TestCase {
                 const shelf = findChild(win.contentItem, "shelf")
                 const card = findVisibleItem(shelf, item =>
                     item.artwork && item.modelData && item.Accessible.name === title)
-                jacket = card ? findVisibleItem(card, item => item instanceof Folio.Jacket) : null
+                jacket = card ? findVisibleItem(card, item => item instanceof Faristol.Jacket) : null
             } else {
                 const heading = findChild(win.contentItem, "sidebarTitle")
                 const banner = findChild(win.contentItem, "sidebarJacket")
@@ -2350,7 +2350,7 @@ TestCase {
                 old.destroy()
                 wait(0)
             }
-            win = folio.createObject(test)
+            win = faristol.createObject(test)
             verify(win)
             tryVerify(() => win.librarySource === "folder" && win.notes.count === 2, 5000, "The sync folder library loads")
         }
@@ -2718,7 +2718,7 @@ TestCase {
     // JOPL-0133: the in-memory fixture library keeps a dropped file for the session, so the
     // reader shows it after the save.
     function test_dropAttachesToTheFixtureLibrary() {
-        win = folio.createObject(test, {
+        win = faristol.createObject(test, {
             fixtureBooks: [{id: folderId, parent_id: "", title: "Fixture notebook"}],
             fixtureNotes: [{id: noteId, parent_id: folderId, title: "Sample", body: "Sample draft", updated_time: detailTime,
                             markup_language: 1, is_todo: 0}]

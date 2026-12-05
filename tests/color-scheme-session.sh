@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs a test command with the KDE platform theme in a private D-Bus session and a disposable
-# XDG_CONFIG_HOME, so the harness can switch kdeglobals between colour schemes while Folio is
+# XDG_CONFIG_HOME, so the harness can switch kdeglobals between colour schemes while Faristol is
 # open. The user's kdeglobals and session bus are never touched.
 set -eu
 config=$(mktemp -d)

@@ -75,7 +75,7 @@ void ScratchpadStorageTest::survivesRestart()
     environment.insert(u"XDG_CACHE_HOME"_s, root.filePath(u"cache"_s));
     environment.remove(u"FLATPAK_ID"_s);
     if (flatpak)
-        environment.insert(u"FLATPAK_ID"_s, u"com.canpicasoft.joplin-folio"_s);
+        environment.insert(u"FLATPAK_ID"_s, u"com.canpicasoft.faristol"_s);
 
     QProcess process;
     process.setProgram(QCoreApplication::applicationFilePath());
@@ -89,7 +89,7 @@ void ScratchpadStorageTest::survivesRestart()
     QVERIFY(LibrarySource::validResourceId(noteId));
 
     const auto path = flatpak ? root.filePath(u"data/"_s + QCoreApplication::applicationName() + u"/scratchpad"_s)
-                              : root.filePath(u"tmp/joplin-folio-scratchpad-"_s + QString::number(geteuid()));
+                              : root.filePath(u"tmp/faristol-scratchpad-"_s + QString::number(geteuid()));
     const auto notePath = QDir(path).filePath(u"note-"_s + noteId + u".json"_s);
     QVERIFY2(QFileInfo::exists(notePath), qPrintable(notePath));
 

@@ -3,8 +3,8 @@
 // A link to a note that is dragged into the editor (JOPL-0189). NoteDragSource carries it; the
 // editor reads it on a drop.
 
-// Folio's drag data for a note: JSON with the note's id and title.
-const mimeType = "application/x-folio-note"
+// Faristol's drag data for a note: JSON with the note's id and title.
+const mimeType = "application/x-faristol-note"
 
 // A Joplin note ID: 32 hexadecimal digits.
 function isNoteId(id) {

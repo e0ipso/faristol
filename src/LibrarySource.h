@@ -143,7 +143,7 @@ public:
     // The ID of the new note whose save was not confirmed, or an empty string. Joplin may have
     // stored that note, so it may link the resources of its import (JOPL-0201).
     virtual QString unconfirmedNote() const = 0;
-    // Whether Folio may edit this note, as loaded by loadNote or returned by saved.
+    // Whether Faristol may edit this note, as loaded by loadNote or returned by saved.
     Q_INVOKABLE virtual bool editable(const QVariantMap &note) const = 0;
     // Load resource: reads the metadata and bytes of the resource `id`, a 32-digit hex ID, and
     // emits resourceLoaded (see resourceEntry and resourceFileEntry) or resourceFailed with the
@@ -160,9 +160,9 @@ public:
     // ID, never before control returns to the event loop.
     virtual void deleteUnlinkedResource(QString id, QString earlierNote) = 0;
 
-    // Why Folio cannot edit a note, or an empty string when it can. Reader rows carry it as
+    // Why Faristol cannot edit a note, or an empty string when it can. Reader rows carry it as
     // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that
-    // Folio cannot show, then "trash", "shared" and "html".
+    // Faristol cannot show, then "trash", "shared" and "html".
     static QString readOnlyReason(bool locked, qint64 markup, bool trashed, bool shared);
 
 Q_SIGNALS:
@@ -209,13 +209,13 @@ public:
     // before the source reads the search bodies; a source may skip the notes whose stamp matches.
     void setIndexedStamps(std::shared_ptr<const IndexStamps> stamps);
 
-    // Folio reads an image into memory and shows it as a data URL, so it refuses a larger one.
+    // Faristol reads an image into memory and shows it as a data URL, so it refuses a larger one.
     static constexpr qint64 maxResourceSize = 32 * 1024 * 1024;
     // A video or another file never goes into memory: its bytes go to a read-only session copy in
-    // the temporary folder (JOPL-0184). Folio refuses a larger one, because the temporary folder
+    // the temporary folder (JOPL-0184). Faristol refuses a larger one, because the temporary folder
     // can be in memory (tmpfs) and every attachment the person opens stays there for the session.
     static constexpr qint64 maxAttachmentSize = qint64(2) * 1024 * 1024 * 1024;
-    // Whether Folio reads a resource of this MIME type into memory: only images.
+    // Whether Faristol reads a resource of this MIME type into memory: only images.
     static bool readsIntoMemory(const QString &mime);
     // Whether `id` is a Joplin item ID: 32 hexadecimal digits.
     static bool validResourceId(const QString &id);

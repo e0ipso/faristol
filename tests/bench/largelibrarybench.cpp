@@ -1,4 +1,4 @@
-// The large library benchmark (JOPL-0207). tst_large_library.qml opens Folio's Main window on
+// The large library benchmark (JOPL-0207). tst_large_library.qml opens Faristol's Main window on
 // the sync folder that generate_library.py wrote, and this harness gives it the library, the
 // folder's manifest, disposable settings and the process memory. run-large-library.sh runs it.
 #include "Api.h"
@@ -22,7 +22,7 @@
 
 using namespace Qt::StringLiterals;
 
-Q_IMPORT_QML_PLUGIN(com_canpicasoft_folio_markdownPlugin)
+Q_IMPORT_QML_PLUGIN(com_canpicasoft_faristol_markdownPlugin)
 
 namespace
 {
@@ -47,18 +47,18 @@ class BenchHarness : public QObject
     Q_PROPERTY(int stepLimit READ stepLimit CONSTANT)
 
 public:
-    // The longest wait for one measured step, in seconds: FOLIO_BENCH_STEP_LIMIT, or 30 minutes.
+    // The longest wait for one measured step, in seconds: FARISTOL_BENCH_STEP_LIMIT, or 30 minutes.
     int stepLimit() const
     {
         bool valid = false;
-        const auto seconds = qEnvironmentVariableIntValue("FOLIO_BENCH_STEP_LIMIT", &valid);
+        const auto seconds = qEnvironmentVariableIntValue("FARISTOL_BENCH_STEP_LIMIT", &valid);
         return valid && seconds > 0 ? seconds : 30 * 60;
     }
 
-    // FOLIO_BENCH_LIBRARY names the generator's output directory.
+    // FARISTOL_BENCH_LIBRARY names the generator's output directory.
     QVariantMap manifest() const
     {
-        const QDir library(qEnvironmentVariable("FOLIO_BENCH_LIBRARY"));
+        const QDir library(qEnvironmentVariable("FARISTOL_BENCH_LIBRARY"));
         QFile file(library.filePath(u"manifest.json"_s));
         if (library.path() == u"."_s || !file.open(QIODevice::ReadOnly))
             return {};
@@ -126,8 +126,8 @@ public Q_SLOTS:
     void qmlEngineAvailable(QQmlEngine *engine)
     {
         if (!settingsDir.isValid())
-            qFatal("Could not create disposable Folio settings");
-        // Folio's settings stay in a temporary directory, never the user's.
+            qFatal("Could not create disposable Faristol settings");
+        // Faristol's settings stay in a temporary directory, never the user's.
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
         engine->rootContext()->setContextProperty(u"library"_s, library.get());
         engine->rootContext()->setContextProperty(u"harnessBench"_s, &bench);
@@ -146,10 +146,10 @@ private:
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setOrganizationName(u"Folio benchmark"_s);
-    app.setOrganizationDomain(u"folio.test"_s);
+    app.setOrganizationName(u"Faristol benchmark"_s);
+    app.setOrganizationDomain(u"faristol.test"_s);
     BenchSetup setup;
-    return quick_test_main_with_setup(argc, argv, "folio_large_library", nullptr, &setup);
+    return quick_test_main_with_setup(argc, argv, "faristol_large_library", nullptr, &setup);
 }
 
 #include "largelibrarybench.moc"

@@ -13,7 +13,7 @@ kk_schema_version: 3
 kk_id: practice-seed-window-size-in-settings-before-opening-main
 kk_derived_from: []
 kk_relates_to:
-  - practice-read-and-write-folio-settings-explicitly
+  - practice-read-and-write-faristol-settings-explicitly
   - map-qml-tests-run-on-the-offscreen-platform
 kk_depends_on: []
 kk_confidence: high
@@ -25,6 +25,6 @@ A test that needs a specific width writes both `Window/width` and `Window/height
 <!-- kk:related:start -->
 # Related
 
-- Related: [practice-read-and-write-folio-settings-explicitly](../qml-ui/practice-read-and-write-folio-settings-explicitly.md)
+- Related: [practice-read-and-write-faristol-settings-explicitly](../qml-ui/practice-read-and-write-faristol-settings-explicitly.md)
 - Related: [map-qml-tests-run-on-the-offscreen-platform](map-qml-tests-run-on-the-offscreen-platform.md)
 <!-- kk:related:end -->

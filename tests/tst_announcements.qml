@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/AnnouncementQueue.js" as AnnouncementQueue
 
 // Screen-reader announcements for progress, loading and error text (JOPL-0142). Orca speaks
@@ -23,7 +23,7 @@ TestCase {
     readonly property string secondNoteId: "44444444444444444444444444444444"
     readonly property string folderId: "22222222222222222222222222222222"
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     // A status or alert text with its own Announcer, as Main shows them.
     Component {
@@ -35,7 +35,7 @@ TestCase {
             visible: false
             Accessible.role: alert ? Accessible.AlertMessage : Accessible.StatusBar
             Accessible.name: text
-            Folio.Announcer { target: status }
+            Faristol.Announcer { target: status }
         }
     }
 
@@ -59,7 +59,7 @@ TestCase {
     }
 
     function openWindow() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -188,11 +188,11 @@ TestCase {
         verify(popup)
         tryCompare(popup, "opened", true)
         fixture.recordAnnouncements(true)
-        popup.problem = "Folio could not reach Joplin."
-        compareSpoken("Folio could not reach Joplin.", ["assertive"])
+        popup.problem = "Faristol could not reach Joplin."
+        compareSpoken("Faristol could not reach Joplin.", ["assertive"])
         popup.problem = "Joplin rejected the token."
         compareSpoken("Joplin rejected the token.", ["assertive"])
-        compareSpoken("Folio could not reach Joplin.", ["assertive"])
+        compareSpoken("Faristol could not reach Joplin.", ["assertive"])
         popup.close()
     }
 

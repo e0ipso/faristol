@@ -130,7 +130,7 @@ bool LibrarySource::collectingLocalSave() const
 
 void LibrarySource::writeNote(NoteWrite write, StillCurrent, WriteDone done)
 {
-    WriteResult result{WriteStatus::BackendUnavailable, {}, tr("Folio could not save this note.")};
+    WriteResult result{WriteStatus::BackendUnavailable, {}, tr("Faristol could not save this note.")};
     {
         const QScopedValueRollback collecting(collectingSave, true);
         const auto success = connect(this, &LibrarySource::saved, this, [&result](const QVariantMap &note) {

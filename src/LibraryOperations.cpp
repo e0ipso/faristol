@@ -164,7 +164,7 @@ void LibraryOperations::reconcileNotes(const QVariantList &updated, const QStrin
 
 void LibraryOperations::openIndex(LibrarySource *source, const QString &name, RemoteSearch *remote, const QVariantList &notes)
 {
-    // The service searches on its own side, so Folio keeps no index or bodies of it (JOPL-0213).
+    // The service searches on its own side, so Faristol keeps no index or bodies of it (JOPL-0213).
     if (remote) {
         index.close();
         source->setIndexedStamps({});
@@ -399,8 +399,8 @@ void LibraryOperations::queueNoteWrite(quint64 expectedLibrary, LibrarySource::N
     using Result = LibrarySource::WriteResult;
     const auto changed = [this, expectedLibrary]() -> Result {
         if (!expectedLibrary)
-            return {Status::BackendUnavailable, {}, tr("No library is open, so Folio cannot save this note.")};
-        return {Status::LibraryChanged, {}, tr("The library changed before Folio could confirm the save.")};
+            return {Status::BackendUnavailable, {}, tr("No library is open, so Faristol cannot save this note.")};
+        return {Status::LibraryChanged, {}, tr("The library changed before Faristol could confirm the save.")};
     };
     enqueueMutation(
         expectedLibrary,

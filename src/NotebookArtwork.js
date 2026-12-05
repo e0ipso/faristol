@@ -91,7 +91,7 @@ function motifIndex(value) {
     return Number.isInteger(index) && index >= 0 && index < palettes.length ? index : -1
 }
 
-// The cover precedence (JOPL-0069): a valid user `override`, stored by Folio and keyed by notebook
+// The cover precedence (JOPL-0069): a valid user `override`, stored by Faristol and keyed by notebook
 // ID, then the fixture `cover` that only the built-in sample notebooks carry, then the ID hash.
 // An invalid override or cover falls through to the next source.
 function forNotebook(book, dark = darkScheme(), override = undefined) {

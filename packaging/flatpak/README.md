@@ -1,4 +1,4 @@
-# Folio Flatpak
+# Faristol Flatpak
 
 ## Build the upstream bundle
 
@@ -20,10 +20,10 @@ commit=$(git rev-parse HEAD)
 packaging/flatpak/build.sh "$commit" out/flatpak
 ```
 
-The script writes `out/flatpak/joplin-folio-$commit-x86_64.flatpak`. It
+The script writes `out/flatpak/faristol-$commit-x86_64.flatpak`. It
 archives the chosen commit, pins the bundled Pandoc 3.14 inputs by checksum and
 disables downloads during the build and AppStream composition. CMake reads
-the Folio version from the archived `package.json`.
+the Faristol version from the archived `package.json`.
 
 The KDE runtime supplies Qt, Kirigami and FormCard. The manifest points the
 CMake version check at the SDK's QML directory.
@@ -39,11 +39,11 @@ bundle to another machine, pass its file path to `flatpak install --user --bundl
 
 ```sh
 commit=$(git rev-parse HEAD)
-flatpak install --user --bundle "out/flatpak/joplin-folio-$commit-x86_64.flatpak"
-flatpak run --user com.canpicasoft.joplin-folio
+flatpak install --user --bundle "out/flatpak/faristol-$commit-x86_64.flatpak"
+flatpak run --user com.canpicasoft.faristol
 ```
 
-You can also launch **Joplin Folio** from Plasma's application menu. See
+You can also launch **Faristol** from Plasma's application menu. See
 [Use](../../README.md#use) for folder access and recovery, document import,
 and Scratchpad storage.
 

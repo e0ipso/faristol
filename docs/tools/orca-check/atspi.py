@@ -1,7 +1,7 @@
-"""Read Folio's accessibility tree over AT-SPI for the Orca check.
+"""Read Faristol's accessibility tree over AT-SPI for the Orca check.
 
 Commands:
-  wait-app SECONDS        wait until Folio is on the accessibility bus
+  wait-app SECONDS        wait until Faristol is on the accessibility bus
   wait-name NAME SECONDS  wait until a showing object is called NAME, then print its role
   wait-gone NAME SECONDS  wait until no showing object is called NAME
   wait-status-after-key NAME SECONDS KEY
@@ -21,7 +21,7 @@ import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib  # noqa: E402
 
-APP = "Joplin Folio"
+APP = "Faristol"
 
 
 def application():

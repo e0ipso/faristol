@@ -32,22 +32,22 @@ namespace
 constexpr int noteType = 1;
 constexpr int folderType = 2;
 constexpr int resourceType = 4;
-// A larger file is not a note that Folio can show. It is skipped like a malformed file.
+// A larger file is not a note that Faristol can show. It is skipped like a malformed file.
 constexpr qint64 maxItemSize = 32 * 1024 * 1024;
-// Encrypted data that Folio cannot read. It never reaches QML.
+// Encrypted data that Faristol cannot read. It never reaches QML.
 const auto cipherText = u"encryption_cipher_text"_s;
 // Joplin reads a file only when its mtime differs from the one it recorded. File systems may
 // keep the mtime to the second, so a write moves it forward by at least this much.
 constexpr qint64 mtimeStep = 1000;
-// Folio's temporary files. Joplin reads only root files named <id>.md as items.
+// Faristol's temporary files. Joplin reads only root files named <id>.md as items.
 const auto tempDirName = u"temp"_s;
-const auto tempSuffix = u".folio-tmp-"_s;
+const auto tempSuffix = u".faristol-tmp-"_s;
 // The folder of resource blobs: .resource/<id>, without an extension.
 const auto resourceDirName = u".resource"_s;
 
 // Joplin writes these properties as `YYYY-MM-DDTHH:mm:ss.SSSZ`, and 0 as an empty value.
 const QStringList timeFields{u"created_time"_s, u"updated_time"_s, u"sync_time"_s, u"user_created_time"_s, u"user_updated_time"_s};
-// Whole-number properties that Folio reads. Joplin writes null as an empty value.
+// Whole-number properties that Faristol reads. Joplin writes null as an empty value.
 const QStringList integerFields{u"type_"_s,
                                 u"deleted_time"_s,
                                 u"is_conflict"_s,
@@ -145,7 +145,7 @@ std::optional<ItemText> splitItem(const QByteArray &content)
     while (start > 0 && !lines.at(start - 1).trimmed().isEmpty())
         --start;
     // `start - 1` is the blank line above the properties. A note without a title line above it
-    // is not one that Folio writes.
+    // is not one that Faristol writes.
     const auto blank = start - 1;
     if (blank < 1 || start == lines.size())
         return std::nullopt;
@@ -592,9 +592,9 @@ void SyncFolderSource::apply(const ScanPart &part)
     }
     readSearchBodies(ids);
     if (count == 1)
-        Q_EMIT failed(tr("Folio skipped 1 file in the sync folder because it is not a valid Joplin item."));
+        Q_EMIT failed(tr("Faristol skipped 1 file in the sync folder because it is not a valid Joplin item."));
     else if (count > 1)
-        Q_EMIT failed(tr("Folio skipped %1 files in the sync folder because they are not valid Joplin items.").arg(count));
+        Q_EMIT failed(tr("Faristol skipped %1 files in the sync folder because they are not valid Joplin items.").arg(count));
 }
 
 void SyncFolderSource::listFolders(RowsReady ready, Failure)
@@ -851,7 +851,7 @@ void SyncFolderSource::loadNote(QString id, int requestId)
 {
     readNote(id, [this, requestId](std::optional<QVariantMap> note) {
         if (!note) {
-            Q_EMIT noteOpenFailed(requestId, tr("Folio cannot read this note from the sync folder. It may have been deleted or changed by another app."));
+            Q_EMIT noteOpenFailed(requestId, tr("Faristol cannot read this note from the sync folder. It may have been deleted or changed by another app."));
             return;
         }
         Q_EMIT noteReady(requestId, *note);
@@ -862,7 +862,7 @@ void SyncFolderSource::previewNote(QString id, int requestId)
 {
     readNote(id, [this, requestId](std::optional<QVariantMap> note) {
         if (!note) {
-            Q_EMIT notePreviewFailed(requestId, tr("Folio cannot read this note from the sync folder. It may have been deleted or changed by another app."));
+            Q_EMIT notePreviewFailed(requestId, tr("Faristol cannot read this note from the sync folder. It may have been deleted or changed by another app."));
             return;
         }
         if (flag(*note, u"deleted_time"_s))
@@ -1144,7 +1144,7 @@ void SyncFolderSource::writePlannedCreate(PlannedCreate plan, bool confirmOnly, 
     if (!problem.isEmpty())
         done({WriteStatus::BackendUnavailable, {}, problem});
     else if (!writable)
-        done({WriteStatus::ReadOnly, {}, tr("Folio cannot write to this sync folder.")});
+        done({WriteStatus::ReadOnly, {}, tr("Faristol cannot write to this sync folder.")});
     else if (!validTitle(plan.title))
         done({WriteStatus::InvalidRequest, {}, tr("An item title cannot contain a line break.")});
     else if (plan.kind == CreateKind::Attachment)
@@ -1193,7 +1193,7 @@ void SyncFolderSource::writeNote(NoteWrite write, StillCurrent, WriteDone done)
         }
     }
     if (!writable) {
-        done({WriteStatus::ReadOnly, {}, tr("Folio cannot save notes to this sync folder. Edit this note in Joplin Desktop.")});
+        done({WriteStatus::ReadOnly, {}, tr("Faristol cannot save notes to this sync folder. Edit this note in Joplin Desktop.")});
         return;
     }
     if (!write.fromApi) {
@@ -1232,7 +1232,7 @@ SyncFolderSource::WriteResult SyncFolderSource::updateNote(const NoteWrite &writ
             return {status, {}, {}};
     }
     if (flag(fields, u"encryption_applied"_s))
-        return {WriteStatus::ReadOnly, {}, tr("This note is encrypted, so Folio cannot save it. Edit it in Joplin Desktop.")};
+        return {WriteStatus::ReadOnly, {}, tr("This note is encrypted, so Faristol cannot save it. Edit it in Joplin Desktop.")};
     if (!write.fromApi && (write.original.value(u"parent_id"_s).toString() != write.notebook || flag(fields, u"deleted_time"_s)))
         return {WriteStatus::InvalidRequest, {}, tr("The draft’s original note could not be verified in its notebook.")};
     if (!write.fromApi && fields.value(u"parent_id"_s).toString() != write.notebook)
@@ -1240,9 +1240,9 @@ SyncFolderSource::WriteResult SyncFolderSource::updateNote(const NoteWrite &writ
     if (!matchesRevision(write, reader))
         return {WriteStatus::StaleRevision,
                 {},
-                tr("This note changed in the sync folder, so Folio did not save it. Reload to see the current version. Your draft stays available.")};
+                tr("This note changed in the sync folder, so Faristol did not save it. Reload to see the current version. Your draft stays available.")};
     if (!reader.value(u"editable"_s).toBool())
-        return {WriteStatus::ReadOnly, {}, tr("Folio cannot save this note. Edit it in Joplin Desktop.")};
+        return {WriteStatus::ReadOnly, {}, tr("Faristol cannot save this note. Edit it in Joplin Desktop.")};
 
     // Keep every field the request did not edit, using the file that passed preflight.
     const auto title = write.edits.value(u"title"_s, fields.value(u"title"_s)).toString();
@@ -1271,7 +1271,7 @@ SyncFolderSource::WriteResult SyncFolderSource::createNote(const QString &folder
         if (!edited)
             return {WriteStatus::WriteUnconfirmed,
                     {},
-                    tr("Folio could not save the new note because its file in the sync folder changed. Copy your draft, then reopen the sync folder.")};
+                    tr("Faristol could not save the new note because its file in the sync folder changed. Copy your draft, then reopen the sync folder.")};
         before = earlier->content;
         content = *edited;
     } else {
@@ -1335,7 +1335,7 @@ bool SyncFolderSource::replaceFile(const QString &name, QIODevice &content, cons
     if (written)
         std::filesystem::rename(QFileInfo(temp.fileName()).filesystemFilePath(), QFileInfo(root.filePath(name)).filesystemFilePath(), error);
     if (!written || error) {
-        // Joplin never clears temp/, so Folio removes its own temporary file.
+        // Joplin never clears temp/, so Faristol removes its own temporary file.
         temp.remove();
         return false;
     }
@@ -1361,31 +1361,34 @@ SyncFolderSource::commitItem(const QString &id, const QByteArray &content, const
     };
     if (!replaceFile(id + u".md"_s, content, previous, unchanged)) {
         if (changed)
-            return {WriteStatus::StaleRevision,
-                    {},
-                    notebook
-                        ? tr("This notebook changed in the sync folder before Folio could save it.")
-                        : tr("This note changed in the sync folder, so Folio did not save it. Reload to see the current version. Your draft stays available.")};
+            return {
+                WriteStatus::StaleRevision,
+                {},
+                notebook
+                    ? tr("This notebook changed in the sync folder before Faristol could save it.")
+                    : tr("This note changed in the sync folder, so Faristol did not save it. Reload to see the current version. Your draft stays available.")};
         return {WriteStatus::BackendUnavailable,
                 {},
-                notebook ? tr("Folio could not save the notebook to the sync folder. Check the folder’s permissions and free space.")
-                         : tr("Folio could not save the note to the sync folder. Check the folder’s permissions and free space. Your draft stays available.")};
+                notebook
+                    ? tr("Faristol could not save the notebook to the sync folder. Check the folder’s permissions and free space.")
+                    : tr("Faristol could not save the note to the sync folder. Check the folder’s permissions and free space. Your draft stays available.")};
     }
 
-    // Success means the item file holds exactly what Folio wrote, as Joplin will read it.
+    // Success means the item file holds exactly what Faristol wrote, as Joplin will read it.
     const QFileInfo result(QDir(path).filePath(id + u".md"_s));
     const auto readBack = readItemFile(result);
     const auto item = readBack && *readBack == content ? parseItem(*readBack, id) : std::nullopt;
     if (!item || item->type != type || result.lastModified().toMSecsSinceEpoch() <= previousTime) {
         if (notebook) {
             const auto reason = replacing
-                ? tr("Folio could not confirm the notebook changes in the sync folder. Check the notebook in Joplin Desktop before you try again.")
-                : tr("Folio could not confirm notebook creation in the sync folder. Check the notebook in Joplin Desktop before you try again.");
+                ? tr("Faristol could not confirm the notebook changes in the sync folder. Check the notebook in Joplin Desktop before you try again.")
+                : tr("Faristol could not confirm notebook creation in the sync folder. Check the notebook in Joplin Desktop before you try again.");
             return {WriteStatus::WriteUnconfirmed, {}, reason};
         }
-        return {WriteStatus::WriteUnconfirmed,
-                {},
-                tr("Folio could not confirm the save in the sync folder. Your draft stays available. Check the note in Joplin Desktop before you save again.")};
+        return {
+            WriteStatus::WriteUnconfirmed,
+            {},
+            tr("Faristol could not confirm the save in the sync folder. Your draft stays available. Check the note in Joplin Desktop before you save again.")};
     }
     return acceptStoredItem(id, *item);
 }
@@ -1410,7 +1413,7 @@ void SyncFolderSource::createResource(QByteArray data, QVariantMap file, int req
 {
     // The answer waits for the event loop, as from the other sources.
     QTimer::singleShot(0, this, [this, data, file, requestId, expected = generation]() {
-        const auto problem = expected == generation ? SyncTarget::writeProblem(path) : tr("The sync folder closed before Folio stored the file.");
+        const auto problem = expected == generation ? SyncTarget::writeProblem(path) : tr("The sync folder closed before Faristol stored the file.");
         const auto resource = problem.isEmpty() ? writeResource(data, file) : QVariantMap{{u"reason"_s, problem}};
         if (resource.contains(u"reason"_s))
             Q_EMIT resourceCreateFailed(requestId, resource.value(u"reason"_s).toString());
@@ -1425,8 +1428,8 @@ QVariantMap SyncFolderSource::writeResource(const QByteArray &data, const QVaria
         return QVariantMap{{u"reason"_s, reason}};
     };
     if (!writable || path.isEmpty())
-        return failure(tr("Folio cannot add attachments to this sync folder."));
-    const auto unsaved = tr("Folio could not store the file in the sync folder. Check the folder’s permissions and free space. Your draft stays available.");
+        return failure(tr("Faristol cannot add attachments to this sync folder."));
+    const auto unsaved = tr("Faristol could not store the file in the sync folder. Check the folder’s permissions and free space. Your draft stays available.");
     const QDir root(path);
     const QFileInfo blobDir(root.filePath(resourceDirName));
     // The blob is renamed from temp/, so .resource/ must be a real folder in the target too.
@@ -1448,7 +1451,7 @@ QVariantMap SyncFolderSource::writeResource(const QByteArray &data, const QVaria
         QFile::remove(blob.filePath());
         return failure(unsaved);
     }
-    // Success means both files hold exactly what Folio wrote.
+    // Success means both files hold exactly what Faristol wrote.
     const auto storedBlob = readItemFile(QFileInfo(blob.filePath()));
     const auto storedItem = readItemFile(QFileInfo(item.filePath()));
     const auto parsed = storedItem && *storedItem == content ? parseItem(*storedItem, id) : std::nullopt;
@@ -1754,8 +1757,8 @@ QByteArray SyncFolderSource::newNoteContent(const QString &id, const QString &fo
         {u"is_todo"_s, u"0"_s},
         {u"todo_due"_s, u"0"_s},
         {u"todo_completed"_s, u"0"_s},
-        {u"source"_s, u"joplin-folio"_s},
-        {u"source_application"_s, u"com.canpicasoft.joplin-folio"_s},
+        {u"source"_s, u"faristol"_s},
+        {u"source_application"_s, u"com.canpicasoft.faristol"_s},
         {u"application_data"_s, {}},
         {u"order"_s, QString::number(time)},
         {u"user_created_time"_s, stamp},
@@ -1836,7 +1839,7 @@ SyncFolderSource::editedNoteContent(const QByteArray &content, const QString &ti
 }
 
 // Applies the reader rules of the other sources: no body for encrypted or locked notes, or for
-// markup Folio cannot show. An encrypted note shows as locked, with no content.
+// markup Faristol cannot show. An encrypted note shows as locked, with no content.
 QVariantMap SyncFolderSource::forReader(QVariantMap note) const
 {
     return forReader(std::move(note), writable);

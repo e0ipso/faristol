@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Dialogs as D
 import QtCore
 import org.kde.kirigami as K
-import com.canpicasoft.folio.markdown
+import com.canpicasoft.faristol.markdown
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
 import "SearchText.js" as SearchText
@@ -16,7 +16,7 @@ C.ApplicationWindow {
     visible: true
     width: defaultWidth; height: defaultHeight
     minimumWidth: 720; minimumHeight: 510
-    title: (current?.title ?? book?.title ?? qsTr("Notebooks")) + " — Joplin Folio"
+    title: (current?.title ?? book?.title ?? qsTr("Notebooks")) + " — Faristol"
     K.Theme.colorSet: K.Theme.Window
     color: K.Theme.backgroundColor
     font: K.Theme.defaultFont
@@ -40,7 +40,7 @@ C.ApplicationWindow {
     property string fixtureLastReadBeforeScratchpad: ""
     property string librarySearchStateBeforeScratchpad: "complete"
     // qmllint disable unqualified
-    property QtObject folioApiHost: typeof apiServer !== "undefined" ? apiServer : null
+    property QtObject faristolApiHost: typeof apiServer !== "undefined" ? apiServer : null
     readonly property var viewLibrary: inScratchpad ? library.scratchpad : library
     // qmllint enable unqualified
     // The open library's rows live in C++ models that Library keeps up to date (JOPL-0210). `books`
@@ -65,7 +65,7 @@ C.ApplicationWindow {
     Binding { target: win.viewLibrary.previewLines.noteRows; property: "order"; value: win.noteOrder }
     // The shelf shows its covers in lines as wide as its columns (JOPL-0214).
     Binding { target: win.viewLibrary.shelfLines; property: "columns"; value: shelfList.cols }
-    // Rows that tests inject to open the in-memory fixture library (JOPL-0105). Folio itself
+    // Rows that tests inject to open the in-memory fixture library (JOPL-0105). Faristol itself
     // leaves them empty, so it never opens that library.
     property var fixtureBooks: []
     property var fixtureNotes: []
@@ -162,7 +162,7 @@ C.ApplicationWindow {
     readonly property string sourceName: ({
         folder: qsTr("Sync folder"), service: qsTr("Local Joplin")
     })[librarySource] ?? ""
-    // Folio never reads or writes the legacy "SampleLibrary" category (JOPL-0105).
+    // Faristol never reads or writes the legacy "SampleLibrary" category (JOPL-0105).
     // Connection preferences: the sync folder path and the port of
     // the last successful connection. Tokens and other credentials are never stored, and the host is
     // always the loopback address. Keys are read and written explicitly: declared Settings properties
@@ -174,7 +174,7 @@ C.ApplicationWindow {
     // The last-read note ID of each library, for Resume (JOPL-0188), read and written explicitly
     // like connectionPrefs. Only note IDs are stored, never note content. Restore defaults keeps them.
     Settings { id: resumePrefs; category: "Resume" }
-    // The resources that Folio stored and has not deleted yet, as space-separated resource IDs by
+    // The resources that Faristol stored and has not deleted yet, as space-separated resource IDs by
     // the resumePrefs key of their library, read and written explicitly like connectionPrefs
     // (JOPL-0196). Only IDs are stored, never content.
     Settings { id: pendingDeletePrefs; category: "PendingDeletes" }
@@ -199,7 +199,7 @@ C.ApplicationWindow {
         const id = resumeKey ? String(resumePrefs.value(resumeKey, "")) : ""
         lastReadId = id && notes.has(id) ? id : ""
     }
-    // App-wide preferences that Restore defaults on the Configure Folio page resets (JOPL-0065).
+    // App-wide preferences that Restore defaults on the Configure Faristol page resets (JOPL-0065).
     // Each entry names its Settings object, key and default, and applies the default to the window.
     // Notebook card size (JOPL-0134) and sort order (JOPL-0135) add their entries here. Restore
     // defaults leaves the open sync folder, the window state and per-notebook covers alone, and
@@ -411,7 +411,7 @@ C.ApplicationWindow {
     readonly property bool showCardArtwork: cardSize !== "none"
     // The shelf card for each card size: its readable minimum width and its height. The desktop
     // font can grow without the grid unit, so the width follows both. The shelf lays its cards out
-    // from these, and Configure Folio previews them (JOPL-0173).
+    // from these, and Configure Faristol previews them (JOPL-0173).
     readonly property var cardDimensions: Object.keys(cardSizes).reduce((dimensions, size) => {
         const scale = cardSizes[size]
         const cardHeight = size === "none"
@@ -458,7 +458,7 @@ C.ApplicationWindow {
         connectedPort = port
     }
     // Cover overrides keep a motif index or an imported image ID, keyed by notebook ID.
-    // Folio keeps them locally, and Restore Defaults keeps them.
+    // Faristol keeps them locally, and Restore Defaults keeps them.
     // A reset writes an empty value, which the artwork reads as no override.
     Settings { id: coverPrefs; category: "NotebookCovers" }
     // Settings values do not notify, so this revision makes cover bindings read them again.
@@ -1423,7 +1423,7 @@ C.ApplicationWindow {
         if(win.viewLibrary.openResource(id))
             confirm(qsTr("Opening in the default application"))
         else
-            problem=qsTr("Folio could not open this attachment.")
+            problem=qsTr("Faristol could not open this attachment.")
     }
     function openInJoplin(noteId){
         Qt.openUrlExternally("joplin://x-callback-url/openNote?id="+encodeURIComponent(noteId))
@@ -1533,7 +1533,7 @@ C.ApplicationWindow {
         shelfList.positionViewAtBeginning()
         restoreFocus("view")
     }
-    // The active source decides which notes Folio may edit.
+    // The active source decides which notes Faristol may edit.
     readonly property bool canEdit: !!current && canSaveNotes && current.parent_id === book?.id
         && win.viewLibrary.editable(current)
     // Why the open note cannot be edited, from the source's read_only_reason, or "" when it can be
@@ -1542,12 +1542,12 @@ C.ApplicationWindow {
         : readOnlyMessage(current.read_only_reason || (canSaveNotes ? "" : "library"))
     function readOnlyMessage(reason) {
         switch (reason) {
-        case "encrypted": return qsTr("This note is encrypted or locked, so Folio cannot show or edit it.")
-        case "format": return qsTr("Folio cannot show or edit notes in this format.")
+        case "encrypted": return qsTr("This note is encrypted or locked, so Faristol cannot show or edit it.")
+        case "format": return qsTr("Faristol cannot show or edit notes in this format.")
         case "trash": return qsTr("This note is in the trash. Restore it in Joplin to edit it.")
-        case "shared": return qsTr("This note is shared. Folio does not edit shared notes.")
-        case "html": return qsTr("This is an HTML note. Folio edits Markdown notes only.")
-        case "library": return qsTr("Folio does not edit notes in this library.")
+        case "shared": return qsTr("This note is shared. Faristol does not edit shared notes.")
+        case "html": return qsTr("This is an HTML note. Faristol edits Markdown notes only.")
+        case "library": return qsTr("Faristol does not edit notes in this library.")
         default: return ""
         }
     }
@@ -1773,7 +1773,7 @@ C.ApplicationWindow {
     property var deleteRequests: ({})
     // The window waits for deleteRequests before it closes, up to closeDeadline.
     property bool closingAfterDeletes: false
-    // The deletes that Folio still has to make in the library `key`, as {id, note}: the resource
+    // The deletes that Faristol still has to make in the library `key`, as {id, note}: the resource
     // ID, and the unconfirmed note of the import that stored it, or "". Settings keep only IDs:
     // "<id>" or "<id>:<note>" (JOPL-0201).
     function pendingDeletes(key) {
@@ -1785,7 +1785,7 @@ C.ApplicationWindow {
     }
     // Deletes resources that this library stored, unless a note links them. `entries` are
     // {id, note}, as pendingDeletes gives them. Each entry goes to the pending list before its
-    // request, so a delete that fails or never answers, as when Folio quits, is tried again on the
+    // request, so a delete that fails or never answers, as when Faristol quits, is tried again on the
     // next load of the library. `retry` marks that one retry, which checks the note again.
     function deleteStoredResources(entries, retry) {
         if (!entries.length)
@@ -1824,7 +1824,7 @@ C.ApplicationWindow {
         const note = win.viewLibrary.unconfirmedNote()
         deleteStoredResources(Object.values(importedImages).map(id => ({id: id, note: note})), false)
         importedImages = {}
-        // A create that Folio could not confirm must not become the next import or new note.
+        // A create that Faristol could not confirm must not become the next import or new note.
         if (importer.problem)
             win.viewLibrary.discardCreateDraft()
     }
@@ -2680,7 +2680,7 @@ C.ApplicationWindow {
         property var resource:({state: "loading"})
         readonly property string resourceKind:resource.state==="ready" ? resource.kind ?? "image" : ""
         // A ready video plays inline. An attachment link to an image shows the image, and a card
-        // when Folio cannot decode it (JOPL-0190). Any other ready file is a card.
+        // when Faristol cannot decode it (JOPL-0190). Any other ready file is a card.
         readonly property bool showsVideo:resourceKind==="video"
         readonly property bool linkedImage:kind==="attachment"&&resourceKind==="image"
         readonly property bool showsCard:resourceKind==="file"||(linkedImage&&!!sectionImage.item?.undecodable)
@@ -2784,7 +2784,7 @@ C.ApplicationWindow {
         property var resource:({state: "loading"})
         readonly property string name:resource.title || alt || resourceId
         readonly property bool failed:resource.state === "failed" || undecodable
-        // The resource loaded, but its picture is not one Folio can show, such as a HEIC photo.
+        // The resource loaded, but its picture is not one Faristol can show, such as a HEIC photo.
         readonly property bool undecodable:picture.status === Image.Error
 
         objectName:"noteImage"
@@ -2837,7 +2837,7 @@ C.ApplicationWindow {
                     Layout.fillWidth:true;wrapMode:Text.Wrap
                     visible:!!text
                     text:noteImage.resource.state === "failed" ? noteImage.resource.reason
-                        : picture.status === Image.Error ? qsTr("Folio cannot read this image file.") : ""
+                        : picture.status === Image.Error ? qsTr("Faristol cannot read this image file.") : ""
                 }
             }
         }
@@ -2940,7 +2940,7 @@ C.ApplicationWindow {
                 id:navigation
                 Layout.fillWidth:true
                 spacing:K.Units.largeSpacing
-                Action {id:libraryAction;objectName:"libraryAction";visible:!win.searchActive;text:qsTr("Library");icon.name:win.themedIcon("folder-home");font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Folio notebook library")}
+                Action {id:libraryAction;objectName:"libraryAction";visible:!win.searchActive;text:qsTr("Library");icon.name:win.themedIcon("folder-home");font.bold:true;enabled:!win.pending&&!win.editing;onClicked:win.home();Accessible.name:qsTr("Faristol notebook library")}
                 K.Separator {visible:!!win.book&&!win.searchActive;Layout.preferredHeight:win.textHeight}
                 Breadcrumbs {
                     visible:!win.searchActive
@@ -3025,7 +3025,7 @@ C.ApplicationWindow {
                     shortcut:configureShortcut
                     visible:!win.editing
                     enabled:!win.pending
-                    text:qsTr("Configure Folio…")
+                    text:qsTr("Configure Faristol…")
                     icon.name:win.themedIcon("configure")
                     onClicked:configure.open()
                 }
@@ -3836,7 +3836,7 @@ C.ApplicationWindow {
                             Txt {
                                 visible:!!win.current && typeof win.current.body !== "string" && !win.problem
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
-                                text:qsTr("This note’s content is unavailable in Folio.")
+                                text:qsTr("This note’s content is unavailable in Faristol.")
                             }
                             NoteSections {
                                 id:readerSections
@@ -4325,7 +4325,7 @@ C.ApplicationWindow {
                                 Layout.fillWidth:true
                                 visible:!!win.searchPreviewNote && typeof win.searchPreviewNote.body !== "string"
                                 wrapMode:Text.Wrap
-                                text:qsTr("This note’s content is unavailable in Folio.")
+                                text:qsTr("This note’s content is unavailable in Faristol.")
                             }
                             // The reader's sections, with inert links and no Copy action in a quick look.
                             NoteSections {
@@ -4463,7 +4463,7 @@ C.ApplicationWindow {
             C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText;onAccepted:connection.submit()}
             RowLayout {Txt {id:portLabel;text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:portLabel.text
                     Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}}
-            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Folio remembers the port. It keeps the token only for this session.")}
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Faristol remembers the port. It keeps the token only for this session.")}
             Alert {objectName:"connectionError";visible:!!connection.problem;text:connection.problem;Layout.fillWidth:true}
             RowLayout {Layout.alignment:Qt.AlignRight
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
@@ -4772,7 +4772,7 @@ C.ApplicationWindow {
         // own margins, as in a FormCardDialog (JOPL-0168).
         height:Math.min(implicitHeight,win.height-2*K.Units.largeSpacing)
         padding:0
-        title:qsTr("Configure Folio")
+        title:qsTr("Configure Faristol")
         standardButtons:C.Dialog.RestoreDefaults|C.Dialog.Close
         property string syncFolder: ""
         contentItem:ConfigurePage {
@@ -4783,12 +4783,12 @@ C.ApplicationWindow {
             notebookOrder:win.notebookOrder
             noteOrder:win.noteOrder
             syncFolder:configure.syncFolder
-            apiServerAvailable:!!win.folioApiHost
+            apiServerAvailable:!!win.faristolApiHost
             onOpenApiServer:apiSettings.open()
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             lockedReason:win.editing ? qsTr("Save or discard the open note first.")
-                : win.pending ? qsTr("Wait until Folio finishes loading or saving.") : ""
+                : win.pending ? qsTr("Wait until Faristol finishes loading or saving.") : ""
             onPortEdited: port => win.setPortPreference(port)
             onCardSizeEdited: size => win.setCardSizePreference(size)
             onNotebookOrderEdited: order => win.setSortPreference("notebookOrder", order)
@@ -4820,7 +4820,7 @@ C.ApplicationWindow {
         standardButtons:C.Dialog.Close
         contentItem:ApiServerPage {
             id:apiSettingsPage
-            host:win.folioApiHost
+            host:win.faristolApiHost
         }
         onAboutToShow:apiSettingsPage.prepare()
         onOpened:apiSettingsPage.focusFirstField()
@@ -4828,9 +4828,9 @@ C.ApplicationWindow {
     }
 
     Connections {
-        target: win.folioApiHost
+        target: win.faristolApiHost
         function onMcpConsentChanged() {
-            if (win.folioApiHost.mcpConsentPending) {
+            if (win.faristolApiHost.mcpConsentPending) {
                 mcpConsent.notebookId = ""
                 mcpConsent.open()
             } else {
@@ -4857,8 +4857,8 @@ C.ApplicationWindow {
             allow.enabled = Qt.binding(() => mcpNotebook.currentIndex >= 0)
             mcpNotebook.forceActiveFocus(Qt.TabFocusReason)
         }
-        onAccepted: win.folioApiHost.resolveMcpConsent(mcpNotebook.currentValue ?? "")
-        onRejected: win.folioApiHost.resolveMcpConsent("")
+        onAccepted: win.faristolApiHost.resolveMcpConsent(mcpNotebook.currentValue ?? "")
+        onRejected: win.faristolApiHost.resolveMcpConsent("")
 
         contentItem: ColumnLayout {
             spacing: K.Units.smallSpacing
@@ -4867,7 +4867,7 @@ C.ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
-                text: qsTr("A local MCP client is requesting access to %1. If you started the connection, choose a notebook to let the client search and read notes in it and its subnotebooks.").arg(win.folioApiHost?.selectedLibrary ?? "")
+                text: qsTr("A local MCP client is requesting access to %1. If you started the connection, choose a notebook to let the client search and read notes in it and its subnotebooks.").arg(win.faristolApiHost?.selectedLibrary ?? "")
             }
             C.Label {
                 text: qsTr("Notebook scope")
@@ -4876,7 +4876,7 @@ C.ApplicationWindow {
                 id: mcpNotebook
                 objectName: "mcpNotebookScope"
                 Layout.fillWidth: true
-                model: win.folioApiHost?.notebooks ?? []
+                model: win.faristolApiHost?.notebooks ?? []
                 textRole: "text"
                 valueRole: "value"
                 currentIndex: model.findIndex(entry => entry.value === mcpConsent.notebookId)

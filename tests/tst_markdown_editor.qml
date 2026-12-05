@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
 import org.kde.kirigami as Kirigami
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/MarkdownSections.js" as MarkdownSections
 import "../src/NoteLink.js" as NoteLink
 
@@ -17,12 +17,12 @@ TestCase {
 
     readonly property string video: ":/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
 
-    Folio.MarkdownFormatBar {
+    Faristol.MarkdownFormatBar {
         id: bar
         width: parent.width
         editor: editor
     }
-    Folio.MarkdownEditor {
+    Faristol.MarkdownEditor {
         id: editor
         anchors.fill: parent
         anchors.topMargin: bar.height
@@ -658,7 +658,7 @@ TestCase {
             {tag: "nested list", body: "1. one\n   - inner", typed: "!", written: "1. one\n   - inner!"},
             {tag: "code block", body: "```sh\nls\n```", typed: " -l", written: "```sh\nls -l\n```"},
             {tag: "quote", body: "> quoted", typed: "!", written: "> quoted!"},
-            {tag: "link", body: "[Folio](<https://example.com/a b>) site", typed: "!", written: "[Folio](<https://example.com/a b>) site!"},
+            {tag: "link", body: "[Faristol](<https://example.com/a b>) site", typed: "!", written: "[Faristol](<https://example.com/a b>) site!"},
             {tag: "code span with backtick", body: "``a`b``", typed: "!", written: "``a`b!``"},
             {tag: "underscore emphasis", body: "_under_ and __double__ end", typed: "!", written: "*under* and **double** end!"},
             {tag: "soft line break", body: "one\ntwo", typed: "!", written: "one two!"},
@@ -912,8 +912,8 @@ TestCase {
     // and saves as the same link.
     function test_typedLinks_data() {
         return [
-            {tag: "web", body: "Visit", typed: " [Folio](https://example.org)", after: " today",
-             shown: "Visit Folio today", href: "https://example.org", written: "Visit [Folio](https://example.org) today"},
+            {tag: "web", body: "Visit", typed: " [Faristol](https://example.org)", after: " today",
+             shown: "Visit Faristol today", href: "https://example.org", written: "Visit [Faristol](https://example.org) today"},
             {tag: "internal", body: "", typed: "See [Other note](:/0123456789abcdef0123456789abcdef)", after: "",
              shown: "See Other note", href: ":/0123456789abcdef0123456789abcdef",
              written: "See [Other note](:/0123456789abcdef0123456789abcdef)"},
@@ -1022,13 +1022,13 @@ TestCase {
         editor.text = "Start"
         editor.forceActiveFocus()
         editor.textArea.cursorPosition = editor.textArea.length
-        typeText(" [Folio](https://example.org)")
+        typeText(" [Faristol](https://example.org)")
         wait(0)
-        compare(editor.text, "Start [Folio](https://example.org)")
+        compare(editor.text, "Start [Faristol](https://example.org)")
         keyClick(Qt.Key_Z, Qt.ControlModifier)
-        compare(shown(), "Start [Folio](https://example.org)")
-        compare(editor.formatAt(positionOf("Folio")).link, "")
-        compare(editor.text, "Start \\[Folio\\](https://example.org)")
+        compare(shown(), "Start [Faristol](https://example.org)")
+        compare(editor.formatAt(positionOf("Faristol")).link, "")
+        compare(editor.text, "Start \\[Faristol\\](https://example.org)")
     }
 
     // JOPL-0199: after text typed past a new link, each Undo changes the text. The first removes the

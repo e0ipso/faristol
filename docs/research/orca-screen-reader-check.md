@@ -2,7 +2,7 @@
 
 ## Messages that appear together, after JOPL-0200
 
-On 3 December 2026 Folio started to speak messages that appear together as
+On 3 December 2026 Faristol started to speak messages that appear together as
 one announcement (JOPL-0200). All `Announcer` objects now send their
 messages through one queue, `src/AnnouncementQueue.js`. The queue joins
 the messages that wait together in one announcement, in the order they
@@ -19,13 +19,13 @@ With the joined announcement, Orca 49.7 spoke **Loading note preview…
 Loading note contents…** as one line. The check reported every status
 check as pass in three consecutive runs, and Orca logged no ignored
 announcement. Orca 46.1 also passed every status check. The runs used
-Folio built from `b18ae2a82fc30cbbdf2c0bd192256068bc710419` with the
+Faristol built from `b18ae2a82fc30cbbdf2c0bd192256068bc710419` with the
 JOPL-0200 change, Qt 6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2
 and KWin 6.6.4 (X11).
 
 ## Heading navigation with Orca 49.7
 
-On 3 December 2026 the check ran with Orca 49.7 (JOPL-0153). Folio has no
+On 3 December 2026 the check ran with Orca 49.7 (JOPL-0153). Faristol has no
 heading navigation with Orca 49.7 either. The check now presses Orca+Z
 twice before H, H and Shift+H, and once after them. Three consecutive runs
 on `34b17356e64c9ecde3d0e5f29754dc20c7c3a9a2` gave the same speech:
@@ -38,20 +38,20 @@ on `34b17356e64c9ecde3d0e5f29754dc20c7c3a9a2` gave the same speech:
 | Orca+Z | **Structural navigation disabled** |
 
 AT-SPI showed the headings **Notebooks** and **2 notebooks** on screen.
-Orca's debug log gives the cause. In GUI mode Orca uses the Folio window as
-the root, and then logs `AXCollection: [frame: 'Notebooks — Joplin Folio']
+Orca's debug log gives the cause. In GUI mode Orca uses the Faristol window as
+the root, and then logs `AXCollection: [frame: 'Notebooks — Faristol']
 does not implement this interface.` Orca 49 finds headings only through the
 AT-SPI Collection interface (`ax_collection.py`). Orca 51.2 and the current
 source at `fbd855e0795dfc5107d82b5bcb08941206152413` do the same and have
 no other search. Qt 6.10.2, which this machine has, does not implement
 Collection. Qt added it in commit `7a478ff96f27` ("a11y atspi: Support
 AT-SPI Collection interface"), first released in Qt 6.11.0. So heading
-navigation in Folio probably needs Orca 49 or later and Qt 6.11 or later.
+navigation in Faristol probably needs Orca 49 or later and Qt 6.11 or later.
 That combination was not tested: this machine has only Qt 6.10.2.
 
 The same runs found a second difference. With Orca 49.7, **Loading note
 contents…** was not spoken, so `status-loading` failed in all three runs.
-Folio announces **Loading note preview…** and **Loading note contents…**
+Faristol announces **Loading note preview…** and **Loading note contents…**
 less than 1 ms apart. Orca 49.7 ignores an `object:announcement` that comes
 less than 0.1 seconds after another one from the same application
 (`_ignore` in `event_manager.py`, also in Orca 51.2), and logged `Ignoring
@@ -95,8 +95,8 @@ speech-dispatcher 0.12.0-rc2 and KWin 6.6.4 (X11).
 
 On 2 December 2026 the project owner decided to remove heading navigation
 from the PRD's Orca acceptance row (JOPL-0143). Orca 46 enables no
-structural navigation in Qt applications, so Folio cannot meet that
-criterion by changing its own code. Folio keeps the heading role on its page
+structural navigation in Qt applications, so Faristol cannot meet that
+criterion by changing its own code. Faristol keeps the heading role on its page
 and section titles (JOPL-0093). The check still presses H, H and Shift+H and
 records what Orca speaks, but `heading-navigation` now has the verdict
 `not-required` and does not fail the run.
@@ -134,7 +134,7 @@ earlier status checks and `search-selection` still passed, and
 Four of five runs completed, with the same verdicts. In the first run the
 session stopped at the `loading` phase: **Some note contents could not be
 loaded.** did not appear within 20 seconds, although the fixture had failed
-the body. The later runs did not repeat it. The runs used Folio built from
+the body. The later runs did not repeat it. The runs used Faristol built from
 `ab8534bc64e7e23d4ea3771b554047bc340fd831`, Orca 46.1, Qt 6.10.2, AT-SPI
 2.52.0, speech-dispatcher 0.12.0-rc2 and KWin 6.6.4 (X11).
 
@@ -145,32 +145,32 @@ contents…** and **Some note contents could not be loaded.** once each. The
 check reported `status-progress`, `status-loading` and `status-error` as pass
 in three consecutive runs. `search-selection` still passed and
 `heading-navigation` still failed, for the cause given below. The runs used
-Folio built from `fee4cb91ca9e541650dbf8dc4b1af895b09dc494` with the JOPL-0142
+Faristol built from `fee4cb91ca9e541650dbf8dc4b1af895b09dc494` with the JOPL-0142
 change, Orca 46.1, Qt 6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2 and
 KWin 6.6.4 (X11).
 
-Folio now calls `Accessible.announce` from `src/Announcer.qml` when a
+Faristol now calls `Accessible.announce` from `src/Announcer.qml` when a
 progress, loading or error message appears or its text changes. Errors use
 assertive politeness and other messages use polite politeness. The status
 bar and alert roles and names did not change. At that point the Orca check
 did not drive the connection error, the note-open error or the search preview
 messages; the section above records that result.
-The `folio.announcements` test (`tests/tst_announcements.qml`) checks that
+The `faristol.announcements` test (`tests/tst_announcements.qml`) checks that
 each of them is announced once, through the same `Accessible.announce` call.
 
 ## First result
 
 On 2 December 2026, Orca spoke the selected search result correctly. It did
 not speak the progress, loading or error text, and it had no heading
-navigation in Folio. Two of the three JOPL-0121 criteria failed. The run used
-Folio built from `302cb5bb8f00c58cc621e9bd85591cec54e59cf8` with Orca 46.1,
+navigation in Faristol. Two of the three JOPL-0121 criteria failed. The run used
+Faristol built from `302cb5bb8f00c58cc621e9bd85591cec54e59cf8` with Orca 46.1,
 Qt 6.10.2, AT-SPI 2.52.0, speech-dispatcher 0.12.0-rc2 and KWin 6.6.4 (X11).
 
 ## Method
 
 The check is automated and repeatable. Run it as
 [the Orca check](../tools/orca-check/README.md) describes. It runs Orca with
-debug logging in a private Xvfb, D-Bus and KWin session, drives Folio with
+debug logging in a private Xvfb, D-Bus and KWin session, drives Faristol with
 XTest key presses against a loopback fixture, and reads Orca's speech from the
 `SPEECH OUTPUT` lines of its debug log. Orca writes such a line for each
 string that it sends to speech-dispatcher. Speech-dispatcher sends its audio
@@ -185,14 +185,14 @@ Three consecutive runs gave the same verdicts.
 | --- | --- | --- |
 | Loading, progress and error text changes are spoken once each. | Fail | Orca spoke **Working…**, **Loading note contents…** and **Some note contents could not be loaded.** zero times. Orca received AT-SPI events for all three objects, with the role status bar. |
 | Moving the search selection speaks title, path and "N of M". | Pass | Down, Down and Up spoke **Gate a release, FOSS Dev › Procedures, 2 of 3**, then **Release gates, FOSS Dev, 3 of 3**, then **Gate a release, FOSS Dev › Procedures, 2 of 3**. Typing the query spoke **Gate a video, Work › Bravo › Procedures, 1 of 3**. |
-| Heading navigation reaches the page and section titles. | Fail | AT-SPI showed the headings **Notebooks** and **2 notebooks**. H, H and Shift+H spoke only the key names, so Orca passed the keys to Folio. |
+| Heading navigation reaches the page and section titles. | Fail | AT-SPI showed the headings **Notebooks** and **2 notebooks**. H, H and Shift+H spoke only the key names, so Orca passed the keys to Faristol. |
 | The result and method are recorded in docs/research. | Pass | This report. |
 
 ## Causes
 
 Status and error text. Orca 46's default script speaks an object that
 becomes visible only when its role is notification or tool tip
-(`onShowingChanged` in `orca/scripts/default.py`). Folio shows status text as
+(`onShowingChanged` in `orca/scripts/default.py`). Faristol shows status text as
 a status bar, and the search load message changes its role from status bar
 to alert when the load fails. AT-SPI reported the error as an alert, but
 Orca's events for it still named a status bar. Orca speaks an
@@ -204,16 +204,16 @@ Heading navigation. In Orca 46, structural navigation, which includes the
 H and Shift+H heading keys, works only in scripts that enable it: the web,
 WebKitGTK and Evince scripts. The Qt toolkit script enables no structural
 navigation types, so Orca has no heading navigation in any Qt
-application. Folio cannot change this. The first section records the
+application. Faristol cannot change this. The first section records the
 result with Orca 49.7.
 
-Flat review read visible lines such as **Notebook path** and **Folio
+Flat review read visible lines such as **Notebook path** and **Faristol
 notebook library Search Joplin connection**. It does not identify headings,
 so it does not replace heading navigation.
 
 ## Follow-up
 
-- Done in JOPL-0142: announce Folio's progress, loading and error text with
+- Done in JOPL-0142: announce Faristol's progress, loading and error text with
   `Accessible.announce`, then run the check again.
 - Done in JOPL-0143: the owner removed heading navigation from the PRD's
   Orca row. See the first section.

@@ -6,7 +6,7 @@
 
 class LibraryModel;
 
-// A sorted, optionally filtered view of a LibraryModel (JOPL-0210). It sorts as Folio always has
+// A sorted, optionally filtered view of a LibraryModel (JOPL-0210). It sorts as Faristol always has
 // (JOPL-0135): `order` is "<key>-<direction>" with the key title, updated or created. A row
 // without the key's time comes after the rows that have one, equal keys fall back to the title,
 // and the source's order breaks any remaining tie.

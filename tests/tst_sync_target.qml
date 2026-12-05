@@ -13,7 +13,7 @@ TestCase {
     readonly property var fixture: harnessFixture
     // qmllint enable unqualified
 
-    // Text that must never reach a message: file contents stay out of what Folio shows.
+    // Text that must never reach a message: file contents stay out of what Faristol shows.
     readonly property string secret: "SECRET-MARKER-7c1d"
     readonly property string unknownNotebook: "22222222222222222222222222222222"
 

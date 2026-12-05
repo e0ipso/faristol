@@ -139,18 +139,18 @@ void WordFile::convert(const QUrl &url)
     filePath = info.absoluteFilePath();
     fileSize = info.isFile() ? info.size() : -1;
     if (!info.isFile()) {
-        finish(refused(fileName, tr("Folio cannot find this file.")));
+        finish(refused(fileName, tr("Faristol cannot find this file.")));
         return;
     }
     if (!available()) {
-        finish(refused(fileName, tr("Folio needs pandoc to import Word documents. Install pandoc, then choose the file again.")));
+        finish(refused(fileName, tr("Faristol needs pandoc to import Word documents. Install pandoc, then choose the file again.")));
         return;
     }
     // pandoc writes the images into a folder that only this user can read, named in the links.
-    media = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/folio-word-XXXXXX"_s);
+    media = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/faristol-word-XXXXXX"_s);
     if (!media->isValid()) {
         media.reset();
-        finish(refused(fileName, tr("Folio could not make a temporary folder for this document's images.")));
+        finish(refused(fileName, tr("Faristol could not make a temporary folder for this document's images.")));
         return;
     }
     Q_EMIT mediaFolderChanged();
@@ -190,7 +190,7 @@ void WordFile::stop()
     if (!process)
         return;
     // This can run in a handler of the process's own signals, so the process is deleted later.
-    // Disconnect first: nothing reports the end of a process that Folio stopped.
+    // Disconnect first: nothing reports the end of a process that Faristol stopped.
     auto *stopped = process.release();
     stopped->disconnect(this);
     stopped->kill();
@@ -266,7 +266,7 @@ void WordFile::readOutput()
 {
     output += process->readAllStandardOutput();
     if (output.size() > maxSize)
-        finish(refused(fileName, tr("The converted document is larger than 16 MB, so Folio does not import it.")));
+        finish(refused(fileName, tr("The converted document is larger than 16 MB, so Faristol does not import it.")));
 }
 
 void WordFile::processEnded(int exitCode, QProcess::ExitStatus status)
@@ -278,13 +278,13 @@ void WordFile::processEnded(int exitCode, QProcess::ExitStatus status)
         return;
     }
     if (output.size() > maxSize) {
-        finish(refused(fileName, tr("The converted document is larger than 16 MB, so Folio does not import it.")));
+        finish(refused(fileName, tr("The converted document is larger than 16 MB, so Faristol does not import it.")));
         return;
     }
     QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
     QString text = decoder(output);
     if (decoder.hasError() || text.contains(QChar::Null)) {
-        finish(refused(fileName, tr("pandoc did not return UTF-8 text, so Folio cannot import this file.")));
+        finish(refused(fileName, tr("pandoc did not return UTF-8 text, so Faristol cannot import this file.")));
         return;
     }
     int skipped = 0;
@@ -301,11 +301,11 @@ void WordFile::processFailed(QProcess::ProcessError error)
 {
     // A crash or a kill also ends with finished(), which reports it.
     if (error == QProcess::FailedToStart)
-        finish(refused(fileName, tr("Folio could not start pandoc to convert this file.")));
+        finish(refused(fileName, tr("Faristol could not start pandoc to convert this file.")));
 }
 
 void WordFile::timedOut()
 {
     if (process)
-        finish(refused(fileName, tr("pandoc did not finish converting this file in %n second(s), so Folio stopped it.", "", qMax(1, timeoutMs / 1000))));
+        finish(refused(fileName, tr("pandoc did not finish converting this file in %n second(s), so Faristol stopped it.", "", qMax(1, timeoutMs / 1000))));
 }

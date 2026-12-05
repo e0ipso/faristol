@@ -9,7 +9,7 @@ C.ApplicationWindow {
     id: progress
     objectName: "startupProgress"
     visible: true
-    title: qsTr("Joplin Folio")
+    title: qsTr("Faristol")
     width: K.Units.gridUnit * 18
     height: content.implicitHeight + 2 * K.Units.largeSpacing
     K.Theme.colorSet: K.Theme.Window
@@ -32,7 +32,7 @@ C.ApplicationWindow {
             objectName: "startupProgressText"
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: qsTr("Opening Joplin Folio…")
+            text: qsTr("Opening Faristol…")
             Accessible.role: Accessible.StatusBar
             Accessible.name: text
         }

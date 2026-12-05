@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.canpicasoft.faristol</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Faristol</name>
+  <summary>Browse and edit local Joplin notebooks</summary>
+  <description>
+    <p>Choose your local Joplin sync folder to browse nested notebooks on a
+    shelf of illustrated covers. Search the full text of your notes across
+    notebooks and preview matching notes.</p>
+    <p>Read and edit Markdown notes, view images and play videos inline, or
+    open attachments in their desktop apps. Faristol works offline with your
+    local library. You can also connect to Joplin Desktop through its optional
+    Web Clipper service.</p>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Edit a Markdown note with the formatting toolbar</caption>
+      <image>https://raw.githubusercontent.com/e0ipso/faristol/a2177835d2a4c216494bbfcd711226471e99881a/docs/screenshots/studio-editor.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Choose a local Joplin sync folder to open your library</caption>
+      <image>https://raw.githubusercontent.com/e0ipso/faristol/a2177835d2a4c216494bbfcd711226471e99881a/docs/screenshots/first-run.png</image>
+    </screenshot>
+  </screenshots>
+  <url type="homepage">https://canpicasoft.com/</url>
+  <developer id="com.canpicasoft"><name>Can Picasoft</name></developer>
+  <content_rating type="oars-1.1"/>
+  <launchable type="desktop-id">com.canpicasoft.faristol.desktop</launchable>
+  <provides><binary>faristol</binary></provides>
+</component>
