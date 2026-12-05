@@ -21,6 +21,8 @@ Folio opens the folder again at every start, and remembers your display settings
 
 **Optional: the Web Clipper service.** Folio can also read and edit notes through Joplin Desktop's Web Clipper service. Enable it in Joplin's **Web Clipper** settings, which show the port and token. In Folio, choose **Connect to Joplin service** and enter the token; the port starts at 41184. Folio keeps the token only for the current session and never stores note content. **Disconnect** returns to the sync folder.
 
+To let an agent connect to Folio's own HTTPS API, see [Set up a Folio API connection](docs/api/connection-setup.md).
+
 **Scratchpad.** Open Scratchpad to write notes in a temporary notebook separate from your Joplin library. Folio saves its notes and attachments in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). Saved files survive closing Folio. If the system removes that directory, the next Scratchpad session starts empty.
 
 ## Build and run
