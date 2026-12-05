@@ -1,29 +1,110 @@
 # Joplin Folio
 
-A native KDE desktop app for browsing nested Joplin notebooks and editing Markdown notes. It reads the folder that Joplin Desktop synchronises to, on the same computer.
+**Your Joplin notebooks, at home on KDE Plasma.** Browse a shelf of notebook covers, play a clip inside a note, or sit down to write. Folio works offline with your local Joplin sync folder. No Folio account required.
 
-| | |
+[![Watch the one-minute Folio film. A video plays inside a Joplin note on Linux KDE.](docs/media/folio-showcase-poster.webp)](docs/media/folio-showcase.mp4?raw=true)
+
+**[Watch the film · 1 min](docs/media/folio-showcase.mp4?raw=true)** · **[Get Folio for Linux](#install-folio)** · **[Connect your AI assistant](#connect-the-ai-assistant-of-your-choice)**
+
+## Pick a shelf. Find the line.
+
+Recognise a notebook by its cover, follow the shelves into a project, or use **Resume** to return to the last note you read. Remember a phrase but forget where you wrote it? Press **Ctrl+K** to search across notebooks and preview the matching note.
+
+[![Six patterned notebook covers beside a full-text search for “chrome”. The result opens a preview of Studio notes.](docs/media/folio-shelf-search.webp)](docs/media/folio-shelf-search.webp)
+
+Give a notebook a cover you’ll recognise. Right-click its card on the shelf, choose **Change cover…**, then **Import image…**. Pick a PNG, JPEG, or WebP to use it on the shelf.
+
+| Choose artwork for Motion lab | Find it again by its cover |
 | --- | --- |
-| [![Notebook shelf with six covers](docs/screenshots/shelf-light.png)](docs/screenshots/shelf-light.png)<br>**Library.** Notebooks as covers, with Resume for the last note read. | [![Notebook shelf in Breeze Dark](docs/screenshots/shelf-dark.png)](docs/screenshots/shelf-dark.png)<br>**Dark mode.** Follows the Breeze colour scheme. |
-| [![Reader showing a note with an image](docs/screenshots/image-note.png)](docs/screenshots/image-note.png)<br>**Reader.** The notebook's notes beside the rendered note. | [![Reader in Breeze Dark](docs/screenshots/image-note-dark.png)](docs/screenshots/image-note-dark.png)<br>**Reader, dark.** |
-| [![WYSIWYG editor with the formatting bar](docs/screenshots/image-editor.png)](docs/screenshots/image-editor.png)<br>**Editor.** WYSIWYG editing that saves Markdown. Press F2. | [![Note with PDF and OpenDocument attachments](docs/screenshots/attachments.png)](docs/screenshots/attachments.png)<br>**Attachments.** Files open in their default apps. |
-| [![Search results with a video preview](docs/screenshots/search.png)](docs/screenshots/search.png)<br>**Search.** Find notes and notebooks with Ctrl+K and preview them, videos included. | [![Import wizard, first step](docs/screenshots/import-file-chosen.png)](docs/screenshots/import-file-chosen.png)<br>**Import.** Markdown and Word documents (with pandoc) become notes. Press Ctrl+I. |
-| [![Configure Folio settings](docs/screenshots/configure-light.png)](docs/screenshots/configure-light.png)<br>**Settings.** Sync folder, port, card size and sort orders. | [![First-run page](docs/screenshots/first-run.png)](docs/screenshots/first-run.png)<br>**First run.** Choose the sync folder or connect to the Joplin service. |
+| ![Cover picker with patterned covers and the Import image button](docs/screenshots/notebook-cover-picker.png) | ![Motion lab on the shelf with the imported iridescent knot as its cover](docs/screenshots/notebook-custom-cover.png) |
 
-The [product requirements](PRD.md) separate the working prototype from planned features.
+## Write it. See it in full colour.
+
+Press **F2** and edit the note where you read it. Format a heading, make a list, or add a link with the toolbar. **Ctrl+S** saves your work as Markdown in Joplin.
+
+[![Studio notes in the visual editor with an italic blockquote and a CSS code block with a blue left edge. Beside it, the dark reader shows Chromatic study.](docs/media/folio-editor-reader.webp)](docs/media/folio-editor-reader.webp)
+
+| Visual editor | Light reader | Dark reader |
+| --- | --- | --- |
+| ![The full editor with the Chroma notebook, the studio brief in quotation marks, and its CSS palette](docs/screenshots/studio-editor.png) | ![The saved Whiteboard photo note in KDE’s light theme](docs/screenshots/image-note.png) | ![The same sketch and note in KDE’s dark theme](docs/screenshots/image-note-dark.png) |
+
+## Open the proof. Make room.
+
+Play a video inside the note or open an attachment in its usual desktop app. Here, a print proof opens in Okular. Back in Folio, the note fits into a narrow window beside your other work.
+
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="docs/media/folio-proof-and-resize.webp">
+  <img src="docs/media/folio-print-proof.webp" alt="Folio opens the Chroma print proof in Okular. The Folio window then narrows around the illustrated note.">
+</picture>
+
+![The Warranty papers note with Open buttons beside a PDF and an OpenDocument attachment](docs/screenshots/attachments.png)
+
+## Connect the AI assistant of your choice
+
+“What colour is the type in Studio notes?” In the film, the assistant reads the note and finds **Acid lime**. Ask it to change the entry to **Coral**, then open the same table in Folio to see the edit.
+
+[![The demo assistant reads “Acid lime” and updates the type colour to “Coral”. A matching outline marks “Coral” in the Folio note.](docs/media/folio-assistant-edit.webp)](docs/media/folio-assistant-edit.webp)
+
+Use an assistant that can call Folio’s HTTPS API. You choose the notebook it can read, grant write access when you want edits, and revoke access from Folio. The connection is optional.
+
+### Start or stop the HTTPS server
+
+Open **Configure Folio… → API Server** and select **Use current library**. For an assistant on this computer, leave the listen address at `127.0.0.1` and click **Start**. Once the HTTPS address appears, export the connection settings for your assistant. Click **Stop** here to take the API offline.
+
+| Ready to start | Listening on this computer |
+| --- | --- |
+| ![Stopped API listener with the loopback address selected and Start available](docs/screenshots/api-listener-stopped.png) | ![Running API listener showing its HTTPS address, Stop, and Export connection settings](docs/screenshots/api-listener-running.png) |
+
+### Choose what your assistant can change
+
+Under **Registered clients**, click **Create client…**, name the assistant, and pick a notebook. This example lets *Studio assistant* read **Chroma** and its subnotebooks. **Allow note writes** lets it edit those notes. **Allow notebook management** grants separate permission to change the notebooks themselves.
+
+| Set notebook permissions | Manage the registered client |
+| --- | --- |
+| ![Studio assistant scoped to Chroma with note writes checked and notebook management unchecked](docs/screenshots/api-client-permissions.png) | ![The registered assistant with Edit grants, Rotate secret, and Revoke controls](docs/screenshots/api-registered-client.png) |
+
+Save the client ID and one-time secret in your runner’s credential store. The runner exchanges them for an OAuth access token over HTTPS. Return to this screen to edit the grant, rotate the secret, or revoke access.
+
+**[Set up an assistant connection](docs/api/connection-setup.md)** · [Folio API skill for your runner](skills/folio-api/SKILL.md)
+
+### Connect a read-only MCP client
+
+MCP is off by default. In **Configure Folio… → API Server**, select **Enable MCP Server**, copy the MCP URL, and approve a notebook when the client requests access. Turning MCP off revokes its access while HTTPS API clients stay connected. [Connect a local MCP client](docs/api/connect-mcp.md)
+
+## Install Folio
+
+Download the x86-64 package for your distribution from [GitHub Releases](https://github.com/e0ipso/joplin-folio/releases). From the download directory, run the matching command.
+
+| Distribution | Install command |
+| --- | --- |
+| Kubuntu 26.04 | `sudo apt install ./joplin-folio_*.deb` |
+| Fedora 44 | `sudo dnf install ./joplin-folio-*.rpm` |
+| Arch Linux | `sudo pacman -U joplin-folio-*.pkg.tar.zst` |
 
 ## Use
 
-1. In Joplin Desktop, open the settings: **Tools → Options** on Linux and Windows, or **Joplin → Preferences** on macOS ([Joplin's configuration screen](https://joplinapp.org/help/apps/config_screen)). The File system sync target setting shows the folder Joplin synchronises to.
-2. In Folio, choose **Choose sync folder…** on the first-run page and select that folder. To change it later, open **Configure Folio…** (Ctrl+Shift+,).
+1. In Joplin Desktop, open **Tools → Options** on Linux or Windows, or **Joplin → Preferences** on macOS. Find the folder listed for the **File system** synchronisation target. [Joplin configuration guide](https://joplinapp.org/help/apps/config_screen)
+2. Launch Folio, click **Choose sync folder…** and select that folder. Your notebooks appear on the shelf. Folio remembers the folder, your display settings and the last note you read in each library.
 
-Folio opens the folder again at every start, and remembers your display settings and the last note read in each library. Folio never shows a sample library.
+You can change libraries in **Configure Folio…** (**Ctrl+Shift+,**). To bring in a Markdown or Word document as a note, press **Ctrl+I**. Word import requires pandoc.
 
-**Optional: the Web Clipper service.** Folio can also read and edit notes through Joplin Desktop's Web Clipper service. Enable it in Joplin's **Web Clipper** settings, which show the port and token. In Folio, choose **Connect to Joplin service** and enter the token; the port starts at 41184. Folio keeps the token only for the current session and never stores note content. **Disconnect** returns to the sync folder.
+| Open your Joplin library | Import a document |
+| --- | --- |
+| ![Folio’s first-run screen with the Choose sync folder button](docs/screenshots/first-run.png) | ![The import wizard with a document selected and its format detected as Markdown](docs/screenshots/import-file-chosen.png) |
 
-To let an agent connect to Folio's HTTPS API, follow the [connection setup guide](docs/api/connection-setup.md) and give the runner the [Folio API skill](skills/folio-api/SKILL.md).
+<details>
+<summary>Connect through Joplin Desktop’s Web Clipper service</summary>
 
-**Scratchpad.** Open Scratchpad to write notes in a temporary notebook separate from your Joplin library. Folio saves its notes and attachments in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). Saved files survive closing Folio. If the system removes that directory, the next Scratchpad session starts empty.
+Enable the service in Joplin Desktop’s **Web Clipper** settings. In Folio, choose **Connect to Joplin service** and enter the token shown in Joplin. The default port is 41184. Folio keeps the token only for the current session. Choose **Disconnect** to return to the sync folder.
+
+</details>
+
+<details>
+<summary>Try a draft in Scratchpad</summary>
+
+Open **Scratchpad** to write outside your Joplin library. Its notes and attachments live in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Folio. If the system clears that directory, Scratchpad opens empty.
+
+</details>
 
 ## Build and run
 
@@ -42,13 +123,7 @@ To install the app, icon, launcher and AppStream metadata for your user, run `cm
 
 ## Packaging
 
-The CI matrix targets x86-64 packages for Kubuntu 26.04, Fedora 44 and Arch Linux. Install the downloaded file with the matching package manager so it brings in the Qt and KDE dependencies.
-
-| Distribution | Install command |
-| --- | --- |
-| Kubuntu 26.04 | `sudo apt install ./joplin-folio_*.deb` |
-| Fedora 44 | `sudo dnf install ./joplin-folio-*.rpm` |
-| Arch Linux | `sudo pacman -U joplin-folio-*.pkg.tar.zst` |
+The CI matrix builds the three native packages listed under [Install Folio](#install-folio).
 
 Build and check all three packages locally with Docker and jq.
 
@@ -68,7 +143,11 @@ You may redistribute or modify Joplin Folio under the GNU General Public License
 
 The [AppStream metadata](data/com.canpicasoft.joplin-folio.metainfo.xml) is available under `CC0-1.0`.
 
+The showcase uses “Funky Chunk” by Kevin MacLeod, edited for duration and mixed with sound effects. [Track credit](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500054) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
 ## Contribute
+
+See the [product requirements](PRD.md) for release scope and planned features.
 
 - **Tests.** `ctest --preset dev` runs every suite on the Qt offscreen platform with fixture data. The `folio.color-scheme` test also needs `dbus-run-session` and the KDE Plasma platform theme (plasma-integration).
 - **Commits.** Write [Conventional Commits](https://www.conventionalcommits.org/) messages (`fix: …`, `feat: …`) without co-author trailers, AI attribution, or Sift ticket IDs. CI and the commit-msg hook installed by `npm ci` run commitlint.
@@ -76,5 +155,5 @@ The [AppStream metadata](data/com.canpicasoft.joplin-folio.metainfo.xml) is avai
 - **CI.** GitHub Actions runs `packaging/ci/check.sh` (build, QML lint, C++ format, tool checks and `ctest --preset dev`) on every pull request and main push, in the Kubuntu image from `packaging/ci/kubuntu.Dockerfile`, with the clang-format and shellcheck versions pinned in `tools/`. To run it locally: `docker build -f packaging/ci/kubuntu.Dockerfile -t folio-ci tools && docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" folio-ci packaging/ci/check.sh`. One more CI leg per package format runs `packaging/scripts/container-check.sh` (see [Packaging](#packaging)).
 - **Releases.** Each main push with a `feat`, `fix`, `perf`, `refactor`, `revert` or breaking commit gets a `vX.Y.Z` tag, a CHANGELOG.md entry and a GitHub release once CI passes. The release includes the checked native packages and `SHA256SUMS`. CI selects the release version before building the packages. CMake reads the version from `package.json` for local builds and accepts `-DFOLIO_VERSION=<version>` for package builds.
 - **Style.** `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The build writes a compilation database in `build/dev` for your IDE.
-- **Screenshots.** [docs/tools/design-capture](docs/tools/design-capture/README.md) captures every screen from a fixture library. The images above come from it.
+- **Screenshots.** [docs/tools/design-capture](docs/tools/design-capture/README.md) captures native screens from a fixture library. The tour pairs footage from the showcase with native screenshots from a disposable library.
 - **Workflow tools.** Tickets (Sift, `.ai/sift`), project knowledge (Kenkeep, `.ai/kenkeep`) and plans (Strikethroo, `.ai/strikethroo`) are npm tools. With Node 22.14+, run `npm ci`, `npm run tools:init` and `npm run tools:check`. The native build does not need them.
