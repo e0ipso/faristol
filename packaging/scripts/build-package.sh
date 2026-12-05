@@ -57,8 +57,10 @@ cp -r -- "$source_dir" "$work/joplin-folio"
 chown -R builder:builder "$work"
 builder_groups=(--init-groups)
 if [ -n "${FOLIO_COMPILER_CACHE_DIR:-}" ]; then
-    # Keep the host runner's group on cache entries so it can archive them.
-    if chmod g+rwx,g+s -- "$FOLIO_COMPILER_CACHE_DIR" &&
+    # Cache extraction can mask group-write permissions on existing entries.
+    # Keep the runner's group writable and inherited so both users can update the cache.
+    if chmod -R g+rwX -- "$FOLIO_COMPILER_CACHE_DIR" &&
+        find "$FOLIO_COMPILER_CACHE_DIR" -type d -exec chmod g+s -- {} + &&
         cache_gid=$(stat -c %g -- "$FOLIO_COMPILER_CACHE_DIR"); then
         builder_groups=(--groups "builder,$cache_gid")
     else
