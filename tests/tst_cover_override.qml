@@ -409,7 +409,11 @@ TestCase {
         const header = findChild(win.contentItem, "sidebarJacket")
         tryCompare(header, "motif", 9)
 
+        // Closing the picker queues focus restoration to the sidebar.
+        const sidebar = findChild(win.contentItem, "sidebarList")
+        tryCompare(sidebar, "activeFocus", true)
         gear.forceActiveFocus(Qt.TabFocusReason)
+        compare(win.activeFocusItem, gear)
         keyClick(Qt.Key_Space)
         tryCompare(menu, "opened", true)
         verify(reset.enabled)
