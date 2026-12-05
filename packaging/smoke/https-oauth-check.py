@@ -87,8 +87,8 @@ def prepare_library(home):
     (library / f"{notebook_id}.md").write_text(
         f"{NOTEBOOK}\n\nid: {notebook_id}\ntype_: 2", encoding="utf-8"
     )
-    # This is the sync folder preference Folio restores on ordinary startup.
-    preferences = home / ".config/Can Picasoft/Joplin Folio.conf"
+    # This is the sync folder preference Faristol restores on ordinary startup.
+    preferences = home / ".config/Can Picasoft/Faristol.conf"
     preferences.parent.mkdir(parents=True)
     preferences.write_text(f"[Connection]\nsyncFolder={library}\n", encoding="utf-8")
 
@@ -96,7 +96,7 @@ def prepare_library(home):
 def register_client():
     press("Create client…")
     dialog = control("Create client", Atspi.Role.DIALOG)
-    focus_window("— Joplin Folio$")
+    focus_window("— Faristol$")
     click(control("Client name", Atspi.Role.TEXT, dialog))
     xdo("type", "Package smoke")
     click(control("Notebook scope", Atspi.Role.COMBO_BOX, dialog))
@@ -108,7 +108,7 @@ def register_client():
     secret = Atspi.Text.get_text(control("Client secret", Atspi.Role.TEXT, dialog), 0, -1)
     press("Close", dialog)
     if not client_id or not secret:
-        raise RuntimeError("Folio did not display both client credentials")
+        raise RuntimeError("Faristol did not display both client credentials")
     return client_id, secret
 
 
@@ -138,9 +138,9 @@ def export_connection(home):
 def exchange_token(connection, client_id, secret):
     url = urlsplit(connection["url"])
     if url.scheme != "https" or url.netloc != f"127.0.0.1:{url.port}" or url.path or url.query or url.fragment:
-        raise RuntimeError("Folio did not export a loopback HTTPS address")
+        raise RuntimeError("Faristol did not export a loopback HTTPS address")
 
-    # A client context verifies the server name and chain. Trust only Folio's export.
+    # A client context verifies the server name and chain. Trust only Faristol's export.
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     tls.load_verify_locations(cadata=connection["certificate"])
     authorization = base64.b64encode(f"{client_id}:{secret}".encode("ascii")).decode("ascii")
@@ -166,7 +166,7 @@ def exchange_token(connection, client_id, secret):
             raise RuntimeError("The token endpoint did not return a bearer token")
     finally:
         client.close()
-    print(f"ok: Folio issued a bearer token over certificate-verified {protocol}")
+    print(f"ok: Faristol issued a bearer token over certificate-verified {protocol}")
     return url.port
 
 
@@ -176,7 +176,7 @@ def verify_tls_runtime(pid, plugin_dir):
     plugin = (plugin_dir / "tls/libqopensslbackend.so").resolve()
     runtime = sorted(path for path in paths if "/libssl.so." in path)
     if str(plugin) not in paths or not runtime:
-        raise RuntimeError("The installed Folio process did not load Qt's OpenSSL backend and libssl")
+        raise RuntimeError("The installed Faristol process did not load Qt's OpenSSL backend and libssl")
     print(f"ok: loaded Qt TLS backend {plugin} with {', '.join(runtime)}")
 
 
@@ -187,18 +187,18 @@ def verify_listener_stopped(port):
         with socket.create_connection(("127.0.0.1", port), timeout=3):
             raise RuntimeError("The listener still accepts connections after Stop")
     except ConnectionRefusedError:
-        print("ok: Folio stopped its HTTPS listener")
+        print("ok: Faristol stopped its HTTPS listener")
 
 
 def main(plugin_dir):
-    with tempfile.TemporaryDirectory(prefix="folio-https-", dir=Path.home()) as fixture:
+    with tempfile.TemporaryDirectory(prefix="faristol-https-", dir=Path.home()) as fixture:
         home = Path(fixture)
         prepare_library(home)
         env = dict(os.environ, HOME=fixture, QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
-        with subprocess.Popen(["/usr/bin/joplin-folio"], env=env) as app:
+        with subprocess.Popen(["/usr/bin/faristol"], env=env) as app:
             try:
                 button(NOTEBOOK)
-                press("Configure Folio…")
+                press("Configure Faristol…")
                 press("API Server")
                 press("Use current library")
                 press("Start API server")
@@ -216,7 +216,7 @@ def main(plugin_dir):
                         app.kill()
                         app.wait()
                         raise
-    print("ok: disposable Folio library and profile removed")
+    print("ok: disposable Faristol library and profile removed")
 
 
 if __name__ == "__main__":

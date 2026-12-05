@@ -11,10 +11,10 @@ pkg_build() {
     work=$(dirname -- "$source")/arch
     mkdir -p "$work"
     cp -- "$source/packaging/arch/PKGBUILD" "$work/"
-    tar -C "$(dirname -- "$source")" --transform "s|^$(basename -- "$source")|joplin-folio|" \
-        -czf "$work/joplin-folio.tar.gz" "$(basename -- "$source")" || return
-    (cd "$work" && FOLIO_VERSION=$version FOLIO_PKGVER=$styled \
-        FOLIO_SOURCE_SHA256=$(sha256sum joplin-folio.tar.gz | cut -d' ' -f1) \
+    tar -C "$(dirname -- "$source")" --transform "s|^$(basename -- "$source")|faristol|" \
+        -czf "$work/faristol.tar.gz" "$(basename -- "$source")" || return
+    (cd "$work" && FARISTOL_VERSION=$version FARISTOL_PKGVER=$styled \
+        FARISTOL_SOURCE_SHA256=$(sha256sum faristol.tar.gz | cut -d' ' -f1) \
         CMAKE_BUILD_PARALLEL_LEVEL=$jobs PKGDEST=$(dirname -- "$source") makepkg --noconfirm) || return
     [ -f "$(dirname -- "$source")/$filename" ]
 }

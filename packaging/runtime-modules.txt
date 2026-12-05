@@ -1,4 +1,4 @@
-# The QML modules and Qt plugins Folio loads at run time, which no linker dependency pulls in.
+# The QML modules and Qt plugins Faristol loads at run time, which no linker dependency pulls in.
 # Each recipe declares the packages that ship them (debian/control Depends, the qt6qml()
 # Requires of the RPM spec, the PKGBUILD depends). packaging/scripts/check-package.sh checks
 # that each one is installed once the package alone is installed, below the qml_dir and

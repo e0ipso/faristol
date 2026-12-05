@@ -1,9 +1,9 @@
 {
-  "id": "com.canpicasoft.joplin-folio",
+  "id": "com.canpicasoft.faristol",
   "runtime": "org.kde.Platform",
   "runtime-version": "6.11",
   "sdk": "org.kde.Sdk",
-  "command": "joplin-folio",
+  "command": "faristol",
   "default-branch": "stable",
   "appstream-compose": false,
   "finish-args": [
@@ -37,23 +37,23 @@
       ]
     },
     {
-      "name": "joplin-folio",
+      "name": "faristol",
       "buildsystem": "cmake-ninja",
       "builddir": true,
       "config-opts": [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DBUILD_TESTING=OFF",
-        "-DFOLIO_FLATPAK_THEME=ON",
+        "-DFARISTOL_FLATPAK_THEME=ON",
         "-DKDE_INSTALL_QMLDIR=/usr/lib/qml"
       ],
       "post-install": [
-        "install -Dm644 ../LICENSE /app/share/licenses/joplin-folio/LICENSE",
-        "appstreamcli compose --no-net --prefix=/ --origin=com.canpicasoft.joplin-folio --result-root=/app --data-dir=/app/share/app-info/xmls --icons-dir=/app/share/app-info/icons/flatpak /app"
+        "install -Dm644 ../LICENSE /app/share/licenses/faristol/LICENSE",
+        "appstreamcli compose --no-net --prefix=/ --origin=com.canpicasoft.faristol --result-root=/app --data-dir=/app/share/app-info/xmls --icons-dir=/app/share/app-info/icons/flatpak /app"
       ],
       "sources": [
         {
           "type": "archive",
-          "path": "folio-source.tar.gz"
+          "path": "faristol-source.tar.gz"
         }
       ]
     }

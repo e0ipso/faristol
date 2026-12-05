@@ -2,7 +2,7 @@
 id: 2
 group: "packaging-rename"
 dependencies: [1]
-status: "pending"
+status: "completed"
 created: 2026-12-05
 skills:
   - linux-packaging

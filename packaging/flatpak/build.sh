@@ -31,10 +31,10 @@ output_dir=$(cd -- "$2" && pwd)
 work_dir=$(mktemp -d "$output_dir/.flatpak-build.XXXXXXXX")
 trap 'rm -rf -- "$work_dir"' EXIT
 
-app_id=com.canpicasoft.joplin-folio
+app_id=com.canpicasoft.faristol
 manifest="$work_dir/$app_id.json"
 cp -- "$package_dir/$app_id.json" "$manifest"
-git --no-replace-objects -C "$repo_root" archive --format=tar.gz --prefix=folio/ "$source_commit" >"$work_dir/folio-source.tar.gz"
+git --no-replace-objects -C "$repo_root" archive --format=tar.gz --prefix=faristol/ "$source_commit" >"$work_dir/faristol-source.tar.gz"
 
 builder_args=(
     --arch=x86_64
@@ -44,9 +44,9 @@ builder_args=(
 
 flatpak-builder "${builder_args[@]}" --download-only "$work_dir/app" "$manifest"
 flatpak-builder "${builder_args[@]}" --sandbox --disable-download --repo="$work_dir/repository" \
-    --subject="Folio source commit $source_commit" "$work_dir/app" "$manifest"
+    --subject="Faristol source commit $source_commit" "$work_dir/app" "$manifest"
 
-bundle="joplin-folio-$source_commit-x86_64.flatpak"
+bundle="faristol-$source_commit-x86_64.flatpak"
 flatpak build-bundle --arch=x86_64 --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
     "$work_dir/repository" "$work_dir/$bundle" "$app_id" stable
 mv -fT -- "$work_dir/$bundle" "$output_dir/$bundle"

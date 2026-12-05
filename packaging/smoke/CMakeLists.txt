@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(FolioPackageSmoke LANGUAGES CXX)
+project(FaristolPackageSmoke LANGUAGES CXX)
 
 find_package(Qt6 6.10 REQUIRED COMPONENTS Qml QuickControls2 Widgets)
 add_executable(qml-import-check qml-import-check.cpp)

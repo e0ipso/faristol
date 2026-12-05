@@ -1,7 +1,7 @@
-Source: joplin-folio
+Source: faristol
 Section: utils
 Priority: optional
-Maintainer: Joplin Folio contributors <contributors@example.invalid>
+Maintainer: Faristol contributors <contributors@example.invalid>
 # Build: the CMake, ECM, Qt and Kirigami floors of CMakeLists.txt, and the QML modules that
 # ecm_find_qmlmodule requires at configure time. <!nocheck>: what the full ctest needs, as in
 # packaging/ci/kubuntu.Dockerfile (QML test modules, the desktop style, a session bus,
@@ -46,7 +46,7 @@ Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://canpicasoft.com/
 
-Package: joplin-folio
+Package: faristol
 Architecture: amd64
 # ${shlibs:Depends} covers the linked Qt and Kirigami libraries. The QML modules, the style,
 # the SQLite driver, the media backend and the SVG icon engine load at run time, so
@@ -79,7 +79,7 @@ Depends: hicolor-icon-theme,
          ${shlibs:Depends}
 Recommends: plasma-integration
 Description: Browse and edit local Joplin notebooks
- Joplin Folio presents nested Joplin notebooks as illustrated covers. Open a
+ Faristol presents nested Joplin notebooks as illustrated covers. Open a
  notebook to read its notes or edit their Markdown source. Connect to Joplin
  Desktop on the same computer to use your library.
  .

@@ -1,10 +1,10 @@
 # Build through packaging/scripts/container-check.sh, which passes both versions.
-%{!?folio_version:%{error:folio_version (the release version) is required}}
-%{!?folio_rpm_version:%{error:folio_rpm_version (the release version in RPM form) is required}}
-%global app_id com.canpicasoft.joplin-folio
+%{!?faristol_version:%{error:faristol_version (the release version) is required}}
+%{!?faristol_rpm_version:%{error:faristol_rpm_version (the release version in RPM form) is required}}
+%global app_id com.canpicasoft.faristol
 
-Name:           joplin-folio
-Version:        %{folio_rpm_version}
+Name:           faristol
+Version:        %{faristol_rpm_version}
 Release:        1%{?dist}
 Summary:        Browse and edit local Joplin notebooks
 License:        GPL-3.0-or-later
@@ -79,7 +79,7 @@ Requires:       qt6qml(QtQuick.Window)
 Recommends:     plasma-integration
 
 %description
-Joplin Folio presents nested Joplin notebooks as illustrated covers. Open a
+Faristol presents nested Joplin notebooks as illustrated covers. Open a
 notebook to read its notes or edit their Markdown source. Connect to Joplin
 Desktop on the same computer to use your library. Built for Fedora 44 x86_64
 with its Qt 6 and KDE Frameworks 6 libraries.
@@ -88,7 +88,7 @@ with its Qt 6 and KDE Frameworks 6 libraries.
 %autosetup
 
 %build
-%cmake -DFOLIO_VERSION=%{folio_version} -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${FOLIO_CACHE_CMAKE_INCLUDE:-}"
+%cmake -DFARISTOL_VERSION=%{faristol_version} -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${FARISTOL_CACHE_CMAKE_INCLUDE:-}"
 %cmake_build
 
 %install
@@ -101,7 +101,7 @@ LANG=en_US.UTF-8 ctest --test-dir %{__cmake_builddir} --output-on-failure --labe
 # The license and the application files listed in packaging/installed-files.txt.
 %files
 %license LICENSE
-%{_bindir}/joplin-folio
+%{_bindir}/faristol
 %{_datadir}/applications/%{app_id}.desktop
 %{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
 %{_datadir}/metainfo/%{app_id}.metainfo.xml

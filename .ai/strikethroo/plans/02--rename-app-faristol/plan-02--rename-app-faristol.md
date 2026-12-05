@@ -220,9 +220,9 @@ graph TD
 - ✔️ Task 001: Rename the build system, C++/QML sources, tests, and app ID data files
 - ✔️ Task 003: Rename the docs, the agent skill, and the AI guidance
 
-### Phase 2: Packaging and CI rename
+### ✅ Phase 2: Packaging and CI rename
 **Parallel Tasks:**
-- Task 002: Rename packaging, CI, and release configuration (depends on: 001)
+- ✔️ Task 002: Rename packaging, CI, and release configuration (depends on: 001)
 
 ### Post-phase Actions
 

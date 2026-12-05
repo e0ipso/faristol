@@ -1,4 +1,4 @@
-// Tests packaging/ci/next-release.mjs on disposable Git repositories with Folio's .releaserc.json.
+// Tests packaging/ci/next-release.mjs on disposable Git repositories with Faristol's .releaserc.json.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -15,7 +15,7 @@ after(() => dirs.forEach(dir => rmSync(dir, { recursive: true, force: true })));
 
 /** A repository whose commits have MESSAGES, with TAG on the first one. */
 function repository(messages, tag = 'v0.1.0') {
-  const dir = mkdtempSync(join(tmpdir(), 'folio-next-release-'));
+  const dir = mkdtempSync(join(tmpdir(), 'faristol-next-release-'));
   dirs.push(dir);
   const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe', env: { ...process.env,
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid',

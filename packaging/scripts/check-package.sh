@@ -5,7 +5,7 @@
 #
 #   check-package.sh --format <id> --version <semver> --package <file> --probe <file>
 #
-# 1. The package's own metadata names joplin-folio, the native version and the architecture.
+# 1. The package's own metadata names faristol, the native version and the architecture.
 # 2. Its payload is packaging/installed-files.txt plus any package-specific license
 #    files and what pkg_extra allows.
 # 3. It installs with its declared dependencies only.
@@ -14,7 +14,7 @@
 # 5. Every row of packaging/runtime-modules.txt is installed and the probe imports each QML
 #    module with the installed Qt runtime.
 # 6. The installed app starts offscreen as an unprivileged user and is still running after
-#    FOLIO_START_SECONDS (default 30).
+#    FARISTOL_START_SECONDS (default 30).
 # 7. The installed app exports its connection settings and issues an OAuth token over
 #    certificate-verified loopback HTTPS using the distribution's Qt TLS backend.
 #
@@ -47,8 +47,8 @@ qml_dir=$(format_field "$format" qml_dir) || exit 2
 plugin_dir=$(format_field "$format" plugin_dir) || exit 2
 # shellcheck source=pkg-deb.sh
 source "$here/pkg-$family.sh"
-app_id=com.canpicasoft.joplin-folio
-seconds=${FOLIO_START_SECONDS:-30}
+app_id=com.canpicasoft.faristol
+seconds=${FARISTOL_START_SECONDS:-30}
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
@@ -56,15 +56,15 @@ pass() { echo "ok: $*"; }
 rows() { grep -v -e '^#' -e '^[[:space:]]*$' "$1"; }
 
 identity=$(pkg_identity "$package") || fail "cannot read the identity of $package"
-[ "$identity" = "joplin-folio|$native|$architecture" ] \
-    || fail "$package is $identity, expected joplin-folio|$native|$architecture"
+[ "$identity" = "faristol|$native|$architecture" ] \
+    || fail "$package is $identity, expected faristol|$native|$architecture"
 pass "identity $identity"
 
 expected=$(
     {
         rows "$packaging/installed-files.txt" | sed 's|^|usr/|'
         case "$family" in
-            rpm|arch) echo 'usr/share/licenses/joplin-folio/LICENSE' ;;
+            rpm|arch) echo 'usr/share/licenses/faristol/LICENSE' ;;
         esac
     } | LC_ALL=C sort
 )
@@ -112,14 +112,14 @@ offscreen=("${unprivileged[@]}" QT_QPA_PLATFORM=offscreen)
 pass "imported every QML module of packaging/runtime-modules.txt"
 
 status=0
-"${offscreen[@]}" timeout --kill-after=10 "$seconds" /usr/bin/joplin-folio > "$log" 2>&1 || status=$?
+"${offscreen[@]}" timeout --kill-after=10 "$seconds" /usr/bin/faristol > "$log" 2>&1 || status=$?
 if [ "$status" -ne 124 ]; then
     cat "$log" >&2
-    fail "joplin-folio exited with status $status within ${seconds}s"
+    fail "faristol exited with status $status within ${seconds}s"
 fi
 problems=$(grep -E 'is not installed|is not a type|Cannot start the window|Cannot load library|failed to load|module .* plugin .* not found|QQmlApplicationEngine failed' "$log" || true)
-[ -z "$problems" ] || { printf '%s\n' "$problems" >&2; fail "joplin-folio reported load errors"; }
-pass "joplin-folio started offscreen"
+[ -z "$problems" ] || { printf '%s\n' "$problems" >&2; fail "faristol reported load errors"; }
+pass "faristol started offscreen"
 
 # Xvfb and a private accessibility bus let the checker drive the ordinary API settings UI.
 "${unprivileged[@]}" QT_QPA_PLATFORM=xcb timeout --kill-after=10 120 \
