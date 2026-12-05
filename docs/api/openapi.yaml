@@ -536,7 +536,8 @@ paths:
       operationId: trashNotebook
       summary: Trash a notebook
       description: Trash the notebook and its live descendants as one confirmed Folio outcome. Keep
-        earlier trash entries separate.
+        earlier trash entries separate. Web Clipper cannot confirm a complete descendant inventory,
+        so Folio refuses its notebook trash cascades with 403 permission_denied.
       security:
       - FolioOAuth:
         - library:read
@@ -582,7 +583,8 @@ paths:
       operationId: restoreNotebook
       summary: Restore a notebook
       description: Restore the notebook and remaining members of its Folio trash batch. For a notebook
-        trashed outside Folio, restore the requested notebook alone.
+        trashed outside Folio, restore the requested notebook alone. Folio returns 403 permission_denied
+        if an omitted Clipper batch member is locked or its removal from the batch cannot be confirmed.
       security:
       - FolioOAuth:
         - library:read

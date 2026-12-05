@@ -1019,6 +1019,7 @@ void SyncFolderSource::readApiTree(bool includeTrash, StillCurrent current, Note
             else if (item->type == noteType)
                 tree.notes.append(std::move(item->fields));
         }
+        tree.completeTrashInventory = includeTrash;
         promise->addResult(std::optional(std::move(tree)));
         promise->finish();
     });

@@ -38,6 +38,7 @@ public:
     void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
     void readTrashTree(StillCurrent current, NotebookTreeDone done) override;
     void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
+    void readTrashMember(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
     void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override;
     QByteArray trashProof(QVariantMap item, bool notebook) const override;
     void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;

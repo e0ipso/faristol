@@ -2,6 +2,7 @@
 
 #include "LibrarySource.h"
 #include <QHash>
+#include <QMap>
 
 // A current backend snapshot, including explicitly trashed rows. Identity prefixes
 // keep note and notebook IDs distinct when evaluating mixed subtrees.
@@ -26,7 +27,7 @@ public:
     QVariantMap projectParent(const QString &root, const QString &parent) const;
     QStringList trashItems(const QString &root) const;
     QStringList liveSubtree(const QString &start, const QSet<QString> &inProgress = {}) const;
-    QStringList restoreSubtree(const QString &start, const QVariantMap &batch) const;
+    QStringList restoreSubtree(const QString &start, const QVariantMap &batch, QMap<QString, qint64> &missing) const;
     Status restoreDestination(const QString &root, const QString &item, const QString &destination, bool explicitParent) const;
     bool validRestore(const QList<Step> &steps) const;
 

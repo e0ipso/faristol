@@ -74,6 +74,7 @@ private:
     MutationDone settled;
     std::optional<FolioTrashTree> tree;
     QStringList items;
+    QMap<QString, qint64> missingMembers;
     QList<Step> steps;
     QVariantMap plan;
     QVariantMap resultItem;
@@ -148,6 +149,8 @@ private:
                 const auto key = FolioTrashTree::key(step.notebook, step.id);
                 step.confirmed = progress->value(key);
                 items.append(key);
+                if (!replay && write.restore && !rows.completeTrashInventory && tree->item(key).isEmpty())
+                    missingMembers.insert(key, step.deletedTime);
                 steps.append(std::move(step));
             }
         } else {
@@ -160,16 +163,65 @@ private:
                     const auto batch = journal.trashBatch(identity, itemKey, item.value(trashStamp).toLongLong());
                     if (!batch)
                         return reply(Status::BackendUnavailable);
-                    items = tree->restoreSubtree(itemKey, *batch);
+                    items = tree->restoreSubtree(itemKey, *batch, missingMembers);
                 } else if (write.restore) {
                     items = {itemKey};
                 } else {
+                    if (write.notebook && !rows.completeTrashInventory)
+                        return reply(Status::PermissionDenied);
                     if ((!write.notebook || !parent.isEmpty()) && !tree->livePath(parent))
                         return reply(Status::InvalidState);
                     items = tree->liveSubtree(itemKey);
                 }
             }
         }
+        if (started && !replay && !noop && write.notebook && !write.restore && !rows.completeTrashInventory)
+            return reply(Status::RecoveryRequired);
+        if (!rows.completeTrashInventory && !missingMembers.isEmpty())
+            return verifyMissingMembers();
+        continueInspection();
+    }
+
+    void verifyMissingMembers()
+    {
+        if (!current())
+            return reply(Status::LibraryChanged);
+        const auto access = authorize();
+        if (access.status != Status::Confirmed)
+            return reply(access.status);
+        if (!tree->visible(access.root, itemKey))
+            return reply(Status::ItemNotFound);
+        if (!access.writable)
+            return reply(started ? Status::RecoveryRequired : Status::PermissionDenied);
+        if (missingMembers.isEmpty())
+            return continueInspection();
+
+        const auto key = missingMembers.firstKey();
+        const auto stamp = missingMembers.take(key);
+        const auto self = shared_from_this();
+        source->readTrashMember(FolioTrashTree::notebook(key), FolioTrashTree::id(key), current, [self, stamp](LibrarySource::WriteResult result) {
+            if (!self->owner)
+                return;
+            if (!self->current() || result.status == Status::LibraryChanged)
+                return self->reply(Status::LibraryChanged);
+            // An admitted plan cannot drop a member. A temporary backend error
+            // keeps the outcome unconfirmed, while a missing or changed member
+            // requires reconciliation.
+            if (self->started)
+                return self->reply(result.status == Status::BackendUnavailable ? Status::WriteUnconfirmed : Status::RecoveryRequired);
+            const bool purged = result.status == Status::ItemNotFound;
+            const bool outsideBatch = result.status == Status::Confirmed && result.note.value(trashStamp).toLongLong() != stamp;
+            if (!purged && !outsideBatch)
+                return self->reply(Status::PermissionDenied);
+            QTimer::singleShot(0, self->owner, [self] {
+                self->verifyMissingMembers();
+            });
+        });
+    }
+
+    void continueInspection()
+    {
+        const auto access = authorize();
         if (const auto checked = checkAccess(access); checked != Status::Confirmed)
             return reply(checked);
         if (replay) {

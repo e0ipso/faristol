@@ -74,6 +74,7 @@ public:
     struct NotebookTree {
         QVariantList folders;
         QVariantList notes;
+        bool completeTrashInventory = false;
     };
     using NotebookTreeDone = std::function<void(WriteStatus, NotebookTree)>;
     virtual void writeNote(NoteWrite write, StillCurrent current, WriteDone done);
@@ -93,6 +94,7 @@ public:
         QByteArray confirmed;
     };
     virtual void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done);
+    virtual void readTrashMember(bool notebook, const QString &id, StillCurrent current, WriteDone done);
     virtual void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done);
     virtual WriteStatus trashWriteStatus() const;
     virtual QByteArray trashProof(QVariantMap item, bool notebook) const;

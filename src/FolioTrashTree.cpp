@@ -142,7 +142,7 @@ QStringList FolioTrashTree::liveSubtree(const QString &start, const QSet<QString
     return items;
 }
 
-QStringList FolioTrashTree::restoreSubtree(const QString &start, const QVariantMap &batch) const
+QStringList FolioTrashTree::restoreSubtree(const QString &start, const QVariantMap &batch, QMap<QString, qint64> &missing) const
 {
     QMultiHash<QString, QString> originalChildren;
     for (auto it = batch.cbegin(); it != batch.cend(); ++it)
@@ -160,7 +160,10 @@ QStringList FolioTrashTree::restoreSubtree(const QString &start, const QVariantM
             seen.insert(child);
             pending.append(child);
             const auto stamp = batch.value(child).toMap().value(u"stamp"_s).toLongLong();
-            if (stamp > 0 && item(child).value(deletedKey).toLongLong() == stamp)
+            const auto row = item(child);
+            if (row.isEmpty())
+                missing.insert(child, stamp);
+            else if (stamp > 0 && row.value(deletedKey).toLongLong() == stamp)
                 items.append(child);
         }
     }

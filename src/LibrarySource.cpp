@@ -33,6 +33,11 @@ void LibrarySource::readTrashItem(bool, const QString &, StillCurrent, WriteDone
     done({WriteStatus::BackendUnavailable, {}, {}});
 }
 
+void LibrarySource::readTrashMember(bool, const QString &, StillCurrent, WriteDone done)
+{
+    done({WriteStatus::BackendUnavailable, {}, {}});
+}
+
 void LibrarySource::writeTrashItem(const TrashStep &, StillCurrent, WriteDone done)
 {
     done({WriteStatus::BackendUnavailable, {}, {}});

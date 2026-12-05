@@ -1076,6 +1076,7 @@ void Api::readNotebookTree(StillCurrent current, NotebookTreeDone done)
 
 void Api::readTrashTree(StillCurrent current, NotebookTreeDone done)
 {
+    // Clipper can omit locked notes from the collection even with include_deleted.
     readApiTree(true, std::move(current), std::move(done));
 }
 
@@ -1163,6 +1164,40 @@ void Api::readTrashItem(bool notebook, const QString &id, StillCurrent current, 
         },
         [done](int status) {
             done({status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, {}});
+        });
+}
+
+void Api::readTrashMember(bool notebook, const QString &id, StillCurrent current, WriteDone done)
+{
+    const auto revision = libraryRevision;
+    request(
+        credentials,
+        (notebook ? u"folders/"_s : u"notes/"_s) + id,
+        notebook ? u"id,deleted_time,encryption_applied"_s : u"id,deleted_time,encryption_applied,is_locked"_s,
+        0,
+        "GET",
+        {},
+        [this, revision, current, notebook, id, done](QJsonObject row) {
+            if (!current() || libraryRevision != revision) {
+                done({WriteStatus::LibraryChanged, {}, {}});
+                return;
+            }
+            if (row.value(u"id"_s).toString() != id || row.value(u"deleted_time"_s).toInteger(-1) < 0 || !validFlag(row.value(u"encryption_applied"_s))
+                || (!notebook && !validFlag(row.value(u"is_locked"_s)))) {
+                done({WriteStatus::BackendUnavailable, {}, {}});
+                return;
+            }
+            if (row.value(u"encryption_applied"_s).toInteger() || row.value(u"is_locked"_s).toInteger()) {
+                done({WriteStatus::ReadOnly, {}, {}});
+                return;
+            }
+            done({WriteStatus::Confirmed, row.toVariantMap(), {}});
+        },
+        [this, revision, current, done](int status) {
+            if (!current() || libraryRevision != revision)
+                done({WriteStatus::LibraryChanged, {}, {}});
+            else
+                done({status == 404 ? WriteStatus::ItemNotFound : WriteStatus::BackendUnavailable, {}, {}});
         });
 }
 
