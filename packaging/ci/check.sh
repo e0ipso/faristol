@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds Folio and runs its checks, the same ones .ai/sift/config/config.yaml declares.
 # CI runs it in the packaging/ci/kubuntu.Dockerfile image from the checkout root, as the
-# checkout's owner, since the read-only and failed-write tests cannot fail for root:
-#   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" folio-ci packaging/ci/check.sh
+# checkout's owner, since the read-only and failed-write tests cannot fail for root.
+# See .github/workflows/ci.yml for the container command and UID registration.
 # FOLIO_CI_JOBS sets the build parallelism (default: the number of processors).
 # ctest --preset dev leaves out the large-library benchmark (label "benchmark").
 set -euo pipefail
