@@ -25,7 +25,52 @@ constexpr auto nameHeader = "Mcp-Name";
 constexpr auto jsonType = "application/json";
 constexpr auto streamType = "text/event-stream";
 
-Response rpcError(Status status, int code, const QString &message, const QJsonValue &id = QJsonValue::Undefined, const QJsonObject &data = {})
+QFuture<Response> ready(Response response)
+{
+    return QtFuture::makeReadyValueFuture(std::move(response));
+}
+
+Response authResponse(Status status, const QByteArray &challenge)
+{
+    Response response(status);
+    QHttpHeaders headers;
+    headers.append(Header::CacheControl, "no-store");
+    if (status == Status::Unauthorized)
+        headers.append(Header::WWWAuthenticate, challenge);
+    response.setHeaders(std::move(headers));
+    return response;
+}
+
+Response rpcSuccess(const QJsonValue &id, QJsonObject result)
+{
+    result.insert(u"resultType"_s, u"complete"_s);
+    Response response(QJsonObject{{u"jsonrpc"_s, u"2.0"_s}, {u"id"_s, id}, {u"result"_s, result}});
+    auto headers = response.headers();
+    headers.append(Header::CacheControl, "no-store");
+    response.setHeaders(std::move(headers));
+    return response;
+}
+
+Response privateDiscoveryResult(const QJsonValue &id, QJsonObject result)
+{
+    result.insert(u"cacheScope"_s, u"private"_s);
+    result.insert(u"ttlMs"_s, 0);
+    return rpcSuccess(id, std::move(result));
+}
+
+QJsonObject toolResult(const QString &text)
+{
+    return {{u"content"_s, QJsonArray{QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, text}}}}};
+}
+
+Response toolError(const QJsonValue &id, const QString &message)
+{
+    auto result = toolResult(message);
+    result.insert(u"isError"_s, true);
+    return rpcSuccess(id, std::move(result));
+}
+
+QFuture<Response> rpcError(Status status, int code, const QString &message, const QJsonValue &id = QJsonValue::Undefined, const QJsonObject &data = {})
 {
     QJsonObject error{{u"code"_s, code}, {u"message"_s, message}};
     if (!data.isEmpty())
@@ -33,10 +78,10 @@ Response rpcError(Status status, int code, const QString &message, const QJsonVa
     QJsonObject reply{{u"jsonrpc"_s, u"2.0"_s}, {u"error"_s, error}};
     if (!id.isUndefined())
         reply.insert(u"id"_s, id);
-    return {reply, status};
+    return ready(Response(reply, status));
 }
 
-Response headerMismatch(const char *header, const QJsonValue &id)
+QFuture<Response> headerMismatch(const char *header, const QJsonValue &id)
 {
     return rpcError(Status::BadRequest, -32020, u"Missing, malformed or mismatched %1 header"_s.arg(QString::fromLatin1(header)), id);
 }
@@ -90,7 +135,7 @@ bool matchesName(const QHttpHeaders &headers, const QJsonValue &name)
     return value == name.toString().toUtf8();
 }
 
-Response rpcResponse(const QHttpHeaders &headers, const QByteArray &body)
+QFuture<Response> rpcResponse(const QHttpHeaders &headers, const QByteArray &body, const QByteArray &challenge, const FolioMcpReadTool &readTool)
 {
     QJsonParseError parseError;
     const auto value = QJsonValue::fromJson(body, &parseError);
@@ -106,7 +151,7 @@ Response rpcResponse(const QHttpHeaders &headers, const QByteArray &body)
         return rpcError(Status::BadRequest, -32600, u"Invalid Request"_s, validId ? id : QJsonValue::Undefined);
     }
     if (!validId)
-        return Status::BadRequest; // This endpoint implements no client notifications.
+        return ready(Response(Status::BadRequest)); // This endpoint implements no client notifications.
 
     const QJsonArray supportedVersions{QString::fromLatin1(protocolVersion)};
     const auto versions = headers.values(versionHeader);
@@ -142,18 +187,40 @@ Response rpcResponse(const QHttpHeaders &headers, const QByteArray &body)
         if (!matchesName(headers, name))
             return headerMismatch(nameHeader, id);
     }
-    if (method != u"server/discover"_s)
-        return rpcError(Status::NotFound,
-                        -32601,
-                        u"Method not found. Folio supports server/discover in MCP %1"_s.arg(QString::fromLatin1(protocolVersion)),
-                        id);
+    if (method == u"server/discover"_s) {
+        const QJsonObject serverInfo{{u"name"_s, u"Joplin Folio"_s}, {u"version"_s, QStringLiteral(FOLIO_VERSION_STRING)}};
+        return ready(privateDiscoveryResult(id,
+                                            {{u"supportedVersions"_s, supportedVersions},
+                                             {u"capabilities"_s, QJsonObject{{u"tools"_s, QJsonObject{{u"listChanged"_s, false}}}}},
+                                             {u"_meta"_s, QJsonObject{{u"io.modelcontextprotocol/serverInfo"_s, serverInfo}}}}));
+    }
+    if (method == u"tools/list"_s) {
+        if (params.contains(u"cursor"_s))
+            return rpcError(Status::Ok, -32602, u"The tool list has a single page."_s, id);
+        return ready(privateDiscoveryResult(id, {{u"tools"_s, folioMcpTools()}}));
+    }
+    if (method == u"tools/call"_s) {
+        const auto *tool = folioMcpTool(params.value(u"name"_s).toString());
+        if (!tool)
+            return rpcError(Status::Ok, -32602, u"The tool is unavailable."_s, id);
+        const auto arguments = params.value(u"arguments"_s);
+        if (!arguments.isUndefined() && !arguments.isObject())
+            return rpcError(Status::Ok, -32602, u"The tool arguments must be an object."_s, id);
+        auto read = folioMcpToolRequest(*tool, arguments.toObject());
+        if (!read)
+            return ready(toolError(id, u"The tool arguments are invalid."_s));
 
-    const QJsonObject serverInfo{{u"name"_s, u"Joplin Folio"_s}, {u"version"_s, QStringLiteral(FOLIO_VERSION_STRING)}};
-    const QJsonObject result{{u"resultType"_s, u"complete"_s},
-                             {u"supportedVersions"_s, supportedVersions},
-                             {u"capabilities"_s, QJsonObject{}},
-                             {u"_meta"_s, QJsonObject{{u"io.modelcontextprotocol/serverInfo"_s, serverInfo}}}};
-    return {QJsonObject{{u"jsonrpc"_s, u"2.0"_s}, {u"id"_s, id}, {u"result"_s, result}}};
+        return readTool(std::move(*read)).then([id, challenge](FolioMcpReadResult reply) {
+            if (reply.status == Status::Unauthorized)
+                return authResponse(reply.status, challenge);
+            if (reply.status != Status::Ok)
+                return toolError(id, reply.body.value(u"message"_s).toString());
+            auto result = toolResult(QString::fromUtf8(QJsonDocument(reply.body).toJson(QJsonDocument::Compact)));
+            result.insert(u"structuredContent"_s, std::move(reply.body));
+            return rpcSuccess(id, std::move(result));
+        });
+    }
+    return rpcError(Status::NotFound, -32601, u"Method not found."_s, id);
 }
 
 bool matchesAuthority(QByteArrayView authority, const QUrl &listenerUrl)
@@ -184,36 +251,29 @@ FolioMcpStatus folioMcpHostStatus(const QHttpHeaders &headers, const QUrl &liste
     return Status::Ok;
 }
 
-QHttpServerResponse
-handleFolioMcp(const QHttpServerRequest &request, const QUrl &listenerUrl, const FolioMcpAuthorization &authorize, const QByteArray &challenge)
+QFuture<QHttpServerResponse>
+handleFolioMcp(const QHttpServerRequest &request, FolioMcpStatus authorization, const QByteArray &challenge, const FolioMcpReadTool &readTool)
 {
+    if (authorization != Status::Ok)
+        return ready(authResponse(authorization, challenge));
     const auto headers = request.headers();
-    if (const auto status = folioMcpHostStatus(headers, listenerUrl); status != Status::Ok)
-        return status;
-    const auto status = authorize(headers);
-    if (status != Status::Ok) {
-        QHttpHeaders responseHeaders;
-        responseHeaders.append(Header::CacheControl, "no-store");
-        if (status == Status::Unauthorized)
-            responseHeaders.append(Header::WWWAuthenticate, challenge);
-        Response reply(status);
-        reply.setHeaders(std::move(responseHeaders));
-        return reply;
-    }
     if (request.method() != QHttpServerRequest::Method::Post) {
         Response reply(Status::MethodNotAllowed);
         QHttpHeaders responseHeaders;
         responseHeaders.append(Header::Allow, "POST");
         reply.setHeaders(std::move(responseHeaders));
-        return reply;
+        return ready(std::move(reply));
     }
 
     const auto contentType = headers.values(Header::ContentType);
     if (contentType.size() != 1 || contentType.constFirst().split(';').constFirst().trimmed().compare(jsonType, Qt::CaseInsensitive) != 0)
-        return Status::UnsupportedMediaType;
+        return ready(Response(Status::UnsupportedMediaType));
     const auto accept = headers.values(Header::Accept);
     if (!accepts(accept, jsonType) || !accepts(accept, streamType))
-        return Status::NotAcceptable;
+        return ready(Response(Status::NotAcceptable));
 
-    return rpcResponse(headers, request.body());
+    const auto body = request.body();
+    if (body.size() > 64 * 1024)
+        return ready(Response(Status::PayloadTooLarge));
+    return rpcResponse(headers, body, challenge, readTool);
 }

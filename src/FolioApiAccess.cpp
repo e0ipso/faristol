@@ -96,10 +96,16 @@ FolioApiAccess::FolioApiAccess(LibraryOperations &library, ClientResolver resolv
         clientId = client->id;
 }
 
-FolioApiAccess::Scope FolioApiAccess::scope() const
+std::optional<FolioClientCredentials::Client> FolioApiAccess::authenticatedClient() const
 {
     const auto client = resolveClient();
-    if (!client || clientId.isEmpty() || client->id != clientId)
+    return client && !clientId.isEmpty() && client->id == clientId ? client : std::nullopt;
+}
+
+FolioApiAccess::Scope FolioApiAccess::scope() const
+{
+    const auto client = authenticatedClient();
+    if (!client)
         return {Status::AuthenticationRequired};
     if (!library || library->mutationLibraryId() != generation)
         return {Status::LibraryChanged};

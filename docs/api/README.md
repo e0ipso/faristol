@@ -16,7 +16,7 @@ The desktop app leaves `/mcp` unavailable. An authenticated loopback test fixtur
 
 The fixture implements Streamable HTTP revision `2026-07-28`. Each POST contains one JSON-RPC 2.0 request and advertises both `application/json` and `text/event-stream` in `Accept`. Send `Mcp-Protocol-Version` and `Mcp-Method` with values matching the request. Put the protocol version and client capabilities in `params._meta` under `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`. [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) · [Request metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#meta)
 
-`server/discover` returns the supported version, server identity and empty capabilities in a JSON response. Each request is independent. GET and DELETE return 405. Folio ignores legacy session headers and rejects legacy initialization, notifications and request batches. The desktop control and library tools are future work. [Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) · [Versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+`server/discover` returns the supported version, server identity and the tools capability in a JSON response. Each request is independent. GET and DELETE return 405. Folio ignores legacy session headers and rejects legacy initialization, notifications and request batches. [Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) · [Versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 
 ### MCP authorization in the loopback fixture
 
@@ -45,6 +45,28 @@ refresh token. Keep access tokens in the authorization header and use the exact
 advertised resource in both OAuth requests. The connection export contains the
 listener URL and certificate. REST uses its existing independent token endpoint
 and credential lifecycle.
+
+### MCP read tools
+
+Fetch the tool names and schemas with `tools/list`. On `tools/call`, set
+`Mcp-Name` to the tool name in `params.name`. The tools return a structured
+result with the same stable item IDs, path projections and readable content as
+Folio's REST reads. [MCP tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `list_notebooks` | Optional `limit` and `cursor` | Page of notebooks at the root of the grant |
+| `list_notebook_contents` | `notebookId`, optional `limit` and `cursor` | Page of immediate child notebooks and notes |
+| `read_note` | `noteId` | Note metadata, scoped notebook path and body |
+| `search_library` | `query`, optional `field`, `limit` and `cursor` | Page of hits with matched fields and readable body excerpts |
+
+Pages default to 50 items and accept limits from 1 to 100. If `nextCursor` is a
+string, pass it as `cursor` with the same arguments on the next call. A null
+`nextCursor` ends the list. Cursors are tied to the approval, library, grant and
+tool call. Item paths stop at the granted notebook. For search, use `all`,
+`notebookTitle`, `noteTitle` or `noteBody` as `field`. The default is `all`.
+A valid tool call that cannot read the requested item returns a tool error with
+`isError` set to true.
 
 ## Authentication and library access
 

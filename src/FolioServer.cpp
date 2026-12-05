@@ -7,6 +7,7 @@
 #include "SearchIndex.h"
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QHttpServer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -619,6 +620,63 @@ enum class ReadRoute {
     Trash,
 };
 
+ReadRoute readRoute(FolioMcpRead operation)
+{
+    switch (operation) {
+    case FolioMcpRead::Notebooks:
+        return ReadRoute::Roots;
+    case FolioMcpRead::Contents:
+        return ReadRoute::Contents;
+    case FolioMcpRead::Note:
+        return ReadRoute::Note;
+    case FolioMcpRead::Search:
+        return ReadRoute::Search;
+    }
+    Q_UNREACHABLE();
+}
+
+using ReadParameters = QList<std::pair<QString, QString>>;
+
+struct LibraryReadResult {
+    QJsonObject body;
+    HttpStatus status;
+    QByteArray requestId;
+    QByteArray etag;
+};
+
+struct McpReadBudget {
+    bool admit()
+    {
+        if (window.hasExpired()) {
+            window = QDeadlineTimer(1000);
+            admitted = 0;
+        }
+        if (admitted >= 32 || running >= 8)
+            return false;
+        ++admitted;
+        ++running;
+        return true;
+    }
+
+    QDeadlineTimer window;
+    int admitted = 0;
+    int running = 0;
+};
+
+HttpStatus mcpAdmission(Status status)
+{
+    switch (status) {
+    case Status::Confirmed:
+        return HttpStatus::Ok;
+    case Status::AuthenticationRequired:
+        return HttpStatus::Unauthorized;
+    case Status::ItemNotFound:
+        return HttpStatus::Forbidden;
+    default:
+        return HttpStatus::ServiceUnavailable;
+    }
+}
+
 struct Candidate {
     QString id;
     bool notebook;
@@ -636,29 +694,30 @@ class LibraryRead : public std::enable_shared_from_this<LibraryRead>
 public:
     LibraryRead(QObject *context,
                 LibraryOperations &library,
-                FolioClientCredentials &credentials,
                 FolioApiAccess access,
-                const QHttpServerRequest &request,
                 ReadRoute route,
                 QString id,
-                QByteArray cursorKey)
+                QString requestPath,
+                ReadParameters parameters,
+                QByteArray cursorKey,
+                QDeadlineTimer deadline = QDeadlineTimer::Forever)
         : context(context)
         , library(&library)
-        , credentials(&credentials)
         , access(std::move(access))
-        , headers(request.headers())
-        , client(credentials.authenticatedClient(headers))
+        , client(this->access.authenticatedClient())
         , route(route)
         , id(std::move(id))
+        , requestPath(std::move(requestPath))
+        , parameters(std::move(parameters))
         , cursorKey(std::move(cursorKey))
-        , url(request.url())
+        , deadline(deadline)
         , notebooksRevision(library.notebooks()->revision())
         , notesRevision(library.notes()->revision())
     {
         promise.start();
     }
 
-    QFuture<Response> start()
+    QFuture<LibraryReadResult> start()
     {
         auto future = promise.future();
         const auto status = currentStatus();
@@ -703,17 +762,17 @@ public:
 private:
     QPointer<QObject> context;
     QPointer<LibraryOperations> library;
-    QPointer<FolioClientCredentials> credentials;
     FolioApiAccess access;
-    QHttpHeaders headers;
     std::optional<FolioClientCredentials::Client> client;
     ReadRoute route;
     QString id;
+    QString requestPath;
+    ReadParameters parameters;
     QByteArray cursorKey;
-    QUrl url;
+    QDeadlineTimer deadline;
     int notebooksRevision;
     int notesRevision;
-    QPromise<Response> promise;
+    QPromise<LibraryReadResult> promise;
     const QByteArray requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
     QHash<QString, QVariantMap> notebooks;
     QList<Candidate> candidates;
@@ -733,7 +792,9 @@ private:
         const auto status = access.status();
         if (status != Status::Confirmed)
             return status;
-        const auto latest = credentials->authenticatedClient(headers);
+        if (deadline.hasExpired())
+            return Status::BackendUnavailable;
+        const auto latest = access.authenticatedClient();
         if (!client || !latest || latest->id != client->id)
             return Status::AuthenticationRequired;
         // A subtree grant can change without invalidating the token.
@@ -754,8 +815,7 @@ private:
 
     void finish(QJsonObject body, HttpStatus status = HttpStatus::Ok, const QByteArray &etag = {})
     {
-        auto response = apiResponse(std::move(body), requestId, status, etag);
-        promise.addResult(std::move(response));
+        promise.addResult(LibraryReadResult{std::move(body), status, requestId, etag});
         promise.finish();
     }
 
@@ -839,11 +899,8 @@ private:
 
     bool parsePage(const QVariantMap &attachmentNote)
     {
-        // Query serializers commonly encode spaces as '+'. Preserve encoded
-        // plus signs so a literal search can still match them.
-        const QUrlQuery parameters(QString(url.query(QUrl::FullyEncoded)).replace(u'+', u"%20"_s));
         QHash<QString, QString> values;
-        for (const auto &[name, value] : parameters.queryItems(QUrl::FullyDecoded)) {
+        for (const auto &[name, value] : parameters) {
             if (values.contains(name)
                 || (name != u"limit"_s && name != u"cursor"_s && (route != ReadRoute::Search || (name != u"q"_s && name != u"field"_s)))) {
                 error(HttpStatus::BadRequest, u"invalid_request"_s, u"The query parameters are invalid."_s);
@@ -863,7 +920,7 @@ private:
             error(HttpStatus::BadRequest, u"invalid_request"_s, u"The query parameters are invalid."_s);
             return false;
         }
-        cursorContext = QJsonDocument(QJsonArray{url.path(),
+        cursorContext = QJsonDocument(QJsonArray{requestPath,
                                                  client->id,
                                                  QString::fromLatin1(client->grant->library.toBase64()),
                                                  client->grant->root,
@@ -1188,7 +1245,21 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
     }
     const auto read = [context, &library, &credentials, cursorKey = newCursorKey()](ReadRoute route, const QHttpServerRequest &request, QString id = {}) {
         FolioApiAccess access(library, credentials, request.headers());
-        return std::make_shared<LibraryRead>(context, library, credentials, std::move(access), request, route, std::move(id), cursorKey)->start();
+        const auto url = request.url();
+        // Keep query form decoding at the REST boundary. MCP receives literal JSON strings.
+        const QUrlQuery query(QString(url.query(QUrl::FullyEncoded)).replace(u'+', u"%20"_s));
+        return std::make_shared<LibraryRead>(context,
+                                             library,
+                                             std::move(access),
+                                             route,
+                                             std::move(id),
+                                             url.path(),
+                                             query.queryItems(QUrl::FullyDecoded),
+                                             cursorKey)
+            ->start()
+            .then([](LibraryReadResult result) {
+                return apiResponse(std::move(result.body), result.requestId, result.status, result.etag);
+            });
     };
     const auto get = QHttpServerRequest::Method::Get;
     const auto download = [&library,
@@ -1318,25 +1389,43 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
             return oauth->authenticatedClient(headers);
         })
                                                       : fixtureMcpClient;
-        if (!http->route(u"/mcp"_s, context, [origin, oauth, resolveClient, &library](const QHttpServerRequest &request) {
-                const auto authorize = [&library, &resolveClient](const QHttpHeaders &headers) {
-                    const FolioApiAccess access(library, [&resolveClient, &headers] {
-                        return resolveClient(headers);
-                    });
-                    switch (access.status()) {
-                    case Status::Confirmed:
-                        return HttpStatus::Ok;
-                    case Status::AuthenticationRequired:
-                        return HttpStatus::Unauthorized;
-                    case Status::ItemNotFound:
-                        return HttpStatus::Forbidden;
-                    default:
-                        return HttpStatus::ServiceUnavailable;
-                    }
-                };
-                const auto challenge = oauth ? oauth->challenge(request.headers().contains(Header::Authorization)) : QByteArray("Bearer");
-                return handleFolioMcp(request, origin, authorize, challenge);
-            })) {
+        const auto budget = std::make_shared<McpReadBudget>();
+        if (!http->route(u"/mcp"_s,
+                         context,
+                         [origin, oauth, resolveClient, &library, context, cursorKey = newCursorKey(), budget](const QHttpServerRequest &request) {
+                             const auto headers = request.headers();
+                             if (const auto status = folioMcpHostStatus(headers, origin); status != HttpStatus::Ok)
+                                 return QtFuture::makeReadyValueFuture(Response(status));
+
+                             FolioApiAccess access(library, [resolveClient, headers] {
+                                 return resolveClient(headers);
+                             });
+                             const auto admission = mcpAdmission(access.status());
+                             const auto challenge = oauth ? oauth->challenge(headers.contains(Header::Authorization)) : QByteArray("Bearer");
+                             const auto readTool = [&](FolioMcpReadRequest call) {
+                                 if (!budget->admit())
+                                     return QtFuture::makeReadyValueFuture(
+                                         FolioMcpReadResult{{{u"message"_s, u"The library is busy. Retry shortly."_s}}, HttpStatus::TooManyRequests});
+                                 const auto route = readRoute(call.operation);
+                                 // Scope the cursor to both the operation and its target notebook.
+                                 const QString path = QString::number(int(call.operation)) + u'/' + call.id;
+                                 return std::make_shared<LibraryRead>(context,
+                                                                      library,
+                                                                      std::move(access),
+                                                                      route,
+                                                                      std::move(call.id),
+                                                                      path,
+                                                                      std::move(call.parameters),
+                                                                      cursorKey,
+                                                                      QDeadlineTimer(30'000))
+                                     ->start()
+                                     .then([budget](LibraryReadResult result) {
+                                         --budget->running;
+                                         return FolioMcpReadResult{std::move(result.body), result.status};
+                                     });
+                             };
+                             return handleFolioMcp(request, admission, challenge, readTool);
+                         })) {
             return QCoreApplication::translate("FolioServer", "Could not register the HTTPS MCP endpoint.");
         }
     }

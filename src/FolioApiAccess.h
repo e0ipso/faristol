@@ -19,6 +19,7 @@ public:
     using Checked = std::function<void(Status)>;
 
     Status status() const;
+    std::optional<FolioClientCredentials::Client> authenticatedClient() const;
     QVariantMap noteSummary(const QString &id) const;
     // Scoped candidates from the mounted catalog. Build search matches only
     // from visible candidates and pass details through the guarded reads.

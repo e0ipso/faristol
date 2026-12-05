@@ -632,7 +632,8 @@ void FolioApiServerTest::mcpStreamableHttp()
         const auto result = first.body.value(u"result"_s).toObject();
         QCOMPARE(result.value(u"resultType"_s).toString(), u"complete"_s);
         QCOMPARE(result.value(u"supportedVersions"_s).toArray(), QJsonArray{protocol});
-        QCOMPARE(result.value(u"capabilities"_s), QJsonValue(QJsonObject{}));
+        const auto toolsCapability = result.value(u"capabilities"_s).toObject().value(u"tools"_s);
+        QCOMPARE(toolsCapability, QJsonValue(QJsonObject{{u"listChanged"_s, false}}));
         const auto info = result.value(u"_meta"_s).toObject().value(u"io.modelcontextprotocol/serverInfo"_s).toObject();
         QCOMPARE(info.value(u"name"_s).toString(), u"Joplin Folio"_s);
         QVERIFY(!info.value(u"version"_s).toString().isEmpty());
@@ -697,10 +698,10 @@ void FolioApiServerTest::mcpStreamableHttp()
         QCOMPARE(versionData.value(u"requested"_s).toString(), u"2025-11-25"_s);
         modified = headers;
         modified.replaceOrAppend("Mcp-Method", "tools/list");
-        const auto unknown = post(modified, requestBody(u"tools/list"_s, protocol, 4));
-        QCOMPARE(unknown.status, 404);
-        QCOMPARE(errorCode(unknown), -32601);
-        QCOMPARE(unknown.body.value(u"id"_s).toInt(), 4);
+        const auto list = post(modified, requestBody(u"tools/list"_s, protocol, 4));
+        QCOMPARE(list.status, 200);
+        QCOMPARE(list.body.value(u"id"_s).toInt(), 4);
+        QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 4);
         const auto name = u"Résumé"_s;
         const auto call = requestBody(u"tools/call"_s, protocol, 5, true, {{u"name"_s, name}});
         modified.replaceOrAppend("Mcp-Method", "tools/call");
@@ -709,8 +710,8 @@ void FolioApiServerTest::mcpStreamableHttp()
         QCOMPARE(errorCode(missingName), -32020);
         modified.append("Mcp-Name", "=?base64?" + name.toUtf8().toBase64() + "?=");
         const auto unsupportedCall = post(modified, call);
-        QCOMPARE(unsupportedCall.status, 404);
-        QCOMPARE(errorCode(unsupportedCall), -32601);
+        QCOMPARE(unsupportedCall.status, 200);
+        QCOMPARE(errorCode(unsupportedCall), -32602);
 
         const auto client = server.clientCredentials().createClient(u"REST fixture"_s, {source.mutationIdentity(), {}, false, false}, error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
