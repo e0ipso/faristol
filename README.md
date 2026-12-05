@@ -81,12 +81,27 @@ Download the x86-64 package for your distribution from [GitHub Releases](https:/
 | Fedora 44 | `sudo dnf install ./joplin-folio-*.rpm` |
 | Arch Linux | `sudo pacman -U joplin-folio-*.pkg.tar.zst` |
 
+### Flatpak on KDE Plasma
+
+The upstream x86-64 Flatpak uses KDE Platform 6.11. With the tested `.flatpak` file in your current directory, run the following in a normal Plasma desktop session.
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.kde.Platform/x86_64/6.11
+flatpak install --user --bundle ./joplin-folio-efa6e74b6153957aa9d6721a2cbfbd67c402e5e5-x86_64.flatpak
+flatpak run --user com.canpicasoft.joplin-folio
+```
+
+You can also launch **Joplin Folio** from Plasma's application menu. Flathub supplies the KDE runtime. [Build the upstream bundle or check its SHA-256](packaging/flatpak/README.md).
+
 ## Use
 
 1. In Joplin Desktop, open **Tools → Options** on Linux or Windows, or **Joplin → Preferences** on macOS. Find the folder listed for the **File system** synchronisation target. [Joplin configuration guide](https://joplinapp.org/help/apps/config_screen)
 2. Launch Folio, click **Choose sync folder…** and select that folder. Your notebooks appear on the shelf. Folio remembers the folder, your display settings and the last note you read in each library.
 
-You can change libraries in **Configure Folio…** (**Ctrl+Shift+,**). To bring in a Markdown or Word document as a note, press **Ctrl+I**. Word import requires pandoc.
+You can change libraries in **Configure Folio…** (**Ctrl+Shift+,**). In the Flatpak, choose the sync folder through KDE's folder chooser. Folio remembers the access granted by the desktop portal across restarts. If Folio asks for the folder again, reconnect its drive if needed and use **Choose sync folder…** to select the original folder again.
+
+To bring in a Markdown or Word document as a note, press **Ctrl+I** to open the import wizard and click **Choose File…**. The Flatpak includes Pandoc 3.14 for Word (`.docx`) import. For a native install, install Pandoc on the host for Word import.
 
 | Open your Joplin library | Import a document |
 | --- | --- |
@@ -102,7 +117,9 @@ Enable the service in Joplin Desktop’s **Web Clipper** settings. In Folio, cho
 <details>
 <summary>Try a draft in Scratchpad</summary>
 
-Open **Scratchpad** to write outside your Joplin library. Its notes and attachments live in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Folio. If the system clears that directory, Scratchpad opens empty.
+Open **Scratchpad** to write outside your Joplin library. The Flatpak keeps Scratchpad notes and attachments in durable app-private storage under `~/.var/app/com.canpicasoft.joplin-folio/data/`, with its settings under `~/.var/app/com.canpicasoft.joplin-folio/config/`.
+
+Native installs keep Scratchpad notes and attachments in a private `joplin-folio-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Folio. If the system clears that directory, Scratchpad opens empty.
 
 </details>
 
