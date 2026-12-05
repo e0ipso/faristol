@@ -264,7 +264,8 @@ configuration, then resume at phase 1.
   respectively. AppStream validation, lint, formatting, and the Strikethroo
   workspace check passed.
 
-**Code Review**: Skipped; Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in.
+**Code Review**: Address. Claude Opus 5.5 (`claude-opus-5-5`, `xhigh`)
+reported three minor findings, each with medium confidence.
 
 ### Noteworthy Events
 
@@ -278,12 +279,50 @@ configuration, then resume at phase 1.
   OpenURI in its Flatpak cache so the host can open the same bytes. The
   Flatpak build follows the KDE Settings portal when Plasma replaces its
   palette or icon settings while Folio is open.
-- The configured independent review gate returned this outcome. The project
-  disabled independent review, so there were no findings to act on.
+- The independent review was disabled during the original execution. That
+  run recorded the following outcome.
 
 ```json
 {"kind":"skipped","reason":"review-disabled","detail":"Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in.","action":"continue","codeReview":"Skipped; Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in."}
 ```
+
+### Independent review follow-up
+
+Code review was enabled at the maintainer's request. The task runner
+confirmed Claude Opus 5.5 for this run, and the bundled Strikethroo gate
+validated the delegated XML. The gate's JSON uses its generic CLI model label.
+
+```json
+{"kind":"reviewed","harness":"claude","baseCommit":"f722fbcc30c045aabe527c2397bbc52a63f5e3c2","reviewFile":"/home/e0ipso/workspace/apps/joplin-folio/.ai/strikethroo/archive/01--flatpak-distribution/review/review.xml","verdict":{"kind":"review-recorded"},"counts":{"total":3,"critical":0,"major":0,"minor":3,"info":0,"unlabelled":0},"detail":"The reviewer raised 3 finding(s) (3 minor). They are recorded, not applied: read them and decide which to act on. See /home/e0ipso/workspace/apps/joplin-folio/.ai/strikethroo/archive/01--flatpak-distribution/review/findings.json.","action":"continue","codeReview":"Address; Harness: claude; model: CLI-selected (exact model unknown). Findings: 3."}
+```
+
+The findings concern attachment cache cleanup after abnormal exit, the
+missing Flatpak link under README's Packaging section, and build
+instructions that depend on a commit unavailable on origin at review time.
+
+Commit `3621c47397d5cef68003371a9266b93093b67016` addresses all three
+findings. Folio stages portal attachments in a managed cache and uses a
+kernel lock for each session. Startup removes abandoned sessions and keeps
+copies held by another running Folio instance. Copies from the earlier
+bundle remain in their original cache directories because that bundle used
+no session locks. The README's Packaging section now links to the Flatpak
+build and the build guide uses the commit in the current checkout.
+
+The focused regression failed before the fix and passed afterward. It
+loads a fixture PDF in two Folio processes, kills one process, and checks
+that the next startup removes that copy and retains the other one. The
+CMake dev CI run passed all 33 tests and lint checks. The packaging tooling
+passed all 11 tests. These runs are recorded in
+`out/flatpak-qa/attachment-cache-{red,green,dev-ci,packaging-tests}.log`.
+
+The rebuilt x86-64 Flatpak uses source commit `3621c47` and installed
+OSTree commit `ee7ce488b4d17b21d7ee631dd50a51d2272f8bf9c7fc33e55e3194029f6614bc`.
+Its SHA-256 is `68d93aa809747f08aaa214ee3b0de75f8109d56772f01ce84a83ba495c995631`.
+It passed clean installation and launch on Plasma with the standard
+permissions. Host Okular opened the PDF through OpenURI and received the
+same bytes as the fixture. The installed Folio left the copy after a forced
+exit and removed it on its next launch. See
+`out/flatpak-qa/attachment-cache-{build,installed,plasma}.log`.
 
 ### Necessary follow-ups
 
