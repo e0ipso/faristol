@@ -1,6 +1,7 @@
 #include "FolioServer.h"
 #include "FolioApiAccess.h"
 #include "FolioAttachmentIngress.h"
+#include "FolioMcpTransport.h"
 #include "FolioResourceLinks.h"
 #include "FolioTlsIdentity.h"
 #include "SearchIndex.h"
@@ -56,6 +57,7 @@ QUrl httpsUrl(const QHostAddress &address, quint16 port)
 
 using Response = QHttpServerResponse;
 using HttpStatus = Response::StatusCode;
+using Header = QHttpHeaders::WellKnownHeader;
 using Status = FolioApiAccess::Status;
 
 const auto idKey = u"id"_s;
@@ -1140,15 +1142,21 @@ QVariantMap FolioServer::createScopedClient(const QString &name, const QString &
 }
 
 FolioHttpsListener::FolioHttpsListener(MutationSink mutationSink)
-    : FolioHttpsListener(std::move(mutationSink), {})
+    : FolioHttpsListener(std::move(mutationSink), McpClientResolver{})
 {
 }
 
-FolioHttpsListener::FolioHttpsListener(MutationSink mutationSink, FolioMcpAuthorization fixtureMcpAuthorization)
+FolioHttpsListener::FolioHttpsListener(MutationSink mutationSink, McpClientResolver fixtureMcpClient)
     : mutationSink(std::move(mutationSink))
-    , fixtureMcpAuthorization(std::move(fixtureMcpAuthorization))
+    , fixtureMcpClient(std::move(fixtureMcpClient))
 {
 }
+FolioHttpsListener::FolioHttpsListener(MutationSink mutationSink, FolioMcpOAuth::Configuration oauthConfiguration)
+    : mutationSink(std::move(mutationSink))
+    , oauthConfiguration(std::move(oauthConfiguration))
+{
+}
+
 FolioHttpsListener::~FolioHttpsListener() = default;
 
 QString
@@ -1296,10 +1304,38 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
                                            "available on this device. %2")
             .arg(url, socket->errorString());
     }
-    if (fixtureMcpAuthorization && address.isLoopback()) {
+    std::shared_ptr<FolioMcpOAuth> oauth;
+    if (address.isLoopback() && (oauthConfiguration || fixtureMcpClient)) {
         const auto origin = httpsUrl(socket->serverAddress(), socket->serverPort());
-        if (!http->route(u"/mcp"_s, context, [origin, authorize = fixtureMcpAuthorization](const QHttpServerRequest &request) {
-                return handleFolioMcp(request, origin, authorize);
+        if (oauthConfiguration) {
+            if (!FolioMcpOAuth::valid(*oauthConfiguration))
+                return QCoreApplication::translate("FolioServer", "The local MCP client registration is incomplete.");
+            oauth = std::make_shared<FolioMcpOAuth>(origin, *oauthConfiguration);
+            if (!FolioMcpOAuth::registerRoutes(*http, oauth))
+                return QCoreApplication::translate("FolioServer", "Could not register the HTTPS MCP authorization endpoints.");
+        }
+        const McpClientResolver resolveClient = oauth ? McpClientResolver([oauth](const QHttpHeaders &headers) {
+            return oauth->authenticatedClient(headers);
+        })
+                                                      : fixtureMcpClient;
+        if (!http->route(u"/mcp"_s, context, [origin, oauth, resolveClient, &library](const QHttpServerRequest &request) {
+                const auto authorize = [&library, &resolveClient](const QHttpHeaders &headers) {
+                    const FolioApiAccess access(library, [&resolveClient, &headers] {
+                        return resolveClient(headers);
+                    });
+                    switch (access.status()) {
+                    case Status::Confirmed:
+                        return HttpStatus::Ok;
+                    case Status::AuthenticationRequired:
+                        return HttpStatus::Unauthorized;
+                    case Status::ItemNotFound:
+                        return HttpStatus::Forbidden;
+                    default:
+                        return HttpStatus::ServiceUnavailable;
+                    }
+                };
+                const auto challenge = oauth ? oauth->challenge(request.headers().contains(Header::Authorization)) : QByteArray("Bearer");
+                return handleFolioMcp(request, origin, authorize, challenge);
             })) {
             return QCoreApplication::translate("FolioServer", "Could not register the HTTPS MCP endpoint.");
         }
@@ -1317,13 +1353,17 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
         return QCoreApplication::translate("FolioServer", "Could not attach the HTTP server to %1.").arg(url);
     // QHttpServer takes ownership of the bound QSslServer and its connections.
     socket.release();
+    mcpOAuth = std::move(oauth);
     httpServer = std::move(http);
     return {};
 }
 
 void FolioHttpsListener::stop()
 {
+    if (mcpOAuth)
+        mcpOAuth->revoke();
     httpServer.reset();
+    mcpOAuth.reset();
 }
 
 QUrl FolioHttpsListener::listeningUrl() const

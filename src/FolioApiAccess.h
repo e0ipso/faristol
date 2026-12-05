@@ -60,6 +60,9 @@ private:
     friend class FolioHttpsListener;
     FolioApiAccess(LibraryOperations &library, FolioClientCredentials &credentials, const QHttpHeaders &headers);
 
+    using ClientResolver = std::function<std::optional<FolioClientCredentials::Client>()>;
+    FolioApiAccess(LibraryOperations &library, ClientResolver resolveClient);
+
     struct Scope {
         Status status;
         FolioClientCredentials::Grant grant = {};
@@ -81,8 +84,7 @@ private:
     Status createPermission(const LibraryOperations::ApiCreateRequest &request, const QString &resultId) const;
 
     QPointer<LibraryOperations> library;
-    QPointer<FolioClientCredentials> credentials;
-    QHttpHeaders headers;
+    ClientResolver resolveClient;
     quint64 generation;
     QByteArray identity;
     QString clientId;

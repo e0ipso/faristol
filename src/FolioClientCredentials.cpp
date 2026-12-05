@@ -1,4 +1,5 @@
 #include "FolioClientCredentials.h"
+#include "FolioOAuth.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -12,9 +13,7 @@
 #include <QSaveFile>
 #include <QUuid>
 #include <algorithm>
-#include <cctype>
 #include <openssl/crypto.h>
-#include <openssl/rand.h>
 #include <optional>
 #include <unistd.h>
 #include <utility>
@@ -151,46 +150,11 @@ private:
     QLockFile lock;
 };
 
-QByteArray randomHex(int size)
-{
-    QByteArray bytes(size, Qt::Uninitialized);
-    return RAND_bytes(reinterpret_cast<unsigned char *>(bytes.data()), size) == 1 ? bytes.toHex() : QByteArray();
-}
-
 QByteArray secretVerifier(QByteArrayView secret, const QByteArray &saltHex)
 {
     // Folio generates 256-bit secrets. A salted SHA-256 HMAC provides a
     // fixed-length verifier for these random values.
     return QMessageAuthenticationCode::hash(secret, QByteArray::fromHex(saltHex), QCryptographicHash::Sha256).toHex();
-}
-
-QByteArray tokenDigest(QByteArrayView token)
-{
-    return QCryptographicHash::hash(token, QCryptographicHash::Sha256);
-}
-
-QByteArray credential(const QHttpHeaders &headers, QByteArrayView scheme, qsizetype maxSize)
-{
-    const auto values = headers.values(QHttpHeaders::WellKnownHeader::Authorization);
-    if (values.size() != 1)
-        return {};
-    const auto &value = values.constFirst();
-    if (value.size() <= scheme.size() || value.size() > scheme.size() + maxSize
-        || QByteArrayView(value).first(scheme.size()).compare(scheme, Qt::CaseInsensitive) != 0)
-        return {};
-    return value.sliced(scheme.size()).trimmed();
-}
-
-std::optional<QByteArray> decodeFormValue(QByteArray value)
-{
-    for (qsizetype i = 0; i < value.size(); ++i) {
-        if (value.at(i) != '%')
-            continue;
-        if (i + 2 >= value.size() || !std::isxdigit(static_cast<unsigned char>(value.at(i + 1))) || !std::isxdigit(static_cast<unsigned char>(value.at(i + 2))))
-            return std::nullopt;
-        i += 2;
-    }
-    return QByteArray::fromPercentEncoding(value.replace('+', ' '));
 }
 
 std::optional<QHash<QByteArray, QByteArray>> tokenForm(const QHttpServerRequest &request)
@@ -200,16 +164,12 @@ std::optional<QHash<QByteArray, QByteArray>> tokenForm(const QHttpServerRequest 
         || request.body().size() > maxFormSize)
         return std::nullopt;
 
-    QHash<QByteArray, QByteArray> params;
-    for (const auto &part : request.body().split('&')) {
-        const auto sep = part.indexOf('=');
-        if (sep < 1)
+    const auto params = FolioOAuth::formParameters(request.body());
+    if (!params)
+        return std::nullopt;
+    for (const auto &name : params->keys()) {
+        if (name != "grant_type" && name != "scope")
             return std::nullopt;
-        const auto name = decodeFormValue(part.first(sep));
-        const auto value = decodeFormValue(part.sliced(sep + 1));
-        if (!name || !value || (*name != "grant_type" && *name != "scope") || params.contains(*name))
-            return std::nullopt;
-        params.insert(*name, *value);
     }
     return params;
 }
@@ -288,7 +248,7 @@ QVariantMap FolioClientCredentials::createClient(const QString &name, std::optio
         error = CredentialMessages::tr("Choose a valid library and notebook for the client.");
         return {};
     }
-    const auto id = QString::fromLatin1(randomHex(clientIdBytes));
+    const auto id = QString::fromLatin1(FolioOAuth::randomHex(clientIdBytes));
     if (id.isEmpty()) {
         error = CredentialMessages::tr("Folio could not generate client credentials.");
         return {};
@@ -313,8 +273,8 @@ QVariantMap FolioClientCredentials::writeClient(const QString &id, const QString
         error = CredentialMessages::tr("The client no longer exists.");
         return {};
     }
-    const auto secret = randomHex(secretBytes);
-    const auto salt = randomHex(saltBytes);
+    const auto secret = FolioOAuth::randomHex(secretBytes);
+    const auto salt = FolioOAuth::randomHex(saltBytes);
     if (secret.isEmpty() || salt.isEmpty() || (!name.isEmpty() && !record.isEmpty())) {
         error = CredentialMessages::tr("Folio could not generate client credentials.");
         return {};
@@ -394,12 +354,12 @@ QHttpServerResponse FolioClientCredentials::exchange(const QHttpServerRequest &r
     if (form->value("grant_type") != "client_credentials")
         return tokenError(Status::BadRequest, u"unsupported_grant_type"_s);
 
-    const auto basic = QByteArray::fromBase64Encoding(credential(request.headers(), "Basic ", 512), QByteArray::AbortOnBase64DecodingErrors);
+    const auto basic = QByteArray::fromBase64Encoding(FolioOAuth::credential(request.headers(), "Basic ", 512), QByteArray::AbortOnBase64DecodingErrors);
     const auto sep = basic.decoded.indexOf(':');
     if (!basic || sep < 1)
         return tokenError(Status::Unauthorized, u"invalid_client"_s);
-    const auto id = decodeFormValue(basic.decoded.first(sep));
-    const auto secret = decodeFormValue(basic.decoded.sliced(sep + 1));
+    const auto id = FolioOAuth::decodeFormValue(basic.decoded.first(sep));
+    const auto secret = FolioOAuth::decodeFormValue(basic.decoded.sliced(sep + 1));
     if (!id || id->size() != clientIdBytes * 2 || !secret || secret->size() != secretBytes * 2)
         return tokenError(Status::Unauthorized, u"invalid_client"_s);
 
@@ -427,8 +387,8 @@ QHttpServerResponse FolioClientCredentials::exchange(const QHttpServerRequest &r
     tokens.removeIf([time](auto it) {
         return it.value().expires <= time;
     });
-    const auto token = randomHex(secretBytes);
-    const auto digest = tokenDigest(token);
+    const auto token = FolioOAuth::randomHex(secretBytes);
+    const auto digest = FolioOAuth::digest(token);
     if (token.isEmpty() || tokens.contains(digest))
         return tokenError(Status::ServiceUnavailable, u"temporarily_unavailable"_s, 1);
     tokens.insert(digest, {clientId, salt, now() + tokenLifetime, grant ? grant->library : QByteArray(), notes, notebooks});
@@ -450,10 +410,10 @@ QString FolioClientCredentials::authenticateBearer(const QHttpHeaders &headers) 
 
 std::optional<FolioClientCredentials::Client> FolioClientCredentials::authenticatedClient(const QHttpHeaders &headers) const
 {
-    const auto token = credential(headers, "Bearer ", secretBytes * 2 + 8);
+    const auto token = FolioOAuth::credential(headers, "Bearer ", secretBytes * 2 + 8);
     if (token.size() != secretBytes * 2)
         return {};
-    const auto match = tokens.constFind(tokenDigest(token));
+    const auto match = tokens.constFind(FolioOAuth::digest(token));
     if (match == tokens.cend() || match->expires <= now())
         return {};
     ClientRegistry registry(registryPath);

@@ -600,9 +600,13 @@ void FolioApiServerTest::mcpStreamableHttp()
         QCOMPARE(requestHttps(defaultConnection, mcp, headers, body).status, 404);
         defaultServer.stop();
 
-        FolioHttpsListener listener({}, [fixtureBearer](const QHttpHeaders &requestHeaders) {
-            return requestHeaders.values(Header::Authorization) == QList<QByteArray>{fixtureBearer};
-        });
+        FolioHttpsListener listener(
+            {},
+            [fixtureBearer, identity = source.mutationIdentity()](const QHttpHeaders &requestHeaders) -> std::optional<FolioClientCredentials::Client> {
+                if (requestHeaders.values(Header::Authorization) != QList<QByteArray>{fixtureBearer})
+                    return std::nullopt;
+                return FolioClientCredentials::Client{u"transport-fixture"_s, FolioClientCredentials::Grant{identity, {}}};
+            });
         FolioServer server(library, listener, {}, paths);
         error = server.start();
         QVERIFY2(error.isEmpty(), qPrintable(error));

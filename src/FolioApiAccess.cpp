@@ -80,18 +80,25 @@ QVariantMap notebookWritePath(const LibrarySource::NotebookTree &tree, const QSt
 }
 
 FolioApiAccess::FolioApiAccess(LibraryOperations &library, FolioClientCredentials &credentials, const QHttpHeaders &headers)
+    : FolioApiAccess(library, [credentials = QPointer(&credentials), headers] {
+        return credentials ? credentials->authenticatedClient(headers) : std::nullopt;
+    })
+{
+}
+
+FolioApiAccess::FolioApiAccess(LibraryOperations &library, ClientResolver resolveClient)
     : library(&library)
-    , credentials(&credentials)
-    , headers(headers)
+    , resolveClient(std::move(resolveClient))
     , generation(library.mutationLibraryId())
     , identity(library.activeSource() ? library.activeSource()->mutationIdentity() : QByteArray())
-    , clientId(credentials.authenticateBearer(headers))
 {
+    if (const auto client = this->resolveClient())
+        clientId = client->id;
 }
 
 FolioApiAccess::Scope FolioApiAccess::scope() const
 {
-    const auto client = credentials ? credentials->authenticatedClient(headers) : std::nullopt;
+    const auto client = resolveClient();
     if (!client || clientId.isEmpty() || client->id != clientId)
         return {Status::AuthenticationRequired};
     if (!library || library->mutationLibraryId() != generation)

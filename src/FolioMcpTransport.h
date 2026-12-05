@@ -1,12 +1,15 @@
 #pragma once
 
+#include <QHttpServerResponse>
 #include <functional>
 
 class QHttpHeaders;
 class QHttpServerRequest;
-class QHttpServerResponse;
 class QUrl;
 
-using FolioMcpAuthorization = std::function<bool(const QHttpHeaders &)>;
+using FolioMcpStatus = QHttpServerResponse::StatusCode;
+using FolioMcpAuthorization = std::function<FolioMcpStatus(const QHttpHeaders &)>;
 
-QHttpServerResponse handleFolioMcp(const QHttpServerRequest &request, const QUrl &listenerUrl, const FolioMcpAuthorization &authorize);
+FolioMcpStatus folioMcpHostStatus(const QHttpHeaders &headers, const QUrl &listenerUrl);
+QHttpServerResponse
+handleFolioMcp(const QHttpServerRequest &request, const QUrl &listenerUrl, const FolioMcpAuthorization &authorize, const QByteArray &challenge);

@@ -16,7 +16,35 @@ The desktop app leaves `/mcp` unavailable. An authenticated loopback test fixtur
 
 The fixture implements Streamable HTTP revision `2026-07-28`. Each POST contains one JSON-RPC 2.0 request and advertises both `application/json` and `text/event-stream` in `Accept`. Send `Mcp-Protocol-Version` and `Mcp-Method` with values matching the request. Put the protocol version and client capabilities in `params._meta` under `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`. [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) · [Request metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#meta)
 
-`server/discover` returns the supported version, server identity and empty capabilities in a JSON response. Each request is independent. GET and DELETE return 405. Folio ignores legacy session headers and rejects legacy initialization, notifications and request batches. Library tools, MCP authorization and a desktop control are future work. [Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) · [Versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+`server/discover` returns the supported version, server identity and empty capabilities in a JSON response. Each request is independent. GET and DELETE return 405. Folio ignores legacy session headers and rejects legacy initialization, notifications and request batches. The desktop control and library tools are future work. [Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) · [Versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+
+### MCP authorization in the loopback fixture
+
+Folio answers an unauthenticated MCP request with HTTP 401 and a Bearer challenge
+containing `resource_metadata` and the `library:read` scope. The protected-resource
+document identifies the canonical HTTPS `/mcp` resource and its authorization
+server. The server metadata publishes the authorization and token endpoints and
+the `S256` PKCE method. Trust the fixture's exported certificate for discovery,
+authorization and requests. [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+
+Use the official MCP Python SDK 2.3.0 with `OAuthClientProvider` on an
+`httpx2.AsyncClient` passed to `streamable_http_client`. Configure a locally
+registered public client ID in the provider's `TokenStorage.get_client_info`.
+Use the same exact loopback callback URI in the registration and
+`OAuthClientMetadata.redirect_uris`, for example
+`http://127.0.0.1:49152/callback`. Set `token_endpoint_auth_method` to `none`,
+`grant_types` to `["authorization_code"]` and `scope` to `library:read`. The
+client opens the authorization URL and passes the returned code, state and issuer
+to the SDK. Folio uses local registration and requires an explicit local owner
+decision before issuing a code for the selected library and notebook subtree.
+
+The code expires after two minutes and can be exchanged once. The access token
+expires after 15 minutes. A client starts a new authorization flow when it needs
+a new token, including after a revocation or listener restart. Folio issues no
+refresh token. Keep access tokens in the authorization header and use the exact
+advertised resource in both OAuth requests. The connection export contains the
+listener URL and certificate. REST uses its existing independent token endpoint
+and credential lifecycle.
 
 ## Authentication and library access
 

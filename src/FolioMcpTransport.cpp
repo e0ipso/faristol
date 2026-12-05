@@ -168,9 +168,8 @@ bool matchesAuthority(QByteArrayView authority, const QUrl &listenerUrl)
 }
 } // namespace
 
-QHttpServerResponse handleFolioMcp(const QHttpServerRequest &request, const QUrl &listenerUrl, const FolioMcpAuthorization &authorize)
+FolioMcpStatus folioMcpHostStatus(const QHttpHeaders &headers, const QUrl &listenerUrl)
 {
-    const auto headers = request.headers();
     const auto origins = headers.values(Header::Origin);
     if (!origins.isEmpty()) {
         const QByteArrayView origin(origins.constFirst());
@@ -182,10 +181,22 @@ QHttpServerResponse handleFolioMcp(const QHttpServerRequest &request, const QUrl
     const auto hosts = headers.values(Header::Host);
     if (hosts.size() != 1 || !matchesAuthority(hosts.constFirst(), listenerUrl))
         return Status::BadRequest;
-    if (!authorize || !authorize(headers)) {
-        Response reply(Status::Unauthorized);
+    return Status::Ok;
+}
+
+QHttpServerResponse
+handleFolioMcp(const QHttpServerRequest &request, const QUrl &listenerUrl, const FolioMcpAuthorization &authorize, const QByteArray &challenge)
+{
+    const auto headers = request.headers();
+    if (const auto status = folioMcpHostStatus(headers, listenerUrl); status != Status::Ok)
+        return status;
+    const auto status = authorize(headers);
+    if (status != Status::Ok) {
         QHttpHeaders responseHeaders;
-        responseHeaders.append(Header::WWWAuthenticate, "Bearer");
+        responseHeaders.append(Header::CacheControl, "no-store");
+        if (status == Status::Unauthorized)
+            responseHeaders.append(Header::WWWAuthenticate, challenge);
+        Response reply(status);
         reply.setHeaders(std::move(responseHeaders));
         return reply;
     }

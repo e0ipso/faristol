@@ -4,6 +4,8 @@ qt_add_library(folio-library STATIC
     FolioApiAccess.cpp FolioApiAccess.h
     FolioAttachmentIngress.cpp FolioAttachmentIngress.h
     FolioClientCredentials.cpp FolioClientCredentials.h
+    FolioMcpOAuth.cpp FolioMcpOAuth.h
+    FolioOAuth.h
     FolioMcpTransport.cpp FolioMcpTransport.h
     FolioResourceLinks.cpp FolioResourceLinks.h
     FolioServer.cpp FolioServer.h
