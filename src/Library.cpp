@@ -32,6 +32,8 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+const auto attachmentDirectoryPrefix = u"joplin-folio-attachments-"_s;
+
 QString coverStorage(const QString &directory)
 {
     const auto root = directory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) : directory;
@@ -51,17 +53,13 @@ bool lockDirectory(const QString &path, QFile &file, int operation)
     const int fd = open(name.constData(), O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0)
         return false;
-    if (!file.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle)) {
-        close(fd);
-        return false;
-    }
     int result;
     do {
         result = flock(fd, operation);
     } while (result == -1 && errno == EINTR);
-    if (result == 0)
+    if (result == 0 && file.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle))
         return true;
-    file.close();
+    close(fd);
     return false;
 }
 
@@ -73,7 +71,7 @@ void cleanFlatpakAttachmentCache()
     if (path.isEmpty() || !lockDirectory(path, cacheLock, LOCK_EX))
         return;
     const QDir cache(path);
-    for (const auto &name : cache.entryList({u"joplin-folio-attachments-??????"_s}, QDir::Dirs | QDir::NoSymLinks)) {
+    for (const auto &name : cache.entryList({attachmentDirectoryPrefix + u"??????"_s}, QDir::Dirs | QDir::NoSymLinks)) {
         const auto session = cache.filePath(name);
         QFile sessionLock;
         // The kernel releases this lock when its owner exits, including after a crash.
@@ -469,7 +467,7 @@ QString Library::attachmentPath(const QString &id, const QString &title, const Q
                 return {};
         }
 #endif
-        attachmentDir = std::make_unique<QTemporaryDir>(QDir(root).filePath(u"joplin-folio-attachments-XXXXXX"_s));
+        attachmentDir = std::make_unique<QTemporaryDir>(QDir(root).filePath(attachmentDirectoryPrefix + u"XXXXXX"_s));
         if (!attachmentDir->isValid()) {
             attachmentDir.reset();
             return {};

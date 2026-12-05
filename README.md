@@ -83,17 +83,7 @@ Download the x86-64 package for your distribution from [GitHub Releases](https:/
 
 ### Flatpak on KDE Plasma
 
-The upstream x86-64 Flatpak uses KDE Platform 6.11. [Build the bundle from your checkout](#build-the-flatpak), then run these commands from that checkout in a normal Plasma session.
-
-```sh
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user flathub org.kde.Platform/x86_64/6.11
-commit=$(git rev-parse HEAD)
-flatpak install --user --bundle "out/flatpak/joplin-folio-$commit-x86_64.flatpak"
-flatpak run --user com.canpicasoft.joplin-folio
-```
-
-You can also launch **Joplin Folio** from Plasma's application menu.
+The upstream x86-64 Flatpak uses KDE Platform 6.11. [Build and install the local bundle](packaging/flatpak/README.md).
 
 ## Use
 
@@ -157,7 +147,7 @@ Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to chec
 
 ### Build the Flatpak
 
-On x86-64, run `packaging/flatpak/build.sh "$(git rev-parse HEAD)" out/flatpak` from a clean checkout after [installing Flatpak Builder and the KDE SDK](packaging/flatpak/README.md#build-the-upstream-bundle). The script writes the local bundle to `out/flatpak/` with the source commit in its filename. GitHub Releases currently hosts the native packages.
+[Build the local bundle with Flatpak Builder and the KDE SDK](packaging/flatpak/README.md#build-the-upstream-bundle). GitHub Releases hosts the native packages.
 
 ## License
 

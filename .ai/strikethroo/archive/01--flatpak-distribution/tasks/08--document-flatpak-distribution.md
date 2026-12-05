@@ -48,34 +48,19 @@ Run the documented native dev configure, build and test commands and the relevan
 
 ## Verification
 
-The documented x86-64 upstream bundle was built from source commit
-`efa6e74b6153957aa9d6721a2cbfbd67c402e5e5`. It is stored at
-`out/flatpak/joplin-folio-efa6e74b6153957aa9d6721a2cbfbd67c402e5e5-x86_64.flatpak`.
-The SHA-256 is `eec3fe4b8d43aea17f50edbdd9de71dbcefc83f53d7c89ef0544ff01478f26c9`.
-The clean install reported OSTree commit
-`edf292683ca8c04bd3c99f8b2bcdf2ba3c3360b91419a41a46d2cc422b3bf8fd`.
+The [build and install record](04--install-release-bundle.md#final-candidate)
+identifies the x86-64 bundle, commits, SHA-256, runtime and clean-install
+results. The [build procedure](../../../../../packaging/flatpak/README.md#build-the-upstream-bundle)
+explains the source pins and offline build. Both commit-pinned AppStream
+screenshot URLs returned HTTP 200 with `image/png`.
 
-- `out/flatpak-qa/final-flatpak-build.log` records the build in KDE SDK 6.11.
-  The wrapper archives the selected commit and stages the SHA-256-pinned
-  Pandoc 3.14 Linux amd64 release archive and license before running Builder
-  with `--sandbox --disable-download`. AppStream composition runs with
-  `--no-net`. The build wrapper targets x86-64.
-- `out/flatpak-qa/final-installed.log` records the clean installation, scoped
-  permissions, offline AppStream validation, launcher and runtime probes.
-  Both AppStream screenshot URLs are pinned to commit
-  `a2177835d2a4c216494bbfcd711226471e99881a` and returned HTTP 200 with
-  `image/png`. The installed bundle uses KDE Platform 6.11.
-- `out/flatpak-qa/final-library-smoke.log` records recovery by selecting the
-  original host directory after the old grant became unavailable.
-  `out/flatpak-qa/final-library-restart.log` confirms the renewed grant
-  persisted across a Plasma session restart with the same portal data.
-- `out/flatpak-qa/final-network.log` records 21 passing observations,
-  including the KDE save portal export to a host file, TLS verification with
-  the exported public certificate, and certificate and registration
-  persistence across restart.
-- `out/flatpak-qa/desktop/release-*.log` records the installed desktop
-  workflows. The Word import produced the expected text, table and embedded
-  image. Scratchpad survived a full app restart in app-private storage.
+The final candidate logs are listed in the
+[library recovery and restart check](05--verify-library-portal.md#final-candidate),
+[connection checks](06--verify-sandbox-connections.md#final-candidate), and
+[desktop workflow checks](07--verify-desktop-workflows.md#combined-bundle).
+
+Native checks used the same source commit as the verified bundle.
+
 - `out/flatpak-qa/final-native-dev.log` records the exact-source native
   `cmake --preset dev`, `cmake --build --preset dev --parallel` and
   `ctest --preset dev` checks through `packaging/ci/check.sh` with
