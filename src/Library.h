@@ -88,6 +88,7 @@ public:
     Q_INVOKABLE QString openSyncFolder(const QString &path);
 
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0) override;
+    Q_INVOKABLE QString createChildNotebook(const QString &parentId, const QString &title, const QString &retryId);
 
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
@@ -122,6 +123,7 @@ public:
 
 Q_SIGNALS:
     void syncFolderChanged();
+    void notebookCreateFinished(QString id, QString reason, bool unconfirmed);
     void resourceChanged(QString id);
     void resourceCreated(int requestId, QVariantMap resource);
     void resourceCreateFailed(int requestId, QString reason);

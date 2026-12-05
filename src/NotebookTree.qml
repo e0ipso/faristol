@@ -13,14 +13,19 @@ C.ScrollView {
     required property var currentPath
     required property string libraryKey
     property bool canNavigate: true
+    property bool canCreateNote: false
+    property bool canCreateNotebook: false
     property bool refreshingIcons: false
     readonly property alias navigationFocus: view.activeFocus
 
     signal notebookActivated(string notebookId)
+    signal newNotebookRequested(string notebookId)
+    signal newNoteRequested(string notebookId)
 
     property var expandedIds: new Set()
     property string cursorId: ""
     readonly property string currentId: currentPath[currentPath.length - 1] ?? ""
+    readonly property string currentPathKey: JSON.stringify(currentPath)
     readonly property var visibleRows: NotebookTreeRows.visibleRows(notebooks, id => expandedIds.has(id))
 
     C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
@@ -30,7 +35,8 @@ C.ScrollView {
         cursorId = ""
         revealCurrent()
     }
-    onCurrentPathChanged: revealCurrent()
+    // Refreshing rows can produce the same path again. Keep the tree cursor and expansion.
+    onCurrentPathKeyChanged: revealCurrent()
     onCursorIdChanged: view.syncCursor()
     Component.onCompleted: revealCurrent()
 
@@ -43,16 +49,22 @@ C.ScrollView {
         cursorId = currentPath[currentPath.length - 1] ?? ""
     }
 
+    function setBranchExpanded(notebookId, expanded) {
+        if (expandedIds.has(notebookId) === expanded)
+            return
+        const branches = new Set(expandedIds)
+        if (expanded)
+            branches.add(notebookId)
+        else
+            branches.delete(notebookId)
+        expandedIds = branches
+    }
+
     function setExpanded(row, expanded) {
         if (!row?.hasChildren)
             return
         cursorId = row.id
-        const branches = new Set(expandedIds)
-        if (expanded)
-            branches.add(row.id)
-        else
-            branches.delete(row.id)
-        expandedIds = branches
+        setBranchExpanded(row.id, expanded)
     }
 
     function moveCursor(index) {
@@ -91,7 +103,57 @@ C.ScrollView {
         return refreshingIcons ? "" : name
     }
 
-    ListView {
+    function openContextMenu(row, item, x, y, focusReason) {
+        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook))
+            return false
+        const point = item.mapToItem(tree, x, y)
+        cursorId = row.id
+        view.forceActiveFocus(focusReason)
+        contextMenu.notebookId = row.id
+        contextMenu.popup(tree, point.x, point.y)
+        return true
+    }
+
+    C.Menu {
+        id: contextMenu
+        objectName: "notebookTreeMenu"
+        property string notebookId
+        property var creationAction: null
+
+        function afterClose(action) {
+            if (visible)
+                creationAction = action
+            else
+                Qt.callLater(action, notebookId)
+        }
+
+        // The menu restores its own focus as it closes. Open the draft or dialog after that.
+        onClosed: {
+            if (creationAction) {
+                Qt.callLater(creationAction, notebookId)
+                creationAction = null
+            }
+        }
+
+        C.MenuItem {
+            objectName: "treeNewNotebook"
+            text: qsTr("New notebook")
+            icon.name: tree.icon("folder-new")
+            visible: tree.canCreateNotebook
+            enabled: tree.canNavigate && tree.canCreateNotebook
+            onTriggered: contextMenu.afterClose(tree.newNotebookRequested)
+        }
+        C.MenuItem {
+            objectName: "treeNewNote"
+            text: qsTr("New note")
+            icon.name: tree.icon("list-add")
+            visible: tree.canCreateNote
+            enabled: tree.canNavigate && tree.canCreateNote
+            onTriggered: contextMenu.afterClose(tree.newNoteRequested)
+        }
+    }
+
+    contentItem: ListView {
         id: view
         objectName: "notebookTreeList"
         clip: true
@@ -116,6 +178,11 @@ C.ScrollView {
             if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
                 tree.moveCursor(event.key === Qt.Key_Home ? 0 : count - 1)
                 event.accepted = true
+            } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) {
+                const item = itemAtIndex(currentIndex)
+                if (item)
+                    event.accepted = tree.openContextMenu(tree.visibleRows[currentIndex], item,
+                                                          item.width / 2, item.height / 2, Qt.OtherFocusReason)
             }
         }
         Keys.onLeftPressed: tree.branchKey(tree.mirrored)
@@ -130,6 +197,11 @@ C.ScrollView {
             required property int index
             width: view.width
             height: controls.implicitHeight
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: point => tree.openContextMenu(row.modelData, row, point.position.x, point.position.y, Qt.MouseFocusReason)
+            }
 
             RowLayout {
                 id: controls

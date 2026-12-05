@@ -647,3 +647,27 @@ void Library::saveNote(const QString &folder, const QVariantMap &original, const
     }
     LibraryOperations::saveNote(folder, original, edits, requestId);
 }
+
+QString Library::createChildNotebook(const QString &parentId, const QString &title, const QString &retryId)
+{
+    using Status = LibrarySource::WriteStatus;
+    const auto requestId = retryId.isEmpty() ? QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex()) : retryId;
+    const auto libraryId = mutationLibraryId();
+    const auto finished = [this, requestId](ApiCreateResult result) {
+        if (result.status != Status::Confirmed && result.reason.isEmpty())
+            result.reason = tr("Folio could not create the notebook.");
+        Q_EMIT notebookCreateFinished(requestId, result.reason, result.status == Status::WriteUnconfirmed);
+    };
+    // The local desktop has its own journal namespace. API client IDs are generated UUIDs.
+    const auto desktop = u"00000000000000000000000000000000"_s;
+    createFromApi(
+        libraryId,
+        desktop,
+        requestId.toLatin1(),
+        {LibrarySource::CreateKind::Notebook, parentId, title.trimmed(), {}, {}, {}, {}},
+        [this, libraryId, parentId](const QString &) {
+            return libraryId == mutationLibraryId() && !syncFolderReadOnly() && !parentId.isEmpty() && notebooks()->has(parentId);
+        },
+        finished);
+    return requestId;
+}

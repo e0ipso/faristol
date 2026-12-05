@@ -97,6 +97,7 @@ C.ApplicationWindow {
     // unless win.viewLibrary.syncFolderReadOnly reports end-to-end encryption.
     readonly property bool canSaveNotes: inScratchpad || librarySource === "fixture" || serviceLibrary
         || (librarySource === "folder" && !win.viewLibrary.syncFolderReadOnly)
+    readonly property bool canCreateNotebooks: !inScratchpad && canSaveNotes && (serviceLibrary || librarySource === "folder")
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
@@ -1566,6 +1567,16 @@ C.ApplicationWindow {
         : creating ? qsTr("Not saved yet")
         : draftChanged ? qsTr("Unsaved changes")
         : qsTr("No changes to save")
+    function startNoteInNotebook(notebookId) {
+        const destination = bookById(notebookId)
+        if (editing || pending || !canSaveNotes || !destination)
+            return
+        pickFromSidebar(() => {
+            if (book?.id !== notebookId)
+                showBook(destination)
+        })
+        edit(true)
+    }
     function edit(isNew){
         if(pending||!book||!canSaveNotes||(!isNew&&!canEdit))return
         longDraftShow.stop()
@@ -2110,6 +2121,9 @@ C.ApplicationWindow {
         function onResourceCreateFailed(requestId, reason) {
             if (!win.finishImportImage(requestId, null))
                 win.finishAttach(requestId, null, reason)
+        }
+        function onNotebookCreateFinished(id, reason, unconfirmed) {
+            notebookCreate.finish(id, reason, unconfirmed)
         }
         function onFailed(reason){
             if (win.pendingSaveId)
@@ -3017,6 +3031,15 @@ C.ApplicationWindow {
                 }
                 Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
                 Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
+                Action {
+                    id:newNotebookAction
+                    objectName:"newNotebookAction"
+                    visible:!!win.book && !win.editing && win.canCreateNotebooks
+                    enabled:!win.pending
+                    text:qsTr("New notebook")
+                    icon.name:win.themedIcon("folder-new")
+                    onClicked:notebookCreate.choose(win.book.id, newNotebookAction)
+                }
                 Action {objectName:"importAction";shortcut:importShortcut;visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
                 Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
                     // A disabled button gets no hover, but its handler does, so the reason still shows.
@@ -3169,8 +3192,12 @@ C.ApplicationWindow {
                             currentPath:win.lineage(win.book).map(part => part.id)
                             libraryKey:win.librarySource + ":" + win.resumeKey
                             canNavigate:!win.editing && !win.pending
+                            canCreateNote:win.canSaveNotes
+                            canCreateNotebook:win.canCreateNotebooks
                             refreshingIcons:win.refreshingIcons
                             onNotebookActivated: notebookId => win.pickFromSidebar(() => win.openBook(win.bookById(notebookId)))
+                            onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
+                            onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
                             function resizeBy(delta) {
                                 C.SplitView.preferredHeight = Math.max(C.SplitView.minimumHeight,
                                     Math.min(height + delta, sidebarSections.height - notebookContents.C.SplitView.minimumHeight - K.Units.smallSpacing))
@@ -4460,6 +4487,101 @@ C.ApplicationWindow {
         onRejected:win.restoreFocus("view")
     }
     // Cover actions shared by shelf cards and the open notebook's sidebar.
+    C.Dialog {
+        id:notebookCreate
+        objectName:"newNotebookDialog"
+        modal:true
+        anchors.centerIn:parent
+        title:qsTr("New notebook")
+        closePolicy:busy ? C.Popup.NoAutoClose : C.Popup.CloseOnEscape
+
+        property string parentId
+        property string requestId
+        property bool busy:false
+        property string problem
+        property Item returnFocus
+
+        function choose(notebookId, focusTarget) {
+            if (!win.canCreateNotebooks || win.pending || win.editing || !win.hasBook(notebookId))
+                return
+            parentId = notebookId
+            returnFocus = focusTarget
+            requestId = ""
+            problem = ""
+            notebookName.clear()
+            open()
+        }
+        function submit() {
+            if (!createNotebookButton.enabled)
+                return
+            problem = ""
+            busy = true
+            requestId = win.viewLibrary.createChildNotebook(parentId, notebookName.text.trim(), requestId)
+        }
+        function finish(id, reason, unconfirmed) {
+            if (id !== requestId || !busy)
+                return
+            busy = false
+            if (!unconfirmed)
+                requestId = ""
+            if (reason) {
+                problem = reason
+                if (unconfirmed)
+                    createNotebookButton.forceActiveFocus()
+                else
+                    notebookName.forceActiveFocus()
+                return
+            }
+            notebookNavigation.setBranchExpanded(parentId, true)
+            close()
+            win.confirm(qsTr("Notebook created"))
+        }
+        onOpened:notebookName.forceActiveFocus()
+        onClosed:Qt.callLater(() => {
+            if (returnFocus?.visible)
+                returnFocus.forceActiveFocus(Qt.OtherFocusReason)
+        })
+
+        contentItem:ColumnLayout {
+            C.Label {
+                Layout.fillWidth:true
+                text:qsTr("Create in %1").arg(win.path(win.bookById(notebookCreate.parentId)))
+                textFormat:Text.PlainText
+                wrapMode:Text.Wrap
+            }
+            C.TextField {
+                id:notebookName
+                objectName:"newNotebookName"
+                Layout.fillWidth:true
+                placeholderText:qsTr("Notebook name")
+                Accessible.name:placeholderText
+                readOnly:notebookCreate.busy || !!notebookCreate.requestId
+                onAccepted:notebookCreate.submit()
+            }
+            K.InlineMessage {
+                Layout.fillWidth:true
+                visible:!!notebookCreate.problem
+                text:notebookCreate.problem
+                type:K.MessageType.Error
+            }
+        }
+        width:Math.min(28*win.u,win.width-2*K.Units.largeSpacing)
+        footer:C.DialogButtonBox {
+            C.Button {
+                id:createNotebookButton
+                objectName:"createNotebookButton"
+                text:qsTr("Create")
+                icon.name:win.themedIcon("folder-new")
+                enabled:!notebookCreate.busy && !!notebookName.text.trim() && win.canCreateNotebooks
+                onClicked:notebookCreate.submit()
+            }
+            C.Button {
+                text:qsTr("Cancel")
+                enabled:!notebookCreate.busy
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.RejectRole
+            }
+        }
+    }
     C.Menu {
         id:coverMenu
         objectName:"coverMenu"
