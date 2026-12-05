@@ -185,3 +185,20 @@ session_dir=$(mktemp -d)
   document portal before the first Plasma check. That launch check
   ended before invoking the desktop entry. Stopping the probe's portal
   and opening a fresh isolated session allowed the verification to pass.
+
+## Final candidate
+
+After the attachment and live Plasma theme fixes, the same committed build
+command produced `out/flatpak/joplin-folio-efa6e74b6153957aa9d6721a2cbfbd67c402e5e5-x86_64.flatpak`.
+The host and guest copies both had SHA-256
+`eec3fe4b8d43aea17f50edbdd9de71dbcefc83f53d7c89ef0544ff01478f26c9`.
+The installed OSTree commit was
+`edf292683ca8c04bd3c99f8b2bcdf2ba3c3360b91419a41a46d2cc422b3bf8fd`.
+
+A fresh guest user installation verified the OSTree source subject, KDE
+Platform 6.11, exported launcher and icon, AppStream version and screenshots,
+and the same scoped permissions as the first candidate. The launcher opened
+a normal Folio window through `gio` in Plasma 6.3.6. A separate sandbox probe
+reported Pandoc 3.14, SQLite 3.50.4, OpenSSL 3.5.9, and all 14 required QML
+imports. See `out/flatpak-qa/final-flatpak-build.log` and
+`out/flatpak-qa/final-installed.log`.
