@@ -1140,7 +1140,13 @@ QVariantMap FolioServer::createScopedClient(const QString &name, const QString &
 }
 
 FolioHttpsListener::FolioHttpsListener(MutationSink mutationSink)
+    : FolioHttpsListener(std::move(mutationSink), {})
+{
+}
+
+FolioHttpsListener::FolioHttpsListener(MutationSink mutationSink, FolioMcpAuthorization fixtureMcpAuthorization)
     : mutationSink(std::move(mutationSink))
+    , fixtureMcpAuthorization(std::move(fixtureMcpAuthorization))
 {
 }
 FolioHttpsListener::~FolioHttpsListener() = default;
@@ -1289,6 +1295,14 @@ FolioHttpsListener::start(LibraryOperations &library, FolioClientCredentials &cr
                                            "Cannot listen on %1. Check that the address is "
                                            "available on this device. %2")
             .arg(url, socket->errorString());
+    }
+    if (fixtureMcpAuthorization && address.isLoopback()) {
+        const auto origin = httpsUrl(socket->serverAddress(), socket->serverPort());
+        if (!http->route(u"/mcp"_s, context, [origin, authorize = fixtureMcpAuthorization](const QHttpServerRequest &request) {
+                return handleFolioMcp(request, origin, authorize);
+            })) {
+            return QCoreApplication::translate("FolioServer", "Could not register the HTTPS MCP endpoint.");
+        }
     }
     // Reserve the address before replacing its certificate. No connections are
     // handed to the HTTP server until TLS has been configured and the socket has

@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHttpHeaders>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
@@ -18,6 +19,7 @@
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrlQuery>
 
 using namespace Qt::StringLiterals;
 
@@ -95,32 +97,50 @@ struct HttpsResponse {
     QJsonObject body;
     QByteArray cacheControl;
     QByteArray retryAfter;
+    QByteArray allow;
+    QByteArray contentType;
+    QByteArray payload;
+    QNetworkReply::NetworkError networkError = QNetworkReply::NoError;
 };
 
-HttpsResponse requestHttps(const QJsonObject &connection, const QString &path, const QHttpHeaders &headers, const QByteArray &form = {})
+HttpsResponse
+requestHttps(const QJsonObject &connection, const QString &path, const QHttpHeaders &headers, const QByteArray &body = {}, const QUrlQuery &query = {})
 {
     QUrl url(connection.value(u"url"_s).toString());
     const auto trust = exportedCertificate(connection);
     if (url.scheme() != u"https"_s || trust.isNull())
         return {};
     url.setPath(path);
+    url.setQuery(query);
     auto request = httpsRequest(url, trust);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeaders(headers);
 
     QNetworkAccessManager client;
     client.setProxy(QNetworkProxy::NoProxy);
-    auto *reply = form.isEmpty() ? client.get(request) : client.post(request, form);
+    auto *reply = body.isNull() ? client.get(request) : client.post(request, body);
     QSignalSpy sslErrors(reply, &QNetworkReply::sslErrors);
     const bool finished = QTest::qWaitFor([reply] {
         return reply->isFinished();
     });
-    if (!finished || !sslErrors.isEmpty() || reply->sslConfiguration().peerCertificate() != trust)
+    if (!finished || !sslErrors.isEmpty())
         return {};
+    if (reply->error() == QNetworkReply::ConnectionRefusedError) {
+        HttpsResponse response;
+        response.networkError = reply->error();
+        return response;
+    }
+    if (reply->sslConfiguration().peerCertificate() != trust)
+        return {};
+    const auto payload = reply->readAll();
     return {reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),
-            QJsonDocument::fromJson(reply->readAll()).object(),
+            QJsonDocument::fromJson(payload).object(),
             reply->rawHeader("Cache-Control"),
-            reply->rawHeader("Retry-After")};
+            reply->rawHeader("Retry-After"),
+            reply->rawHeader("Allow"),
+            reply->rawHeader("Content-Type"),
+            payload,
+            reply->error()};
 }
 
 HttpsResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret)
@@ -153,6 +173,7 @@ private Q_SLOTS:
     void unavailableIdentity();
     void scopedCredentialLifecycle();
     void grantsStayWithSelectedLibrary();
+    void mcpStreamableHttp();
 };
 
 void FolioApiServerTest::persistentIdentityAndCertificateRefresh()
@@ -522,6 +543,190 @@ void FolioApiServerTest::grantsStayWithSelectedLibrary()
         const auto secondNotebook = requestHttps(secondConnection, notebookPath, bearer(grantedToken));
         QCOMPARE(secondNotebook.status, 200);
         QCOMPARE(secondNotebook.body.value(u"title"_s).toString(), secondTitle);
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FolioApiServerTest::mcpStreamableHttp()
+{
+    using Header = QHttpHeaders::WellKnownHeader;
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    const auto protocol = u"2026-07-28"_s;
+    const auto discover = u"server/discover"_s;
+    const auto mcp = u"/mcp"_s;
+    const QByteArray fixtureBearer("Bearer folio-mcp-transport-fixture");
+
+    QHttpHeaders headers;
+    headers.append(Header::Authorization, fixtureBearer);
+    headers.append(Header::ContentType, "application/json");
+    headers.append(Header::Accept, "application/json, text/event-stream");
+    headers.append("Mcp-Protocol-Version", protocol);
+    headers.append("Mcp-Method", discover);
+
+    const auto requestBody = [](const QString &method, const QString &version, const QJsonValue &id, bool capabilities = true, QJsonObject params = {}) {
+        QJsonObject meta{{u"io.modelcontextprotocol/protocolVersion"_s, version}};
+        if (capabilities)
+            meta.insert(u"io.modelcontextprotocol/clientCapabilities"_s, QJsonObject{});
+        params.insert(u"_meta"_s, meta);
+        QJsonObject request{{u"jsonrpc"_s, u"2.0"_s}, {u"method"_s, method}, {u"params"_s, params}};
+        if (!id.isUndefined())
+            request.insert(u"id"_s, id);
+        return QJsonDocument(request).toJson(QJsonDocument::Compact);
+    };
+    const auto body = requestBody(discover, protocol, 1);
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto title = u"McpTransportFixture"_s;
+    QVERIFY(root.mkpath(u"library"_s));
+    {
+        QFile notebook(root.filePath(u"library/"_s + notebookId + u".md"_s));
+        const auto data = u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, notebookId).toUtf8();
+        QVERIFY(notebook.open(QIODevice::WriteOnly));
+        QCOMPARE(notebook.write(data), data.size());
+    }
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        source.open(root.filePath(u"library"_s), false);
+        QTRY_VERIFY(library.apiMetadataReady());
+        FolioHttpsListener defaultListener;
+        FolioServer defaultServer(library, defaultListener, {}, paths);
+        QString error = defaultServer.start();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto defaultConnection = defaultListener.connectionSettings();
+        QCOMPARE(requestHttps(defaultConnection, mcp, headers, body).status, 404);
+        defaultServer.stop();
+
+        FolioHttpsListener listener({}, [fixtureBearer](const QHttpHeaders &requestHeaders) {
+            return requestHeaders.values(Header::Authorization) == QList<QByteArray>{fixtureBearer};
+        });
+        FolioServer server(library, listener, {}, paths);
+        error = server.start();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto connection = listener.connectionSettings();
+        const auto url = listener.listeningUrl();
+        QCOMPARE(url.scheme(), u"https"_s);
+        QCOMPARE(url.host(), u"127.0.0.1"_s);
+        QCOMPARE(url, QUrl(connection.value(u"url"_s).toString()));
+        QCOMPARE(exportedCertificate(connection), exportedCertificate(defaultConnection));
+
+        const auto post = [&](const QHttpHeaders &requestHeaders, const QByteArray &request) {
+            return requestHttps(connection, mcp, requestHeaders, request);
+        };
+        auto modified = headers;
+        modified.removeAll(Header::Authorization);
+        QCOMPARE(post(modified, body).status, 401);
+
+        const auto first = post(headers, body);
+        QCOMPARE(first.status, 200);
+        QCOMPARE(first.contentType, QByteArray("application/json"));
+        QCOMPARE(first.body.value(u"jsonrpc"_s).toString(), u"2.0"_s);
+        QCOMPARE(first.body.value(u"id"_s).toInt(), 1);
+        const auto result = first.body.value(u"result"_s).toObject();
+        QCOMPARE(result.value(u"resultType"_s).toString(), u"complete"_s);
+        QCOMPARE(result.value(u"supportedVersions"_s).toArray(), QJsonArray{protocol});
+        QCOMPARE(result.value(u"capabilities"_s), QJsonValue(QJsonObject{}));
+        const auto info = result.value(u"_meta"_s).toObject().value(u"io.modelcontextprotocol/serverInfo"_s).toObject();
+        QCOMPARE(info.value(u"name"_s).toString(), u"Joplin Folio"_s);
+        QVERIFY(!info.value(u"version"_s).toString().isEmpty());
+
+        auto sameOrigin = headers;
+        sameOrigin.append(Header::Origin, url.toEncoded());
+        const auto second = post(sameOrigin, requestBody(discover, protocol, u"fresh-connection"_s));
+        QCOMPARE(second.status, 200);
+        QCOMPARE(second.body.value(u"id"_s).toString(), u"fresh-connection"_s);
+
+        const auto get = requestHttps(connection, mcp, headers);
+        QCOMPARE(get.status, 405);
+        QCOMPARE(get.allow, QByteArray("POST"));
+        modified = headers;
+        modified.append(Header::Origin, QByteArray("http://") + url.authority().toLatin1());
+        QCOMPARE(post(modified, body).status, 403);
+        modified = headers;
+        modified.append(Header::Host, QByteArray("localhost:") + QByteArray::number(url.port()));
+        QCOMPARE(post(modified, body).status, 400);
+        modified = headers;
+        modified.replaceOrAppend(Header::ContentType, "text/plain");
+        QCOMPARE(post(modified, body).status, 415);
+        modified = headers;
+        modified.replaceOrAppend(Header::Accept, "application/json");
+        QCOMPARE(post(modified, body).status, 406);
+
+        const auto errorCode = [](const HttpsResponse &response) {
+            return response.body.value(u"error"_s).toObject().value(u"code"_s).toInt();
+        };
+        const auto malformed = post(headers, "{");
+        QCOMPARE(malformed.status, 400);
+        QCOMPARE(errorCode(malformed), -32700);
+        const auto batch = post(headers, "[]");
+        QCOMPARE(batch.status, 400);
+        QCOMPARE(errorCode(batch), -32600);
+        const auto fractionalId = post(headers, requestBody(discover, protocol, 1.5));
+        QCOMPARE(fractionalId.status, 400);
+        QCOMPARE(errorCode(fractionalId), -32600);
+        QVERIFY(!fractionalId.body.contains(u"id"_s));
+        const auto missingCapabilities = post(headers, requestBody(discover, protocol, 2, false));
+        QCOMPARE(missingCapabilities.status, 400);
+        QCOMPARE(errorCode(missingCapabilities), -32602);
+        const auto notification = post(headers, requestBody(u"notifications/initialized"_s, protocol, QJsonValue::Undefined));
+        QCOMPARE(notification.status, 400);
+        QVERIFY(notification.payload.isEmpty());
+
+        modified = headers;
+        modified.removeAll("Mcp-Method");
+        const auto missingMethod = post(modified, body);
+        QCOMPARE(missingMethod.status, 400);
+        QCOMPARE(errorCode(missingMethod), -32020);
+        modified = headers;
+        modified.replaceOrAppend("Mcp-Protocol-Version", "2025-11-25");
+        const auto mismatched = post(modified, body);
+        QCOMPARE(mismatched.status, 400);
+        QCOMPARE(errorCode(mismatched), -32020);
+        const auto unsupported = post(modified, requestBody(discover, u"2025-11-25"_s, 3));
+        QCOMPARE(unsupported.status, 400);
+        QCOMPARE(errorCode(unsupported), -32022);
+        const auto versionData = unsupported.body.value(u"error"_s).toObject().value(u"data"_s).toObject();
+        QCOMPARE(versionData.value(u"supported"_s).toArray(), QJsonArray{protocol});
+        QCOMPARE(versionData.value(u"requested"_s).toString(), u"2025-11-25"_s);
+        modified = headers;
+        modified.replaceOrAppend("Mcp-Method", "tools/list");
+        const auto unknown = post(modified, requestBody(u"tools/list"_s, protocol, 4));
+        QCOMPARE(unknown.status, 404);
+        QCOMPARE(errorCode(unknown), -32601);
+        QCOMPARE(unknown.body.value(u"id"_s).toInt(), 4);
+        const auto name = u"Résumé"_s;
+        const auto call = requestBody(u"tools/call"_s, protocol, 5, true, {{u"name"_s, name}});
+        modified.replaceOrAppend("Mcp-Method", "tools/call");
+        const auto missingName = post(modified, call);
+        QCOMPARE(missingName.status, 400);
+        QCOMPARE(errorCode(missingName), -32020);
+        modified.append("Mcp-Name", "=?base64?" + name.toUtf8().toBase64() + "?=");
+        const auto unsupportedCall = post(modified, call);
+        QCOMPARE(unsupportedCall.status, 404);
+        QCOMPARE(errorCode(unsupportedCall), -32601);
+
+        const auto client = server.clientCredentials().createClient(u"REST fixture"_s, {source.mutationIdentity(), {}, false, false}, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto token = requestToken(connection, client.value(u"id"_s).toString(), client.value(u"secret"_s).toString().toLatin1());
+        QCOMPARE(token.status, 200);
+        const auto notebook = requestHttps(connection, u"/v1/notebooks/"_s + notebookId, bearer(token));
+        QCOMPARE(notebook.status, 200);
+        QCOMPARE(notebook.body.value(u"title"_s).toString(), title);
+        const auto search = requestHttps(connection, u"/v1/search"_s, bearer(token), {}, QUrlQuery(u"q=McpTransportFixture&field=notebookTitle"_s));
+        QCOMPARE(search.status, 200);
+        const auto hits = search.body.value(u"items"_s).toArray();
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().toObject().value(u"item"_s).toObject().value(u"id"_s).toString(), notebookId);
+        modified = headers;
+        modified.replaceOrAppend(Header::Authorization, bearer(token).value(Header::Authorization));
+        QCOMPARE(post(modified, body).status, 401);
+
+        server.stop();
+        QVERIFY(listener.listeningUrl().isEmpty());
+        QCOMPARE(post(headers, body).networkError, QNetworkReply::ConnectionRefusedError);
     }
     QVERIFY(fixture.remove());
 }

@@ -4,6 +4,7 @@ qt_add_library(folio-library STATIC
     FolioApiAccess.cpp FolioApiAccess.h
     FolioAttachmentIngress.cpp FolioAttachmentIngress.h
     FolioClientCredentials.cpp FolioClientCredentials.h
+    FolioMcpTransport.cpp FolioMcpTransport.h
     FolioResourceLinks.cpp FolioResourceLinks.h
     FolioServer.cpp FolioServer.h
     FolioTlsIdentity.cpp FolioTlsIdentity.h
@@ -21,6 +22,7 @@ qt_add_library(folio-library STATIC
     SyncTarget.cpp SyncTarget.h
 )
 target_include_directories(folio-library PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(folio-library PRIVATE FOLIO_VERSION_STRING="${FOLIO_RESOLVED_VERSION}")
 target_link_libraries(folio-library PUBLIC Qt6::Core Qt6::Network PRIVATE Qt6::Gui Qt6::HttpServer Qt6::Qml Qt6::Sql OpenSSL::Crypto)
 # The scripts run in the search workers' JS engines.
 qt_add_resources(folio-library "folio_search_scripts"

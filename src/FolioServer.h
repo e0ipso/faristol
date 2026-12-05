@@ -1,6 +1,7 @@
 #pragma once
 #include "FolioApiMutation.h"
 #include "FolioClientCredentials.h"
+#include "FolioMcpTransport.h"
 #include <QHostAddress>
 #include <QJsonObject>
 #include <QSslConfiguration>
@@ -79,6 +80,11 @@ public:
     QJsonObject connectionSettings() const;
 
 private:
+    friend class FolioApiServerTest;
+    // The disposable HTTPS fixture is the only caller that can install this route.
+    FolioHttpsListener(MutationSink mutationSink, FolioMcpAuthorization fixtureMcpAuthorization);
+
     const MutationSink mutationSink;
+    const FolioMcpAuthorization fixtureMcpAuthorization;
     std::unique_ptr<QHttpServer> httpServer;
 };

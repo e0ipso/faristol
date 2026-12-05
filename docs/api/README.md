@@ -10,6 +10,14 @@ The connection export is a JSON object with `url` for the HTTPS origin and `cert
 
 Folio keeps the same certificate across restarts at the same address. If the URL or certificate changes, export the settings again and update the changed values in each agent. When Folio reports a certificate error, resolve the identity storage problem before starting the listener and exporting its settings again.
 
+## MCP transport development
+
+The desktop app leaves `/mcp` unavailable. An authenticated loopback test fixture enables the route on Folio's existing HTTPS listener. The fixture uses the same bind address, port and exported certificate as REST. Folio binds to `127.0.0.1` by default. The route checks `Host` against the listener's authority. When a client sends `Origin`, it must match the listener's HTTPS origin.
+
+The fixture implements Streamable HTTP revision `2026-07-28`. Each POST contains one JSON-RPC 2.0 request and advertises both `application/json` and `text/event-stream` in `Accept`. Send `Mcp-Protocol-Version` and `Mcp-Method` with values matching the request. Put the protocol version and client capabilities in `params._meta` under `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`. [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) · [Request metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#meta)
+
+`server/discover` returns the supported version, server identity and empty capabilities in a JSON response. Each request is independent. GET and DELETE return 405. Folio ignores legacy session headers and rejects legacy initialization, notifications and request batches. Library tools, MCP authorization and a desktop control are future work. [Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) · [Versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+
 ## Authentication and library access
 
 Send the registered client ID and secret using HTTP Basic to `POST /oauth/token` with the form field `grant_type=client_credentials`. Send the returned opaque token as `Authorization: Bearer <token>` on v1 requests. Tokens expire after 900 seconds. Obtain a fresh token with the client credentials. Secret rotation invalidates the old secret and that client's tokens. Revocation applies on the next request. Restarting Folio clears access tokens and preserves client registrations. The token endpoint rate-limits attempts and returns `429 rate_limited` with `Retry-After` when throttled. [OAuth 2.0 client authentication and client credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)
