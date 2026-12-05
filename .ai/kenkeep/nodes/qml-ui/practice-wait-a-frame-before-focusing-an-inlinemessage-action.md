@@ -22,6 +22,8 @@ A Kirigami `InlineMessage` shows its `actions` in an internal `ActionToolBar`, w
 
 `focusFileProblem()` in `src/ImportWizard.qml` shows the pattern: find the visible child whose `action` is the wanted action (`actionButton()`); if none shows yet, connect once to the window's `frameSwapped` and try again after that frame.
 
+Keep `searchLoadMessage.actions` empty while Folio shows the title-only search status. Kirigami's toolbar can affect the wrapped message's layout even when the action is hidden. Include Retry only when `win.searchState === "failed"`.
+
 <!-- kk:related:start -->
 # Related
 

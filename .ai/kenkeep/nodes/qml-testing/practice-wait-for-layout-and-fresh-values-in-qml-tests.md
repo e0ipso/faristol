@@ -19,6 +19,8 @@ kk_confidence: high
 ---
 A control can be visible before the layouts give it its final position. A `mouseClick` at that point can miss it. Before a test clicks a control in the window, it calls `verify(waitForPolish(win))`. See the Copy code test in `tests/tst_connected.qml` and the helpers in `tests/tst_search.qml`.
 
+Window polish can finish while an asynchronous `Loader` is still building a virtualized row. After positioning the results list, use `tryVerify` to find the loaded row by note ID, as `tests/tst_search.qml` does for the last result. Keep the assertions for paging, result order, and delegate counts.
+
 `tryCompare(obj, "prop", value)` holds the object that it got at the start. When code assigns a new array or object to a property, for example `reader.links` after `findLinks()`, `tryCompare(reader.links, "length", 3)` keeps polling the old empty array and times out. Use `tryVerify(() => reader.links.length === 3, timeout, message)`, which reads the property again on each try.
 
 When a dialog queues focus restoration, wait for the restored item's `activeFocus` before focusing the next control and sending a key press and release with `keyClick`. In `tests/tst_cover_override.qml`, the test waits for the sidebar to regain focus after the cover picker closes, then focuses the gear and sends Space. This keeps the queued restore from taking focus during the key activation.
