@@ -23,6 +23,8 @@ Folio serves its automation API over HTTPS while the desktop app is running and 
 
 ## Connect the agent and exchange credentials
 
+For an agent runner, load the [Folio API skill](../../skills/folio-api/SKILL.md) and configure its secret lookup for the named client.
+
 Import the export into the agent's Folio connection settings. Configure its HTTPS client to trust the export's `certificate` for this connection and verify the host in the exported `url`. Use that URL as written for loopback, LAN and tailnet connections. Folio's certificate covers the selected IP address, so using a hostname or another IP can fail verification.
 
 Retrieve the client ID and secret from the credential store. Send them with HTTP Basic to `POST /oauth/token` over verified HTTPS, with `Content-Type: application/x-www-form-urlencoded` and `grant_type=client_credentials`. By default, the token carries the scopes you granted to that client. An optional `scope` can narrow them and must include `library:read`.

@@ -2,6 +2,8 @@
 
 The [OpenAPI document](openapi.yaml) defines the HTTP interface. These rules apply to both the file-system sync target and Joplin Desktop's Web Clipper. Use the HTTPS URL and public certificate from Folio's connection settings export.
 
+Copy the `skills/folio-api` directory to a skill location supported by your runner. Keep its references and scripts with it. The skill uses your runner's secret lookup, and its walkthrough covers the API on a disposable sync folder. [Folio API skill](../../skills/folio-api/SKILL.md)
+
 ## Connect to Folio
 
 The connection export is a JSON object with `url` for the HTTPS origin and `certificate` for the PEM-encoded public certificate. Use the exported certificate as the trust store for the Folio connection and verify the host in the exported URL. Store the client secret separately.
