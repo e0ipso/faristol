@@ -4078,14 +4078,14 @@ C.ApplicationWindow {
                                     Accessible.role:win.searchState === "failed" ? Accessible.AlertMessage : Accessible.StatusBar
                                     Accessible.name:text
                                     Announcer {target:searchLoadMessage}
-                                    actions: [
-                                        K.Action {
-                                            text:qsTr("Retry")
-                                            icon.name:win.themedIcon("view-refresh")
-                                            visible:win.searchState === "failed"
-                                            onTriggered:win.retrySearch()
-                                        }
-                                    ]
+                                    // Kirigami reflows even hidden actions when the message wraps.
+                                    actions:win.searchState === "failed" ? [retrySearchAction] : []
+                                    K.Action {
+                                        id:retrySearchAction
+                                        text:qsTr("Retry")
+                                        icon.name:win.themedIcon("view-refresh")
+                                        onTriggered:win.retrySearch()
+                                    }
                                 }
                             }
                         }
