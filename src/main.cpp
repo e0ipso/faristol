@@ -2,6 +2,9 @@
 #include "FolioApiHost.h"
 #include "Library.h"
 #include "WindowStartup.h"
+#ifdef FOLIO_FLATPAK_THEME
+#include "FlatpakTheme.h"
+#endif
 #include <QApplication>
 #include <QDBusConnection>
 #include <QDir>
@@ -45,7 +48,7 @@ public:
         QDBusConnection::sessionBus().connect({}, u"/KIconLoader"_s, u"org.kde.KIconLoader"_s, u"iconChanged"_s, this, SLOT(scheduleRefresh()));
     }
 
-private Q_SLOTS:
+public Q_SLOTS:
     void scheduleRefresh()
     {
         // Defer the redraw until the KDE platform theme has processed the
@@ -84,6 +87,12 @@ int main(int argc, char **argv)
     WindowStartup startup(&engine);
     std::unique_ptr<QObject> window;
     std::unique_ptr<IconThemeUpdates> iconThemeUpdates;
+#ifdef FOLIO_FLATPAK_THEME
+    monitorFlatpakTheme(app, [&iconThemeUpdates] {
+        if (iconThemeUpdates)
+            iconThemeUpdates->scheduleRefresh();
+    });
+#endif
     QObject::connect(&startup, &WindowStartup::ready, &app, [&window, &iconThemeUpdates](QObject *built) {
         window.reset(built);
         iconThemeUpdates = std::make_unique<IconThemeUpdates>(built);
