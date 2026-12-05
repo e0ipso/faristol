@@ -401,7 +401,14 @@ void Library::copyAttachment(LibrarySource *source, const QString &id, const QVa
 QString Library::attachmentPath(const QString &id, const QString &title, const QString &mime)
 {
     if (!attachmentDir) {
-        attachmentDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/joplin-folio-attachments-XXXXXX"_s);
+        auto root = QDir::tempPath();
+        if (!qEnvironmentVariableIsEmpty("FLATPAK_ID")) {
+            // OpenURI needs a host-visible file. Flatpak's private /tmp cannot be shared through the portal.
+            root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+            if (root.isEmpty() || !QDir().mkpath(root))
+                return {};
+        }
+        attachmentDir = std::make_unique<QTemporaryDir>(QDir(root).filePath(u"joplin-folio-attachments-XXXXXX"_s));
         if (!attachmentDir->isValid()) {
             attachmentDir.reset();
             return {};
