@@ -1,7 +1,7 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:b92bcd632bccf82447444801065d74050310aeea1be7c81efdca049055e3d294'
-node_count: 35
+nodes_hash: 'sha256:b78d18f7993040de0e06beaf6aebc175bda0eeb6e9a4af23b997143e7b637e5e'
+node_count: 36
 ---
 # kenkeep
 
@@ -14,3 +14,6 @@ node_count: 35
 - Load [`joplin-sync/`](nodes/joplin-sync/index.md) for more information on Joplin sync folder and service formats, resource deletes and offline Joplin round trips; read before writing sync files, deleting resources or testing against Joplin Desktop.
 - Load [`qml-testing/`](nodes/qml-testing/index.md) for more information on how QML tests run and the harness helpers for drops, sync IDs, memory and window size; read before writing or debugging a QML test.
 - Load [`qml-ui/`](nodes/qml-ui/index.md) for more information on QML and KDE control gotchas for settings, dialogs, combo and spin boxes, drags, focus and the QML JS engine; read before changing QML views or settings.
+
+## Conventions (how we build)
+- Open [**Deliver HTTPS upload refusals before closing TLS**](nodes/practice-deliver-https-upload-refusals-before-closing-tls.md) to learn about: Stage uploads before Qt dispatch. On early HTTP 413, send the response, discard a bounded body, then close TLS. #attachments #https #qt #tls

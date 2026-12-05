@@ -1,11 +1,11 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:b92bcd632bccf82447444801065d74050310aeea1be7c81efdca049055e3d294'
-node_count: 35
+nodes_hash: 'sha256:b78d18f7993040de0e06beaf6aebc175bda0eeb6e9a4af23b997143e7b637e5e'
+node_count: 36
 ---
 # kenkeep Graph
 
-Total nodes: 35
+Total nodes: 36
 
 ## map-announcer-speaks-status-text-that-stays-shown
 
@@ -110,6 +110,14 @@ Total nodes: 35
 - **path:** joplin-sync/practice-delete-library-resources-only-when-no-note-can-link-them.md
 - **tags:** joplin, sync, filesystem, resources, attachments
 - **relates_to:** practice-learn-sync-folder-note-ids-with-watchsynccreations
+
+## practice-deliver-https-upload-refusals-before-closing-tls
+
+- **kind:** practice
+- **title:** Deliver HTTPS upload refusals before closing TLS
+- **path:** practice-deliver-https-upload-refusals-before-closing-tls.md
+- **tags:** attachments, https, qt, tls
+- **relates_to:** practice-measure-streaming-memory-with-peak-resident-reset
 
 ## practice-design-captures-write-qt6-font-strings
 

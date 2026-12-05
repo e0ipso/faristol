@@ -16,11 +16,20 @@ okf_version: '0.1'
 - Load [`qml-ui/`](qml-ui/index.md) for more information on QML and KDE control gotchas for settings, dialogs, combo and spin boxes, drags, focus and the QML JS engine; read before changing QML views or settings.
 
 ## Conventions (how we build)
-_None yet._
+- Open [**Deliver HTTPS upload refusals before closing TLS**](practice-deliver-https-upload-refusals-before-closing-tls.md) to learn about: Stage uploads before Qt dispatch. On early HTTP 413, send the response, discard a bounded body, then close TLS. #attachments #https #qt #tls
 
 ## Components (what exists)
 _None yet._
 
 ## By topic
 
-_No tags yet._
+### #attachments
+- Open [**Measure streaming memory with a peak-resident reset and sparse files**](qml-testing/practice-measure-streaming-memory-with-peak-resident-reset.md) — Tests call fixture.resetPeakMemory() (clear_refs 5) and peakMemory() (VmHWM); large attachments are sparse, zero-padded fixture files.
+- Open [**Deliver HTTPS upload refusals before closing TLS**](practice-deliver-https-upload-refusals-before-closing-tls.md) — Stage uploads before Qt dispatch. On early HTTP 413, send the response, discard a bounded body, then close TLS.
+- Open [**Delete a library resource only when no note can link it**](joplin-sync/practice-delete-library-resources-only-when-no-note-can-link-them.md) — Each source refuses when a note or an unconfirmed create may link the resource; sync folders remove <id>.md first.
+### #https
+- Open [**Deliver HTTPS upload refusals before closing TLS**](practice-deliver-https-upload-refusals-before-closing-tls.md) — Stage uploads before Qt dispatch. On early HTTP 413, send the response, discard a bounded body, then close TLS.
+### #qt
+- Open [**Deliver HTTPS upload refusals before closing TLS**](practice-deliver-https-upload-refusals-before-closing-tls.md) — Stage uploads before Qt dispatch. On early HTTP 413, send the response, discard a bounded body, then close TLS.
+### #tls
+- Open [**Deliver HTTPS upload refusals before closing TLS**](practice-deliver-https-upload-refusals-before-closing-tls.md) — Stage uploads before Qt dispatch. On early HTTP 413, send the response, discard a bounded body, then close TLS.
