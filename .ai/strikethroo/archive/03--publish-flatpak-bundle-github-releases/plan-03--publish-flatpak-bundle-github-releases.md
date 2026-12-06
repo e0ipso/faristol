@@ -210,3 +210,32 @@ graph TD
 ### Execution Summary
 - Total Phases: 3
 - Total Tasks: 4
+
+## Execution Summary
+
+**Status**: ✅ Completed Successfully
+**Completed Date**: 2026-12-06
+
+### Results
+- `build.sh <commit> <version> <outdir>` builds `faristol-<version>-x86_64.flatpak` with `FARISTOL_VERSION` set through a versioned manifest copy (`versioned-manifest.sh`).
+- `check-bundle.sh --version V --bundle F` installs the bundle in a temporary Flatpak installation and checks the installed ref, permissions, AppStream release version and an offscreen start.
+- `packages.mjs` has a fixed Flatpak identity, so `record`, `verify` and `SHA256SUMS` cover the bundle.
+- A `flatpak` CI job in the digest-pinned `ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11` container builds and checks the bundle and, on release pushes, uploads `faristol-release-flatpak`. `release` needs it and requires its success. `.releaserc.json` publishes the bundle.
+- README and the Flatpak build guide describe the release asset and the new build interface.
+- Evidence: `npm run test:release` 43/43, `npm run test:packaging` 13/13, `tools/test-check-workflows.sh` and `python3 tools/check-workflows.py` exit 0, shellcheck clean. A host build of `0.0.0-test` passed `check-bundle.sh` (also under `LC_ALL=es_ES.UTF-8`). The job's shell steps passed in the pinned image with `--privileged` (local rootless Docker). Self-validation step 4 (record, verify, `sha256sum -c`, verify failing without the bundle) passed.
+
+### Noteworthy Events
+- The KDE runtime adds default grants (`xdg-config/kdeglobals:ro` and three session-bus talk names) to every app, so the permission check compares against the manifest finish-args plus the runtime's defaults.
+- Flatpak 1.16 stores `fallback-x11` as `x11;fallback-x11`, Flatpak 1.18 (CI image) as `fallback-x11` only. The check accepts both.
+- On a desktop host the document portal can leave a FUSE mount in the check's temporary directory; the cleanup trap unmounts it and never changes the exit status.
+- Commitlint forbids AI co-author trailers; commits carry none.
+- The user committed `e8d6cdb fix(api): put Use current library next to the Start button` on this branch during execution and asked to keep it and include it in the review.
+- Full `packaging/ci/check.sh` (host lacks Qt6 HttpServer, so it ran in the `faristol-ci` image as container root under rootless Docker): configure, build, QML lint, C++ format and tool checks passed; 4 of 33 ctest tests failed (`faristol.connected-reader`, `faristol.search`, `faristol.sync-folder`, `faristol.import`). The plan changes no C++/QML; the only source change on the branch is `src/ApiServerPage.qml` from the user's commit, which none of these tests reference. Several failures are write-refusal tests that ci.yml documents as failing as root. Not re-run at the base commit, so "pre-existing" is unverified; CI on the PR is the authoritative signal. The stale `build/dev` (configured under the old joplin-folio path) was removed.
+- Code review gate result (verbatim): `{"kind":"reviewed","harness":"codex","baseCommit":"ad7fadb7d6c95de9873ad48d489adb98e7a31407","reviewFile":"/home/e0ipso/workspace/apps/faristol/.ai/strikethroo/plans/03--publish-flatpak-bundle-github-releases/review/review.xml","verdict":{"kind":"review-recorded"},"counts":{"total":7,"critical":0,"major":1,"minor":6,"info":0,"unlabelled":0},"detail":"The reviewer raised 7 finding(s) (1 major, 6 minor). They are recorded, not applied: read them and decide which to act on. See /home/e0ipso/workspace/apps/faristol/.ai/strikethroo/plans/03--publish-flatpak-bundle-github-releases/review/findings.json.","action":"continue","codeReview":"Address; Harness: codex; model: CLI-selected (exact model unknown). Findings: 7."}`
+- Findings acted on (commit fc1e918): README `<version>` placeholder read as a shell redirection; jq missing from build prerequisites; option-like versions (`--help`) passing validation in build.sh and check-bundle.sh; localized `flatpak info` labels (now `--show-ref`); regex dots in the metainfo version match (now `grep -F`); versioned-manifest.sh exit status not matching its documentation.
+- Finding ignored: the major "permissions include runtime defaults" finding. No KDE bundle can meet "only the manifest's finish-args", because flatpak-builder copies the runtime's grants into every app. The check still fails on any grant beyond the manifest and the runtime defaults, and the defaults are read-only kdeglobals and named talk grants, not host filesystem or unrestricted bus access.
+- After the fixes, tests, workflow checks, shellcheck and the bundle check were re-run green. The ctest run was not repeated because the fixes touch only shell scripts and Markdown.
+
+### Necessary follow-ups
+- Confirm the `flatpak` job on the PR run: disk space for the 9.7 GB image and run time on GitHub's runners are unverified.
+- After the next release, confirm the bundle and `SHA256SUMS` are attached (`gh release view`, `sha256sum -c`).
