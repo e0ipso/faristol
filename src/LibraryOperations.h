@@ -154,7 +154,7 @@ public:
                           SnapshotNotePath snapshotPath = {});
     Q_INVOKABLE void discardCreateDraft();
     // The ID of the open library's new note whose save was not confirmed, or an empty string.
-    // Folio keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
+    // Faristol keeps it with a pending delete, so the retry checks that note again (JOPL-0201).
     Q_INVOKABLE QString unconfirmedNote() const;
     Q_INVOKABLE bool editable(const QVariantMap &note) const;
 

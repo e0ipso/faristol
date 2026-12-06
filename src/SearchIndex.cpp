@@ -22,7 +22,7 @@ using namespace Qt::StringLiterals;
 namespace
 {
 // The scripts that read note text for search, as SearchIndex runs them (see SearchScripts).
-const QStringList scriptFiles{u":/folio/search/MarkdownSections.js"_s, u":/folio/search/SearchText.js"_s};
+const QStringList scriptFiles{u":/faristol/search/MarkdownSections.js"_s, u":/faristol/search/SearchText.js"_s};
 // Changes when the tables change. The scripts' digest is kept too, so a build that reads notes
 // differently indexes them again.
 constexpr auto indexFormat = "1";
@@ -758,13 +758,13 @@ SearchIndex::SearchIndex(LibraryModel *notes, const QString &directory, QObject 
     , folder(directory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + u"/search"_s : directory)
     , latest(std::make_shared<std::array<std::atomic<int>, ChannelCount>>())
 {
-    const auto name = u"folio-search-"_s + QString::number(quintptr(this), 16);
+    const auto name = u"faristol-search-"_s + QString::number(quintptr(this), 16);
     writer = new IndexWriter(name + u"-writer"_s);
     reader = new IndexReader(name + u"-reader"_s, latest);
     writer->moveToThread(&writerThread);
     reader->moveToThread(&readerThread);
-    writerThread.setObjectName(u"Folio search index"_s);
-    readerThread.setObjectName(u"Folio search"_s);
+    writerThread.setObjectName(u"Faristol search index"_s);
+    readerThread.setObjectName(u"Faristol search"_s);
 
     connect(writer, &IndexWriter::opened, this, [this](int opened, bool ok) {
         if (opened != session)

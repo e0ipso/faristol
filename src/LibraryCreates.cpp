@@ -1,5 +1,5 @@
 #include "ApiCreateJournal.h"
-#include "FolioResourceLinks.h"
+#include "FaristolResourceLinks.h"
 #include "LibraryOperations.h"
 #include <QCborValue>
 #include <QCryptographicHash>
@@ -57,7 +57,7 @@ bool hasAttachmentParagraph(const QString &body, const QString &id)
 {
     // Use the reader's interpretation of a standalone attachment link, including code blocks.
     static const auto source = []() {
-        QFile script(u":/folio/search/MarkdownSections.js"_s);
+        QFile script(u":/faristol/search/MarkdownSections.js"_s);
         return script.open(QIODevice::ReadOnly) ? QString::fromUtf8(script.readAll()) : QString();
     }();
     QJSEngine engine;
@@ -261,7 +261,7 @@ private:
                                                 {u"location"_s, location},
                                                 {u"notebook_path"_s, notebookPath},
                                                 {u"reason"_s, reason}})) {
-            reply(Status::WriteUnconfirmed, tr("Folio could not record the result of the write."));
+            reply(Status::WriteUnconfirmed, tr("Faristol could not record the result of the write."));
         } else if (!authorize({})
                    || (status == Status::Confirmed && authorizeNote
                        && (!authorize(plan.id)
@@ -294,7 +294,7 @@ private:
             return;
         }
         if (!source->editable(note)) {
-            finish(record.writeStarted ? Status::RecoveryRequired : Status::ReadOnly, tr("Folio cannot edit the attachment's note."));
+            finish(record.writeStarted ? Status::RecoveryRequired : Status::ReadOnly, tr("Faristol cannot edit the attachment's note."));
             return;
         }
         const auto original = note.value(u"body"_s).toString();
@@ -311,7 +311,7 @@ private:
         if (!record.writeStarted) {
             record.writeStarted = true;
             if (!owner->createJournal->saveProgress(key, record)) {
-                finish(Status::WriteUnconfirmed, tr("Folio could not record the attachment intent."));
+                finish(Status::WriteUnconfirmed, tr("Faristol could not record the attachment intent."));
                 return;
             }
         }
@@ -340,7 +340,7 @@ private:
             } else if (pending(result.status)) {
                 self->finish(result.status, result.reason);
             } else {
-                self->finish(Status::RecoveryRequired, tr("The note changed while Folio was verifying its attachment."));
+                self->finish(Status::RecoveryRequired, tr("The note changed while Faristol was verifying its attachment."));
             }
         });
     }
@@ -354,7 +354,7 @@ private:
         const bool firstLinkAttempt = record.writeProof.isEmpty();
         record.writeProof = digest(body.toUtf8());
         if (!owner->createJournal->saveProgress(key, record)) {
-            finish(Status::WriteUnconfirmed, tr("Folio could not record the planned attachment link."));
+            finish(Status::WriteUnconfirmed, tr("Faristol could not record the planned attachment link."));
             return;
         }
         const auto self = shared_from_this();
@@ -555,11 +555,11 @@ private:
         }
         auto edits = write.edits;
         if (!write.unlinkResource.isEmpty()) {
-            if (!FolioResourceLinks::contains(note, write.unlinkResource)) {
+            if (!FaristolResourceLinks::contains(note, write.unlinkResource)) {
                 finish(Status::ItemNotFound);
                 return;
             }
-            const auto body = FolioResourceLinks::unlink(note, write.unlinkResource);
+            const auto body = FaristolResourceLinks::unlink(note, write.unlinkResource);
             if (!body) {
                 finish(Status::InvalidRequest);
                 return;

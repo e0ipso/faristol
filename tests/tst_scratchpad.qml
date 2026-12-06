@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls as C
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 
 TestCase {
     id: test
@@ -19,10 +19,10 @@ TestCase {
     readonly property string folderId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     readonly property string noteId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     function openWindow() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)

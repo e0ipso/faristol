@@ -75,7 +75,7 @@ The archive system provides several benefits:
 - **Historical Reference**: Completed plans and their tasks remain available for future reference or learning
 - **Automatic Management**: No manual intervention required - archival happens automatically upon successful completion
 
-## Joplin Folio development
+## Faristol development
 
 Use the root PRD.md and its linked local mockups as the design baseline.
 The app is a Qt 6 / Kirigami desktop executable. Keep Node tooling outside the

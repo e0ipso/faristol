@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 
 // connectedtest.cpp points QSettings at a disposable directory, so these tests never touch real preferences.
 TestCase {
@@ -14,7 +14,7 @@ TestCase {
 
     property var win
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     function init() {
         fixture.clearSettings()
@@ -28,7 +28,7 @@ TestCase {
     }
 
     function open() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
     }
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Builds Folio and runs its checks, the same ones .ai/sift/config/config.yaml declares.
+# Builds Faristol and runs its checks, the same ones .ai/sift/config/config.yaml declares.
 # CI runs it in the packaging/ci/kubuntu.Dockerfile image from the checkout root, as the
 # checkout's owner, since the read-only and failed-write tests cannot fail for root.
 # See .github/workflows/ci.yml for the container command and UID registration.
-# FOLIO_CI_JOBS sets the build parallelism (default: the number of processors).
+# FARISTOL_CI_JOBS sets the build parallelism (default: the number of processors).
 # ctest --preset dev leaves out the large-library benchmark (label "benchmark").
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
-jobs=${FOLIO_CI_JOBS:-$(nproc)}
+jobs=${FARISTOL_CI_JOBS:-$(nproc)}
 qmllint=/usr/lib/qt6/bin/qmllint
 source packaging/scripts/compiler-cache.sh
 # A user with no home directory in the image gets a disposable one.
@@ -18,7 +18,7 @@ if [ ! -w "${HOME:-/nonexistent}" ]; then
 fi
 cache_log=$(mktemp)
 trap 'rm -f -- "$cache_log"' EXIT
-folio_enable_compiler_cache "$PWD" "$cache_log"
+faristol_enable_compiler_cache "$PWD" "$cache_log"
 
 step() { printf '\n::group::%s\n' "$*"; }
 end() { printf '::endgroup::\n'; }
@@ -28,12 +28,12 @@ tools/test-check-workflows.sh
 end
 
 step 'Configure'
-cmake --preset dev -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${FOLIO_CACHE_CMAKE_INCLUDE:-}"
+cmake --preset dev -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${FARISTOL_CACHE_CMAKE_INCLUDE:-}"
 end
 
 step 'Build'
 cmake --build --preset dev --parallel "$jobs"
-folio_report_compiler_cache
+faristol_report_compiler_cache
 end
 
 step 'Lint the app QML'

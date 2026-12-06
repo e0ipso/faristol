@@ -6,7 +6,7 @@ tags, and some encrypted notes, encrypted notebooks and conflict copies. --scale
 library with the same shape; the largest note stays 5 MB.
 
 The output directory must be new or empty. The script writes only inside it:
-    <output>/sync           the File system sync target that Folio opens
+    <output>/sync           the File system sync target that Faristol opens
     <output>/manifest.json  the counts, the queries and the IDs that the benchmark uses, among
                         them a resource that no note links
 

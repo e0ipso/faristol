@@ -23,7 +23,7 @@ public:
     void discardCreateDraft() override;
     QString unconfirmedNote() const override;
     bool editable(const QVariantMap &note) const override;
-    // Reads the sample attachments compiled in under :/folio/attachments.
+    // Reads the sample attachments compiled in under :/faristol/attachments.
     void loadResource(QString id) override;
     // Keeps the resource in memory, with the edits, until the program ends.
     void createResource(QByteArray data, QVariantMap file, int requestId) override;

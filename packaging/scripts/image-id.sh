@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the identity of a format's images: the SHA-256 of its Dockerfile (the dockerfile
-# column of packaging/formats.tsv), every file the Dockerfile COPYs, and FOLIO_PACKAGE_REFRESH.
+# column of packaging/formats.tsv), every file the Dockerfile COPYs, and FARISTOL_PACKAGE_REFRESH.
 # container-check.sh labels the images with it and rebuilds them when it changes; the CI
 # workflow caches them under it, with the ISO week as the refresh key so that the distribution
 # packages stay current.
@@ -26,7 +26,7 @@ while read -r instruction rest; do
     done
 done < "$dockerfile"
 {
-    printf 'refresh %s\n' "${FOLIO_PACKAGE_REFRESH:-}"
+    printf 'refresh %s\n' "${FARISTOL_PACKAGE_REFRESH:-}"
     for file in "$dockerfile" "${sources[@]}"; do
         printf 'file %s %s\n' "$file" "$(sha256sum < "$file" | cut -d' ' -f1)"
     done

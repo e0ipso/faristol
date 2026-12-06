@@ -19,7 +19,7 @@ C.ScrollView {
     // Where Joplin Desktop shows the sync folder. The labels match Joplin's own settings:
     // Tools > Options (Joplin > Preferences on macOS), the Synchronisation section, the
     // "Synchronisation target" setting with "File system", and its directory field.
-    readonly property string helpText: qsTr("In Joplin Desktop, open Tools → Options (Joplin → Preferences on macOS), then Synchronisation. Set the synchronisation target to File system. Folio opens the folder in “Directory to synchronise with”.")
+    readonly property string helpText: qsTr("In Joplin Desktop, open Tools → Options (Joplin → Preferences on macOS), then Synchronisation. Set the synchronisation target to File system. Faristol opens the folder in “Directory to synchronise with”.")
 
     function focusFirstAction() {
         if (!chooseAction.visible || !chooseAction.enabled)
@@ -64,7 +64,7 @@ C.ScrollView {
                 Accessible.name: text
             }
             C.Label {
-                text: qsTr("Choose the folder that Joplin synchronises to. Folio reads your notebooks and notes from it.")
+                text: qsTr("Choose the folder that Joplin synchronises to. Faristol reads your notebooks and notes from it.")
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter

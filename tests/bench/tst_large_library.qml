@@ -1,8 +1,8 @@
 import QtQuick
 import QtTest
-import "../../src" as Folio
+import "../../src" as Faristol
 
-// The large library benchmark (JOPL-0207). It opens Folio's window on the sync folder that
+// The large library benchmark (JOPL-0207). It opens Faristol's window on the sync folder that
 // generate_library.py wrote, measures loading, search, scrolling and a 5 MB note, prints each
 // result against its budget in docs/research/large-library-budgets.md, and fails when one
 // budget fails. run-large-library.sh makes the folder in a temporary directory and runs this.
@@ -19,8 +19,8 @@ TestCase {
     // qmllint enable unqualified
 
     property var win
-    Component { id: folio; Folio.Main {} }
-    Component { id: progressWindow; Folio.StartupProgress {} }
+    Component { id: faristol; Faristol.Main {} }
+    Component { id: progressWindow; Faristol.StartupProgress {} }
 
     // The app opens Main through WindowStartup (JOPL-0229): a progress window shows at once and
     // Main builds in slices. A start ends with Main, or with the reason it failed.
@@ -41,7 +41,7 @@ TestCase {
     readonly property int loadStallBudget: 200
     readonly property int memoryBudget: 400 * 1024
     readonly property int searchBudget: 200
-    // The longest wait for one step (FOLIO_BENCH_STEP_LIMIT seconds); a step that takes longer
+    // The longest wait for one step (FARISTOL_BENCH_STEP_LIMIT seconds); a step that takes longer
     // is reported as not reached.
     readonly property int stepLimit: bench.stepLimit * 1000
 
@@ -194,7 +194,7 @@ TestCase {
 
     function test_largeLibrary() {
         const manifest = bench.manifest
-        verify(manifest.syncFolder, "Set FOLIO_BENCH_LIBRARY to the directory that generate_library.py wrote")
+        verify(manifest.syncFolder, "Set FARISTOL_BENCH_LIBRARY to the directory that generate_library.py wrote")
         bench.print("Library: " + manifest.notes + " notes, " + manifest.notebooks + " notebooks, "
                     + Math.round(manifest.markdownBytes / 1e6) + " MB of Markdown, " + manifest.resources
                     + " resources (scale " + manifest.scale + ", seed " + manifest.seed + ")")
@@ -212,7 +212,7 @@ TestCase {
         // The app starts with its QML compiled ahead of time. This harness compiles Main.qml
         // from src, so one window opens and closes first and the measured start is warm.
         bench.clearSettings()
-        const warmUp = folio.createObject(test)
+        const warmUp = faristol.createObject(test)
         verify(warmUp)
         const warmProgress = progressWindow.createObject(test)
         verify(warmProgress)
@@ -246,7 +246,7 @@ TestCase {
         startupError = ""
         beginStalls()
         const started = Date.now()
-        verify(startup.start(progressWindow, folio, test), "The startup begins")
+        verify(startup.start(progressWindow, faristol, test), "The startup begins")
         let status = null
         const loading = () => {
             status = status ?? findChild(win.contentItem, "libraryLoading")

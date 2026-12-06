@@ -1,0 +1,1494 @@
+#include "FaristolServer.h"
+#include "FaristolApiAccess.h"
+#include "FaristolAttachmentIngress.h"
+#include "FaristolMcpTransport.h"
+#include "FaristolResourceLinks.h"
+#include "FaristolTlsIdentity.h"
+#include "SearchIndex.h"
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDeadlineTimer>
+#include <QHttpServer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLibraryInfo>
+#include <QLoggingCategory>
+#include <QMap>
+#include <QMessageAuthenticationCode>
+#include <QNetworkProxy>
+#include <QPromise>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSslCertificate>
+#include <QSslServer>
+#include <QSslSocket>
+#include <QTimeZone>
+#include <QTimer>
+#include <QUrlQuery>
+#include <QUuid>
+#include <algorithm>
+#include <atomic>
+#include <openssl/crypto.h>
+#include <utility>
+
+using namespace Qt::StringLiterals;
+
+namespace
+{
+std::atomic<QLoggingCategory::CategoryFilter> previousLogFilter = nullptr;
+
+void filterHttpLogs(QLoggingCategory *category)
+{
+    if (const auto previous = previousLogFilter.load())
+        previous(category);
+    const auto name = QByteArrayView(category->categoryName());
+    // Qt's request debug output includes raw headers and the URL.
+    if (name == "qt.httpserver" || name.startsWith("qt.httpserver."))
+        category->setEnabled(QtDebugMsg, false);
+}
+
+QUrl httpsUrl(const QHostAddress &address, quint16 port)
+{
+    QUrl url;
+    url.setScheme(QStringLiteral("https"));
+    url.setHost(address.toString());
+    url.setPort(port);
+    return url;
+}
+
+using Response = QHttpServerResponse;
+using HttpStatus = Response::StatusCode;
+using Header = QHttpHeaders::WellKnownHeader;
+using Status = FaristolApiAccess::Status;
+
+const auto idKey = u"id"_s;
+const auto parentKey = u"parent_id"_s;
+const auto titleKey = u"title"_s;
+const auto bodyKey = u"body"_s;
+const auto notebookTitle = u"notebookTitle"_s;
+const auto noteTitle = u"noteTitle"_s;
+const auto noteBody = u"noteBody"_s;
+const auto allFields = u"all"_s;
+const QRegularExpression keyPattern(uR"(\A[A-Za-z0-9._~-]{1,128}\z)"_s);
+const QRegularExpression conditionPattern(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
+
+bool validItemId(const QString &id)
+{
+    static const QRegularExpression pattern(uR"(\A[a-f0-9]{32}\z)"_s);
+    return pattern.match(id).hasMatch();
+}
+
+QHash<QString, QVariantMap> notebookCatalog(const FaristolApiAccess &access)
+{
+    QHash<QString, QVariantMap> notebooks;
+    for (const auto &item : access.notebooks()) {
+        const auto notebook = item.toMap();
+        notebooks.insert(notebook.value(idKey).toString(), notebook);
+    }
+    return notebooks;
+}
+
+QJsonObject notebookPath(LibraryOperations &library, const QHash<QString, QVariantMap> &notebooks, QString notebookId)
+{
+    QList<QJsonObject> reverse;
+    bool complete = false;
+    while (notebooks.contains(notebookId)) {
+        const auto notebook = notebooks.value(notebookId);
+        reverse.append({{idKey, notebookId}, {titleKey, notebook.value(titleKey).toString()}});
+        const auto parent = notebook.value(parentKey).toString();
+        if (parent.isEmpty())
+            complete = library.notebooks()->get(notebookId).toMap().value(parentKey).toString().isEmpty();
+        notebookId = parent;
+    }
+    QJsonArray entries;
+    for (auto it = reverse.crbegin(); it != reverse.crend(); ++it)
+        entries.append(*it);
+    return {{u"entries"_s, entries}, {u"complete"_s, complete}};
+}
+
+QJsonObject projectItem(LibraryOperations &library, const QHash<QString, QVariantMap> &notebooks, const QVariantMap &row, bool notebook)
+{
+    const auto rowId = row.value(idKey).toString();
+    const auto parent = row.value(parentKey).toString();
+    QJsonObject item{{u"kind"_s, notebook ? u"notebook"_s : u"note"_s}, {idKey, rowId}, {titleKey, row.value(titleKey).toString()}};
+    if (notebook) {
+        item.insert(u"parentId"_s, parent.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(parent));
+        item.insert(u"path"_s, notebookPath(library, notebooks, rowId));
+    } else {
+        item.insert(u"notebookId"_s, parent);
+        item.insert(u"notebookPath"_s, notebookPath(library, notebooks, parent));
+        const auto updated = QDateTime::fromMSecsSinceEpoch(row.value(u"updated_time"_s).toLongLong(), QTimeZone::UTC);
+        item.insert(u"updatedAt"_s, updated.toString(Qt::ISODateWithMs));
+    }
+    return item;
+}
+
+Response apiResponse(QJsonObject body, const QByteArray &requestId, HttpStatus status, const QByteArray &etag = {}, const QString &location = {})
+{
+    Response response(body, status);
+    auto responseHeaders = response.headers();
+    responseHeaders.append("X-Request-ID", requestId);
+    responseHeaders.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    if (status == HttpStatus::Unauthorized)
+        responseHeaders.append(QHttpHeaders::WellKnownHeader::WWWAuthenticate, "Bearer");
+    if (!etag.isEmpty())
+        responseHeaders.append(QHttpHeaders::WellKnownHeader::ETag, etag);
+    if (!location.isEmpty())
+        responseHeaders.append(QHttpHeaders::WellKnownHeader::Location, location.toLatin1());
+    response.setHeaders(std::move(responseHeaders));
+    return response;
+}
+
+using Operation = FaristolApiMutation::Operation;
+using Outcome = FaristolApiMutation::Outcome;
+
+struct WriteFailure {
+    HttpStatus status;
+    QString code;
+    QString message;
+    Outcome outcome;
+};
+
+WriteFailure writeFailure(Status status, bool notebook)
+{
+    switch (status) {
+    case Status::AuthenticationRequired:
+        return {HttpStatus::Unauthorized, u"invalid_token"_s, u"A valid bearer token is required."_s, Outcome::Denied};
+    case Status::ItemNotFound:
+        return {HttpStatus::NotFound, u"not_found"_s, u"The item is unavailable."_s, Outcome::Denied};
+    case Status::ReadOnly:
+        return {HttpStatus::Forbidden, u"content_restricted"_s, u"The library restricts changes to this item."_s, Outcome::Denied};
+    case Status::PermissionDenied:
+        return {HttpStatus::Forbidden, u"permission_denied"_s, u"The client cannot write to this item."_s, Outcome::Denied};
+    case Status::InvalidParent:
+        return {HttpStatus::UnprocessableEntity,
+                u"invalid_move"_s,
+                notebook ? u"The destination notebook cannot accept this notebook."_s : u"The destination notebook cannot accept this note."_s,
+                Outcome::Denied};
+    case Status::PreconditionRequired:
+        return {HttpStatus::PreconditionRequired, u"precondition_required"_s, u"A current If-Match revision is required."_s, Outcome::Denied};
+    case Status::StaleRevision:
+        return {HttpStatus::PreconditionFailed,
+                u"stale_revision"_s,
+                notebook ? u"Read the notebook again before making changes."_s : u"Read the note again before making changes."_s,
+                Outcome::Conflict};
+    case Status::IdempotencyKeyReused:
+        return {HttpStatus::Conflict, u"idempotency_key_reused"_s, u"This key belongs to a different mutation."_s, Outcome::Conflict};
+    case Status::OperationInProgress:
+        return {HttpStatus::Conflict, u"operation_in_progress"_s, u"Retry the same request with the same key."_s, Outcome::Conflict};
+    case Status::RecoveryRequired:
+        return {HttpStatus::Conflict, u"recovery_required"_s, u"Faristol could not reconcile the prior write."_s, Outcome::Conflict};
+    case Status::InvalidState:
+        return {HttpStatus::Conflict, u"invalid_state"_s, u"The requested state change could not preserve the notebook tree."_s, Outcome::Conflict};
+    case Status::RestoreParentUnavailable:
+        return {HttpStatus::UnprocessableEntity,
+                u"restore_parent_unavailable"_s,
+                u"Specify an authorized live notebook as the destination."_s,
+                Outcome::Denied};
+    case Status::WriteUnconfirmed:
+        return {HttpStatus::ServiceUnavailable, u"write_unconfirmed"_s, u"Retry the same request with the same key."_s, Outcome::Failed};
+    case Status::PayloadTooLarge:
+        return {HttpStatus::PayloadTooLarge,
+                u"payload_too_large"_s,
+                notebook ? u"The notebook exceeds the library's size limit."_s : u"The note exceeds the library's size limit."_s,
+                Outcome::Denied};
+    case Status::InvalidRequest:
+        return {HttpStatus::BadRequest,
+                u"invalid_request"_s,
+                notebook ? u"The notebook mutation request is invalid."_s : u"The note mutation request is invalid."_s,
+                Outcome::Denied};
+    default:
+        return {HttpStatus::ServiceUnavailable, u"backend_unavailable"_s, u"The selected library cannot service this request."_s, Outcome::Failed};
+    }
+}
+
+QFuture<Response> mutateItem(LibraryOperations &library,
+                             const FaristolApiAccess &access,
+                             const QString &clientId,
+                             const FaristolHttpsListener::MutationSink &sink,
+                             const QHttpServerRequest &request,
+                             bool notebook,
+                             std::optional<QString> id)
+{
+    auto promise = std::make_shared<QPromise<Response>>();
+    promise->start();
+    auto future = promise->future();
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto finish = [promise](Response response) {
+        promise->addResult(std::move(response));
+        promise->finish();
+    };
+    const auto report = [clientId, sink](Operation operation, const QString &itemId, Outcome outcome) {
+        if (sink && !clientId.isEmpty())
+            sink({clientId, operation, itemId, outcome});
+    };
+    const auto reject = [finish, requestId, report](const WriteFailure &failure, Operation operation, const QString &itemId) {
+        report(operation, itemId, failure.outcome);
+        finish(apiResponse({{u"code"_s, failure.code}, {u"message"_s, failure.message}, {u"requestId"_s, QString::fromLatin1(requestId)}},
+                           requestId,
+                           failure.status));
+    };
+
+    const auto initialOperation =
+        notebook ? (id ? Operation::UpdateNotebook : Operation::CreateNotebook) : (id ? Operation::UpdateNote : Operation::CreateNote);
+    const auto itemId = id && validItemId(*id) ? *id : QString();
+    const auto invalid = writeFailure(Status::InvalidRequest, notebook);
+    const auto headers = request.headers();
+    const auto contentTypes = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+    const auto keys = headers.values("Idempotency-Key");
+    const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed) {
+            reject(writeFailure(status, notebook), initialOperation, itemId);
+            return;
+        }
+        if (id && itemId.isEmpty()) {
+            reject(writeFailure(Status::ItemNotFound, notebook), initialOperation, {});
+            return;
+        }
+        if (contentTypes.size() != 1 || contentTypes.constFirst().split(';').constFirst().trimmed().toLower() != "application/json") {
+            reject({HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use an application/json request body."_s, Outcome::Denied},
+                   initialOperation,
+                   itemId);
+            return;
+        }
+
+        const auto json = QJsonDocument::fromJson(request.body());
+        const auto object = json.object();
+        const auto destinationKey = notebook ? u"parentId"_s : u"notebookId"_s;
+        const auto operation = id && object.contains(destinationKey) ? (notebook ? Operation::MoveNotebook : Operation::MoveNote) : initialOperation;
+        if (request.url().hasQuery() || object.isEmpty() || (!id && object.size() != (notebook ? 2 : 3))) {
+            reject(invalid, operation, itemId);
+            return;
+        }
+        QVariantMap edits;
+        for (auto it = object.constBegin(); it != object.constEnd(); ++it) {
+            const auto value = it.value().toString();
+            const bool destination = it.key() == destinationKey;
+            const bool root = notebook && destination && it.value().isNull();
+            if ((!root && !it.value().isString()) || (it.key() != titleKey && !destination && (notebook || it.key() != bodyKey))
+                || (it.key() == titleKey && ((notebook && value.isEmpty()) || value.contains(u'\n') || value.contains(u'\r')))
+                || (destination && !root && !validItemId(value))) {
+                reject(invalid, operation, itemId);
+                return;
+            }
+            edits.insert(destination ? parentKey : it.key(), value);
+        }
+        if (id && conditions.isEmpty()) {
+            reject(writeFailure(Status::PreconditionRequired, notebook), operation, itemId);
+            return;
+        }
+        if (keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch()
+            || (id && (conditions.size() != 1 || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch()))) {
+            reject(invalid, operation, itemId);
+            return;
+        }
+
+        const auto done = [library = QPointer<LibraryOperations>(&library), access, finish, reject, report, requestId, operation, itemId, notebook](
+                              Status status,
+                              const QVariantMap &item,
+                              const QByteArray &etag,
+                              const QVariantMap &path,
+                              const QString &location = {}) {
+            if (status != Status::Confirmed || !library) {
+                reject(writeFailure(library ? status : Status::LibraryChanged, notebook), operation, itemId);
+                return;
+            }
+            const auto catalog = notebookCatalog(access);
+            auto projected = item;
+            if (notebook) {
+                if (path.isEmpty())
+                    projected.insert(parentKey, catalog.value(item.value(idKey).toString()).value(parentKey));
+                else if (path.value(u"entries"_s).toList().size() <= 1)
+                    projected.insert(parentKey, QString());
+            }
+            auto response = projectItem(*library, catalog, projected, notebook);
+            if (!path.isEmpty())
+                response.insert(notebook ? u"path"_s : u"notebookPath"_s, QJsonObject::fromVariantMap(path));
+            if (!notebook)
+                response.insert(bodyKey, item.value(bodyKey).toString());
+            report(operation, item.value(idKey).toString(), Outcome::Succeeded);
+            finish(apiResponse(std::move(response), requestId, location.isEmpty() ? HttpStatus::Ok : HttpStatus::Created, etag, location));
+        };
+        const auto snapshotPath = [library = QPointer<LibraryOperations>(&library), access, notebook](const QVariantMap &item) -> QVariantMap {
+            const auto anchor = item.value(notebook ? idKey : parentKey).toString();
+            const auto catalog = notebookCatalog(access);
+            return library && catalog.contains(anchor) ? notebookPath(*library, catalog, anchor).toVariantMap() : QVariantMap();
+        };
+        if (id) {
+            const auto patched = [done](const LibraryOperations::ApiWriteResult &result) {
+                done(result.status, result.note, result.etag, result.notebookPath);
+            };
+            if (notebook)
+                access.patchNotebook(*id, keys.constFirst(), conditions.constFirst(), edits, patched);
+            else
+                access.patchNote(*id, keys.constFirst(), conditions.constFirst(), edits, patched, snapshotPath);
+        } else {
+            access.create(
+                keys.constFirst(),
+                {notebook ? LibrarySource::CreateKind::Notebook : LibrarySource::CreateKind::Note,
+                 edits.value(parentKey).toString(),
+                 edits.value(titleKey).toString(),
+                 edits.value(bodyKey).toString(),
+                 {},
+                 {},
+                 {}},
+                [done](const LibraryOperations::ApiCreateResult &result) {
+                    done(result.status, result.item, result.etag, result.notebookPath, result.location);
+                },
+                snapshotPath);
+        }
+    };
+    process();
+    return future;
+}
+
+QString attachmentPath(const QString &note, const QString &resource = {})
+{
+    const QString collection = u"/v1/notes/"_s + note + u"/attachments"_s;
+    return resource.isEmpty() ? collection : QString(collection + u'/' + resource);
+}
+
+QJsonObject projectAttachment(const QString &note, const QVariantMap &metadata)
+{
+    const auto id = metadata.value(idKey).toString();
+    const auto mime = metadata.value(u"mime"_s).toString();
+    return {{idKey, id},
+            {titleKey, metadata.value(titleKey).toString()},
+            {u"mediaType"_s, mime.isEmpty() ? u"application/octet-stream"_s : mime},
+            {u"sizeBytes"_s, metadata.value(u"size"_s).toLongLong()},
+            {u"downloadPath"_s, attachmentPath(note, id)}};
+}
+
+WriteFailure attachmentFailure(Status status)
+{
+    if (status == Status::AttachmentTooLarge)
+        return {HttpStatus::PayloadTooLarge, u"attachment_too_large"_s, u"The attachment exceeds the operation's size limit."_s, Outcome::Denied};
+    return writeFailure(status, false);
+}
+
+Response errorResponse(const WriteFailure &failure, const QByteArray &requestId)
+{
+    return apiResponse({{u"code"_s, failure.code}, {u"message"_s, failure.message}, {u"requestId"_s, QString::fromLatin1(requestId)}},
+                       requestId,
+                       failure.status);
+}
+
+QFuture<Response> mutateAttachment(LibraryOperations &library,
+                                   const FaristolApiAccess &access,
+                                   const QString &clientId,
+                                   const FaristolHttpsListener::MutationSink &sink,
+                                   const QHttpServerRequest &request,
+                                   const QString &note,
+                                   const QString &resource,
+                                   FaristolAttachmentIngress::Upload part)
+{
+    auto promise = std::make_shared<QPromise<Response>>();
+    promise->start();
+    const auto future = promise->future();
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto operation = resource.isEmpty() ? Operation::UploadAttachment : Operation::DeleteAttachment;
+    const auto finish = [promise, requestId, note, operation, sink, clientId, closeConnection = part.closeConnection](Response response, Outcome outcome) {
+        // Qt 6.10 leaves the Connection header on buffered responses to Faristol.
+        if (closeConnection && QLibraryInfo::version() < QVersionNumber(6, 11)) {
+            auto headers = response.headers();
+            headers.append(QHttpHeaders::WellKnownHeader::Connection, "close");
+            response.setHeaders(std::move(headers));
+        }
+        if (sink && !clientId.isEmpty())
+            sink({clientId, operation, validItemId(note) ? note : QString(), outcome});
+        promise->addResult(std::move(response));
+        promise->finish();
+    };
+    const auto fail = [finish, requestId](WriteFailure failure) {
+        finish(errorResponse(failure, requestId), failure.outcome);
+    };
+    const auto reject = [fail](Status status) {
+        fail(attachmentFailure(status));
+    };
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed) {
+            reject(status);
+            return;
+        }
+        const bool upload = operation == Operation::UploadAttachment;
+        if (!validItemId(note) || (!upload && !validItemId(resource))) {
+            reject(Status::ItemNotFound);
+            return;
+        }
+        const auto &headers = request.headers();
+        const auto keys = headers.values("Idempotency-Key");
+        const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+        if (conditions.isEmpty()) {
+            reject(Status::PreconditionRequired);
+            return;
+        }
+        if (request.url().hasQuery() || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
+            || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch()) {
+            reject(Status::InvalidRequest);
+            return;
+        }
+        if (upload) {
+            const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+            if (types.size() != 1 || types.constFirst().split(';').constFirst().trimmed().toLower() != "multipart/form-data") {
+                fail({HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use a multipart/form-data request body."_s, Outcome::Denied});
+                return;
+            }
+            if (part.status != Status::Confirmed) {
+                reject(part.status);
+                return;
+            }
+            access.create(keys.constFirst(),
+                          {LibrarySource::CreateKind::Attachment, note, part.filename, {}, conditions.constFirst(), part.mediaType, {}, std::move(part.file)},
+                          [finish, reject, requestId](const LibraryOperations::ApiCreateResult &result) {
+                              if (result.status != Status::Confirmed) {
+                                  reject(result.status);
+                                  return;
+                              }
+                              auto response = apiResponse(QJsonObject::fromVariantMap(result.item), requestId, HttpStatus::Created, {}, result.location);
+                              auto headers = response.headers();
+                              headers.append("Faristol-Note-ETag", result.noteEtag);
+                              response.setHeaders(std::move(headers));
+                              finish(std::move(response), Outcome::Succeeded);
+                          });
+            return;
+        }
+        if (!request.body().isEmpty()) {
+            reject(Status::InvalidRequest);
+            return;
+        }
+        const auto libraryRef = QPointer<LibraryOperations>(&library);
+        access.patchNote(
+            note,
+            keys.constFirst(),
+            conditions.constFirst(),
+            {},
+            [libraryRef, access, finish, reject, requestId](const LibraryOperations::ApiWriteResult &result) {
+                if (result.status != Status::Confirmed || !libraryRef) {
+                    reject(libraryRef ? result.status : Status::LibraryChanged);
+                    return;
+                }
+                auto response = projectItem(*libraryRef, notebookCatalog(access), result.note, false);
+                response.insert(bodyKey, result.note.value(bodyKey).toString());
+                if (!result.notebookPath.isEmpty())
+                    response.insert(u"notebookPath"_s, QJsonObject::fromVariantMap(result.notebookPath));
+                finish(apiResponse(std::move(response), requestId, HttpStatus::Ok, result.etag), Outcome::Succeeded);
+            },
+            [libraryRef, access](const QVariantMap &item) {
+                return libraryRef ? notebookPath(*libraryRef, notebookCatalog(access), item.value(parentKey).toString()).toVariantMap() : QVariantMap();
+            },
+            resource);
+    };
+    process();
+    return future;
+}
+
+void downloadAttachment(const FaristolApiAccess &access,
+                        const QString &note,
+                        const QString &resource,
+                        const QHttpServerRequest &request,
+                        QHttpServerResponder &&responder)
+{
+    const auto writer = std::make_shared<QHttpServerResponder>(std::move(responder));
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto reject = [writer, requestId](Status status) {
+        writer->sendResponse(errorResponse(attachmentFailure(status), requestId));
+    };
+    if (const auto status = access.status(); status != Status::Confirmed)
+        return reject(status);
+    if (!validItemId(note) || !validItemId(resource))
+        return reject(Status::ItemNotFound);
+    if (request.url().hasQuery())
+        return reject(Status::InvalidRequest);
+    access.readAttachment(note, resource, true, [writer, requestId, reject](Status status, QVariantMap metadata, std::unique_ptr<QFile> file) {
+        if (status != Status::Confirmed || !file)
+            return reject(file || status != Status::Confirmed ? status : Status::BackendUnavailable);
+        auto filename = metadata.value(titleKey).toString();
+        filename.replace(u'\\', u'/');
+        filename = filename.section(u'/', -1);
+        static const QRegularExpression unsafe(uR"rx([\x00-\x1f\x7f"\\])rx"_s);
+        filename.replace(unsafe, u"_"_s);
+        if (filename.isEmpty() || filename == u"." || filename == u"..")
+            filename = u"attachment"_s;
+        QByteArray ascii = filename.left(180).toLatin1();
+        for (auto &character : ascii) {
+            if (uchar(character) >= 127)
+                character = '_';
+        }
+        QHttpHeaders headers;
+        headers.append("X-Request-ID", requestId);
+        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+        headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/octet-stream");
+        headers.append(QHttpHeaders::WellKnownHeader::ContentDisposition,
+                       "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + QUrl::toPercentEncoding(filename.left(180)));
+        writer->write(file.release(), headers);
+    });
+}
+
+QByteArray newCursorKey()
+{
+    QByteArray key;
+    for (int i = 0; i < 4; ++i) {
+        const auto random = QRandomGenerator::system()->generate64();
+        key.append(reinterpret_cast<const char *>(&random), sizeof(random));
+    }
+    return key;
+}
+
+QFuture<Response> mutateTrash(const FaristolApiAccess &access,
+                              const QString &clientId,
+                              const FaristolHttpsListener::MutationSink &sink,
+                              const QHttpServerRequest &request,
+                              const QString &id,
+                              bool notebook,
+                              bool restore)
+{
+    auto promise = std::make_shared<QPromise<Response>>();
+    promise->start();
+    const auto future = promise->future();
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto operation =
+        notebook ? (restore ? Operation::RestoreNotebook : Operation::TrashNotebook) : (restore ? Operation::RestoreNote : Operation::TrashNote);
+    const auto finish = [promise, id, operation, sink, clientId](Response response, Outcome outcome) {
+        if (sink && !clientId.isEmpty())
+            sink({clientId, operation, validItemId(id) ? id : QString(), outcome});
+        promise->addResult(std::move(response));
+        promise->finish();
+    };
+    const auto reject = [finish, requestId, notebook](Status status) {
+        const auto failure = writeFailure(status, notebook);
+        finish(errorResponse(failure, requestId), failure.outcome);
+    };
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed)
+            return reject(status);
+        if (!validItemId(id))
+            return reject(Status::ItemNotFound);
+        const auto headers = request.headers();
+        const auto keys = headers.values("Idempotency-Key");
+        const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+        if (conditions.isEmpty())
+            return reject(Status::PreconditionRequired);
+        if (request.url().hasQuery() || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
+            || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch())
+            return reject(Status::InvalidRequest);
+        std::optional<QString> destination;
+        if (!request.body().isEmpty()) {
+            if (!restore)
+                return reject(Status::InvalidRequest);
+            const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+            if (types.size() != 1 || types.constFirst().split(';').constFirst().trimmed().toLower() != "application/json") {
+                const WriteFailure failure{HttpStatus::UnsupportedMediaType,
+                                           u"unsupported_media_type"_s,
+                                           u"Use an application/json request body."_s,
+                                           Outcome::Denied};
+                return finish(errorResponse(failure, requestId), failure.outcome);
+            }
+            const auto json = QJsonDocument::fromJson(request.body());
+            const auto object = json.object();
+            const auto parent = object.value(u"parentId"_s);
+            if (!json.isObject() || (!object.isEmpty() && (object.size() != 1 || parent.isUndefined())))
+                return reject(Status::InvalidRequest);
+            if (notebook && parent.isNull())
+                destination = QString();
+            else if (!parent.isUndefined()) {
+                if (!parent.isString() || !validItemId(parent.toString()))
+                    return reject(Status::InvalidRequest);
+                destination = parent.toString();
+            }
+        }
+        access.changeTrash(keys.constFirst(),
+                           {notebook, restore, id, destination, conditions.constFirst()},
+                           [finish, reject, requestId](LibraryOperations::ApiWriteResult result) {
+                               if (result.status != Status::Confirmed)
+                                   return reject(result.status);
+                               finish(apiResponse(QJsonObject::fromVariantMap(result.note), requestId, HttpStatus::Ok, result.etag), Outcome::Succeeded);
+                           });
+    };
+    process();
+    return future;
+}
+
+enum class ReadRoute {
+    Roots,
+    Notebook,
+    Contents,
+    Note,
+    Search,
+    Attachments,
+    Trash,
+};
+
+ReadRoute readRoute(FaristolMcpRead operation)
+{
+    switch (operation) {
+    case FaristolMcpRead::Notebooks:
+        return ReadRoute::Roots;
+    case FaristolMcpRead::Contents:
+        return ReadRoute::Contents;
+    case FaristolMcpRead::Note:
+        return ReadRoute::Note;
+    case FaristolMcpRead::Search:
+        return ReadRoute::Search;
+    }
+    Q_UNREACHABLE();
+}
+
+using ReadParameters = QList<std::pair<QString, QString>>;
+
+struct LibraryReadResult {
+    QJsonObject body;
+    HttpStatus status;
+    QByteArray requestId;
+    QByteArray etag;
+};
+
+struct McpReadBudget {
+    bool admit()
+    {
+        if (window.hasExpired()) {
+            window = QDeadlineTimer(1000);
+            admitted = 0;
+        }
+        if (admitted >= 32 || running >= 8)
+            return false;
+        ++admitted;
+        ++running;
+        return true;
+    }
+
+    QDeadlineTimer window;
+    int admitted = 0;
+    int running = 0;
+};
+
+HttpStatus mcpAdmission(Status status)
+{
+    switch (status) {
+    case Status::Confirmed:
+        return HttpStatus::Ok;
+    case Status::AuthenticationRequired:
+        return HttpStatus::Unauthorized;
+    case Status::ItemNotFound:
+        return HttpStatus::Forbidden;
+    default:
+        return HttpStatus::ServiceUnavailable;
+    }
+}
+
+struct Candidate {
+    QString id;
+    bool notebook;
+
+    QString position() const
+    {
+        return id + (notebook ? u'1' : u'0');
+    }
+};
+
+// Each request holds its own continuation and walks only scoped candidates.
+// The guarded reads check the current backend's paths and note readability.
+class LibraryRead : public std::enable_shared_from_this<LibraryRead>
+{
+public:
+    LibraryRead(QObject *context,
+                LibraryOperations &library,
+                FaristolApiAccess access,
+                ReadRoute route,
+                QString id,
+                QString requestPath,
+                ReadParameters parameters,
+                QByteArray cursorKey,
+                QDeadlineTimer deadline = QDeadlineTimer::Forever)
+        : context(context)
+        , library(&library)
+        , access(std::move(access))
+        , client(this->access.authenticatedClient())
+        , route(route)
+        , id(std::move(id))
+        , requestPath(std::move(requestPath))
+        , parameters(std::move(parameters))
+        , cursorKey(std::move(cursorKey))
+        , deadline(deadline)
+        , notebooksRevision(library.notebooks()->revision())
+        , notesRevision(library.notes()->revision())
+    {
+        promise.start();
+    }
+
+    QFuture<LibraryReadResult> start()
+    {
+        auto future = promise.future();
+        const auto status = currentStatus();
+        if (status != Status::Confirmed) {
+            reject(status);
+        } else if (route == ReadRoute::Note || route == ReadRoute::Notebook || route == ReadRoute::Contents || route == ReadRoute::Attachments) {
+            if (!validItemId(id))
+                reject(Status::ItemNotFound);
+            else if (route == ReadRoute::Note || route == ReadRoute::Attachments)
+                access.readNote(id, [self = shared_from_this()](LibrarySource::WriteResult result) {
+                    if (self->route == ReadRoute::Attachments && result.status == Status::Confirmed) {
+                        if (!result.note.contains(bodyKey))
+                            self->reject(Status::ReadOnly);
+                        else
+                            self->startPage(result.note);
+                    } else {
+                        self->directRead(std::move(result), false);
+                    }
+                });
+            else
+                access.readNotebook(
+                    id,
+                    [self = shared_from_this()](LibrarySource::WriteResult result) {
+                        if (self->route == ReadRoute::Contents && result.status == Status::Confirmed)
+                            self->startPage();
+                        else
+                            self->directRead(std::move(result), true);
+                    },
+                    route == ReadRoute::Notebook);
+        } else if (route == ReadRoute::Trash) {
+            access.trashList([self = shared_from_this()](Status status, QVariantList candidates) {
+                if (status != Status::Confirmed)
+                    return self->reject(status);
+                self->startTrash(std::move(candidates));
+            });
+        } else {
+            startPage();
+        }
+        return future;
+    }
+
+private:
+    QPointer<QObject> context;
+    QPointer<LibraryOperations> library;
+    FaristolApiAccess access;
+    std::optional<FaristolClientCredentials::Client> client;
+    ReadRoute route;
+    QString id;
+    QString requestPath;
+    ReadParameters parameters;
+    QByteArray cursorKey;
+    QDeadlineTimer deadline;
+    int notebooksRevision;
+    int notesRevision;
+    QPromise<LibraryReadResult> promise;
+    const QByteArray requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    QHash<QString, QVariantMap> notebooks;
+    QList<Candidate> candidates;
+    qsizetype nextCandidate = 0;
+    QString query;
+    QString field = allFields;
+    int limit = 50;
+    QByteArray cursorContext;
+    QString lastPosition;
+    QJsonArray items;
+    QMap<QString, QVariantMap> trashRows;
+    QByteArray trashSnapshot;
+    bool confirmingTrashPage = false;
+
+    Status currentStatus() const
+    {
+        const auto status = access.status();
+        if (status != Status::Confirmed)
+            return status;
+        if (deadline.hasExpired())
+            return Status::BackendUnavailable;
+        const auto latest = access.authenticatedClient();
+        if (!client || !latest || latest->id != client->id)
+            return Status::AuthenticationRequired;
+        // A subtree grant can change without invalidating the token.
+        if (!client->grant || !latest->grant || latest->grant->root != client->grant->root || latest->grant->library != client->grant->library)
+            return Status::ItemNotFound;
+        using Intersection = FaristolApiAccess::TrashIntersection;
+        const auto intersection = route == ReadRoute::Contents        ? Intersection::Contents
+            : route == ReadRoute::Roots                               ? Intersection::Roots
+            : route == ReadRoute::Search || route == ReadRoute::Trash ? Intersection::ScopedList
+            : route == ReadRoute::Notebook                            ? Intersection::Notebook
+                                                                      : Intersection::Note;
+        if (const auto pending = access.checkPendingTrash(id, intersection); pending != Status::Confirmed)
+            return pending;
+        if (library->notebooks()->revision() != notebooksRevision || library->notes()->revision() != notesRevision)
+            return Status::BackendUnavailable;
+        return Status::Confirmed;
+    }
+
+    void finish(QJsonObject body, HttpStatus status = HttpStatus::Ok, const QByteArray &etag = {})
+    {
+        promise.addResult(LibraryReadResult{std::move(body), status, requestId, etag});
+        promise.finish();
+    }
+
+    void error(HttpStatus status, const QString &code, const QString &message)
+    {
+        finish({{u"code"_s, code}, {u"message"_s, message}, {u"requestId"_s, QString::fromLatin1(requestId)}}, status);
+    }
+
+    void reject(Status status)
+    {
+        switch (status) {
+        case Status::WriteUnconfirmed:
+            return error(HttpStatus::ServiceUnavailable, u"write_unconfirmed"_s, u"Faristol has an unfinished state change for this request."_s);
+        case Status::AuthenticationRequired:
+            return error(HttpStatus::Unauthorized, u"invalid_token"_s, u"A valid bearer token is required."_s);
+        case Status::ReadOnly:
+            return error(HttpStatus::Forbidden, u"content_restricted"_s, u"This note's body cannot be read."_s);
+        case Status::PermissionDenied:
+            return error(HttpStatus::Forbidden, u"permission_denied"_s, u"The client cannot read this item."_s);
+        case Status::ItemNotFound:
+            return error(HttpStatus::NotFound, u"not_found"_s, u"The item is unavailable."_s);
+        default:
+            return error(HttpStatus::ServiceUnavailable, u"backend_unavailable"_s, u"The selected library cannot service this request."_s);
+        }
+    }
+
+    void loadNotebooks()
+    {
+        notebooks = notebookCatalog(access);
+    }
+
+    QJsonObject project(const QVariantMap &row, bool notebook) const
+    {
+        return projectItem(*library, notebooks, row, notebook);
+    }
+
+    void directRead(LibrarySource::WriteResult result, bool notebook)
+    {
+        if (!context)
+            return;
+        const auto status = currentStatus();
+        if (status != Status::Confirmed)
+            return reject(status);
+        if (result.status != Status::Confirmed)
+            return reject(result.status);
+        if (!notebook && !result.note.contains(bodyKey))
+            return reject(Status::ReadOnly);
+
+        loadNotebooks();
+        if (notebook)
+            notebooks.insert(id, result.note);
+        auto item = project(result.note, notebook);
+        if (!notebook)
+            item.insert(bodyKey, result.note.value(bodyKey).toString());
+        finish(std::move(item), HttpStatus::Ok, notebook ? result.etag : LibrarySource::noteETag(result.note));
+    }
+
+    QByteArray cursorSignature(QByteArrayView position) const
+    {
+        QMessageAuthenticationCode signature(QCryptographicHash::Sha256, cursorKey);
+        signature.addData(cursorContext);
+        signature.addData(position);
+        return signature.result();
+    }
+
+    bool parseCursor(const QString &cursor)
+    {
+        // 32 hex digits, one kind marker and a SHA-256 MAC.
+        if (cursor.size() != 87)
+            return false;
+        const auto decoded = QByteArray::fromBase64Encoding(cursor.toLatin1(), QByteArray::Base64UrlEncoding | QByteArray::AbortOnBase64DecodingErrors);
+        if (!decoded || decoded.decoded.size() != 65)
+            return false;
+        const auto position = decoded.decoded.first(33);
+        const auto signature = cursorSignature(position);
+        if (CRYPTO_memcmp(signature.constData(), decoded.decoded.constData() + position.size(), signature.size()) != 0)
+            return false;
+        lastPosition = QString::fromLatin1(position);
+        return true;
+    }
+
+    bool parsePage(const QVariantMap &attachmentNote)
+    {
+        QHash<QString, QString> values;
+        for (const auto &[name, value] : parameters) {
+            if (values.contains(name)
+                || (name != u"limit"_s && name != u"cursor"_s && (route != ReadRoute::Search || (name != u"q"_s && name != u"field"_s)))) {
+                error(HttpStatus::BadRequest, u"invalid_request"_s, u"The query parameters are invalid."_s);
+                return false;
+            }
+            values.insert(name, value);
+        }
+        bool numeric = true;
+        if (values.contains(u"limit"_s))
+            limit = values.value(u"limit"_s).toInt(&numeric);
+        query = values.value(u"q"_s).trimmed();
+        field = values.value(u"field"_s, allFields);
+        if (!numeric || limit < 1 || limit > 100
+            || (route == ReadRoute::Search
+                && (query.isEmpty() || query.toUcs4().size() > 256
+                    || (field != allFields && field != notebookTitle && field != noteTitle && field != noteBody)))) {
+            error(HttpStatus::BadRequest, u"invalid_request"_s, u"The query parameters are invalid."_s);
+            return false;
+        }
+        cursorContext = QJsonDocument(QJsonArray{requestPath,
+                                                 client->id,
+                                                 QString::fromLatin1(client->grant->library.toBase64()),
+                                                 client->grant->root,
+                                                 QString::number(library->mutationLibraryId()),
+                                                 query,
+                                                 field,
+                                                 limit})
+                            .toJson(QJsonDocument::Compact);
+        if (route == ReadRoute::Attachments)
+            cursorContext.append(LibrarySource::noteETag(attachmentNote));
+        if (route == ReadRoute::Trash)
+            cursorContext.append(trashSnapshot);
+        if (values.contains(u"cursor"_s) && !parseCursor(values.value(u"cursor"_s))) {
+            error(HttpStatus::BadRequest, u"invalid_cursor"_s, u"Start again from the first page."_s);
+            return false;
+        }
+        return true;
+    }
+
+    bool matches(const QString &selected) const
+    {
+        return field == allFields || field == selected;
+    }
+
+    static QMap<QString, QVariantMap> orderedTrash(const QVariantList &rows)
+    {
+        QMap<QString, QVariantMap> ordered;
+        for (const auto &value : rows) {
+            const auto row = value.toMap();
+            const Candidate candidate{row.value(idKey).toString(), row.value(u"notebook"_s).toBool()};
+            ordered.insert(candidate.position(), row);
+        }
+        return ordered;
+    }
+
+    void startTrash(QVariantList rows)
+    {
+        if (!context)
+            return;
+        if (const auto status = currentStatus(); status != Status::Confirmed)
+            return reject(status);
+        trashRows = orderedTrash(rows);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        for (const auto &row : std::as_const(trashRows))
+            hash.addData(QJsonDocument::fromVariant(row).toJson(QJsonDocument::Compact));
+        trashSnapshot = hash.result();
+        if (!parsePage({}))
+            return;
+        for (auto it = trashRows.upperBound(lastPosition); it != trashRows.cend(); ++it)
+            candidates.append({it->value(idKey).toString(), it->value(u"notebook"_s).toBool()});
+        advance();
+    }
+
+    QJsonObject trashItem(const Candidate &candidate, const QVariantMap &row, const QByteArray &etag) const
+    {
+        const auto summary = trashRows.value(candidate.position());
+        const auto stamp = row.value(u"deleted_time"_s).toLongLong();
+        if (row.value(idKey).toString() != candidate.id || stamp <= 0 || stamp != summary.value(u"deleted_time"_s).toLongLong()
+            || row.value(parentKey).toString() != summary.value(parentKey).toString())
+            return {};
+        const auto projection = summary.value(u"projection"_s).toMap();
+        const auto parent = projection.value(u"parent"_s).toString();
+        return {{u"kind"_s, candidate.notebook ? u"notebook"_s : u"note"_s},
+                {idKey, candidate.id},
+                {titleKey, row.value(titleKey).toString()},
+                {u"originalParentId"_s, parent.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(parent)},
+                {u"path"_s, QJsonObject::fromVariantMap(projection.value(u"path"_s).toMap())},
+                {u"trashedAt"_s, QDateTime::fromMSecsSinceEpoch(stamp, QTimeZone::UTC).toString(Qt::ISODateWithMs)},
+                {u"etag"_s, QString::fromLatin1(etag.isEmpty() ? LibrarySource::noteETag(row) : etag)}};
+    }
+
+    void startPage(const QVariantMap &attachmentNote = {})
+    {
+        if (!context)
+            return;
+        const auto status = currentStatus();
+        if (status != Status::Confirmed)
+            return reject(status);
+        if (!parsePage(attachmentNote))
+            return;
+        if (route == ReadRoute::Attachments) {
+            for (const auto &resource : FaristolResourceLinks::ids(attachmentNote))
+                candidates.append({resource, false});
+        } else {
+            loadNotebooks();
+            for (auto it = notebooks.cbegin(); it != notebooks.cend(); ++it) {
+                if (route == ReadRoute::Search ? matches(notebookTitle) : it.value().value(parentKey).toString() == id)
+                    candidates.append({it.key(), true});
+            }
+            if (route == ReadRoute::Contents || (route == ReadRoute::Search && (matches(noteTitle) || matches(noteBody)))) {
+                for (const auto &value : access.noteSummaries()) {
+                    const auto row = value.toMap();
+                    if (route == ReadRoute::Search || row.value(parentKey).toString() == id)
+                        candidates.append({row.value(idKey).toString(), false});
+                }
+            }
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b) {
+            return a.position() < b.position();
+        });
+        nextCandidate = std::upper_bound(candidates.cbegin(),
+                                         candidates.cend(),
+                                         lastPosition,
+                                         [](const QString &position, const Candidate &item) {
+                                             return position < item.position();
+                                         })
+            - candidates.cbegin();
+        advance();
+    }
+
+    void advance()
+    {
+        if (!context)
+            return;
+        const auto status = currentStatus();
+        if (status != Status::Confirmed)
+            return reject(status);
+        if (nextCandidate == candidates.size())
+            return page(false);
+        const auto candidate = candidates.at(nextCandidate++);
+        auto collected = [self = shared_from_this(), candidate](LibrarySource::WriteResult result) {
+            self->collect(candidate, std::move(result));
+        };
+        if (route == ReadRoute::Attachments)
+            access.readAttachment(id, candidate.id, false, [collected](Status status, QVariantMap metadata, std::unique_ptr<QFile>) {
+                collected({status, std::move(metadata), {}});
+            });
+        else if (route == ReadRoute::Trash)
+            access.readTrashEntry(candidate.notebook, candidate.id, client->grant->root, std::move(collected));
+        else if (candidate.notebook)
+            access.readNotebook(candidate.id, std::move(collected));
+        else
+            access.readNote(candidate.id, std::move(collected));
+    }
+
+    void collect(const Candidate &candidate, LibrarySource::WriteResult result)
+    {
+        if (!context)
+            return;
+        const auto status = currentStatus();
+        if (status != Status::Confirmed)
+            return reject(status);
+        if (result.status != Status::Confirmed && result.status != Status::ItemNotFound)
+            return reject(result.status);
+        if (route == ReadRoute::Trash && result.status != Status::Confirmed)
+            return reject(Status::BackendUnavailable);
+        if (result.status == Status::Confirmed && (route != ReadRoute::Contents || result.note.value(parentKey).toString() == id)) {
+            const auto item = route == ReadRoute::Attachments ? projectAttachment(id, result.note)
+                : route == ReadRoute::Search                  ? searchHit(result.note, candidate.notebook)
+                : route == ReadRoute::Trash                   ? trashItem(candidate, result.note, result.etag)
+                                                              : project(result.note, candidate.notebook);
+            if (route == ReadRoute::Trash && item.isEmpty())
+                return reject(Status::BackendUnavailable);
+            if (!item.isEmpty()) {
+                // Verify one more visible match before offering a continuation.
+                if (items.size() == limit)
+                    return page(true);
+                items.append(item);
+                lastPosition = candidate.position();
+            }
+        }
+        QTimer::singleShot(0, context, [self = shared_from_this()] {
+            self->advance();
+        });
+    }
+
+    QJsonObject searchHit(const QVariantMap &row, bool notebook) const
+    {
+        QJsonArray fields;
+        const auto titleField = notebook ? notebookTitle : noteTitle;
+        if (matches(titleField) && row.value(titleKey).toString().contains(query, Qt::CaseInsensitive))
+            fields.append(titleField);
+        const auto body = row.value(bodyKey).toString();
+        const bool bodyMatch = !notebook && matches(noteBody) && body.contains(query, Qt::CaseInsensitive);
+        if (bodyMatch)
+            fields.append(noteBody);
+        if (fields.isEmpty())
+            return {};
+        QJsonObject hit{{u"item"_s, project(row, notebook)}, {u"matchedFields"_s, fields}};
+        if (bodyMatch && items.size() < limit) {
+            const auto excerpt = library->searchIndex()->bodyMatchExcerpt(query, body, row.value(u"markup_language"_s, 1).toInt());
+            if (!excerpt.isEmpty())
+                hit.insert(u"excerpt"_s, excerpt);
+        }
+        return hit;
+    }
+
+    void page(bool more)
+    {
+        if (route == ReadRoute::Trash && !confirmingTrashPage) {
+            confirmingTrashPage = true;
+            access.trashList([self = shared_from_this(), more](Status status, QVariantList rows) {
+                if (!self->context)
+                    return;
+                if (status == Status::Confirmed)
+                    status = self->currentStatus();
+                if (status != Status::Confirmed)
+                    return self->reject(status);
+                if (orderedTrash(rows) != self->trashRows)
+                    return self->reject(Status::BackendUnavailable);
+                self->page(more);
+            });
+            return;
+        }
+        QJsonValue cursor(QJsonValue::Null);
+        if (more) {
+            const auto position = lastPosition.toLatin1();
+            const QByteArray signedPosition = position + cursorSignature(position);
+            cursor = QString::fromLatin1(signedPosition.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+        }
+        finish({{u"items"_s, items}, {u"nextCursor"_s, cursor}});
+    }
+};
+} // namespace
+
+FaristolServer::FaristolServer(LibraryOperations &library, Listener &listener, FaristolListenerSettings settings, FaristolServerPaths paths)
+    : library(library)
+    , listener(listener)
+    , settings(std::move(settings))
+    , paths(std::move(paths))
+    , credentials(this->paths.credentials)
+{
+}
+
+FaristolServer::~FaristolServer()
+{
+    stop();
+}
+
+QString FaristolServer::start()
+{
+    return start(settings);
+}
+
+QString FaristolServer::start(const FaristolListenerSettings &settings)
+{
+    if (running)
+        return {};
+    const auto error = listener.start(library, credentials, settings, paths);
+    running = error.isEmpty();
+    return error;
+}
+
+void FaristolServer::stop()
+{
+    if (running) {
+        running = false;
+        listener.stop();
+        credentials.clearTokens();
+    }
+}
+
+bool FaristolServer::isRunning() const
+{
+    return running;
+}
+
+FaristolClientCredentials &FaristolServer::clientCredentials()
+{
+    return credentials;
+}
+
+FaristolApiAccess FaristolServer::requestAccess(const QHttpHeaders &headers)
+{
+    return FaristolApiAccess(library, credentials, headers);
+}
+
+QVariantMap FaristolServer::createScopedClient(const QString &name, const QString &notebookId, QString &error)
+{
+    const auto *source = library.activeSource();
+    if (!source || !library.apiMetadataReady() || !library.notebooks()->has(notebookId)) {
+        error = QCoreApplication::translate("FaristolServer", "Select an available notebook for the client.");
+        return {};
+    }
+    return credentials.createClient(name, {source->mutationIdentity(), notebookId}, error);
+}
+
+FaristolHttpsListener::FaristolHttpsListener(MutationSink mutationSink)
+    : FaristolHttpsListener(std::move(mutationSink), McpClientResolver{})
+{
+}
+
+FaristolHttpsListener::FaristolHttpsListener(MutationSink mutationSink, McpClientResolver fixtureMcpClient)
+    : mutationSink(std::move(mutationSink))
+    , fixtureMcpClient(std::move(fixtureMcpClient))
+{
+}
+FaristolHttpsListener::FaristolHttpsListener(MutationSink mutationSink, FaristolMcpOAuth::Configuration oauthConfiguration)
+    : mutationSink(std::move(mutationSink))
+    , oauthConfiguration(std::move(oauthConfiguration))
+{
+}
+
+FaristolHttpsListener::~FaristolHttpsListener() = default;
+
+QString FaristolHttpsListener::start(LibraryOperations &library,
+                                     FaristolClientCredentials &credentials,
+                                     const FaristolListenerSettings &settings,
+                                     const FaristolServerPaths &paths)
+{
+    if (httpServer)
+        return {};
+
+    const auto &address = settings.address;
+    if (address.isNull() || address == QHostAddress::Any || address == QHostAddress::AnyIPv4 || address == QHostAddress::AnyIPv6 || address.isMulticast()
+        || address.isBroadcast()) {
+        return QCoreApplication::translate("FaristolServer", "Select a specific local address for the HTTPS listener.");
+    }
+    if (!QSslSocket::supportsSsl())
+        return QCoreApplication::translate("FaristolServer", "HTTPS is unavailable. Check that the Qt TLS backend is installed.");
+    static const auto filterInstalled = [] {
+        previousLogFilter.store(QLoggingCategory::installFilter(filterHttpLogs));
+        return true;
+    }();
+    Q_UNUSED(filterInstalled);
+    auto http = std::make_unique<QHttpServer>();
+    auto socket = std::make_unique<FaristolAttachmentIngress>();
+    auto *const ingress = socket.get();
+    auto *const context = http.get();
+    if (!http->route(QStringLiteral("/oauth/token"), QHttpServerRequest::Method::Post, context, [&credentials](const QHttpServerRequest &request) {
+            return credentials.exchange(request);
+        })) {
+        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS token endpoint.");
+    }
+    const auto read = [context, &library, &credentials, cursorKey = newCursorKey()](ReadRoute route, const QHttpServerRequest &request, QString id = {}) {
+        FaristolApiAccess access(library, credentials, request.headers());
+        const auto url = request.url();
+        // Keep query form decoding at the REST boundary. MCP receives literal JSON strings.
+        const QUrlQuery query(QString(url.query(QUrl::FullyEncoded)).replace(u'+', u"%20"_s));
+        return std::make_shared<LibraryRead>(context,
+                                             library,
+                                             std::move(access),
+                                             route,
+                                             std::move(id),
+                                             url.path(),
+                                             query.queryItems(QUrl::FullyDecoded),
+                                             cursorKey)
+            ->start()
+            .then([](LibraryReadResult result) {
+                return apiResponse(std::move(result.body), result.requestId, result.status, result.etag);
+            });
+    };
+    const auto get = QHttpServerRequest::Method::Get;
+    const auto download = [&library,
+                           &credentials](const QString &note, const QString &resource, const QHttpServerRequest &request, QHttpServerResponder &responder) {
+        downloadAttachment(FaristolApiAccess(library, credentials, request.headers()), note, resource, request, std::move(responder));
+    };
+    if (!http->route(u"/v1/notebooks"_s,
+                     get,
+                     context,
+                     [read](const QHttpServerRequest &request) {
+                         return read(ReadRoute::Roots, request);
+                     })
+        || !http->route(u"/v1/notebooks/<arg>"_s,
+                        get,
+                        context,
+                        [read](const QString &id, const QHttpServerRequest &request) {
+                            return read(ReadRoute::Notebook, request, id);
+                        })
+        || !http->route(u"/v1/notebooks/<arg>/contents"_s,
+                        get,
+                        context,
+                        [read](const QString &id, const QHttpServerRequest &request) {
+                            return read(ReadRoute::Contents, request, id);
+                        })
+        || !http->route(u"/v1/notes/<arg>"_s,
+                        get,
+                        context,
+                        [read](const QString &id, const QHttpServerRequest &request) {
+                            return read(ReadRoute::Note, request, id);
+                        })
+        || !http->route(u"/v1/notes/<arg>/attachments"_s,
+                        get,
+                        context,
+                        [read](const QString &id, const QHttpServerRequest &request) {
+                            return read(ReadRoute::Attachments, request, id);
+                        })
+        || !http->route(u"/v1/notes/<arg>/attachments/<arg>"_s, get, context, download)
+        || !http->route(u"/v1/search"_s,
+                        get,
+                        context,
+                        [read](const QHttpServerRequest &request) {
+                            return read(ReadRoute::Search, request);
+                        })
+        || !http->route(u"/v1/trash"_s, get, context, [read](const QHttpServerRequest &request) {
+               return read(ReadRoute::Trash, request);
+           })) {
+        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS library read endpoints.");
+    }
+    const auto write =
+        [&library, &credentials, sink = mutationSink](const QHttpServerRequest &request, bool notebook, std::optional<QString> id = std::nullopt) {
+            const FaristolApiAccess access(library, credentials, request.headers());
+            return mutateItem(library, access, access.clientId, sink, request, notebook, std::move(id));
+        };
+    const auto trash = [&library, &credentials, sink = mutationSink](bool notebook, bool restore) {
+        return [&library, &credentials, sink, notebook, restore](const QString &id, const QHttpServerRequest &request) {
+            const FaristolApiAccess access(library, credentials, request.headers());
+            return mutateTrash(access, access.clientId, sink, request, id, notebook, restore);
+        };
+    };
+    const auto post = QHttpServerRequest::Method::Post;
+    if (!http->route(u"/v1/notes/<arg>/trash"_s, post, context, trash(false, false))
+        || !http->route(u"/v1/notes/<arg>/restore"_s, post, context, trash(false, true))
+        || !http->route(u"/v1/notebooks/<arg>/trash"_s, post, context, trash(true, false))
+        || !http->route(u"/v1/notebooks/<arg>/restore"_s, post, context, trash(true, true))) {
+        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS trash endpoints.");
+    }
+    const auto writeAttachment =
+        [&library, &credentials, sink = mutationSink, ingress](const QString &note, const QString &resource, const QHttpServerRequest &request) {
+            const FaristolApiAccess access(library, credentials, request.headers());
+            auto upload = resource.isEmpty() ? ingress->takeUpload(request.remoteAddress(), request.remotePort()) : FaristolAttachmentIngress::Upload{};
+            return mutateAttachment(library, access, access.clientId, sink, request, note, resource, std::move(upload));
+        };
+    if (!http->route(u"/v1/notes"_s,
+                     QHttpServerRequest::Method::Post,
+                     context,
+                     [write](const QHttpServerRequest &request) {
+                         return write(request, false);
+                     })
+        || !http->route(u"/v1/notes/<arg>"_s,
+                        QHttpServerRequest::Method::Patch,
+                        context,
+                        [write](const QString &id, const QHttpServerRequest &request) {
+                            return write(request, false, id);
+                        })
+        || !http->route(u"/v1/notes/<arg>/attachments"_s,
+                        QHttpServerRequest::Method::Post,
+                        context,
+                        [writeAttachment](const QString &note, const QHttpServerRequest &request) {
+                            return writeAttachment(note, {}, request);
+                        })
+        || !http->route(u"/v1/notes/<arg>/attachments/<arg>"_s, QHttpServerRequest::Method::Delete, context, writeAttachment)
+        || !http->route(u"/v1/notebooks"_s,
+                        QHttpServerRequest::Method::Post,
+                        context,
+                        [write](const QHttpServerRequest &request) {
+                            return write(request, true);
+                        })
+        || !http->route(u"/v1/notebooks/<arg>"_s, QHttpServerRequest::Method::Patch, context, [write](const QString &id, const QHttpServerRequest &request) {
+               return write(request, true, id);
+           })) {
+        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS write endpoints.");
+    }
+    socket->setProxy(QNetworkProxy::NoProxy);
+    const auto url = httpsUrl(address, settings.port).toDisplayString();
+    if (!socket->listen(address, settings.port)) {
+        if (socket->serverError() == QAbstractSocket::AddressInUseError)
+            return QCoreApplication::translate("FaristolServer",
+                                               "Cannot listen on %1. Choose a different port "
+                                               "or stop the service using it.")
+                .arg(url);
+        return QCoreApplication::translate("FaristolServer",
+                                           "Cannot listen on %1. Check that the address is "
+                                           "available on this device. %2")
+            .arg(url, socket->errorString());
+    }
+    std::shared_ptr<FaristolMcpOAuth> oauth;
+    if (address.isLoopback() && (oauthConfiguration || fixtureMcpClient)) {
+        const auto origin = httpsUrl(socket->serverAddress(), socket->serverPort());
+        if (oauthConfiguration) {
+            if (!FaristolMcpOAuth::valid(*oauthConfiguration))
+                return QCoreApplication::translate("FaristolServer", "The local MCP client registration is incomplete.");
+            oauth = std::make_shared<FaristolMcpOAuth>(origin, *oauthConfiguration);
+            oauth->setEnabled(mcpEnabled);
+            if (!FaristolMcpOAuth::registerRoutes(*http, oauth))
+                return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP authorization endpoints.");
+        }
+        const McpClientResolver resolveClient = oauth ? McpClientResolver([oauth](const QHttpHeaders &headers) {
+            return oauth->authenticatedClient(headers);
+        })
+                                                      : fixtureMcpClient;
+        const auto budget = std::make_shared<McpReadBudget>();
+        if (!http->route(u"/mcp"_s,
+                         context,
+                         [origin, oauth, resolveClient, &library, context, cursorKey = newCursorKey(), budget](const QHttpServerRequest &request) {
+                             if (oauth && !oauth->enabled())
+                                 return QtFuture::makeReadyValueFuture(Response(HttpStatus::NotFound));
+                             const auto headers = request.headers();
+                             if (const auto status = faristolMcpHostStatus(headers, origin); status != HttpStatus::Ok)
+                                 return QtFuture::makeReadyValueFuture(Response(status));
+
+                             FaristolApiAccess access(library, [resolveClient, headers] {
+                                 return resolveClient(headers);
+                             });
+                             const auto admission = mcpAdmission(access.status());
+                             const auto challenge = oauth ? oauth->challenge(headers.contains(Header::Authorization)) : QByteArray("Bearer");
+                             const auto readTool = [&](FaristolMcpReadRequest call) {
+                                 if (!budget->admit())
+                                     return QtFuture::makeReadyValueFuture(
+                                         FaristolMcpReadResult{{{u"message"_s, u"The library is busy. Retry shortly."_s}}, HttpStatus::TooManyRequests});
+                                 const auto route = readRoute(call.operation);
+                                 // Scope the cursor to both the operation and its target notebook.
+                                 const QString path = QString::number(int(call.operation)) + u'/' + call.id;
+                                 return std::make_shared<LibraryRead>(context,
+                                                                      library,
+                                                                      std::move(access),
+                                                                      route,
+                                                                      std::move(call.id),
+                                                                      path,
+                                                                      std::move(call.parameters),
+                                                                      cursorKey,
+                                                                      QDeadlineTimer(30'000))
+                                     ->start()
+                                     .then([budget](LibraryReadResult result) {
+                                         --budget->running;
+                                         return FaristolMcpReadResult{std::move(result.body), result.status};
+                                     });
+                             };
+                             return handleFaristolMcp(request, admission, challenge, readTool);
+                         })) {
+            return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP endpoint.");
+        }
+    }
+    // Reserve the address before replacing its certificate. No connections are
+    // handed to the HTTP server until TLS has been configured and the socket has
+    // been bound.
+    auto tls = settings.tls;
+    if (const auto error = configureFaristolTls(address, paths, tls); !error.isEmpty())
+        return error;
+    // The ingress adapter frames HTTP/1 requests. Advertise the same protocol to TLS clients.
+    tls.setAllowedNextProtocols({QByteArrayLiteral("http/1.1")});
+    socket->setSslConfiguration(tls);
+    if (!http->bind(socket.get()))
+        return QCoreApplication::translate("FaristolServer", "Could not attach the HTTP server to %1.").arg(url);
+    // QHttpServer takes ownership of the bound QSslServer and its connections.
+    socket.release();
+    mcpOAuth = std::move(oauth);
+    httpServer = std::move(http);
+    return {};
+}
+
+void FaristolHttpsListener::stop()
+{
+    if (mcpOAuth)
+        mcpOAuth->revoke();
+    httpServer.reset();
+    mcpOAuth.reset();
+}
+
+QUrl FaristolHttpsListener::listeningUrl() const
+{
+    if (!httpServer)
+        return {};
+    const auto *socket = httpServer->servers().constFirst();
+    return httpsUrl(socket->serverAddress(), socket->serverPort());
+}
+
+QUrl FaristolHttpsListener::mcpUrl() const
+{
+    if (!mcpOAuth || !mcpOAuth->enabled())
+        return {};
+    auto url = listeningUrl();
+    url.setPath(u"/mcp"_s);
+    return url;
+}
+
+void FaristolHttpsListener::setMcpEnabled(bool enabled)
+{
+    mcpEnabled = enabled;
+    if (mcpOAuth)
+        mcpOAuth->setEnabled(enabled);
+}
+
+QJsonObject FaristolHttpsListener::connectionSettings() const
+{
+    if (!httpServer)
+        return {};
+    const auto *socket = static_cast<const QSslServer *>(httpServer->servers().constFirst());
+    const auto certificate = socket->sslConfiguration().localCertificate();
+    return {{QStringLiteral("url"), listeningUrl().toString(QUrl::FullyEncoded)}, {QStringLiteral("certificate"), QString::fromLatin1(certificate.toPem())}};
+}

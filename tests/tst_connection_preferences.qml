@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtCore
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 
 TestCase {
     id: test
@@ -16,9 +16,9 @@ TestCase {
     // qmllint enable unqualified
 
     property var win
-    readonly property string missingFolder: "/nonexistent/folio-sync-folder"
+    readonly property string missingFolder: "/nonexistent/faristol-sync-folder"
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     readonly property string noteId: "11111111111111111111111111111111"
     readonly property string folderId: "22222222222222222222222222222222"
@@ -54,7 +54,7 @@ TestCase {
     function test_storedFolderOpensAfterValidation() {
         const folder = existingFolder()
         fixture.setSetting("Connection/syncFolder", folder)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.librarySource, "folder")
         compare(win.problem, "")
@@ -65,7 +65,7 @@ TestCase {
 
     function test_missingStoredFolderShowsProblem() {
         fixture.setSetting("Connection/syncFolder", missingFolder)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.librarySource, "none")
         verify(win.problem.includes(missingFolder), win.problem)
@@ -78,7 +78,7 @@ TestCase {
 
     function test_relativeStoredFolderShowsProblem() {
         fixture.setSetting("Connection/syncFolder", "relative/folder")
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.librarySource, "none")
         verify(!!win.problem)
@@ -90,7 +90,7 @@ TestCase {
     }
 
     function test_chosenFolderIsStoredWithoutCredentials() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.librarySource, "none")
         const folder = existingFolder()
@@ -105,7 +105,7 @@ TestCase {
     }
 
     function test_rejectedFolderIsNotStored() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         verify(!win.openSyncFolder(missingFolder))
         compare(win.librarySource, "none")
@@ -179,12 +179,12 @@ TestCase {
         win = null
         wait(0)
         fixture.requests = []
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
     }
 
     function test_successfulConnectionRemembersPort() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(offeredPort(), 41184)
         submitConnection(fixture.port, token)
@@ -203,7 +203,7 @@ TestCase {
     // A connection that does not start from the dialog stores the port that answered, not the dialog's field.
     function test_connectionOutsideDialogRemembersRequestPort() {
         fixture.setSetting("Connection/port", 12345)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(offeredPort(), 12345)
         connectionDialog().close()
@@ -218,7 +218,7 @@ TestCase {
     }
 
     function test_failedConnectionOutsideDialogStoresNothing() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         failures.clear()
         service.connectLibrary(token, fixture.closedPort)
@@ -232,7 +232,7 @@ TestCase {
 
     function test_failedConnectionKeepsStoredPort() {
         fixture.setSetting("Connection/port", 12345)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(offeredPort(), 12345)
         submitConnection(fixture.closedPort, token)
@@ -250,7 +250,7 @@ TestCase {
     // QSettings reads an INI file back as strings after a real restart.
     function test_storedPortAsText() {
         fixture.setSetting("Connection/port", String(fixture.port))
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.connectedPort, fixture.port)
         compare(offeredPort(), fixture.port)
@@ -272,7 +272,7 @@ TestCase {
     function test_invalidStoredPortUsesDefault(data) {
         if (data.port !== undefined)
             fixture.setSetting("Connection/port", data.port)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.connectedPort, 41184)
         compare(offeredPort(), 41184)
@@ -280,7 +280,7 @@ TestCase {
     }
 
     function test_storeHoldsNoTokenOrHost() {
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         verify(win.openSyncFolder(existingFolder()))
         offeredPort()

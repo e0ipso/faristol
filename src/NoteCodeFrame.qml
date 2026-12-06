@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls as C
 import QtQuick.Layouts
 import org.kde.kirigami as K
-import com.canpicasoft.folio.markdown
+import com.canpicasoft.faristol.markdown
 
 // The parts of a code block that cannot be text formats: the fill, the accent rule, the language
 // label and Copy (JOPL-0165). The reader puts its code inside the frame. The editor draws a frame

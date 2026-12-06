@@ -1,6 +1,6 @@
 #pragma once
 
-#include "FolioClientCredentials.h"
+#include "FaristolClientCredentials.h"
 #include "LibrarySource.h"
 #include <QDateTime>
 #include <QHttpServer>
@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace FolioTest
+namespace FaristolTest
 {
 using namespace Qt::StringLiterals;
 
@@ -22,7 +22,7 @@ class ClipperFixture
 public:
     static inline const auto folderId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
 
-    bool start(FolioClientCredentials &credentials)
+    bool start(FaristolClientCredentials &credentials)
     {
         seedItem(u"folders"_s, folderId, {{parentKey, QString()}, {titleKey, u"Fixture notebook"_s}});
         auto *socket = new QTcpServer(&server);
@@ -186,4 +186,4 @@ private:
         });
     }
 };
-} // namespace FolioTest
+} // namespace FaristolTest

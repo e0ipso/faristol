@@ -23,7 +23,7 @@ class Library : public LibraryOperations
     Q_OBJECT
     // "none", "folder", "service" or "fixture".
     Q_PROPERTY(QString source READ source NOTIFY sourceChanged)
-    // The open sync folder uses end-to-end encryption, so Folio must not write to it.
+    // The open sync folder uses end-to-end encryption, so Faristol must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
     // A source is reading its library in the background (the sync folder, JOPL-0155). It stays
     // true until that library is ready or another library replaces it.
@@ -53,7 +53,7 @@ class Library : public LibraryOperations
     Q_PROPERTY(Library *scratchpad READ scratchpad CONSTANT)
 public:
     // `indexDirectory` holds the search index of each library, and its "library" folder the sync
-    // folders' metadata caches (JOPL-0211). Empty uses Folio's cache folder. Tests supply a
+    // folders' metadata caches (JOPL-0211). Empty uses Faristol's cache folder. Tests supply a
     // disposable directory that also isolates imported covers.
     explicit Library(Api *service, QObject *parent = nullptr, const QString &indexDirectory = QString());
 
@@ -84,7 +84,7 @@ public:
     Q_INVOKABLE void openFixture(const QVariantList &folders, const QVariantList &notes);
     // Validates the sync folder and, if it passes, makes it the open folder and reads its
     // notebooks and notes on a worker thread. They arrive after control returns to the event loop.
-    // Returns why Folio cannot open it, or an empty string. The folder is checked again before
+    // Returns why Faristol cannot open it, or an empty string. The folder is checked again before
     // every save.
     Q_INVOKABLE QString openSyncFolder(const QString &path);
 
@@ -107,7 +107,7 @@ public:
     // Attach file: stores the local file `file`, a dropped file:// URL, as a new resource of the
     // open library. Emits resourceCreated(requestId, {id, title, mime}) or resourceCreateFailed
     // with the same request ID, never before control returns to the event loop. A library that
-    // Folio does not write to, a folder, and a file larger than maxResourceSize are refused.
+    // Faristol does not write to, a folder, and a file larger than maxResourceSize are refused.
     Q_INVOKABLE void attachFile(const QUrl &file, int requestId);
     // Delete unlinked resource: deletes the resource `id` that attachFile stored in the open library
     // since it opened, unless a note links it (see LibrarySource::deleteUnlinkedResource). Emits
@@ -115,7 +115,7 @@ public:
     // resource stays.
     Q_INVOKABLE void deleteUnlinkedResource(const QString &id);
     // Delete pending resource: deletes the resource `id` that attachFile stored in the open library
-    // in an earlier session, or earlier in this one, and that Folio could not delete then
+    // in an earlier session, or earlier in this one, and that Faristol could not delete then
     // (JOPL-0196). The source applies the same guards as deleteUnlinkedResource, so a resource that
     // a note links stays. `note` is the unconfirmed note of the import that stored the resource, as
     // unconfirmedNote gave it then, or empty: while that note exists, the resource stays
@@ -182,7 +182,7 @@ private:
     QString resourceKey(const LibrarySource *source, const QString &id) const;
     void refuseAttach(int requestId, const QString &reason);
     // Asks the active source to delete the resource `id`, or answers false when `allowed` is false
-    // or Folio cannot write to the open library.
+    // or Faristol cannot write to the open library.
     void deleteResource(const QString &id, const QString &earlierNote, bool allowed);
     void settleResource(LibrarySource *source, const QString &id, const QVariantMap &entry);
     // The resourceChanged entry for a resource loaded into memory.

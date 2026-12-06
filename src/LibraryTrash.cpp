@@ -1,5 +1,5 @@
 #include "ApiCreateJournal.h"
-#include "FolioTrashTree.h"
+#include "FaristolTrashTree.h"
 #include "LibraryOperations.h"
 #include <QCborValue>
 #include <QCryptographicHash>
@@ -36,7 +36,7 @@ public:
         , authorize(std::move(authorize))
         , done(std::move(done))
         , request(std::move(request))
-        , itemKey(FolioTrashTree::key(this->write.notebook, this->write.id))
+        , itemKey(FaristolTrashTree::key(this->write.notebook, this->write.id))
     {
     }
 
@@ -72,7 +72,7 @@ private:
     QPointer<LibrarySource> source;
     LibrarySource::StillCurrent current;
     MutationDone settled;
-    std::optional<FolioTrashTree> tree;
+    std::optional<FaristolTrashTree> tree;
     QStringList items;
     QMap<QString, qint64> missingMembers;
     QList<Step> steps;
@@ -96,7 +96,7 @@ private:
         if (!access.writable)
             return started && !replay ? Status::RecoveryRequired : Status::PermissionDenied;
         for (const auto &key : items) {
-            if (!tree->visible(access.root, key) || (!replay && !FolioTrashTree::writable(tree->item(key))))
+            if (!tree->visible(access.root, key) || (!replay && !FaristolTrashTree::writable(tree->item(key))))
                 return started && !replay ? Status::RecoveryRequired : (key == itemKey ? Status::ReadOnly : Status::PermissionDenied);
         }
         if (write.restore && (!noop || write.parent) && !replay) {
@@ -107,7 +107,7 @@ private:
         if (started && !replay && !access.root.isEmpty() && !plan.value(u"sourcePath"_s).toStringList().contains(access.root))
             return Status::RecoveryRequired;
         const auto responseParent = request.record.outcome.value(u"responseParent"_s).toString();
-        if (replay && !responseParent.isEmpty() && !tree->visible(access.root, FolioTrashTree::key(true, responseParent)))
+        if (replay && !responseParent.isEmpty() && !tree->visible(access.root, FaristolTrashTree::key(true, responseParent)))
             return Status::PermissionDenied;
         return Status::Confirmed;
     }
@@ -145,8 +145,8 @@ private:
             if (!progress)
                 return reply(Status::BackendUnavailable);
             for (const auto &value : plan.value(trashSteps).toList()) {
-                auto step = FolioTrashTree::decode(value.toMap());
-                const auto key = FolioTrashTree::key(step.notebook, step.id);
+                auto step = FaristolTrashTree::decode(value.toMap());
+                const auto key = FaristolTrashTree::key(step.notebook, step.id);
                 step.confirmed = progress->value(key);
                 items.append(key);
                 if (!replay && write.restore && !rows.completeTrashInventory && tree->item(key).isEmpty())
@@ -154,7 +154,7 @@ private:
                 steps.append(std::move(step));
             }
         } else {
-            const bool trashed = FolioTrashTree::trashed(item);
+            const bool trashed = FaristolTrashTree::trashed(item);
             noop = write.restore != trashed;
             if (noop && write.restore && write.parent && *write.parent != parent)
                 return reply(Status::InvalidParent);
@@ -199,7 +199,7 @@ private:
         const auto key = missingMembers.firstKey();
         const auto stamp = missingMembers.take(key);
         const auto self = shared_from_this();
-        source->readTrashMember(FolioTrashTree::notebook(key), FolioTrashTree::id(key), current, [self, stamp](LibrarySource::WriteResult result) {
+        source->readTrashMember(FaristolTrashTree::notebook(key), FaristolTrashTree::id(key), current, [self, stamp](LibrarySource::WriteResult result) {
             if (!self->owner)
                 return;
             if (!self->current() || result.status == Status::LibraryChanged)
@@ -260,8 +260,8 @@ private:
                     || existing.value(u"destinationPath"_s).toStringList().contains(write.id)))
                 return Status::WriteUnconfirmed;
             for (const auto &value : existing.value(trashSteps).toList()) {
-                const auto step = FolioTrashTree::decode(value.toMap());
-                const auto key = FolioTrashTree::key(step.notebook, step.id);
+                const auto step = FaristolTrashTree::decode(value.toMap());
+                const auto key = FaristolTrashTree::key(step.notebook, step.id);
                 if (key == itemKey || wanted.contains(key)
                     || (step.notebook && (tree->itemPath(itemKey).contains(step.id) || tree->path(destination).contains(step.id))))
                     return Status::WriteUnconfirmed;
@@ -279,7 +279,7 @@ private:
 
         const auto key = noop ? itemKey : items.at(position);
         const auto self = shared_from_this();
-        source->readTrashItem(FolioTrashTree::notebook(key), FolioTrashTree::id(key), current, [self, key](LibrarySource::WriteResult result) {
+        source->readTrashItem(FaristolTrashTree::notebook(key), FaristolTrashTree::id(key), current, [self, key](LibrarySource::WriteResult result) {
             if (self->owner)
                 self->planned(key, std::move(result));
         });
@@ -301,14 +301,14 @@ private:
             resultTag = etag;
             return admit();
         }
-        if (!FolioTrashTree::writable(result.note))
+        if (!FaristolTrashTree::writable(result.note))
             return reply(key == itemKey ? Status::ReadOnly : Status::PermissionDenied);
         const auto lastUpdated = std::max(result.note.value(u"updated_time"_s).toLongLong(), result.note.value(u"user_updated_time"_s).toLongLong());
         if (lastUpdated >= 8640000000000000LL)
             return reply(Status::InvalidState);
         const auto stamp = std::max(QDateTime::currentMSecsSinceEpoch(), lastUpdated + 1);
-        Step step{FolioTrashTree::notebook(key),
-                  FolioTrashTree::id(key),
+        Step step{FaristolTrashTree::notebook(key),
+                  FaristolTrashTree::id(key),
                   parent,
                   key == itemKey ? destination : parent,
                   write.restore ? 0 : stamp,
@@ -334,11 +334,11 @@ private:
             return reply(Status::InvalidState);
         QVariantList saved;
         for (const auto &step : std::as_const(steps))
-            saved.append(FolioTrashTree::encode(step));
+            saved.append(FaristolTrashTree::encode(step));
         plan.insert(trashSteps, saved);
         plan.insert(u"revision"_s, resultTag);
         // The per-request lock also covers replay. A short library lock keeps
-        // overlap detection and publication together across Folio processes.
+        // overlap detection and publication together across Faristol processes.
         {
             const auto libraryKey = QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex();
             const auto admission = owner->createJournal->lock("trash-" + libraryKey);
@@ -369,7 +369,7 @@ private:
         if (!step.confirmed.isEmpty())
             return true;
         step.confirmed = LibrarySource::noteETag(row);
-        return owner->createJournal->recordTrashStep(request.key, FolioTrashTree::key(step.notebook, step.id), step.confirmed);
+        return owner->createJournal->recordTrashStep(request.key, FaristolTrashTree::key(step.notebook, step.id), step.confirmed);
     }
 
     void execute()
@@ -400,7 +400,7 @@ private:
         }
         position = 0;
         // Inspect every revision before resuming any write, even if a later item
-        // is the one that changed outside Folio.
+        // is the one that changed outside Faristol.
         inspectStep(false);
     }
 
@@ -612,7 +612,7 @@ LibrarySource::WriteStatus LibraryOperations::pendingTrash(const QString &root, 
         const auto steps = plan.value(trashSteps).toList();
         QHash<QString, QString> folderParents;
         for (const auto &value : steps) {
-            const auto step = FolioTrashTree::decode(value.toMap());
+            const auto step = FaristolTrashTree::decode(value.toMap());
             if (step.notebook)
                 folderParents.insert(step.id, step.originalParent);
         }
@@ -629,7 +629,7 @@ LibrarySource::WriteStatus LibraryOperations::pendingTrash(const QString &root, 
         const bool readsItem = intersection == TrashIntersection::Notebook || intersection == TrashIntersection::Note;
         const bool readsFolder = intersection == TrashIntersection::Notebook;
         for (const auto &value : steps) {
-            const auto step = FolioTrashTree::decode(value.toMap());
+            const auto step = FaristolTrashTree::decode(value.toMap());
             const bool visible = !scopedBelow || includes(step.notebook ? step.id : step.originalParent);
             if (!visible)
                 continue;

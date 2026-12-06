@@ -3,7 +3,7 @@
 #include <QVariantList>
 #include <functional>
 
-// A search that a library source runs on its own service instead of in Folio's index (JOPL-0213).
+// A search that a library source runs on its own service instead of in Faristol's index (JOPL-0213).
 // SearchIndex routes the window's searches to it while that source's library is open, and makes
 // the excerpts from the rows it returns.
 class RemoteSearch

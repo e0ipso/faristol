@@ -32,7 +32,7 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-const auto attachmentDirectoryPrefix = u"joplin-folio-attachments-"_s;
+const auto attachmentDirectoryPrefix = u"faristol-attachments-"_s;
 
 QString coverStorage(const QString &directory)
 {
@@ -182,13 +182,13 @@ QVariantMap Library::importCoverImage(const QUrl &file)
     reader.setAutoTransform(true);
     const auto image = reader.read();
     if (image.isNull())
-        return failure(tr("Folio could not read this cover image."));
+        return failure(tr("Faristol could not read this cover image."));
     if (coverDirectory.isEmpty() || !QDir().mkpath(coverDirectory))
-        return failure(tr("Folio could not create the cover folder."));
+        return failure(tr("Faristol could not create the cover folder."));
     const auto name = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QSaveFile output(QDir(coverDirectory).filePath(name + u".png"_s));
     if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG") || !output.commit())
-        return failure(tr("Folio could not save the cover image."));
+        return failure(tr("Faristol could not save the cover image."));
     const QString id = u"image:"_s + name;
     return {{u"id"_s, id}};
 }
@@ -362,7 +362,7 @@ QVariantMap Library::readyResource(const QString &id, const QVariantMap &resourc
     const auto title = resource.value(u"title"_s).toString();
     const auto data = resource.value(u"data"_s).toByteArray();
     if (LibrarySource::readsIntoMemory(mime)) {
-        // An image that Folio cannot decode shows as a card, so it has the details of one too (JOPL-0190).
+        // An image that Faristol cannot decode shows as a card, so it has the details of one too (JOPL-0190).
         QVariantMap entry = fileDetails(mime, data.size());
         entry.insert({{u"state"_s, u"ready"_s},
                       {u"kind"_s, u"image"_s},
@@ -398,12 +398,12 @@ QVariantMap Library::fileDetails(const QString &mime, qint64 size)
 
 QVariantMap Library::copyFailure(const QString &title)
 {
-    return {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, tr("Folio cannot make a copy of this attachment to show it.")}};
+    return {{u"state"_s, u"failed"_s}, {u"title"_s, title}, {u"reason"_s, tr("Faristol cannot make a copy of this attachment to show it.")}};
 }
 
 QVariantMap Library::attachmentEntry(const QString &path, const QString &title, const QString &mime)
 {
-    // The copy is for viewing: Folio never reads it back into the library.
+    // The copy is for viewing: Faristol never reads it back into the library.
     QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadUser);
     QVariantMap entry = fileDetails(mime, QFileInfo(path).size());
     entry.insert({{u"state"_s, u"ready"_s},
@@ -545,11 +545,12 @@ void Library::refuseAttach(int requestId, const QString &reason)
 void Library::attachFile(const QUrl &file, int requestId)
 {
     if (!activeSource()) {
-        refuseAttach(requestId, tr("No library is open, so Folio cannot attach this file."));
+        refuseAttach(requestId, tr("No library is open, so Faristol cannot attach this file."));
         return;
     }
     if (syncFolderReadOnly()) {
-        refuseAttach(requestId, tr("This sync folder uses end-to-end encryption, so Folio cannot add attachments to it. Attach the file in Joplin Desktop."));
+        refuseAttach(requestId,
+                     tr("This sync folder uses end-to-end encryption, so Faristol cannot add attachments to it. Attach the file in Joplin Desktop."));
         return;
     }
     // The folder may have changed since it was opened, for example after a Joplin sync.
@@ -562,17 +563,17 @@ void Library::attachFile(const QUrl &file, int requestId)
     const QFileInfo info(file.isLocalFile() ? file.toLocalFile() : QString());
     const auto name = info.fileName();
     if (!file.isLocalFile() || !info.isFile()) {
-        refuseAttach(requestId, tr("Folio can attach only files from this computer, not folders or web links."));
+        refuseAttach(requestId, tr("Faristol can attach only files from this computer, not folders or web links."));
         return;
     }
     if (info.size() > LibrarySource::maxResourceSize) {
-        refuseAttach(requestId, tr("“%1” is larger than 32 MB, so Folio cannot attach it. Attach it in Joplin Desktop.").arg(name));
+        refuseAttach(requestId, tr("“%1” is larger than 32 MB, so Faristol cannot attach it. Attach it in Joplin Desktop.").arg(name));
         return;
     }
     QFile input(info.absoluteFilePath());
     const auto data = input.open(QIODevice::ReadOnly) ? input.read(LibrarySource::maxResourceSize + 1) : QByteArray();
     if (input.error() != QFileDevice::NoError || data.size() != info.size()) {
-        refuseAttach(requestId, tr("Folio could not read “%1”.").arg(name));
+        refuseAttach(requestId, tr("Faristol could not read “%1”.").arg(name));
         return;
     }
     const auto mime = QMimeDatabase().mimeTypeForFileNameAndData(name, data);
@@ -727,7 +728,7 @@ QString Library::createChildNotebook(const QString &parentId, const QString &tit
     const auto libraryId = mutationLibraryId();
     const auto finished = [this, requestId](ApiCreateResult result) {
         if (result.status != Status::Confirmed && result.reason.isEmpty())
-            result.reason = tr("Folio could not create the notebook.");
+            result.reason = tr("Faristol could not create the notebook.");
         Q_EMIT notebookCreateFinished(requestId, result.reason, result.status == Status::WriteUnconfirmed);
     };
     // The local desktop has its own journal namespace. API client IDs are generated UUIDs.

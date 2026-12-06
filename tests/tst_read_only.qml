@@ -1,10 +1,10 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
-// A note that Folio cannot edit says why, and offers Open in Joplin where the handoff works (JOPL-0137).
+// A note that Faristol cannot edit says why, and offers Open in Joplin where the handoff works (JOPL-0137).
 TestCase {
     id: test
     name: "ReadOnly"
@@ -20,7 +20,7 @@ TestCase {
     readonly property string noteId: "11111111111111111111111111111111"
     readonly property string folderId: "22222222222222222222222222222222"
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     function init() {
         fixture.clearSettings()
@@ -60,7 +60,7 @@ TestCase {
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, overrides, [], false)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
@@ -71,15 +71,15 @@ TestCase {
     function test_serviceReasons_data() {
         return [
             {tag: "html", overrides: {markup_language: 2}, reason: "html",
-             text: "This is an HTML note. Folio edits Markdown notes only."},
+             text: "This is an HTML note. Faristol edits Markdown notes only."},
             {tag: "shared", overrides: {share_id: "share-1"}, reason: "shared",
-             text: "This note is shared. Folio does not edit shared notes."},
+             text: "This note is shared. Faristol does not edit shared notes."},
             {tag: "trash", overrides: {deleted_time: 1711972900000}, reason: "trash",
              text: "This note is in the trash. Restore it in Joplin to edit it."},
             {tag: "encrypted", overrides: {encryption_applied: 1}, reason: "encrypted",
-             text: "This note is encrypted or locked, so Folio cannot show or edit it."},
+             text: "This note is encrypted or locked, so Faristol cannot show or edit it."},
             {tag: "locked", overrides: {is_locked: 1}, reason: "encrypted",
-             text: "This note is encrypted or locked, so Folio cannot show or edit it."}
+             text: "This note is encrypted or locked, so Faristol cannot show or edit it."}
         ]
     }
 
@@ -119,14 +119,14 @@ TestCase {
     function test_sampleLibraryHasNoHandoff() {
         const html = {id: "html-sample", parent_id: "foss", title: "Clipped page", body: "<p>Ferry</p>",
                       updated_time: 1716897780000, markup_language: 2}
-        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: [html].concat(Sample.notes())})
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: [html].concat(Sample.notes())})
         verify(win)
         win.openNoteInNotebook(win.notes.rows().find(note => note.id === "html-sample"))
         tryVerify(() => win.current?.id === "html-sample")
         compare(win.current.read_only_reason, "html")
         const notice = control("readOnlyNotice")
         verify(notice.visible)
-        compare(notice.text, "This is an HTML note. Folio edits Markdown notes only.")
+        compare(notice.text, "This is an HTML note. Faristol edits Markdown notes only.")
         verify(!notice.actions[0].visible, "The sample library has no Joplin handoff")
     }
 }

@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as C
 import org.kde.kirigami as K
-import com.canpicasoft.folio.markdown
+import com.canpicasoft.faristol.markdown
 import "NoteLink.js" as NoteLink
 
 // Edits a Markdown note body as formatted text: headings, emphasis, lists, links, code and tables
@@ -557,7 +557,7 @@ FocusScope {
         enabled: editor.enabled
         onReveal: (start, end) => editor.reveal(start, end)
     }
-    // Takes files from the file manager, and notes from Folio's note lists (NoteDragSource), which
+    // Takes files from the file manager, and notes from Faristol's note lists (NoteDragSource), which
     // become links. Text and other data keep the text area's own handling.
     DropArea {
         id: dropArea

@@ -6,8 +6,8 @@
 #
 #   run-large-library.sh BENCH_BINARY [SCALE [SEED]]
 #
-# SCALE 1 (the default) is 100,000 notes and 2 GB of Markdown; FOLIO_BENCH_SCALE also sets it.
-# FOLIO_BENCH_STEP_LIMIT is the longest wait for one measured step, in seconds (default 1800).
+# SCALE 1 (the default) is 100,000 notes and 2 GB of Markdown; FARISTOL_BENCH_SCALE also sets it.
+# FARISTOL_BENCH_STEP_LIMIT is the longest wait for one measured step, in seconds (default 1800).
 set -eu
 
 if [ $# -lt 1 ] || [ $# -gt 3 ]; then
@@ -15,11 +15,11 @@ if [ $# -lt 1 ] || [ $# -gt 3 ]; then
     exit 2
 fi
 bench=$1
-scale=${2:-${FOLIO_BENCH_SCALE:-1}}
+scale=${2:-${FARISTOL_BENCH_SCALE:-1}}
 seed=${3:-207}
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/folio-large-library.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/faristol-large-library.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT TERM
 
@@ -33,7 +33,7 @@ printf '%s\n' '{"screens": [{"name": "bench", "x": 0, "y": 0, "width": 1920, "he
 
 status=0
 # TMPDIR keeps the harness settings in the work directory, so they go with it.
-TMPDIR="$work" FOLIO_BENCH_LIBRARY="$work/library" QT_QPA_PLATFORM="offscreen:configfile=$work/screen.json" \
+TMPDIR="$work" FARISTOL_BENCH_LIBRARY="$work/library" QT_QPA_PLATFORM="offscreen:configfile=$work/screen.json" \
     QT_QUICK_BACKEND=software \
     QT_QUICK_CONTROLS_STYLE=org.kde.desktop QSG_RENDER_LOOP=basic \
     "$bench" -input "$here/tst_large_library.qml" || status=$?

@@ -17,15 +17,15 @@ kk_relates_to:
 kk_depends_on: []
 kk_confidence: medium
 ---
-Folio deletes a resource that it stored, such as the images of a failed Word import, only when no note links it. Each library source checks this itself:
+Faristol deletes a resource that it stored, such as the images of a failed Word import, only when no note links it. Each library source checks this itself:
 
-- Joplin service (`Api::deleteUnlinkedResource` in `src/Api.cpp`): first `GET /notes/:id` for the create that Folio could not confirm (only a 404 lets the delete go on), then `GET /resources/:id/notes`, then `DELETE /resources/:id`. `/resources/:id/notes` lists only the links that Joplin has indexed, and Joplin indexes them after the note is saved, so it is only a second guard. The unconfirmed-note check is the first guard.
+- Joplin service (`Api::deleteUnlinkedResource` in `src/Api.cpp`): first `GET /notes/:id` for the create that Faristol could not confirm (only a 404 lets the delete go on), then `GET /resources/:id/notes`, then `DELETE /resources/:id`. `/resources/:id/notes` lists only the links that Joplin has indexed, and Joplin indexes them after the note is saved, so it is only a second guard. The unconfirmed-note check is the first guard.
 - Sync folder (`SyncFolderSource::removeResource`): refuses when the unconfirmed note file `<id>.md` exists or a loaded note body contains `:/<id>`. It removes the resource item `<id>.md` before the blob `.resource/<id>`, so no client reads an item whose blob is already gone. Joplin reads the missing item file as a deleted resource on its next sync.
 - Sample library: refuses when a note links the resource.
 
 Add the same guards to any new source or delete path.
 
-A delete that fails or never answers (for example when Folio quits) is retried once. `src/Main.qml` puts each entry in the `PendingDeletes` settings category before the request, keyed like Resume (`resumeKey`), as `<resource>` or `<resource>:<note>` where `<note>` is the import's unconfirmed note (JOPL-0196, JOPL-0201). On the next load of that library, `Library::deletePendingResource` checks the note again (a 404 from the service, or no `<note>.md` in the sync folder) before the linked-notes check. After that one retry the entry is dropped, whether the delete succeeded or not.
+A delete that fails or never answers (for example when Faristol quits) is retried once. `src/Main.qml` puts each entry in the `PendingDeletes` settings category before the request, keyed like Resume (`resumeKey`), as `<resource>` or `<resource>:<note>` where `<note>` is the import's unconfirmed note (JOPL-0196, JOPL-0201). On the next load of that library, `Library::deletePendingResource` checks the note again (a 404 from the service, or no `<note>.md` in the sync folder) before the linked-notes check. After that one retry the entry is dropped, whether the delete succeeded or not.
 
 <!-- kk:related:start -->
 # Related

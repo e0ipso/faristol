@@ -1,4 +1,4 @@
-#include "FolioServer.h"
+#include "FaristolServer.h"
 #include "LibraryOperations.h"
 #include "SyncFolderSource.h"
 #include "SyncTarget.h"
@@ -17,10 +17,10 @@ namespace
 {
 // Exercise the shared server lifecycle on a real loopback socket. Production HTTP
 // and TLS handling will supply a separate listener.
-class LoopbackListener : public FolioServer::Listener
+class LoopbackListener : public FaristolServer::Listener
 {
 public:
-    QString start(LibraryOperations &library, FolioClientCredentials &, const FolioListenerSettings &settings, const FolioServerPaths &paths) override
+    QString start(LibraryOperations &library, FaristolClientCredentials &, const FaristolListenerSettings &settings, const FaristolServerPaths &paths) override
     {
         if (!socket.listen(settings.address, settings.port))
             return socket.errorString();
@@ -36,7 +36,7 @@ public:
 
     QTcpServer socket;
     LibraryOperations *operations = nullptr;
-    FolioServerPaths statePaths;
+    FaristolServerPaths statePaths;
 };
 
 bool writeFile(const QString &path, const QByteArray &content)
@@ -74,8 +74,8 @@ void LibraryTest::browseSearchAndEdit()
     {
         SyncFolderSource source;
         LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
-        const FolioServerPaths paths{root.filePath(u"clients.json"_s), root.filePath(u"certificate.pem"_s), root.filePath(u"key.pem"_s)};
-        FolioServer server(library, listener, {QHostAddress::LocalHost, 0}, paths);
+        const FaristolServerPaths paths{root.filePath(u"clients.json"_s), root.filePath(u"certificate.pem"_s), root.filePath(u"key.pem"_s)};
+        FaristolServer server(library, listener, {QHostAddress::LocalHost, 0}, paths);
         QVERIFY(!listener.socket.isListening());
         QCOMPARE(server.start(), QString());
         QVERIFY(server.isRunning());

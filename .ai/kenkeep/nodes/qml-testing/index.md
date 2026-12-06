@@ -68,7 +68,7 @@ _None._
 - Open [**Wait for layout and read fresh values in QML tests**](practice-wait-for-layout-and-fresh-values-in-qml-tests.md) — Call waitForPolish(win) before clicking a control, and use tryVerify with a fresh read when the property is reassigned.
 ### #settings
 - Open [**Store a typed SpinBox value when editing finishes**](../qml-ui/practice-store-typed-spinbox-values-when-editing-finishes.md) — The KDE desktop SpinBox applies each typed prefix as its value; store typed values on editingFinished.
-- Open [**Read and write stored Folio settings with value() and setValue()**](../qml-ui/practice-read-and-write-folio-settings-explicitly.md) — Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values.
+- Open [**Read and write stored Faristol settings with value() and setValue()**](../qml-ui/practice-read-and-write-faristol-settings-explicitly.md) — Stored preferences use Settings value()/setValue(); declared Settings properties write defaults back and erase stored values.
 - Open [**Build FormCard settings rows from AbstractFormDelegate with real controls**](../qml-ui/practice-build-formcard-settings-rows-from-abstractformdelegate.md) — Stock FormCard spin/combo delegates leave the control unnamed; Setting rows hold real named controls.
 ### #shortcuts
 - Open [**QML tests run on Qt's offscreen platform**](map-qml-tests-run-on-the-offscreen-platform.md) — ctest runs QML tests with QT_QPA_PLATFORM=offscreen: an 800 x 800 px screen, and StandardKey.Preferences is not KDE's Configure key.

@@ -60,31 +60,31 @@ jobs:
         id: image
         env:
           INPUTS: ${{ hashFiles('packaging/ci/kubuntu.Dockerfile', 'tools/clang-format.txt', 'tools/shellcheck.txt') }}
-        run: echo "key=folio-ci-$INPUTS" >> "$GITHUB_OUTPUT"
+        run: echo "key=faristol-ci-$INPUTS" >> "$GITHUB_OUTPUT"
       - id: restore-image
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ runner.temp }}/folio-ci.tar
+          path: ${{ runner.temp }}/faristol-ci.tar
           key: ${{ steps.image.outputs.key }}
       - name: Load the CI image
         if: steps.restore-image.outputs.cache-hit == 'true'
-        run: docker load --input "$RUNNER_TEMP/folio-ci.tar"
+        run: docker load --input "$RUNNER_TEMP/faristol-ci.tar"
       - name: Build the CI image
         if: steps.restore-image.outputs.cache-hit != 'true'
         run: |
-          docker build --file packaging/ci/kubuntu.Dockerfile --tag folio-ci tools
-          docker save --output "$RUNNER_TEMP/folio-ci.tar" folio-ci
+          docker build --file packaging/ci/kubuntu.Dockerfile --tag faristol-ci tools
+          docker save --output "$RUNNER_TEMP/faristol-ci.tar" faristol-ci
       - name: Save the CI image
         if: steps.restore-image.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ runner.temp }}/folio-ci.tar
+          path: ${{ runner.temp }}/faristol-ci.tar
           key: ${{ steps.image.outputs.key }}
 
       - name: Identify the desktop compiler image
         id: compiler-image
         run: |
-          id="$(docker image inspect --format '{{.Id}}' folio-ci)"
+          id="$(docker image inspect --format '{{.Id}}' faristol-ci)"
           echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: Restore desktop compiler cache
         id: restore-compiler
@@ -105,17 +105,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/compiler-cache"
           docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" \
             --volume "$RUNNER_TEMP/compiler-cache:/compiler-cache" \
-            --env FOLIO_COMPILER_CACHE_DIR=/compiler-cache --env CTEST_PARALLEL_LEVEL \
-            folio-ci sh -eu -c '
+            --env FARISTOL_COMPILER_CACHE_DIR=/compiler-cache --env CTEST_PARALLEL_LEVEL \
+            faristol-ci sh -eu -c '
               uid=$1
               gid=$2
               shift 2
               # D-Bus needs a passwd entry for the process UID inside the container.
               if ! getent group "$gid" >/dev/null; then
-                groupadd --gid "$gid" folio-ci
+                groupadd --gid "$gid" faristol-ci
               fi
               if ! getent passwd "$uid" >/dev/null; then
-                useradd --uid "$uid" --gid "$gid" --no-create-home folio-ci
+                useradd --uid "$uid" --gid "$gid" --no-create-home faristol-ci
               fi
               exec setpriv --reuid "$uid" --regid "$gid" --clear-groups "$@"
             ' sh "$(id -u)" "$(id -g)" packaging/ci/check.sh
@@ -190,13 +190,13 @@ jobs:
         id: images
         run: |
           refresh="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%G-W%V)"
-          echo "FOLIO_PACKAGE_REFRESH=$refresh" >> "$GITHUB_ENV"
-          echo "id=$(FOLIO_PACKAGE_REFRESH="$refresh" packaging/scripts/image-id.sh "$FORMAT")" >> "$GITHUB_OUTPUT"
+          echo "FARISTOL_PACKAGE_REFRESH=$refresh" >> "$GITHUB_ENV"
+          echo "id=$(FARISTOL_PACKAGE_REFRESH="$refresh" packaging/scripts/image-id.sh "$FORMAT")" >> "$GITHUB_OUTPUT"
       - id: restore-images
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/package-images.tar.zst
-          key: folio-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
+          key: faristol-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
       - name: Load the package images
         if: steps.restore-images.outputs.cache-hit == 'true'
         run: zstd -dc "$RUNNER_TEMP/package-images.tar.zst" | docker load
@@ -214,7 +214,7 @@ jobs:
 
       - name: Build, test, package and check
         env:
-          FOLIO_COMPILER_CACHE: ${{ runner.temp }}/compiler-cache
+          FARISTOL_COMPILER_CACHE: ${{ runner.temp }}/compiler-cache
           CTEST_PARALLEL_LEVEL: '2'
         run: >-
           packaging/scripts/container-check.sh --format "$FORMAT" --version "$VERSION"
@@ -223,13 +223,13 @@ jobs:
       - name: Save the package images
         if: steps.restore-images.outputs.cache-hit != 'true'
         run: >-
-          docker save "folio-package:$FORMAT-target" "folio-package:$FORMAT-build"
+          docker save "faristol-package:$FORMAT-target" "faristol-package:$FORMAT-build"
           | zstd -T0 -3 -o "$RUNNER_TEMP/package-images.tar.zst"
       - if: steps.restore-images.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ runner.temp }}/package-images.tar.zst
-          key: folio-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
+          key: faristol-package-${{ matrix.format }}-${{ steps.images.outputs.id }}
 
       - name: Save package compiler cache
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -253,7 +253,7 @@ jobs:
       - if: needs.select.outputs.publish == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: folio-release-${{ matrix.format }}
+          name: faristol-release-${{ matrix.format }}
           path: ${{ runner.temp }}/packages/
           if-no-files-found: error
           retention-days: 3
@@ -311,7 +311,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: folio-release-*
+          pattern: faristol-release-*
           merge-multiple: true
           path: out/release
       - name: Verify the packages from this run
@@ -325,5 +325,5 @@ jobs:
       - name: Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FOLIO_RELEASE_VERSION: ${{ needs.select.outputs.version }}
+          FARISTOL_RELEASE_VERSION: ${{ needs.select.outputs.version }}
         run: npx --no -- semantic-release

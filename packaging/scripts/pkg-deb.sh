@@ -3,17 +3,17 @@
 # functions that packaging/scripts/build-package.sh describes, and runs nothing.
 
 # pkg_extra: the payload paths the distribution adds, as an ERE.
-pkg_extra() { echo '^usr/share/doc/joplin-folio/'; }
+pkg_extra() { echo '^usr/share/doc/faristol/'; }
 
 # pkg_build SOURCE VERSION STYLED FILENAME JOBS
 pkg_build() {
     local source=$1 version=$2 styled=$3 filename=$4 jobs=$5 date
     cp -r -- "$source/packaging/debian" "$source/debian"
     date=$(date -R -u ${SOURCE_DATE_EPOCH:+-d "@$SOURCE_DATE_EPOCH"})
-    printf '%s\n' "joplin-folio ($styled) unstable; urgency=medium" '' "  * Release $version." '' \
-        " -- Joplin Folio contributors <contributors@example.invalid>  $date" > "$source/debian/changelog"
-    (cd "$source" && FOLIO_VERSION=$version DEB_BUILD_OPTIONS="parallel=$jobs" dpkg-buildpackage -b -us -uc) || return
-    mv -- "$source/../joplin-folio_${styled}_amd64.deb" "$source/../$filename"
+    printf '%s\n' "faristol ($styled) unstable; urgency=medium" '' "  * Release $version." '' \
+        " -- Faristol contributors <contributors@example.invalid>  $date" > "$source/debian/changelog"
+    (cd "$source" && FARISTOL_VERSION=$version DEB_BUILD_OPTIONS="parallel=$jobs" dpkg-buildpackage -b -us -uc) || return
+    mv -- "$source/../faristol_${styled}_amd64.deb" "$source/../$filename"
 }
 
 # pkg_identity FILE: NAME|VERSION|ARCHITECTURE from the package's own metadata.

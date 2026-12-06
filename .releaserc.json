@@ -99,15 +99,15 @@
         "assets": [
           {
             "path": "out/release/*.deb",
-            "label": "Joplin Folio DEB for Kubuntu 26.04 (amd64)"
+            "label": "Faristol DEB for Kubuntu 26.04 (amd64)"
           },
           {
             "path": "out/release/*.rpm",
-            "label": "Joplin Folio RPM for Fedora 44 (x86_64)"
+            "label": "Faristol RPM for Fedora 44 (x86_64)"
           },
           {
             "path": "out/release/*.pkg.tar.zst",
-            "label": "Joplin Folio package for Arch Linux (x86_64)"
+            "label": "Faristol package for Arch Linux (x86_64)"
           },
           {
             "path": "out/release/SHA256SUMS",
@@ -121,5 +121,5 @@
     ]
   ],
   "tagFormat": "v${version}",
-  "repositoryUrl": "https://github.com/e0ipso/joplin-folio.git"
+  "repositoryUrl": "https://github.com/e0ipso/faristol.git"
 }

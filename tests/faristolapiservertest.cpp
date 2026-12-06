@@ -1,0 +1,1253 @@
+#include "Api.h"
+#include "FaristolApiHost.h"
+#include "LibraryOperations.h"
+#include "SyncFolderSource.h"
+#include "clipperfixture.h"
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHttpHeaders>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLoggingCategory>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QPromise>
+#include <QSet>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QSslCertificate>
+#include <QSslKey>
+#include <QSslSocket>
+#include <QTcpServer>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QUrlQuery>
+#include <tuple>
+
+using namespace Qt::StringLiterals;
+
+namespace
+{
+FaristolServerPaths statePaths(const QDir &fixture)
+{
+    return {fixture.filePath(u"api/clients.json"_s), fixture.filePath(u"api/certificate.pem"_s), fixture.filePath(u"api/private-key.pem"_s)};
+}
+
+bool selectFixtureLibrary(const QDir &fixture, SyncFolderSource &source, LibraryOperations &library, FaristolApiHost &host)
+{
+    if (!fixture.mkpath(u"library"_s))
+        return false;
+    source.open(fixture.filePath(u"library"_s), false);
+    return QTest::qWaitFor([&library] {
+               return library.apiMetadataReady();
+           })
+        && host.selectCurrentLibrary();
+}
+
+QJsonObject connectionSettings(FaristolApiHost &host)
+{
+    return QJsonDocument::fromJson(host.exportConnectionSettings().toUtf8()).object();
+}
+
+QSslCertificate exportedCertificate(const QJsonObject &connection)
+{
+    return QSslCertificate(connection.value(u"certificate"_s).toString().toLatin1());
+}
+
+QNetworkRequest httpsRequest(const QUrl &url, const QSslCertificate &trust)
+{
+    auto tls = QSslConfiguration::defaultConfiguration();
+    tls.setCaCertificates({trust});
+    tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    QNetworkRequest request(url);
+    request.setSslConfiguration(tls);
+    return request;
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+void verifyHttps(const QJsonObject &connection, const QSslCertificate &trust, bool accepted = true)
+{
+    const QUrl origin(connection.value(u"url"_s).toString());
+    QCOMPARE(origin.scheme(), u"https"_s);
+    QVERIFY(origin.port() > 0);
+    QVERIFY(!trust.isNull());
+    auto url = origin;
+    url.setPath(u"/fixture-probe"_s);
+
+    QNetworkAccessManager client;
+    client.setProxy(QNetworkProxy::NoProxy);
+    const auto *response = client.get(httpsRequest(url, trust));
+    QSignalSpy finished(response, &QNetworkReply::finished);
+    QSignalSpy sslErrors(response, &QNetworkReply::sslErrors);
+    QTRY_COMPARE(finished.count(), 1);
+    if (accepted) {
+        QVERIFY(sslErrors.isEmpty());
+        QCOMPARE(response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
+        QCOMPARE(response->sslConfiguration().peerCertificate(), trust);
+    } else {
+        QVERIFY(!sslErrors.isEmpty());
+        QCOMPARE(response->error(), QNetworkReply::SslHandshakeFailedError);
+    }
+}
+
+struct HttpsResponse {
+    int status = 0;
+    QJsonObject body;
+    QByteArray cacheControl;
+    QByteArray retryAfter;
+    QByteArray allow;
+    QByteArray contentType;
+    QByteArray payload;
+    QNetworkReply::NetworkError networkError = QNetworkReply::NoError;
+    QByteArray location;
+    QByteArray wwwAuthenticate;
+};
+
+HttpsResponse
+requestHttps(const QJsonObject &connection, const QString &path, const QHttpHeaders &headers, const QByteArray &body = {}, const QUrlQuery &query = {})
+{
+    QUrl url(connection.value(u"url"_s).toString());
+    const auto trust = exportedCertificate(connection);
+    if (url.scheme() != u"https"_s || trust.isNull())
+        return {};
+    url.setPath(path);
+    url.setQuery(query);
+    auto request = httpsRequest(url, trust);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setHeaders(headers);
+
+    QNetworkAccessManager client;
+    client.setProxy(QNetworkProxy::NoProxy);
+    auto *reply = body.isNull() ? client.get(request) : client.post(request, body);
+    QSignalSpy sslErrors(reply, &QNetworkReply::sslErrors);
+    const bool finished = QTest::qWaitFor([reply] {
+        return reply->isFinished();
+    });
+    if (!finished || !sslErrors.isEmpty())
+        return {};
+    if (reply->error() == QNetworkReply::ConnectionRefusedError) {
+        HttpsResponse response;
+        response.networkError = reply->error();
+        return response;
+    }
+    if (reply->sslConfiguration().peerCertificate() != trust)
+        return {};
+    const auto payload = reply->readAll();
+    return {reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),
+            QJsonDocument::fromJson(payload).object(),
+            reply->rawHeader("Cache-Control"),
+            reply->rawHeader("Retry-After"),
+            reply->rawHeader("Allow"),
+            reply->rawHeader("Content-Type"),
+            payload,
+            reply->error(),
+            reply->rawHeader("Location"),
+            reply->rawHeader("WWW-Authenticate")};
+}
+
+HttpsResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret)
+{
+    const QByteArray credentials = id.toLatin1() + ':' + secret;
+    QHttpHeaders headers;
+    headers.append(QHttpHeaders::WellKnownHeader::Authorization, "Basic " + credentials.toBase64());
+    headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/x-www-form-urlencoded");
+    return requestHttps(connection, u"/oauth/token"_s, headers, QByteArrayLiteral("grant_type=client_credentials&scope=library%3Aread"));
+}
+
+QHttpHeaders bearer(const HttpsResponse &response)
+{
+    QHttpHeaders headers;
+    headers.append(QHttpHeaders::WellKnownHeader::Authorization, u"Bearer "_s + response.body.value(u"access_token"_s).toString());
+    return headers;
+}
+
+using Header = QHttpHeaders::WellKnownHeader;
+const auto mcpProtocol = u"2026-07-28"_s;
+
+QByteArray mcpRequestBody(const QString &method, const QString &version, const QJsonValue &id, bool capabilities = true, QJsonObject params = {})
+{
+    QJsonObject meta{{u"io.modelcontextprotocol/protocolVersion"_s, version}};
+    if (capabilities)
+        meta.insert(u"io.modelcontextprotocol/clientCapabilities"_s, QJsonObject{});
+    params.insert(u"_meta"_s, meta);
+    QJsonObject request{{u"jsonrpc"_s, u"2.0"_s}, {u"method"_s, method}, {u"params"_s, params}};
+    if (!id.isUndefined())
+        request.insert(u"id"_s, id);
+    return QJsonDocument(request).toJson(QJsonDocument::Compact);
+}
+
+QHttpHeaders mcpHeaders(const QString &method, const QByteArray &authorization = {})
+{
+    QHttpHeaders headers;
+    if (!authorization.isEmpty())
+        headers.append(Header::Authorization, authorization);
+    headers.append(Header::ContentType, "application/json");
+    headers.append(Header::Accept, "application/json, text/event-stream");
+    headers.append("Mcp-Protocol-Version", mcpProtocol);
+    headers.append("Mcp-Method", method);
+    return headers;
+}
+
+HttpsResponse requestMcp(const QJsonObject &connection, const QString &method, const QByteArray &authorization = {}, const QJsonObject &params = {})
+{
+    auto headers = mcpHeaders(method, authorization);
+    if (method == u"tools/call")
+        headers.append("Mcp-Name", params.value(u"name"_s).toString());
+    return requestHttps(connection, u"/mcp"_s, headers, mcpRequestBody(method, mcpProtocol, 1, true, params));
+}
+
+struct McpOAuthFixture {
+    QString clientId;
+    QString redirectUri = u"http://127.0.0.1:49152/callback"_s;
+    QByteArray verifier = QByteArray(64, 'V');
+
+    HttpsResponse authorize(const QJsonObject &connection, const QString &resource) const
+    {
+        const auto pkce =
+            QCryptographicHash::hash(verifier, QCryptographicHash::Sha256).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QUrlQuery query{
+            {u"client_id"_s, clientId},
+            {u"redirect_uri"_s, redirectUri},
+            {u"response_type"_s, u"code"_s},
+            {u"code_challenge_method"_s, u"S256"_s},
+            {u"code_challenge"_s, QString::fromLatin1(pkce)},
+            {u"state"_s, u"fixture-state"_s},
+            {u"resource"_s, resource},
+        };
+        return requestHttps(connection, u"/mcp/oauth/authorize"_s, {}, {}, query);
+    }
+
+    HttpsResponse exchange(const QJsonObject &connection, const QString &code, const QString &resource, const QByteArray &proof) const
+    {
+        const QUrlQuery form{
+            {u"client_id"_s, clientId},
+            {u"redirect_uri"_s, redirectUri},
+            {u"grant_type"_s, u"authorization_code"_s},
+            {u"code"_s, code},
+            {u"code_verifier"_s, QString::fromLatin1(proof)},
+            {u"resource"_s, resource},
+        };
+        QHttpHeaders headers;
+        headers.append(Header::ContentType, "application/x-www-form-urlencoded");
+        return requestHttps(connection, u"/mcp/oauth/token"_s, headers, form.query(QUrl::FullyEncoded).toLatin1());
+    }
+};
+
+bool writeFixtureFile(const QString &path, const QByteArray &bytes)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+FaristolClientCredentials::Clock::time_point credentialTime;
+} // namespace
+
+class FaristolApiServerTest : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void persistentIdentityAndCertificateRefresh();
+    void addressChangeAndInjectedIdentity_data();
+    void addressChangeAndInjectedIdentity();
+    void unavailableIdentity();
+    void scopedCredentialLifecycle();
+    void grantsStayWithSelectedLibrary();
+    void mcpStreamableHttp();
+    void mcpOAuthAuthorization();
+    void desktopMcpLifecycle();
+    void guardedMcpReadTools_data();
+    void guardedMcpReadTools();
+};
+
+void FaristolApiServerTest::persistentIdentityAndCertificateRefresh()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    const auto settingsFile = root.filePath(u"settings.ini"_s);
+    QJsonObject original;
+    QSslCertificate certificate;
+    QByteArray key;
+    int port = 0;
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(library, paths, settings);
+        QVERIFY(!server.running());
+        QVERIFY(!QFileInfo::exists(paths.privateKey));
+        QVERIFY(server.exportConnectionSettings().isEmpty());
+        QVERIFY(!server.errorString().isEmpty());
+        QVERIFY(!server.start({}, 0));
+        QVERIFY(!QFileInfo::exists(paths.privateKey));
+
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+        QVERIFY2(server.start({}, 0), qPrintable(server.errorString()));
+        port = server.listeningUrl().port();
+        QVERIFY(server.refreshMessage().isEmpty());
+        original = connectionSettings(server);
+        QCOMPARE(original.keys(), QStringList({u"certificate"_s, u"url"_s}));
+        QCOMPARE(QUrl(original.value(u"url"_s).toString()), server.listeningUrl());
+        certificate = exportedCertificate(original);
+        QVERIFY(original.value(u"certificate"_s).toString().startsWith(u"-----BEGIN CERTIFICATE-----"_s));
+        const QStringList commonName{u"Faristol 127.0.0.1"_s};
+        QCOMPARE(certificate.subjectInfo(QSslCertificate::CommonName), commonName);
+        QCOMPARE(certificate.issuerInfo(QSslCertificate::CommonName), commonName);
+        QCOMPARE(certificate.subjectAlternativeNames().values(QSsl::IpAddressEntry), QStringList({u"127.0.0.1"_s}));
+        verifyHttps(original, certificate);
+
+        key = readFile(paths.privateKey);
+        QVERIFY(!key.isEmpty());
+        const auto groupOrOther = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
+        QCOMPARE(QFile::permissions(paths.privateKey) & groupOrOther, QFile::Permissions());
+    }
+
+    QTcpServer released;
+    QVERIFY(released.listen(QHostAddress::LocalHost, port));
+    released.close();
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(library, paths, settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+        QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
+        QVERIFY(server.refreshMessage().isEmpty());
+        QCOMPARE(connectionSettings(server), original);
+        QVERIFY(readFile(paths.privateKey) == key);
+        verifyHttps(original, certificate);
+        server.stop();
+        QVERIFY(!server.running());
+        QVERIFY(server.listeningUrl().isEmpty());
+
+        // Preserve the old files inside the fixture before generating a
+        // replacement.
+        QVERIFY(QFile::rename(paths.certificate, paths.certificate + u".previous"_s));
+        QVERIFY(QFile::rename(paths.privateKey, paths.privateKey + u".previous"_s));
+        QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
+        QVERIFY(server.refreshMessage().contains(u"certificate changed"_s));
+        const auto renewed = connectionSettings(server);
+        QCOMPARE(renewed.value(u"url"_s), original.value(u"url"_s));
+        QVERIFY(exportedCertificate(renewed) != certificate);
+        verifyHttps(renewed, exportedCertificate(renewed));
+        verifyHttps(renewed, certificate, false);
+
+        QTcpServer spare;
+        QVERIFY(spare.listen(QHostAddress::LocalHost));
+        const auto nextPort = spare.serverPort();
+        spare.close();
+        QVERIFY2(server.start(u"127.0.0.1"_s, nextPort), qPrintable(server.errorString()));
+        QVERIFY(server.refreshMessage().contains(u"URL changed"_s));
+        QCOMPARE(exportedCertificate(connectionSettings(server)), exportedCertificate(renewed));
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::addressChangeAndInjectedIdentity_data()
+{
+    QTest::addColumn<QString>("address");
+    QTest::newRow("IPv4") << u"127.0.0.2"_s;
+    QTest::newRow("IPv6") << u"::1"_s;
+}
+
+void FaristolApiServerTest::addressChangeAndInjectedIdentity()
+{
+    QFETCH(QString, address);
+    if (address == u"::1") {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHostIPv6))
+            QSKIP("IPv6 loopback is unavailable.");
+    }
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FaristolApiHost server(library, paths, settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+        QVERIFY2(server.start(u"127.0.0.1"_s, 0), qPrintable(server.errorString()));
+        const auto original = connectionSettings(server);
+        QVERIFY2(server.start(address, 0), qPrintable(server.errorString()));
+        QVERIFY(server.refreshMessage().contains(u"URL and certificate changed"_s));
+        const auto changed = connectionSettings(server);
+        QCOMPARE(QUrl(changed.value(u"url"_s).toString()).host(), address);
+        QVERIFY(exportedCertificate(changed) != exportedCertificate(original));
+        verifyHttps(changed, exportedCertificate(changed));
+
+        QVERIFY(!server.start(u"invalid-address"_s, 0));
+        QVERIFY(server.errorString().contains(u"Select a specific local address"_s));
+        QVERIFY(!server.running());
+        QVERIFY(server.listeningUrl().isEmpty());
+        QVERIFY(server.exportConnectionSettings().isEmpty());
+
+        // A bind refusal must leave the working identity available for retry.
+        QTcpServer occupied;
+        QVERIFY(occupied.listen(QHostAddress::LocalHost));
+        QVERIFY(!server.start(u"127.0.0.1"_s, occupied.serverPort()));
+        QVERIFY(server.errorString().contains(u"different port"_s));
+        QVERIFY(!server.running());
+        QVERIFY(server.listeningUrl().isEmpty());
+        QCOMPARE(QSslCertificate(readFile(paths.certificate)), exportedCertificate(changed));
+        QVERIFY2(server.start(address, 0), qPrintable(server.errorString()));
+        QCOMPARE(exportedCertificate(connectionSettings(server)), exportedCertificate(changed));
+        server.stop();
+
+        auto tls = QSslConfiguration::defaultConfiguration();
+        tls.setLocalCertificate(exportedCertificate(changed));
+        tls.setPrivateKey(QSslKey(readFile(paths.privateKey), QSsl::Ec));
+        FaristolHttpsListener listener;
+        FaristolServer injected(library, listener, {}, {});
+        const auto mismatch = injected.start({QHostAddress::LocalHost, 0, tls});
+        QVERIFY(mismatch.contains(u"matching private key"_s));
+        QVERIFY(listener.connectionSettings().isEmpty());
+        QCOMPARE(injected.start({QHostAddress(address), 0, tls}), QString());
+        verifyHttps(listener.connectionSettings(), exportedCertificate(changed));
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::unavailableIdentity()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FaristolApiHost server(library, paths, settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+
+        QFile obstruction(root.filePath(u"api"_s));
+        QVERIFY(obstruction.open(QIODevice::WriteOnly));
+        obstruction.close();
+        QVERIFY(!server.start(u"127.0.0.1"_s, 0));
+        QVERIFY(server.errorString().contains(u"identity directory"_s));
+        QVERIFY(obstruction.remove());
+        QVERIFY2(server.start(u"127.0.0.1"_s, 0), qPrintable(server.errorString()));
+        const auto port = server.listeningUrl().port();
+        server.stop();
+
+        const auto privatePermissions = QFile::ReadOwner | QFile::WriteOwner;
+        QVERIFY(QFile::setPermissions(paths.privateKey, privatePermissions | QFile::ReadGroup));
+        QVERIFY(!server.start(u"127.0.0.1"_s, port));
+        QVERIFY(!server.running());
+        QVERIFY(server.errorString().contains(u"0600"_s));
+        QVERIFY(QFile::setPermissions(paths.privateKey, privatePermissions));
+
+        QVERIFY(QFile::rename(paths.certificate, paths.certificate + u".valid"_s));
+        QFile corruptCertificate(paths.certificate);
+        QVERIFY(corruptCertificate.open(QIODevice::WriteOnly));
+        QCOMPARE(corruptCertificate.write("invalid certificate"), 19);
+        corruptCertificate.close();
+        QVERIFY(!server.start(u"127.0.0.1"_s, port));
+        QVERIFY(!server.running());
+        QVERIFY(server.errorString().contains(u"Restore a valid certificate"_s));
+        QVERIFY(corruptCertificate.remove());
+        QVERIFY(QFile::rename(paths.certificate + u".valid"_s, paths.certificate));
+        QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
+        const auto connection = connectionSettings(server);
+        verifyHttps(connection, exportedCertificate(connection));
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::scopedCredentialLifecycle()
+{
+    using namespace std::chrono_literals;
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    const auto name = u"Automation fixture"_s;
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QVERIFY(root.mkpath(u"library"_s));
+        source.open(root.filePath(u"library"_s), false);
+        QTRY_VERIFY(library.apiMetadataReady());
+        QString error;
+        QString id;
+        QByteArray secret;
+        {
+            FaristolHttpsListener listener;
+            FaristolServer server(library, listener, {}, paths);
+            error = server.start();
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            auto &credentials = server.clientCredentials();
+            const auto created = credentials.createClient(name, {source.mutationIdentity(), {}, false, false}, error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            id = created.value(u"id"_s).toString();
+            secret = created.value(u"secret"_s).toByteArray();
+            QVERIFY(!id.isEmpty());
+            QVERIFY(!secret.isEmpty());
+
+            const auto issued = requestToken(listener.connectionSettings(), id, secret);
+            QCOMPARE(issued.status, 200);
+            QCOMPARE(issued.body.value(u"token_type"_s).toString(), u"Bearer"_s);
+            QCOMPARE(issued.body.value(u"scope"_s).toString(), u"library:read"_s);
+            QCOMPARE(issued.body.value(u"expires_in"_s).toInt(), 900);
+            QCOMPARE(issued.cacheControl, QByteArrayLiteral("no-store"));
+            const auto token = issued.body.value(u"access_token"_s).toString().toLatin1();
+            QVERIFY(!token.isEmpty());
+            const auto registry = readFile(paths.credentials);
+            QVERIFY(!registry.isEmpty());
+            QVERIFY(!registry.contains(secret));
+            QVERIFY(!registry.contains(token));
+            QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+
+            server.stop();
+            error = server.start();
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QVERIFY(credentials.authenticateBearer(bearer(issued)).isEmpty());
+        }
+
+        credentialTime = {};
+        FaristolClientCredentials credentials(paths.credentials, [] {
+            return credentialTime;
+        });
+        const QVariantList expectedClients{QVariantMap{{u"id"_s, id}, {u"name"_s, name}}};
+        const auto clients = credentials.clients(error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(clients == expectedClients);
+        FaristolHttpsListener listener;
+        error = listener.start(library, credentials, {}, paths);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const QLoggingCategory httpLogs("qt.httpserver.http1handler");
+        QVERIFY(!httpLogs.isDebugEnabled());
+        const auto connection = listener.connectionSettings();
+        const auto issued = requestToken(connection, id, secret);
+        QCOMPARE(issued.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+        credentialTime += 899s;
+        QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+        const auto notebooksPath = u"/v1/notebooks"_s;
+        QCOMPARE(requestHttps(connection, notebooksPath, bearer(issued)).status, 200);
+        credentialTime += 1s;
+        const auto expired = requestHttps(connection, notebooksPath, bearer(issued));
+        QCOMPARE(expired.status, 401);
+        QCOMPARE(expired.body.value(u"code"_s).toString(), u"invalid_token"_s);
+        QVERIFY(credentials.authenticateBearer(bearer(issued)).isEmpty());
+
+        const auto renewed = requestToken(connection, id, secret);
+        QCOMPARE(renewed.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(renewed)), id);
+        const auto rotated = credentials.rotateClient(id, error).value(u"secret"_s).toByteArray();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(!rotated.isEmpty());
+        QVERIFY(rotated != secret);
+        QVERIFY(credentials.authenticateBearer(bearer(renewed)).isEmpty());
+        const auto rejected = requestToken(connection, id, secret);
+        QCOMPARE(rejected.status, 401);
+        const QJsonObject invalidClient{{u"error"_s, u"invalid_client"_s}};
+        QVERIFY(rejected.body == invalidClient);
+        const auto replacement = requestToken(connection, id, rotated);
+        QCOMPARE(replacement.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(replacement)), id);
+        QVERIFY2(credentials.revokeClient(id, error), qPrintable(error));
+        QVERIFY(credentials.authenticateBearer(bearer(replacement)).isEmpty());
+        QCOMPARE(requestToken(connection, id, rotated).status, 401);
+
+        const auto throttledClient = credentials.createClient(u"Throttle fixture"_s, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto throttledId = throttledClient.value(u"id"_s).toString();
+        const auto throttleSecret = throttledClient.value(u"secret"_s).toByteArray();
+        credentialTime += 60s;
+        for (int i = 0; i < 10; ++i)
+            QCOMPARE(requestToken(connection, throttledId, throttleSecret).status, 200);
+        const auto throttled = requestToken(connection, throttledId, throttleSecret);
+        QCOMPARE(throttled.status, 429);
+        QCOMPARE(throttled.retryAfter, QByteArrayLiteral("60"));
+        credentialTime += 60s;
+        QCOMPARE(requestToken(connection, throttledId, throttleSecret).status, 200);
+        listener.stop();
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::grantsStayWithSelectedLibrary()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto notebookPath = u"/v1/notebooks/"_s + notebookId;
+    const auto firstTitle = u"First library notebook"_s;
+    const auto secondTitle = u"Second library notebook"_s;
+    const auto seedNotebook = [&](const QString &directory, const QString &title) {
+        if (!root.mkpath(directory))
+            return false;
+        QFile notebook(root.filePath(directory + u'/' + notebookId + u".md"_s));
+        const auto data = u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, notebookId).toUtf8();
+        return notebook.open(QIODevice::WriteOnly) && notebook.write(data) == data.size();
+    };
+    QVERIFY(seedNotebook(u"library"_s, firstTitle));
+    QVERIFY(seedNotebook(u"other-library"_s, secondTitle));
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+        const auto client = server.createClient(u"Library switch fixture"_s, notebookId);
+        QVERIFY2(!client.isEmpty(), qPrintable(server.errorString()));
+        const auto id = client.value(u"id"_s).toString();
+        const auto secret = client.value(u"secret"_s).toByteArray();
+        QVERIFY2(server.start(u"127.0.0.1"_s, 0), qPrintable(server.errorString()));
+        const auto firstConnection = connectionSettings(server);
+        const auto firstToken = requestToken(firstConnection, id, secret);
+        QCOMPARE(firstToken.status, 200);
+        const auto firstNotebook = requestHttps(firstConnection, notebookPath, bearer(firstToken));
+        QCOMPARE(firstNotebook.status, 200);
+        QCOMPARE(firstNotebook.body.value(u"title"_s).toString(), firstTitle);
+
+        source.open(root.filePath(u"other-library"_s), false);
+        QTRY_VERIFY(library.apiMetadataReady());
+        QTRY_VERIFY(!server.running());
+        QVERIFY(server.selectCurrentLibrary());
+        QVERIFY2(server.start(u"127.0.0.1"_s, 0), qPrintable(server.errorString()));
+        const auto secondConnection = connectionSettings(server);
+        const auto secondToken = requestToken(secondConnection, id, secret);
+        QCOMPARE(secondToken.status, 200);
+        const auto denied = requestHttps(secondConnection, notebookPath, bearer(secondToken));
+        QCOMPARE(denied.status, 404);
+        QCOMPARE(denied.body.value(u"code"_s).toString(), u"not_found"_s);
+
+        QVERIFY2(server.setClientGrant(id, notebookId, false, false), qPrintable(server.errorString()));
+        const auto grantedToken = requestToken(secondConnection, id, secret);
+        QCOMPARE(grantedToken.status, 200);
+        const auto secondNotebook = requestHttps(secondConnection, notebookPath, bearer(grantedToken));
+        QCOMPARE(secondNotebook.status, 200);
+        QCOMPARE(secondNotebook.body.value(u"title"_s).toString(), secondTitle);
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::mcpStreamableHttp()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    const auto discover = u"server/discover"_s;
+    const auto mcp = u"/mcp"_s;
+    const QByteArray fixtureBearer("Bearer faristol-mcp-transport-fixture");
+
+    const auto headers = mcpHeaders(discover, fixtureBearer);
+    const auto body = mcpRequestBody(discover, mcpProtocol, 1);
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto title = u"McpTransportFixture"_s;
+    QVERIFY(root.mkpath(u"library"_s));
+    {
+        QFile notebook(root.filePath(u"library/"_s + notebookId + u".md"_s));
+        const auto data = u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, notebookId).toUtf8();
+        QVERIFY(notebook.open(QIODevice::WriteOnly));
+        QCOMPARE(notebook.write(data), data.size());
+    }
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        source.open(root.filePath(u"library"_s), false);
+        QTRY_VERIFY(library.apiMetadataReady());
+        FaristolHttpsListener defaultListener;
+        FaristolServer defaultServer(library, defaultListener, {}, paths);
+        QString error = defaultServer.start();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto defaultConnection = defaultListener.connectionSettings();
+        QCOMPARE(requestHttps(defaultConnection, mcp, headers, body).status, 404);
+        defaultServer.stop();
+
+        FaristolHttpsListener listener(
+            {},
+            [fixtureBearer, identity = source.mutationIdentity()](const QHttpHeaders &requestHeaders) -> std::optional<FaristolClientCredentials::Client> {
+                if (requestHeaders.values(Header::Authorization) != QList<QByteArray>{fixtureBearer})
+                    return std::nullopt;
+                return FaristolClientCredentials::Client{u"transport-fixture"_s, FaristolClientCredentials::Grant{identity, {}}};
+            });
+        FaristolServer server(library, listener, {}, paths);
+        error = server.start();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto connection = listener.connectionSettings();
+        const auto url = listener.listeningUrl();
+        QCOMPARE(url.scheme(), u"https"_s);
+        QCOMPARE(url.host(), u"127.0.0.1"_s);
+        QCOMPARE(url, QUrl(connection.value(u"url"_s).toString()));
+        QCOMPARE(exportedCertificate(connection), exportedCertificate(defaultConnection));
+
+        const auto post = [&](const QHttpHeaders &requestHeaders, const QByteArray &request) {
+            return requestHttps(connection, mcp, requestHeaders, request);
+        };
+        auto modified = headers;
+        modified.removeAll(Header::Authorization);
+        QCOMPARE(post(modified, body).status, 401);
+
+        const auto first = post(headers, body);
+        QCOMPARE(first.status, 200);
+        QCOMPARE(first.contentType, QByteArray("application/json"));
+        QCOMPARE(first.body.value(u"jsonrpc"_s).toString(), u"2.0"_s);
+        QCOMPARE(first.body.value(u"id"_s).toInt(), 1);
+        const auto result = first.body.value(u"result"_s).toObject();
+        QCOMPARE(result.value(u"resultType"_s).toString(), u"complete"_s);
+        QCOMPARE(result.value(u"supportedVersions"_s).toArray(), QJsonArray{mcpProtocol});
+        const auto toolsCapability = result.value(u"capabilities"_s).toObject().value(u"tools"_s);
+        QCOMPARE(toolsCapability, QJsonValue(QJsonObject{{u"listChanged"_s, false}}));
+        const auto info = result.value(u"_meta"_s).toObject().value(u"io.modelcontextprotocol/serverInfo"_s).toObject();
+        QCOMPARE(info.value(u"name"_s).toString(), u"Faristol"_s);
+        QVERIFY(!info.value(u"version"_s).toString().isEmpty());
+
+        auto sameOrigin = headers;
+        sameOrigin.append(Header::Origin, url.toEncoded());
+        const auto second = post(sameOrigin, mcpRequestBody(discover, mcpProtocol, u"fresh-connection"_s));
+        QCOMPARE(second.status, 200);
+        QCOMPARE(second.body.value(u"id"_s).toString(), u"fresh-connection"_s);
+
+        const auto get = requestHttps(connection, mcp, headers);
+        QCOMPARE(get.status, 405);
+        QCOMPARE(get.allow, QByteArray("POST"));
+        modified = headers;
+        modified.append(Header::Origin, QByteArray("http://") + url.authority().toLatin1());
+        QCOMPARE(post(modified, body).status, 403);
+        modified = headers;
+        modified.append(Header::Host, QByteArray("localhost:") + QByteArray::number(url.port()));
+        QCOMPARE(post(modified, body).status, 400);
+        modified = headers;
+        modified.replaceOrAppend(Header::ContentType, "text/plain");
+        QCOMPARE(post(modified, body).status, 415);
+        modified = headers;
+        modified.replaceOrAppend(Header::Accept, "application/json");
+        QCOMPARE(post(modified, body).status, 406);
+
+        const auto errorCode = [](const HttpsResponse &response) {
+            return response.body.value(u"error"_s).toObject().value(u"code"_s).toInt();
+        };
+        const auto malformed = post(headers, "{");
+        QCOMPARE(malformed.status, 400);
+        QCOMPARE(errorCode(malformed), -32700);
+        const auto batch = post(headers, "[]");
+        QCOMPARE(batch.status, 400);
+        QCOMPARE(errorCode(batch), -32600);
+        const auto fractionalId = post(headers, mcpRequestBody(discover, mcpProtocol, 1.5));
+        QCOMPARE(fractionalId.status, 400);
+        QCOMPARE(errorCode(fractionalId), -32600);
+        QVERIFY(!fractionalId.body.contains(u"id"_s));
+        const auto missingCapabilities = post(headers, mcpRequestBody(discover, mcpProtocol, 2, false));
+        QCOMPARE(missingCapabilities.status, 400);
+        QCOMPARE(errorCode(missingCapabilities), -32602);
+        const auto notification = post(headers, mcpRequestBody(u"notifications/initialized"_s, mcpProtocol, QJsonValue::Undefined));
+        QCOMPARE(notification.status, 400);
+        QVERIFY(notification.payload.isEmpty());
+
+        modified = headers;
+        modified.removeAll("Mcp-Method");
+        const auto missingMethod = post(modified, body);
+        QCOMPARE(missingMethod.status, 400);
+        QCOMPARE(errorCode(missingMethod), -32020);
+        modified = headers;
+        modified.replaceOrAppend("Mcp-Protocol-Version", "2025-11-25");
+        const auto mismatched = post(modified, body);
+        QCOMPARE(mismatched.status, 400);
+        QCOMPARE(errorCode(mismatched), -32020);
+        const auto unsupported = post(modified, mcpRequestBody(discover, u"2025-11-25"_s, 3));
+        QCOMPARE(unsupported.status, 400);
+        QCOMPARE(errorCode(unsupported), -32022);
+        const auto versionData = unsupported.body.value(u"error"_s).toObject().value(u"data"_s).toObject();
+        QCOMPARE(versionData.value(u"supported"_s).toArray(), QJsonArray{mcpProtocol});
+        QCOMPARE(versionData.value(u"requested"_s).toString(), u"2025-11-25"_s);
+        modified = headers;
+        modified.replaceOrAppend("Mcp-Method", "tools/list");
+        const auto list = post(modified, mcpRequestBody(u"tools/list"_s, mcpProtocol, 4));
+        QCOMPARE(list.status, 200);
+        QCOMPARE(list.body.value(u"id"_s).toInt(), 4);
+        QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 4);
+        const auto name = u"Résumé"_s;
+        const auto call = mcpRequestBody(u"tools/call"_s, mcpProtocol, 5, true, {{u"name"_s, name}});
+        modified.replaceOrAppend("Mcp-Method", "tools/call");
+        const auto missingName = post(modified, call);
+        QCOMPARE(missingName.status, 400);
+        QCOMPARE(errorCode(missingName), -32020);
+        modified.append("Mcp-Name", "=?base64?" + name.toUtf8().toBase64() + "?=");
+        const auto unsupportedCall = post(modified, call);
+        QCOMPARE(unsupportedCall.status, 200);
+        QCOMPARE(errorCode(unsupportedCall), -32602);
+
+        const auto client = server.clientCredentials().createClient(u"REST fixture"_s, {source.mutationIdentity(), {}, false, false}, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto token = requestToken(connection, client.value(u"id"_s).toString(), client.value(u"secret"_s).toString().toLatin1());
+        QCOMPARE(token.status, 200);
+        const auto notebook = requestHttps(connection, u"/v1/notebooks/"_s + notebookId, bearer(token));
+        QCOMPARE(notebook.status, 200);
+        QCOMPARE(notebook.body.value(u"title"_s).toString(), title);
+        const auto search = requestHttps(connection, u"/v1/search"_s, bearer(token), {}, QUrlQuery(u"q=McpTransportFixture&field=notebookTitle"_s));
+        QCOMPARE(search.status, 200);
+        const auto hits = search.body.value(u"items"_s).toArray();
+        QCOMPARE(hits.size(), 1);
+        QCOMPARE(hits.first().toObject().value(u"item"_s).toObject().value(u"id"_s).toString(), notebookId);
+        modified = headers;
+        modified.replaceOrAppend(Header::Authorization, bearer(token).value(Header::Authorization));
+        QCOMPARE(post(modified, body).status, 401);
+
+        server.stop();
+        QVERIFY(listener.listeningUrl().isEmpty());
+        QCOMPARE(post(headers, body).networkError, QNetworkReply::ConnectionRefusedError);
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::mcpOAuthAuthorization()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library"_s));
+    QVERIFY(root.mkpath(u"other"_s));
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    QVERIFY(
+        writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s), u"OAuth fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto identity = library.activeSource()->mutationIdentity();
+    const McpOAuthFixture oauth{u"faristol-oauth-fixture"_s};
+    bool allow = false;
+    int decisions = 0;
+    credentialTime = FaristolMcpOAuth::Clock::now();
+    FaristolHttpsListener listener({},
+                                   FaristolMcpOAuth::Configuration{
+                                       {oauth.clientId, u"Faristol OAuth fixture"_s, QUrl(oauth.redirectUri)},
+                                       [&](const FaristolMcpOAuth::Registration &) {
+                                           ++decisions;
+                                           auto promise = std::make_shared<QPromise<std::optional<FaristolMcpOAuth::Grant>>>();
+                                           promise->start();
+                                           auto future = promise->future();
+                                           const auto decision = allow ? std::optional(FaristolMcpOAuth::Grant{identity, notebookId}) : std::nullopt;
+                                           QTimer::singleShot(0, this, [promise, decision] {
+                                               promise->addResult(decision);
+                                               promise->finish();
+                                           });
+                                           return future;
+                                       },
+                                       [] {
+                                           return credentialTime;
+                                       },
+                                   });
+    FaristolServer server(library, listener, {}, statePaths(root));
+    const auto error = server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto connection = listener.connectionSettings();
+    const auto origin = listener.listeningUrl().toString(QUrl::FullyEncoded);
+    const auto resource = origin + u"/mcp"_s;
+    const auto discover = [&](const QHttpHeaders &authorization) {
+        return requestMcp(connection, u"server/discover"_s, authorization.value(Header::Authorization).toByteArray());
+    };
+    const auto challenge = discover({});
+    QCOMPARE(challenge.status, 401);
+    const QByteArray resourceChallenge = "resource_metadata=\"" + origin.toUtf8() + "/.well-known/oauth-protected-resource/mcp\"";
+    QVERIFY(challenge.wwwAuthenticate.contains(resourceChallenge));
+    const auto prm = requestHttps(connection, u"/.well-known/oauth-protected-resource/mcp"_s, {});
+    QCOMPARE(prm.status, 200);
+    QCOMPARE(prm.body.value(u"resource"_s).toString(), resource);
+    const auto metadata = requestHttps(connection, u"/.well-known/oauth-authorization-server"_s, {});
+    QCOMPARE(metadata.status, 200);
+    QCOMPARE(metadata.body.value(u"issuer"_s).toString(), origin);
+
+    const auto &verifier = oauth.verifier;
+    const auto authorize = [&](const QString &audience) {
+        return oauth.authorize(connection, audience);
+    };
+    const auto exchange = [&](const QString &code, const QString &audience, const QByteArray &proof) {
+        return oauth.exchange(connection, code, audience, proof);
+    };
+    const auto refused = authorize(resource);
+    QCOMPARE(refused.status, 303);
+    const QUrlQuery refusedQuery(QUrl::fromEncoded(refused.location));
+    QCOMPARE(refusedQuery.queryItemValue(u"error"_s), u"access_denied"_s);
+    QVERIFY(!refusedQuery.hasQueryItem(u"code"_s));
+    QCOMPARE(decisions, 1);
+    QCOMPARE(authorize(origin + u"/v1"_s).status, 400);
+    QCOMPARE(decisions, 1);
+
+    allow = true;
+    const auto accepted = authorize(resource);
+    QCOMPARE(accepted.status, 303);
+    const QUrlQuery approvedQuery(QUrl::fromEncoded(accepted.location));
+    QCOMPARE(approvedQuery.queryItemValue(u"state"_s), u"fixture-state"_s);
+    QCOMPARE(approvedQuery.queryItemValue(u"iss"_s, QUrl::FullyDecoded), origin);
+    const auto code = approvedQuery.queryItemValue(u"code"_s);
+    QVERIFY(!code.isEmpty());
+    QCOMPARE(decisions, 2);
+    QCOMPARE(exchange(code, origin + u"/v1"_s, verifier).status, 400);
+    QCOMPARE(exchange(code, resource, QByteArray(64, 'M')).status, 400);
+    const auto token = exchange(code, resource, verifier);
+    QCOMPARE(token.status, 200);
+    QCOMPARE(token.cacheControl, QByteArray("no-store"));
+    QCOMPARE(token.body.value(u"expires_in"_s).toInt(), 900);
+    QVERIFY(!token.body.contains(u"refresh_token"_s));
+    QCOMPARE(exchange(code, resource, verifier).status, 400);
+    QCOMPARE(discover(bearer(token)).status, 200);
+    QVERIFY(!listener.connectionSettings().contains(u"access_token"_s));
+
+    QString createError;
+    const auto rest = server.createScopedClient(u"REST fixture"_s, notebookId, createError);
+    QVERIFY2(createError.isEmpty(), qPrintable(createError));
+    const auto restToken = requestToken(connection, rest.value(u"id"_s).toString(), rest.value(u"secret"_s).toByteArray());
+    QCOMPARE(restToken.status, 200);
+    QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(restToken)).status, 200);
+    QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(token)).status, 401);
+    QCOMPARE(discover(bearer(restToken)).status, 401);
+
+    source.open(root.filePath(u"other"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady() && library.activeSource()->mutationIdentity() != identity);
+    const auto unapproved = discover(bearer(token));
+    QCOMPARE(unapproved.status, 403);
+    QVERIFY(unapproved.body.isEmpty());
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady() && library.activeSource()->mutationIdentity() == identity);
+    QCOMPARE(discover(bearer(token)).status, 200);
+
+    const auto expiring = authorize(resource);
+    QCOMPARE(expiring.status, 303);
+    const auto expiringCode = QUrlQuery(QUrl::fromEncoded(expiring.location)).queryItemValue(u"code"_s);
+    QVERIFY(!expiringCode.isEmpty());
+    credentialTime += std::chrono::minutes(2);
+    QCOMPARE(exchange(expiringCode, resource, verifier).status, 400);
+    QCOMPARE(discover(bearer(token)).status, 200);
+
+    credentialTime += std::chrono::minutes(13);
+    QCOMPARE(discover(bearer(token)).status, 401);
+    const auto renewed = authorize(resource);
+    QCOMPARE(renewed.status, 303);
+    const auto renewedCode = QUrlQuery(QUrl::fromEncoded(renewed.location)).queryItemValue(u"code"_s);
+    const auto renewedToken = exchange(renewedCode, resource, verifier);
+    QCOMPARE(renewedToken.status, 200);
+    QCOMPARE(discover(bearer(renewedToken)).status, 200);
+    listener.mcpOAuth->revoke();
+    QCOMPARE(discover(bearer(renewedToken)).status, 401);
+}
+
+void FaristolApiServerTest::desktopMcpLifecycle()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto siblingId = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto seedNotebook = [&](const QString &directory, const QString &id, const QString &title) {
+        return root.mkpath(directory)
+            && writeFixtureFile(root.filePath(directory + u'/' + id + u".md"_s), u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, id).toUtf8());
+    };
+    QVERIFY(seedNotebook(u"library"_s, notebookId, u"First library notebook"_s));
+    QVERIFY(seedNotebook(u"library"_s, siblingId, u"Unapproved notebook"_s));
+    QVERIFY(seedNotebook(u"other-library"_s, notebookId, u"Second library notebook"_s));
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FaristolApiHost host(library, statePaths(root), settings);
+        QVERIFY(!host.mcpEnabled());
+        QVERIFY(selectFixtureLibrary(root, source, library, host));
+        const auto rest = host.createClient(u"Desktop REST fixture"_s, notebookId);
+        QVERIFY2(!rest.isEmpty(), qPrintable(host.errorString()));
+        QVERIFY2(host.start(u"127.0.0.1"_s, 0), qPrintable(host.errorString()));
+        const auto connection = connectionSettings(host);
+        const auto origin = host.listeningUrl();
+        const auto resource = origin.toString(QUrl::FullyEncoded) + u"/mcp"_s;
+        const auto restPath = u"/v1/notebooks/"_s + notebookId;
+        const auto restToken = requestToken(connection, rest.value(u"id"_s).toString(), rest.value(u"secret"_s).toByteArray());
+        QCOMPARE(restToken.status, 200);
+        QCOMPARE(requestHttps(connection, restPath, bearer(restToken)).status, 200);
+        QVERIFY(host.mcpUrl().isEmpty());
+        QCOMPARE(requestMcp(connection, u"server/discover"_s).status, 404);
+
+        host.setMcpEnabled(true);
+        QCOMPARE(settings.value(u"ApiServer/mcpEnabled"_s).toBool(), true);
+        QCOMPARE(host.mcpUrl(), QUrl(resource));
+        QCOMPARE(requestMcp(connection, u"server/discover"_s).status, 401);
+        const McpOAuthFixture oauth{u"faristol-local-client"_s};
+        const auto authorize = [&] {
+            return oauth.authorize(connection, resource);
+        };
+        // Drive the same pending-consent signal and resolution API as the desktop
+        // dialog. Queue the decision so that the HTTP request is waiting for the
+        // owner.
+        const auto withOwner = [&](const auto &decide) {
+            const auto decision = connect(
+                &host,
+                &FaristolApiHost::mcpConsentChanged,
+                &host,
+                [&host, decide] {
+                    if (host.mcpConsentPending())
+                        decide();
+                },
+                Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+            const auto response = authorize();
+            disconnect(decision);
+            return response;
+        };
+        QSignalSpy consent(&host, &FaristolApiHost::mcpConsentChanged);
+        HttpsResponse concurrent;
+        const auto denied = withOwner([&] {
+            concurrent = authorize();
+            host.resolveMcpConsent({});
+        });
+        QCOMPARE(concurrent.status, 303);
+        QCOMPARE(QUrlQuery(QUrl::fromEncoded(concurrent.location)).queryItemValue(u"error"_s), u"temporarily_unavailable"_s);
+        QCOMPARE(denied.status, 303);
+        QCOMPARE(QUrlQuery(QUrl::fromEncoded(denied.location)).queryItemValue(u"error"_s), u"access_denied"_s);
+        QCOMPARE(consent.count(), 2);
+        QVERIFY(!host.mcpConsentPending());
+
+        const auto approve = [&] {
+            return withOwner([&] {
+                host.resolveMcpConsent(notebookId);
+            });
+        };
+        const auto exchange = [&](const HttpsResponse &approved) {
+            const QUrlQuery callback(QUrl::fromEncoded(approved.location));
+            return oauth.exchange(connection, callback.queryItemValue(u"code"_s), resource, oauth.verifier);
+        };
+        const auto approved = approve();
+        QCOMPARE(approved.status, 303);
+        const auto mcpToken = exchange(approved);
+        QCOMPARE(mcpToken.status, 200);
+        const auto authorization = QByteArray("Bearer ") + mcpToken.body.value(u"access_token"_s).toString().toLatin1();
+        const auto notebooks = requestMcp(connection, u"tools/call"_s, authorization, {{u"name"_s, u"list_notebooks"_s}});
+        QCOMPARE(notebooks.status, 200);
+        const auto items = notebooks.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject().value(u"items"_s).toArray();
+        QCOMPARE(items.size(), 1);
+        QCOMPARE(items.first().toObject().value(u"id"_s).toString(), notebookId);
+
+        host.setMcpEnabled(false);
+        QCOMPARE(settings.value(u"ApiServer/mcpEnabled"_s), QVariant(false));
+        QVERIFY(host.mcpUrl().isEmpty());
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, authorization).status, 404);
+        QCOMPARE(requestHttps(connection, restPath, bearer(restToken)).status, 200);
+        host.setMcpEnabled(true);
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, authorization).status, 401);
+
+        const auto renewed = exchange(approve());
+        QCOMPARE(renewed.status, 200);
+        const auto renewedAuthorization = QByteArray("Bearer ") + renewed.body.value(u"access_token"_s).toString().toLatin1();
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, renewedAuthorization).status, 200);
+        source.open(root.filePath(u"other-library"_s), false);
+        QTRY_VERIFY(!host.running() && library.apiMetadataReady());
+        QVERIFY(host.selectedLibrary().isEmpty());
+        QVERIFY(host.mcpUrl().isEmpty());
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, renewedAuthorization).networkError, QNetworkReply::ConnectionRefusedError);
+        QVERIFY(host.selectCurrentLibrary());
+        // Keep the HTTPS origin fixed so the old bearer must be refused even at its
+        // original audience.
+        QVERIFY2(host.start(u"127.0.0.1"_s, origin.port()), qPrintable(host.errorString()));
+        QCOMPARE(host.mcpUrl(), QUrl(resource));
+        QCOMPARE(requestMcp(connectionSettings(host), u"server/discover"_s, renewedAuthorization).status, 401);
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::guardedMcpReadTools_data()
+{
+    QTest::addColumn<bool>("remote");
+    QTest::newRow("sync folder") << false;
+    QTest::newRow("Web Clipper") << true;
+}
+
+void FaristolApiServerTest::guardedMcpReadTools()
+{
+    QFETCH(bool, remote);
+    const auto &grantRoot = FaristolTest::ClipperFixture::folderId;
+    const auto itemKey = u"id"_s;
+    const auto parentKey = u"parent_id"_s;
+    const auto titleKey = u"title"_s;
+    const auto bodyKey = u"body"_s;
+    const auto outside = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto child = u"cccccccccccccccccccccccccccccccc"_s;
+    const auto firstNote = u"11111111111111111111111111111111"_s;
+    const auto secondNote = u"22222222222222222222222222222222"_s;
+    const auto hiddenNote = u"33333333333333333333333333333333"_s;
+    const auto restrictedNote = u"44444444444444444444444444444444"_s;
+    const auto needle = u"orchard+fixture"_s;
+    const auto matchBody = u"This orchard+fixture report has visible context."_s;
+    const auto hiddenBody = u"Outside orchard+fixture confidential fixture sentence."_s;
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library"_s));
+    const QDir files(root.filePath(u"library"_s));
+    Api api;
+    SyncFolderSource sync;
+    FaristolTest::ClipperFixture clipper;
+    LibrarySource &source = remote ? static_cast<LibrarySource &>(api) : static_cast<LibrarySource &>(sync);
+    LibraryOperations library(source, root.filePath(u"search"_s), u"mcp-tools-fixture"_s, remote ? &api : nullptr);
+    FaristolHttpsListener listener({}, [&](const QHttpHeaders &headers) -> std::optional<FaristolClientCredentials::Client> {
+        const auto token = headers.value(QHttpHeaders::WellKnownHeader::Authorization);
+        if (token != "Bearer mcp-fixture-1" && token != "Bearer mcp-fixture-2")
+            return std::nullopt;
+        return FaristolClientCredentials::Client{QString::fromLatin1(token.last(1)), FaristolClientCredentials::Grant{source.mutationIdentity(), grantRoot}};
+    });
+    FaristolServer server(library, listener, {}, statePaths(root));
+    if (remote)
+        QVERIFY(clipper.start(server.clientCredentials()));
+    else
+        QVERIFY(writeFixtureFile(files.filePath(u"info.json"_s), R"({"version":3})"));
+    for (const auto &[id, parent, title] : {std::tuple{outside, QString(), u"Outside fixture notebook"_s},
+                                            std::tuple{grantRoot, outside, u"Granted notebook"_s},
+                                            std::tuple{child, grantRoot, u"Child notebook"_s}}) {
+        if (remote)
+            clipper.seedItem(u"folders"_s, id, {{parentKey, parent}, {titleKey, title}});
+        else
+            QVERIFY(writeFixtureFile(files.filePath(id + u".md"_s), u"%1\n\nid: %2\nparent_id: %3\ntype_: 2"_s.arg(title, id, parent).toUtf8()));
+    }
+    for (const auto &[id, parent, title, body] : {std::tuple{firstNote, grantRoot, u"First report"_s, matchBody},
+                                                  std::tuple{secondNote, child, u"Second report"_s, matchBody},
+                                                  std::tuple{hiddenNote, outside, u"Hidden report"_s, hiddenBody},
+                                                  std::tuple{restrictedNote, grantRoot, u"Restricted report"_s, hiddenBody}}) {
+        if (remote) {
+            clipper.seedItem(u"notes"_s, id, {{parentKey, parent}, {titleKey, title}, {bodyKey, body}});
+            if (id == restrictedNote)
+                clipper.notes[id].insert(u"encryption_applied"_s, 1);
+        } else
+            QVERIFY(writeFixtureFile(
+                files.filePath(id + u".md"_s),
+                u"%1\n\n%2\n\nid: %3\nparent_id: %4\nupdated_time: 2023-11-14T22:13:20.000Z\nmarkup_language: 1\nencryption_applied: %5\ntype_: 1"_s
+                    .arg(title, body, id, parent, id == restrictedNote ? u"1"_s : u"0"_s)
+                    .toUtf8()));
+    }
+    if (remote)
+        api.connectLibrary(u"loopback-https-fixture"_s, clipper.port());
+    else
+        sync.open(files.path(), true);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto startup = server.start();
+    QVERIFY2(startup.isEmpty(), qPrintable(startup));
+    const auto connection = listener.connectionSettings();
+    const QByteArray firstClient("Bearer mcp-fixture-1");
+    const QByteArray secondClient("Bearer mcp-fixture-2");
+    const auto rpc = [&](const QString &method, const QJsonObject &params = {}, const QByteArray &authorization = {}) {
+        return requestMcp(connection, method, authorization.isEmpty() ? firstClient : authorization, params);
+    };
+    const auto call = [&](const QString &name, const QJsonObject &args = {}, const QByteArray &authorization = {}) {
+        return rpc(u"tools/call"_s, {{u"name"_s, name}, {u"arguments"_s, args}}, authorization);
+    };
+    const auto structuredResult = [](const HttpsResponse &response) {
+        return response.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject();
+    };
+    const auto toolError = [](const HttpsResponse &response) {
+        return response.status == 200 && response.body.value(u"result"_s).toObject().value(u"isError"_s).toBool()
+            && !response.body.value(u"result"_s).toObject().contains(u"structuredContent"_s);
+    };
+    const auto showIds = [&itemKey](const QJsonObject &page, bool hits = false) {
+        QSet<QString> ids;
+        for (const auto value : page.value(u"items"_s).toArray()) {
+            const auto row = hits ? value.toObject().value(u"item"_s).toObject() : value.toObject();
+            ids.insert(row.value(itemKey).toString());
+        }
+        return ids;
+    };
+    const auto noLeak = [&](const HttpsResponse &response) {
+        return !response.payload.contains(outside.toLatin1()) && !response.payload.contains(hiddenNote.toLatin1()) && !response.payload.contains("confidential")
+            && !response.payload.contains("Outside fixture notebook") && !response.payload.contains("Hidden report");
+    };
+
+    const auto discovery = rpc(u"server/discover"_s);
+    QCOMPARE(discovery.status, 200);
+    QVERIFY(discovery.body.value(u"result"_s).toObject().value(u"capabilities"_s).toObject().contains(u"tools"_s));
+
+    const auto list = rpc(u"tools/list"_s);
+    QCOMPARE(list.status, 200);
+    QSet<QString> toolNames;
+    const auto catalog = list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray();
+    QCOMPARE(catalog.size(), 4);
+    for (const auto &value : catalog) {
+        const auto tool = value.toObject();
+        toolNames.insert(tool.value(u"name"_s).toString());
+        QVERIFY(tool.value(u"annotations"_s).toObject().value(u"readOnlyHint"_s).toBool());
+    }
+    QCOMPARE(toolNames, (QSet<QString>{u"list_notebooks"_s, u"list_notebook_contents"_s, u"read_note"_s, u"search_library"_s}));
+
+    const auto roots = call(u"list_notebooks"_s);
+    QCOMPARE(roots.status, 200);
+    QCOMPARE(showIds(structuredResult(roots)), QSet<QString>{grantRoot});
+    QVERIFY(noLeak(roots));
+    const auto scopedPath = structuredResult(roots).value(u"items"_s).toArray().first().toObject().value(u"path"_s).toObject();
+    QVERIFY(!scopedPath.value(u"complete"_s).toBool(true));
+    QCOMPARE(scopedPath.value(u"entries"_s).toArray().size(), 1);
+    const auto contentsTool = u"list_notebook_contents"_s;
+    auto contentArgs = QJsonObject{{u"notebookId"_s, grantRoot}, {u"limit"_s, 1}};
+    const auto first = call(contentsTool, contentArgs);
+    const auto firstPage = structuredResult(first);
+    QCOMPARE(firstPage.value(u"items"_s).toArray().size(), 1);
+    const auto cursor = firstPage.value(u"nextCursor"_s).toString();
+    QVERIFY(!cursor.isEmpty());
+    QVERIFY(noLeak(first));
+    QVERIFY(!QByteArray::fromBase64(cursor.toLatin1(), QByteArray::Base64UrlEncoding).contains(outside.toLatin1()));
+    contentArgs.insert(u"cursor"_s, cursor);
+    const auto second = call(contentsTool, contentArgs);
+    const auto secondPage = structuredResult(second);
+    QCOMPARE(secondPage.value(u"items"_s).toArray().size(), 1);
+    QVERIFY(noLeak(second));
+    QCOMPARE(showIds(firstPage) + showIds(secondPage), (QSet<QString>{firstNote, restrictedNote}));
+    contentArgs.insert(u"cursor"_s, secondPage.value(u"nextCursor"_s));
+    const auto third = call(contentsTool, contentArgs);
+    QCOMPARE(showIds(structuredResult(third)), QSet<QString>{child});
+    QVERIFY(structuredResult(third).value(u"nextCursor"_s).isNull());
+    QVERIFY(noLeak(third));
+    QVERIFY(toolError(call(contentsTool, contentArgs, secondClient)));
+    const auto outsideContents = call(contentsTool, {{u"notebookId"_s, outside}});
+    QVERIFY(toolError(outsideContents));
+    QVERIFY(noLeak(outsideContents));
+
+    const auto readTool = u"read_note"_s;
+    const auto read = call(readTool, {{u"noteId"_s, firstNote}});
+    QCOMPARE(structuredResult(read).value(itemKey).toString(), firstNote);
+    QCOMPARE(structuredResult(read).value(bodyKey).toString(), matchBody);
+    QVERIFY(noLeak(read));
+    const auto hidden = call(readTool, {{u"noteId"_s, hiddenNote}});
+    const auto missing = call(readTool, {{u"noteId"_s, u"55555555555555555555555555555555"_s}});
+    QVERIFY(toolError(hidden));
+    QVERIFY(noLeak(hidden));
+    QVERIFY(toolError(missing));
+    QCOMPARE(hidden.body, missing.body);
+    const auto restricted = call(readTool, {{u"noteId"_s, restrictedNote}});
+    QVERIFY(toolError(restricted));
+    QVERIFY(noLeak(restricted));
+
+    auto searchArgs = QJsonObject{{u"query"_s, needle}, {u"field"_s, u"noteBody"_s}, {u"limit"_s, 1}};
+    const auto hits = call(u"search_library"_s, searchArgs);
+    const auto hit = structuredResult(hits);
+    const auto hitCursor = hit.value(u"nextCursor"_s).toString();
+    QVERIFY(!hitCursor.isEmpty());
+    QCOMPARE(hit.value(u"items"_s).toArray().size(), 1);
+    QVERIFY(hits.payload.contains(needle.toUtf8()));
+    QVERIFY(noLeak(hits));
+    searchArgs.insert(u"cursor"_s, hitCursor);
+    const auto moreHits = call(u"search_library"_s, searchArgs);
+    QCOMPARE(showIds(hit, true) + showIds(structuredResult(moreHits), true), (QSet<QString>{firstNote, secondNote}));
+    QVERIFY(structuredResult(moreHits).value(u"nextCursor"_s).isNull());
+    QVERIFY(noLeak(moreHits));
+    searchArgs.insert(u"query"_s, u"different fixture phrase"_s);
+    QVERIFY(toolError(call(u"search_library"_s, searchArgs)));
+    QVERIFY(toolError(call(u"list_notebooks"_s, {{u"limit"_s, 101}})));
+}
+
+QTEST_GUILESS_MAIN(FaristolApiServerTest)
+#include "faristolapiservertest.moc"

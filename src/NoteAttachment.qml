@@ -3,14 +3,14 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import org.kde.kirigami as K
 
-// A card for an attachment that Folio does not show itself, such as a PDF or an office document
+// A card for an attachment that Faristol does not show itself, such as a PDF or an office document
 // (JOPL-0129): its file name, type and size, and Open, which hands the file to the desktop's
 // default application. Its measures and colours come from the note style.
 Rectangle {
     id: card
     objectName: "noteAttachment"
     required property NoteStyle noteStyle
-    // A ready Library.resource() entry of kind "file", or of kind "image" that Folio cannot decode.
+    // A ready Library.resource() entry of kind "file", or of kind "image" that Faristol cannot decode.
     required property var resource
     property string openIcon: "document-open"
     signal openRequested()

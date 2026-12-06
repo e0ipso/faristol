@@ -1,20 +1,20 @@
 #!/usr/bin/make -f
 # Build through packaging/scripts/container-check.sh, which writes debian/changelog with the
-# release version and passes it as FOLIO_VERSION.
+# release version and passes it as FARISTOL_VERSION.
 
 include /usr/share/dpkg/architecture.mk
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
-ifeq ($(strip $(FOLIO_VERSION)),)
-$(error FOLIO_VERSION is not set; build with packaging/scripts/container-check.sh)
+ifeq ($(strip $(FARISTOL_VERSION)),)
+$(error FARISTOL_VERSION is not set; build with packaging/scripts/container-check.sh)
 endif
 
 %:
 	dh $@ --buildsystem=cmake
 
 override_dh_auto_configure:
-	dh_auto_configure -- -DFOLIO_VERSION=$(FOLIO_VERSION) -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="$(FOLIO_CACHE_CMAKE_INCLUDE)"
+	dh_auto_configure -- -DFARISTOL_VERSION=$(FARISTOL_VERSION) -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="$(FARISTOL_CACHE_CMAKE_INCLUDE)"
 
 # The same test suite as ctest --preset dev, without the benchmark.
 override_dh_auto_test:

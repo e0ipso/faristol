@@ -182,15 +182,15 @@ function tagLines(text) {
     })
 }
 
-// Markdown with each tag turned into a folio-tag: link, so the reader can start a tag search.
+// Markdown with each tag turned into a faristol-tag: link, so the reader can start a tag search.
 function linkTags(text) {
     return tagLines(text).map(entry => !entry.prose ? entry.line : tagPieces(entry.line).map(piece =>
-        piece.tag ? "[" + piece.text + "](folio-tag:" + encodeURIComponent(piece.tag) + ")" : piece.text).join("")).join("\n")
+        piece.tag ? "[" + piece.text + "](faristol-tag:" + encodeURIComponent(piece.tag) + ")" : piece.text).join("")).join("\n")
 }
 
-// The tag name of a folio-tag: link, or "" for any other link.
+// The tag name of a faristol-tag: link, or "" for any other link.
 function linkedTag(href) {
-    const match = /^folio-tag:(.+)$/.exec(String(href))
+    const match = /^faristol-tag:(.+)$/.exec(String(href))
     return match ? decodeURIComponent(match[1]) : ""
 }
 

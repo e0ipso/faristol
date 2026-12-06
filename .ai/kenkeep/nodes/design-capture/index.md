@@ -14,13 +14,13 @@ _None._
 
 ## Components (what exists)
 - Open [**Design captures press controls by AT-SPI accessible name**](map-design-captures-press-controls-by-atspi-name.md) to learn about: capture.sh opens dialogs and reads fields with docs/tools/orca-check/atspi.py by accessible name, not by screen coordinates. #design-capture #accessibility #atspi
-- Open [**Design captures serve src/Sample.js through fixture.py**](map-design-captures-serve-the-sample-library-through-fixture-py.md) to learn about: Library captures run fixture.py library over loopback and seed covers as NotebookCovers in a private profile; Folio ships no sample library. #design-capture #fixtures #testing
+- Open [**Design captures serve src/Sample.js through fixture.py**](map-design-captures-serve-the-sample-library-through-fixture-py.md) to learn about: Library captures run fixture.py library over loopback and seed covers as NotebookCovers in a private profile; Faristol ships no sample library. #design-capture #fixtures #testing
 
 ## By topic
 
 ### #design-capture
 - Open [**Design captures press controls by AT-SPI accessible name**](map-design-captures-press-controls-by-atspi-name.md) — capture.sh opens dialogs and reads fields with docs/tools/orca-check/atspi.py by accessible name, not by screen coordinates.
-- Open [**Design captures serve src/Sample.js through fixture.py**](map-design-captures-serve-the-sample-library-through-fixture-py.md) — Library captures run fixture.py library over loopback and seed covers as NotebookCovers in a private profile; Folio ships no sample library.
+- Open [**Design captures serve src/Sample.js through fixture.py**](map-design-captures-serve-the-sample-library-through-fixture-py.md) — Library captures run fixture.py library over loopback and seed covers as NotebookCovers in a private profile; Faristol ships no sample library.
 - Open [**Design captures write Qt 6 font strings and check font weights**](practice-design-captures-write-qt6-font-strings.md) — Qt 6 reads the 10-field Qt 5 font string with weight 400 as Black, so captures write 16-field strings and stop unless weights are 400.
 ### #accessibility
 - Open [**Announcer speaks status text that stays shown past one event-loop turn**](../accessibility/map-announcer-speaks-status-text-that-stays-shown.md) — src/Announcer.qml speaks a target's name via the shared AnnouncementQueue; same-turn messages join, and text cleared in one turn is never spoken.
@@ -29,7 +29,7 @@ _None._
 ### #atspi
 - Open [**Design captures press controls by AT-SPI accessible name**](map-design-captures-press-controls-by-atspi-name.md) — capture.sh opens dialogs and reads fields with docs/tools/orca-check/atspi.py by accessible name, not by screen coordinates.
 ### #fixtures
-- Open [**Design captures serve src/Sample.js through fixture.py**](map-design-captures-serve-the-sample-library-through-fixture-py.md) — Library captures run fixture.py library over loopback and seed covers as NotebookCovers in a private profile; Folio ships no sample library.
+- Open [**Design captures serve src/Sample.js through fixture.py**](map-design-captures-serve-the-sample-library-through-fixture-py.md) — Library captures run fixture.py library over loopback and seed covers as NotebookCovers in a private profile; Faristol ships no sample library.
 ### #fonts
 - Open [**Design captures write Qt 6 font strings and check font weights**](practice-design-captures-write-qt6-font-strings.md) — Qt 6 reads the 10-field Qt 5 font string with weight 400 as Black, so captures write 16-field strings and stop unless weights are 400.
 - Open [**Show help text in a focusable Label, not a TextEdit**](../accessibility/practice-show-help-text-in-a-focusable-label.md) — A TextEdit ignores the theme control font; help text uses a Label with activeFocusOnTab so keyboard and Orca users can reach it.

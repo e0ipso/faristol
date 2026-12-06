@@ -18,7 +18,7 @@ kk_relates_to:
 kk_depends_on: []
 kk_confidence: high
 ---
-Checks against the real Joplin Desktop run it, and Folio, in one Bubblewrap sandbox with private network, PID, IPC and UTS namespaces and a private `/tmp`; no root is needed. Only `lo` exists inside. The sandbox has its own Xvfb display, KWin, D-Bus session, AT-SPI bus, `HOME` and XDG directories. Joplin gets a new `--profile` whose `settings.json` sets `sync.target` 2 (File system), `sync.2.path`, `sync.interval` 0, the Web Clipper on and a random API token.
+Checks against the real Joplin Desktop run it, and Faristol, in one Bubblewrap sandbox with private network, PID, IPC and UTS namespaces and a private `/tmp`; no root is needed. Only `lo` exists inside. The sandbox has its own Xvfb display, KWin, D-Bus session, AT-SPI bus, `HOME` and XDG directories. Joplin gets a new `--profile` whose `settings.json` sets `sync.target` 2 (File system), `sync.2.path`, `sync.interval` 0, the Web Clipper on and a random API token.
 
 Create fixtures with the Data API. Start a sync by clicking **Synchronize** through the DevTools protocol; JavaScript cannot call a sync because Joplin's modules are bundled.
 

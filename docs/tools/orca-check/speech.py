@@ -1,4 +1,4 @@
-"""Check the speech in an Orca debug log against Folio's screen-reader criteria.
+"""Check the speech in an Orca debug log against Faristol's screen-reader criteria.
 
 Drives the search selection keys using live Orca speech and checks the recorded
 speech and phases after the session.

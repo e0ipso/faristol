@@ -29,7 +29,7 @@ const check = (overrides = {}) => verify({ dir, version: VERSION, revision: REVI
 const recordFile = format => join(dir, `${format}.json`);
 const edit = (format, change) => writeFileSync(recordFile(format), JSON.stringify({ ...JSON.parse(readFileSync(recordFile(format), 'utf8')), ...change }));
 
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'folio-packages-')); });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'faristol-packages-')); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('record', () => {
@@ -44,7 +44,7 @@ describe('record', () => {
   it('refuses a file that is not the format package, a short commit or a missing run', () => {
     const file = join(dir, 'other.deb');
     writeFileSync(file, '');
-    assert.throws(() => record({ format: 'kubuntu-deb', version: VERSION, file, revision: REVISION, runId: RUN_ID, cwd }), /is not joplin-folio_0.2.0/);
+    assert.throws(() => record({ format: 'kubuntu-deb', version: VERSION, file, revision: REVISION, runId: RUN_ID, cwd }), /is not faristol_0.2.0/);
     const deb = join(dir, info[0].filename);
     writeFileSync(deb, '');
     assert.throws(() => record({ format: 'kubuntu-deb', version: VERSION, file: deb, revision: 'abc', runId: RUN_ID, cwd }), /full commit hash/);
@@ -110,7 +110,7 @@ describe('the command line', () => {
     stage();
     const args = ['verify', '--dir', dir, '--version', VERSION, '--revision', REVISION, '--run-id', RUN_ID];
     assert.equal(cli(args).status, 0);
-    assert.match(readFileSync(join(dir, CHECKSUMS), 'utf8'), /^[0-9a-f]{64} {2}joplin-folio/);
+    assert.match(readFileSync(join(dir, CHECKSUMS), 'utf8'), /^[0-9a-f]{64} {2}faristol/);
     rmSync(join(dir, CHECKSUMS));
     edit('kubuntu-deb', { sha256: '0'.repeat(64) });
     const failed = cli(args);

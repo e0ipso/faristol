@@ -16,7 +16,7 @@ namespace
 constexpr quint32 magic = 0x464f4d43; // "FOMC"
 constexpr quint32 format = 1;
 constexpr auto streamVersion = QDataStream::Qt_6_5;
-// A larger cache file is not one that Folio wrote for a sync folder.
+// A larger cache file is not one that Faristol wrote for a sync folder.
 constexpr qint64 maxCacheSize = qint64(1) << 31;
 
 QString folderKey(const QString &folder)

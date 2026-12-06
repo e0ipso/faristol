@@ -1,13 +1,13 @@
 #!/bin/sh
 # Stands in for pandoc in the import tests (JOPL-0139, JOPL-0179). The harness puts this folder first
-# on the search path. It checks the arguments that Folio passes and answers by the input file's name.
+# on the search path. It checks the arguments that Faristol passes and answers by the input file's name.
 # Like pandoc with --extract-media=DIR, it writes images to DIR/media and links them by that path:
 #   report.docx    prints report.md, the GitHub Markdown that pandoc writes for report.docx, and
 #                  extracts its image
 #   unusable.docx  extracts two images, one with a space in its name, and links three more that
-#                  are not files Folio may attach
+#                  are not files Faristol may attach
 #   broken.docx    fails as pandoc does for a file that is not a Word document, after it wrote an image
-#   slow.docx      writes an image, then never finishes, so Folio's timeout stops it
+#   slow.docx      writes an image, then never finishes, so Faristol's timeout stops it
 PATH=/usr/bin:/bin
 here=$(dirname "$0")
 if [ "$#" -ne 5 ] || [ "$1" != --from=docx ] || [ "$2" != --to=gfm ] || [ "$3" != --wrap=none ]; then
@@ -29,7 +29,7 @@ extract() {
 }
 case "$(basename "$5")" in
 report.docx)
-    # Fail if Folio passed some other file with the same name.
+    # Fail if Faristol passed some other file with the same name.
     cmp -s "$5" "$here/../report.docx" || { echo "pandoc stub: unexpected report.docx" >&2; exit 99; }
     extract image1.png
     exec sed "s|src=\"media/|src=\"$media/media/|" "$here/../report.md" ;;

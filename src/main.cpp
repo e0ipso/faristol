@@ -1,8 +1,8 @@
 #include "Api.h"
-#include "FolioApiHost.h"
+#include "FaristolApiHost.h"
 #include "Library.h"
 #include "WindowStartup.h"
-#ifdef FOLIO_FLATPAK_THEME
+#ifdef FARISTOL_FLATPAK_THEME
 #include "FlatpakTheme.h"
 #endif
 #include <QApplication>
@@ -19,13 +19,13 @@
 #include <QtQml/QQmlExtensionPlugin>
 #include <memory>
 
-Q_IMPORT_QML_PLUGIN(com_canpicasoft_folio_markdownPlugin)
+Q_IMPORT_QML_PLUGIN(com_canpicasoft_faristol_markdownPlugin)
 
 using namespace Qt::StringLiterals;
 
 namespace
 {
-FolioServerPaths apiServerPaths()
+FaristolServerPaths apiServerPaths()
 {
     const auto data = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (data.isEmpty())
@@ -64,30 +64,30 @@ private:
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setApplicationName(u"Joplin Folio"_s);
-    app.setApplicationVersion(QStringLiteral(FOLIO_VERSION_STRING));
+    app.setApplicationName(u"Faristol"_s);
+    app.setApplicationVersion(QStringLiteral(FARISTOL_VERSION_STRING));
     app.setOrganizationDomain(u"canpicasoft.com"_s);
     app.setOrganizationName(u"Can Picasoft"_s);
-    app.setDesktopFileName(u"com.canpicasoft.joplin-folio"_s);
-    app.setWindowIcon(QIcon::fromTheme(u"com.canpicasoft.joplin-folio"_s, QIcon::fromTheme(u"accessories-text-editor"_s)));
+    app.setDesktopFileName(u"com.canpicasoft.faristol"_s);
+    app.setWindowIcon(QIcon::fromTheme(u"com.canpicasoft.faristol"_s, QIcon::fromTheme(u"accessories-text-editor"_s)));
     if (QQuickStyle::name().isEmpty())
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
     Api service;
     Library library(&service);
     QSettings preferences;
-    FolioApiHost apiServer(library, apiServerPaths(), preferences);
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &apiServer, &FolioApiHost::stop);
+    FaristolApiHost apiServer(library, apiServerPaths(), preferences);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &apiServer, &FaristolApiHost::stop);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"library"_s, &library);
     engine.rootContext()->setContextProperty(u"apiServer"_s, &apiServer);
     // A small progress window shows at once while Main builds in slices
     // (JOPL-0229).
-    QQmlComponent progress(&engine, u"com.canpicasoft.folio"_s, u"StartupProgress"_s);
-    QQmlComponent main(&engine, u"com.canpicasoft.folio"_s, u"Main"_s, QQmlComponent::Asynchronous);
+    QQmlComponent progress(&engine, u"com.canpicasoft.faristol"_s, u"StartupProgress"_s);
+    QQmlComponent main(&engine, u"com.canpicasoft.faristol"_s, u"Main"_s, QQmlComponent::Asynchronous);
     WindowStartup startup(&engine);
     std::unique_ptr<QObject> window;
     std::unique_ptr<IconThemeUpdates> iconThemeUpdates;
-#ifdef FOLIO_FLATPAK_THEME
+#ifdef FARISTOL_FLATPAK_THEME
     monitorFlatpakTheme(app, [&iconThemeUpdates] {
         if (iconThemeUpdates)
             iconThemeUpdates->scheduleRefresh();

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds one native package inside the "build" stage of its format's image. As the unprivileged
 # user "builder", the distribution's own tool (dpkg-buildpackage, rpmbuild or makepkg)
-# configures and builds Folio with the release version, runs the full ctest in its check step,
+# configures and builds Faristol with the release version, runs the full ctest in its check step,
 # installs it into its staging directory and packs the package from there.
 #
 #   build-package.sh --format <id> --version <semver> --source <dir> --output <dir> --probe <file>
@@ -9,7 +9,7 @@
 # SOURCE is a read-only tree of the tracked files; OUTPUT receives the package named by the
 # format's filename template, owned like OUTPUT itself. PROBE receives the QML import checker
 # to run in the target container. container-check.sh runs this script as root.
-# Environment: FOLIO_PACKAGE_JOBS (build parallelism, default: the number of processors) and
+# Environment: FARISTOL_PACKAGE_JOBS (build parallelism, default: the number of processors) and
 # SOURCE_DATE_EPOCH.
 #
 # pkg-<family>.sh is the adapter of each package family. Sourcing it defines
@@ -48,40 +48,40 @@ fi
 family=$(format_field "$format" family) || exit 2
 styled=$("$here/native-version.sh" --style "$(format_field "$format" version_style)" "$version") || exit 2
 filename=$(format_render "$format" filename "$version") || exit 2
-jobs=${FOLIO_PACKAGE_JOBS:-$(nproc)}
-[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "error: FOLIO_PACKAGE_JOBS must be a positive number" >&2; exit 2; }
+jobs=${FARISTOL_PACKAGE_JOBS:-$(nproc)}
+[[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "error: FARISTOL_PACKAGE_JOBS must be a positive number" >&2; exit 2; }
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-cp -r -- "$source_dir" "$work/joplin-folio"
+cp -r -- "$source_dir" "$work/faristol"
 chown -R builder:builder "$work"
 builder_groups=(--init-groups)
-if [ -n "${FOLIO_COMPILER_CACHE_DIR:-}" ]; then
+if [ -n "${FARISTOL_COMPILER_CACHE_DIR:-}" ]; then
     # Cache extraction can mask group-write permissions on existing entries.
     # Keep the runner's group writable and inherited so both users can update the cache.
-    if chmod -R g+rwX -- "$FOLIO_COMPILER_CACHE_DIR" &&
-        find "$FOLIO_COMPILER_CACHE_DIR" -type d -exec chmod g+s -- {} + &&
-        cache_gid=$(stat -c %g -- "$FOLIO_COMPILER_CACHE_DIR"); then
+    if chmod -R g+rwX -- "$FARISTOL_COMPILER_CACHE_DIR" &&
+        find "$FARISTOL_COMPILER_CACHE_DIR" -type d -exec chmod g+s -- {} + &&
+        cache_gid=$(stat -c %g -- "$FARISTOL_COMPILER_CACHE_DIR"); then
         builder_groups=(--groups "builder,$cache_gid")
     else
         echo 'Compiler cache permissions unavailable, compiling directly' >&2
-        unset FOLIO_COMPILER_CACHE_DIR
+        unset FARISTOL_COMPILER_CACHE_DIR
     fi
 fi
 as_builder=(setpriv --reuid=builder --regid=builder "${builder_groups[@]}"
     env HOME="$(getent passwd builder | cut -d: -f6)")
-export FOLIO_COMPILER_CACHE_FORMAT="$format"
+export FARISTOL_COMPILER_CACHE_FORMAT="$format"
 echo "== $format: build, test and package $version as $styled"
 # shellcheck disable=SC2016 # the inner shell expands its own arguments
 "${as_builder[@]}" bash -euc '
     source "$1/compiler-cache.sh"
     source "$1/pkg-$2.sh"
     work=$(dirname -- "$3")
-    folio_enable_compiler_cache "$work" "$work/ccache.log"
-    trap folio_report_compiler_cache EXIT
+    faristol_enable_compiler_cache "$work" "$work/ccache.log"
+    trap faristol_report_compiler_cache EXIT
     pkg_build "${@:3}"
 ' bash "$here" "$family" \
-    "$work/joplin-folio" "$version" "$styled" "$filename" "$jobs"
+    "$work/faristol" "$version" "$styled" "$filename" "$jobs"
 "${as_builder[@]}" cmake -S "$source_dir/packaging/smoke" -B "$work/probe" -DCMAKE_BUILD_TYPE=Release
 "${as_builder[@]}" cmake --build "$work/probe" --parallel "$jobs"
 cp -- "$work/probe/qml-import-check" "$probe"

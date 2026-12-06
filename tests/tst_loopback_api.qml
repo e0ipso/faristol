@@ -195,7 +195,7 @@ TestCase {
         // Progress counts the notes as they arrive, and ends after the last page.
         verify(stats.progressUpdates > 100 && stats.lastLoaded > stats.firstLoaded, stats.progressUpdates)
         compare(stats.lastLoading, false)
-        // Folio never held a body.
+        // Faristol never held a body.
         compare(first[0].body, undefined)
         compare(fixture.bodiesSent, 0)
         compare(bodies.count, 0)

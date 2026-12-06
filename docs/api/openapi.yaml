@@ -1,9 +1,9 @@
 openapi: 3.1.1
 info:
-  title: Joplin Folio Automation API
+  title: Faristol Automation API
   version: 1.0.0
   description: |
-    Use the HTTPS URL and certificate from Folio's connection settings export.
+    Use the HTTPS URL and certificate from Faristol's connection settings export.
     Item IDs and Markdown resource links use Joplin's format. This contract
     applies to the selected library on either supported backend.
 
@@ -11,14 +11,14 @@ info:
     authorization, error codes, and trash and restore rules.
 servers:
   - url: /
-    description: HTTPS origin from the Folio connection settings export.
+    description: HTTPS origin from the Faristol connection settings export.
 security:
-  - FolioOAuth: [library:read]
+  - FaristolOAuth: [library:read]
 paths:
   /oauth/token:
     post:
       operationId: issueToken
-      summary: Exchange client credentials for a Folio token
+      summary: Exchange client credentials for a Faristol token
       description: Use HTTP Basic with the locally registered client ID and secret, encoded as specified
         by OAuth 2.0 section 2.3.1. The requested scope must be a subset of the registration and must
         include library:read. Omit scope to request all registered scopes.
@@ -61,7 +61,7 @@ paths:
       description: List visible roots of the granted notebook forest. Use a notebook contents URL for
         its children.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/Cursor'
@@ -92,7 +92,7 @@ paths:
       description: Create under a live notebook or use null for the library root. Root creation requires
         a library-wide grant.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notebooks:write
       parameters:
@@ -135,7 +135,7 @@ paths:
       summary: Read a notebook
       description: Read a visible live notebook by ID.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/NotebookId'
@@ -167,7 +167,7 @@ paths:
       description: Update title, parentId, or both. Use null to move to the library root with a library-wide
         grant. Check source, destination and the full affected subtree before writing. Reject cycles.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notebooks:write
       parameters:
@@ -215,7 +215,7 @@ paths:
       description: List visible live child notebooks and note summaries. Descend using each child notebook
         ID.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/NotebookId'
@@ -249,7 +249,7 @@ paths:
       summary: Create a Markdown note
       description: Create a note in a writable live notebook.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notes:write
       parameters:
@@ -296,7 +296,7 @@ paths:
       summary: Read a note
       description: Read a visible live note by ID, including its Markdown and current notebook path.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/NoteId'
@@ -328,7 +328,7 @@ paths:
       description: Update the supplied fields only. An explicit Markdown replacement may change its
         resource links. Moves preserve the note ID and require permission in both notebooks.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notes:write
       parameters:
@@ -380,7 +380,7 @@ paths:
       description: Search visible live notebook titles, note titles and Markdown bodies. Apply permissions
         before matching, projecting paths, or constructing excerpts.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/Query'
@@ -414,7 +414,7 @@ paths:
       description: List each visible trashed notebook and note with its current revision and projected
         original notebook path. Use the revision in If-Match to restore the entry.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/Cursor'
@@ -445,7 +445,7 @@ paths:
       summary: Trash a note
       description: Trash the note and keep its last notebook relationship, Markdown and resources.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notes:write
       parameters:
@@ -490,7 +490,7 @@ paths:
       summary: Restore a note
       description: Restore the note to its original live notebook or an explicit eligible destination.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notes:write
       parameters:
@@ -535,11 +535,11 @@ paths:
     post:
       operationId: trashNotebook
       summary: Trash a notebook
-      description: Trash the notebook and its live descendants as one confirmed Folio outcome. Keep
+      description: Trash the notebook and its live descendants as one confirmed Faristol outcome. Keep
         earlier trash entries separate. Web Clipper cannot confirm a complete descendant inventory,
-        so Folio refuses its notebook trash cascades with 403 permission_denied.
+        so Faristol refuses its notebook trash cascades with 403 permission_denied.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notebooks:write
       parameters:
@@ -582,11 +582,11 @@ paths:
     post:
       operationId: restoreNotebook
       summary: Restore a notebook
-      description: Restore the notebook and remaining members of its Folio trash batch. For a notebook
-        trashed outside Folio, restore the requested notebook alone. Folio returns 403 permission_denied
+      description: Restore the notebook and remaining members of its Faristol trash batch. For a notebook
+        trashed outside Faristol, restore the requested notebook alone. Faristol returns 403 permission_denied
         if an omitted Clipper batch member is locked or its removal from the batch cannot be confirmed.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notebooks:write
       parameters:
@@ -633,7 +633,7 @@ paths:
       summary: List note attachments
       description: List resources linked by the readable live note, once per resource ID.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/NoteId'
@@ -667,7 +667,7 @@ paths:
       description: Upload one file up to 33554432 bytes and append a Joplin Markdown resource link to
         the note. Confirm the resource data and saved link before returning 201.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notes:write
       parameters:
@@ -682,7 +682,7 @@ paths:
           headers:
             X-Request-ID:
               $ref: '#/components/headers/RequestId'
-            Folio-Note-ETag:
+            Faristol-Note-ETag:
               $ref: '#/components/headers/NoteETag'
             Location:
               $ref: '#/components/headers/Location'
@@ -721,7 +721,7 @@ paths:
       description: Stream a resource only through a readable live note that links it. The size limit
         is 33554432 bytes for images and 2147483648 bytes for other files.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
       parameters:
       - $ref: '#/components/parameters/NoteId'
@@ -758,7 +758,7 @@ paths:
       description: Remove active Markdown references to this resource from the note. Keep the resource
         and its links in other notes. Return the saved note.
       security:
-      - FolioOAuth:
+      - FaristolOAuth:
         - library:read
         - notes:write
       parameters:
@@ -803,8 +803,8 @@ components:
     ClientCredentials:
       type: http
       scheme: basic
-      description: Folio client ID and secret for the token endpoint only.
-    FolioOAuth:
+      description: Faristol client ID and secret for the token endpoint only.
+    FaristolOAuth:
       type: oauth2
       description: Send the opaque access token as an Authorization Bearer credential.
       flows:
@@ -897,7 +897,7 @@ components:
       schema: {type: string}
     BasicChallenge:
       required: true
-      description: Basic authentication challenge for Folio client credentials.
+      description: Basic authentication challenge for Faristol client credentials.
       schema: {type: string}
     NoStore:
       required: true
@@ -973,7 +973,7 @@ components:
               contentType: application/octet-stream
   responses:
     Failure:
-      description: Folio error. See the response status and stable code.
+      description: Faristol error. See the response status and stable code.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestId'
@@ -1004,7 +1004,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Unavailable:
-      description: Backend unavailable or Folio cannot confirm a write outcome yet.
+      description: Backend unavailable or Faristol cannot confirm a write outcome yet.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestId'
@@ -1335,7 +1335,7 @@ components:
       additionalProperties: false
       properties:
         grant_type: {const: client_credentials}
-        scope: {type: string, description: Space-delimited Folio scope names.}
+        scope: {type: string, description: Space-delimited Faristol scope names.}
     Token:
       type: object
       required: [access_token, token_type, expires_in, scope]
@@ -1343,7 +1343,7 @@ components:
         access_token: {type: string, minLength: 1}
         token_type: {const: Bearer}
         expires_in: {type: integer, const: 900}
-        scope: {type: string, description: Space-delimited granted Folio scope names.}
+        scope: {type: string, description: Space-delimited granted Faristol scope names.}
     TokenError:
       type: object
       required: [error]

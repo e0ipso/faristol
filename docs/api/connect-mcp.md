@@ -2,17 +2,17 @@
 
 This example uses the official MCP Python SDK 2.3.0 and negotiates Streamable
 HTTP revision `2026-07-28`. Follow [Connect a local MCP client](README.md#connect-a-local-mcp-client)
-in Folio and save the connection export as `connection.json`.
+in Faristol and save the connection export as `connection.json`.
 
 Install `mcp==2.3.0` in a Python environment, save the example as
-`folio_mcp.py`, and run `python folio_mcp.py connection.json "meeting"`.
+`faristol_mcp.py`, and run `python faristol_mcp.py connection.json "meeting"`.
 Replace `meeting` with text from a note in the notebook you intend to approve.
 The script searches the approved notebook subtree and prints the first matching note.
 
-The SDK discovers Folio's OAuth endpoints, sends a PKCE authorization request,
+The SDK discovers Faristol's OAuth endpoints, sends a PKCE authorization request,
 validates the callback and exchanges the code. This example reads the redirect
 from the verified HTTPS response and hands the code, state and issuer to the SDK.
-The approval itself happens in Folio's desktop window. Both HTTPS clients use
+The approval itself happens in Faristol's desktop window. Both HTTPS clients use
 the certificate from your export and verify the host. Tokens live in memory
 for the duration of the script.
 
@@ -32,7 +32,7 @@ from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull,
 
 CALLBACK = "http://127.0.0.1:49152/callback"
 METADATA = OAuthClientMetadata(
-    client_name="Folio reader",
+    client_name="Faristol reader",
     redirect_uris=[CALLBACK],
     token_endpoint_auth_method="none",
     grant_types=["authorization_code"],
@@ -50,10 +50,10 @@ class Storage:
         self.tokens = tokens
 
     async def get_client_info(self):
-        return OAuthClientInformationFull(client_id="folio-local-client", **METADATA.model_dump())
+        return OAuthClientInformationFull(client_id="faristol-local-client", **METADATA.model_dump())
 
     async def set_client_info(self, client_info):
-        raise RuntimeError("Expected Folio's built-in local client registration")
+        raise RuntimeError("Expected Faristol's built-in local client registration")
 
 
 async def connect(settings_path, query):
@@ -74,7 +74,7 @@ async def connect(settings_path, query):
                 raise RuntimeError("Unexpected authorization response")
             fields = parse_qs(urlsplit(target).query)
             if "error" in fields:
-                raise RuntimeError("Folio did not approve access")
+                raise RuntimeError("Faristol did not approve access")
             callback = AuthorizationCodeResult(**{key: fields[key][0] for key in ("code", "state", "iss")})
 
         async def receive_callback():

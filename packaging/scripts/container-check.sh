@@ -14,10 +14,10 @@
 # A later stage of a format runs only after the earlier ones passed. OUTPUT receives the
 # packages. Exit status: 0 every stage passed, 1 a stage failed, 2 usage error.
 #
-# Environment: CONTAINER_ENGINE (default docker), FOLIO_PACKAGE_IMAGE (image name, default
-# folio-package), FOLIO_PACKAGE_REFRESH (image refresh key), FOLIO_CONTAINER_LIMITS (extra
-# arguments for every container, such as "--cpus 2 --memory 3g"), FOLIO_PACKAGE_JOBS (build
-# parallelism), FOLIO_COMPILER_CACHE (optional host directory for compiler results),
+# Environment: CONTAINER_ENGINE (default docker), FARISTOL_PACKAGE_IMAGE (image name, default
+# faristol-package), FARISTOL_PACKAGE_REFRESH (image refresh key), FARISTOL_CONTAINER_LIMITS (extra
+# arguments for every container, such as "--cpus 2 --memory 3g"), FARISTOL_PACKAGE_JOBS (build
+# parallelism), FARISTOL_COMPILER_CACHE (optional host directory for compiler results),
 # CTEST_PARALLEL_LEVEL (test parallelism), SOURCE_DATE_EPOCH.
 set -euo pipefail
 
@@ -48,17 +48,17 @@ fi
 "$here/native-version.sh" "$version" >/dev/null || exit 2
 
 engine=${CONTAINER_ENGINE:-docker}
-image=${FOLIO_PACKAGE_IMAGE:-folio-package}
-label=com.canpicasoft.folio.package-inputs
-read -ra limits <<<"${FOLIO_CONTAINER_LIMITS:-}"
+image=${FARISTOL_PACKAGE_IMAGE:-faristol-package}
+label=com.canpicasoft.faristol.package-inputs
+read -ra limits <<<"${FARISTOL_CONTAINER_LIMITS:-}"
 environment=()
-for name in FOLIO_PACKAGE_JOBS CTEST_PARALLEL_LEVEL SOURCE_DATE_EPOCH; do
+for name in FARISTOL_PACKAGE_JOBS CTEST_PARALLEL_LEVEL SOURCE_DATE_EPOCH; do
     [ -z "${!name:-}" ] || environment+=(-e "$name=${!name}")
 done
 mkdir -p -- "$output"
 output=$(cd -- "$output" && pwd)
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/folio-container-check.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/faristol-container-check.XXXXXX")
 running=''
 cleanup() {
     [ -z "$running" ] || "$engine" rm -f "$running" >/dev/null 2>&1 || true
@@ -76,7 +76,7 @@ done | tar -C "$root" --null -T - -cf - | { mkdir "$work/source" && tar -C "$wor
 
 # run NAME ARGUMENTS...: one container, removed afterwards; interrupting the script removes it.
 run() {
-    running=folio-package-$1-$$
+    running=faristol-package-$1-$$
     "$engine" run --rm --name "$running" "${limits[@]}" "${@:2}" || { local status=$?; running=''; return "$status"; }
     running=''
 }
@@ -99,7 +99,7 @@ stage_images() {
     echo "== $format: build images $image:$format-{target,build} ($inputs)"
     for stage in target build; do
         "$engine" build -f "$packaging/$(format_field "$format" dockerfile)" --target "$stage" \
-            --build-arg "FOLIO_PACKAGE_REFRESH=${FOLIO_PACKAGE_REFRESH:-}" --label "$label=$inputs" \
+            --build-arg "FARISTOL_PACKAGE_REFRESH=${FARISTOL_PACKAGE_REFRESH:-}" --label "$label=$inputs" \
             -t "$image:$format-$stage" "$packaging" || return 1
     done
 }
@@ -108,11 +108,11 @@ stage_build() {
     local format=$1 image_id cache_dir
     local -a cache_args=()
     mkdir -p "$work/probe" || return
-    if [ -n "${FOLIO_COMPILER_CACHE:-}" ]; then
+    if [ -n "${FARISTOL_COMPILER_CACHE:-}" ]; then
         image_id=$("$engine" image inspect --format '{{.Id}}' "$image:$format-build") || return
-        cache_dir=$FOLIO_COMPILER_CACHE/$format/${image_id#sha256:}
+        cache_dir=$FARISTOL_COMPILER_CACHE/$format/${image_id#sha256:}
         if mkdir -p -- "$cache_dir" && cache_dir=$(cd -- "$cache_dir" && pwd); then
-            cache_args=(-v "$cache_dir:/compiler-cache" -e FOLIO_COMPILER_CACHE_DIR=/compiler-cache)
+            cache_args=(-v "$cache_dir:/compiler-cache" -e FARISTOL_COMPILER_CACHE_DIR=/compiler-cache)
         else
             echo "Compiler cache directory unavailable, compiling directly" >&2
         fi

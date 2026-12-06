@@ -1,6 +1,6 @@
 # Check what Orca speaks
 
-This check runs the Orca screen reader against Folio and compares what Orca
+This check runs the Orca screen reader against Faristol and compares what Orca
 speaks with the PRD's Orca acceptance row. It needs no audio device and no
 display. Use it to confirm a fix to an announcement, or to record the result
 for a new Orca or Qt version.
@@ -8,7 +8,7 @@ for a new Orca or Qt version.
 The check needs Linux with Bash, Python 3 with the AT-SPI GObject bindings
 (`gi.repository.Atspi`), Orca, speech-dispatcher with espeak-ng and its libao
 output plugin, AT-SPI 2, Xvfb with `xvfb-run`, `dbus-run-session`, `kwin_x11`
-and `xte` from xautomation. Build Folio with the development preset first.
+and `xte` from xautomation. Build Faristol with the development preset first.
 
 ```sh
 cmake --preset dev
@@ -57,27 +57,27 @@ then Orca with its debug log in the output directory. Orca starts its own
 speech-dispatcher on the private runtime directory. A private
 speech-dispatcher configuration sends the audio to libao's null driver, so
 the check is silent and does not change the system's audio configuration. On
-exit, the script stops Folio, Orca, that speech-dispatcher, the fixture,
+exit, the script stops Faristol, Orca, that speech-dispatcher, the fixture,
 the AT-SPI bus and KWin, then removes the temporary directories.
 
 [`fixture.py`](fixture.py) serves four notes and six notebooks from a random
 loopback port. It waits 1.5 seconds before it answers `/folders`, so the
 connection shows its progress bar. It returns matching notes and their bodies
-through `/search` so Folio can show excerpts. The query `unavailable` returns
-HTTP 503 and Folio shows **Some note contents could not be loaded.** The
-fixture delays note details by 4 seconds so Folio shows **Loading note
+through `/search` so Faristol can show excerpts. The query `unavailable` returns
+HTTP 503 and Faristol shows **Some note contents could not be loaded.** The
+fixture delays note details by 4 seconds so Faristol shows **Loading note
 preview…** and **Opening note…**. Details for **Publishing checklist**
 return HTTP 500, so both the preview and the reader show **Joplin returned
 HTTP 500. Check Joplin and try again.** It refuses every token except
-`folio-orca`.
-The script writes the fixture's port to Folio's private settings. It confirms
+`faristol-orca`.
+The script writes the fixture's port to Faristol's private settings. It confirms
 the port in the connection dialog before it sends a token.
 
-[`atspi.py`](atspi.py) reads Folio's accessibility tree to open the
+[`atspi.py`](atspi.py) reads Faristol's accessibility tree to open the
 connection dialog, to wait for each state and to list the headings on
 screen. Key presses go through XTest, so Orca receives them as a user's keys.
 
-For the note-opening phase, the driver subscribes to Folio's AT-SPI events
+For the note-opening phase, the driver subscribes to Faristol's AT-SPI events
 before sending Return. It records the exact **Opening note…** status bar's
 showing event in `opening-event.tsv`, so the phase can proceed even if the
 status is gone by the time the driver checks for the HTTP 500 alert. The
@@ -97,7 +97,7 @@ the session log identifies the step, key and expected text.
 | `gate-search` | Ctrl+K, type `gate`, wait for the results and the first preview | Sets up the results for the selection check. |
 | `selection` | Down, Down, Up | `search-selection`: Orca speaks title, path and position for each move: **Gate a release, FOSS Dev › Procedures, 2 of 3**, then **Release gates, FOSS Dev, 3 of 3**, then the first again. |
 | `structural-mode` | Escape twice, then Orca+Z twice | `structural-mode`: information only. It records what Orca+Z speaks here and in `structural-off`. Orca 49 and later cycle structural navigation from off to document mode to GUI mode. Orca 46 speaks nothing. |
-| `headings` | H, H, Shift+H | `heading-navigation`: not required. It records the headings that AT-SPI shows on screen and what H and Shift+H speak. Orca 46 has no heading navigation in Qt applications, and Orca 49.7 has none in Folio with Qt 6.10, so the PRD does not require it. |
+| `headings` | H, H, Shift+H | `heading-navigation`: not required. It records the headings that AT-SPI shows on screen and what H and Shift+H speak. Orca 46 has no heading navigation in Qt applications, and Orca 49.7 has none in Faristol with Qt 6.10, so the PRD does not require it. |
 | `structural-off` | Orca+Z | Turns structural navigation off again, so the later phases type into the search field. |
 | `flat-review` | Keypad 8, then keypad 7 three times | `flat-review`: information only. It records the lines that Orca's flat review reads. |
 | `preview` | Ctrl+K, select the query, type `checklist`, wait for the loading status and preview error | `status-loading` and `status-preview-error`: Orca speaks **Loading note preview…** once and **Joplin returned HTTP 500. Check Joplin and try again.** once. |
@@ -113,8 +113,8 @@ the session log identifies the step, key and expected text.
 | `phases.tsv` | The start time of each phase. A phase ends where the next one starts. Status checks also count late speech, as given above. |
 | `headings.tsv` | The headings that AT-SPI shows before the heading phase. |
 | `orca-debug.log` | Orca's full debug log, with the AT-SPI events that Orca received. |
-| `versions.txt` | The commit, the Orca, Qt, speech-dispatcher, AT-SPI and KWin versions, and the SHA-256 of Folio and of each script. |
-| `session.log`, `app.log`, `fixture.log` | Session, Folio and fixture output. The fixture log has no credentials. |
+| `versions.txt` | The commit, the Orca, Qt, speech-dispatcher, AT-SPI and KWin versions, and the SHA-256 of Faristol and of each script. |
+| `session.log`, `app.log`, `fixture.log` | Session, Faristol and fixture output. The fixture log has no credentials. |
 
 The status checks also report the roles of the AT-SPI events that Orca
 received for each text. Use them to tell text that Orca received and did not

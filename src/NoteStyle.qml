@@ -1,6 +1,6 @@
 import QtQuick
 import org.kde.kirigami as K
-import com.canpicasoft.folio.markdown
+import com.canpicasoft.faristol.markdown
 
 // The values of the one note-content stylesheet (JOPL-0165), from the KDE theme and units. The
 // reader, the search preview and the editor each place one in their view, so the colours follow

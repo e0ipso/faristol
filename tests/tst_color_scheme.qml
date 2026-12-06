@@ -1,11 +1,11 @@
 import QtQuick
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/NotebookArtwork.js" as NotebookArtwork
 
 // Live colour scheme switching (JOPL-0125). The harness writes BreezeLight or BreezeDark into a
 // disposable kdeglobals and sends KDE's palette notification, as System Settings does, while one
-// Folio window stays open. Covers, the sidebar and the search preview must follow without a
+// Faristol window stays open. Covers, the sidebar and the search preview must follow without a
 // restart. Run through tests/color-scheme-session.sh; the library is a loopback fixture.
 TestCase {
     id: test
@@ -19,7 +19,7 @@ TestCase {
     // qmllint enable unqualified
 
     property var win
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     readonly property string folderId: "22222222222222222222222222222222"
     readonly property string noteId: "11111111111111111111111111111111"
@@ -90,7 +90,7 @@ TestCase {
         tryVerify(() => {
             const card = findVisibleItem(win.contentItem, item =>
                 item.Accessible.name === title && item.focusPolicy === Qt.StrongFocus && item.modelData !== undefined)
-            jacket = card ? findVisibleItem(card, item => item instanceof Folio.Jacket) : null
+            jacket = card ? findVisibleItem(card, item => item instanceof Faristol.Jacket) : null
             return !!jacket
         }, 5000, "shelf card")
         return jacket
@@ -108,7 +108,7 @@ TestCase {
             icon: "",
             deleted_time: 0
         })))
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         const shelf = findChild(win.contentItem, "shelfList")
@@ -137,7 +137,7 @@ TestCase {
             {id: folderId, title: title, parent_id: "", icon: "", deleted_time: 0},
             {id: indexId, title: "Okapi index", parent_id: "", icon: "", deleted_time: 0}
         ])
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         const opened = win
         service.connectLibrary("fixture", fixture.port)
@@ -197,7 +197,7 @@ TestCase {
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)

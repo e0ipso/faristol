@@ -32,9 +32,9 @@ describe('.releaserc.json', () => {
   it('publishes the three labeled packages and checksums without posting comments or applying PR labels', () => {
     const [, github] = plugin('@semantic-release/github');
     assert.deepEqual(github.assets, [
-      { path: 'out/release/*.deb', label: 'Joplin Folio DEB for Kubuntu 26.04 (amd64)' },
-      { path: 'out/release/*.rpm', label: 'Joplin Folio RPM for Fedora 44 (x86_64)' },
-      { path: 'out/release/*.pkg.tar.zst', label: 'Joplin Folio package for Arch Linux (x86_64)' },
+      { path: 'out/release/*.deb', label: 'Faristol DEB for Kubuntu 26.04 (amd64)' },
+      { path: 'out/release/*.rpm', label: 'Faristol RPM for Fedora 44 (x86_64)' },
+      { path: 'out/release/*.pkg.tar.zst', label: 'Faristol package for Arch Linux (x86_64)' },
       { path: 'out/release/SHA256SUMS', label: 'SHA-256 checksums' },
     ]);
     assert.equal(github.successComment, false);
@@ -67,7 +67,7 @@ describe('CI release jobs', () => {
     const testJobs = Object.keys(jobs).filter(name => !['analyze-release', 'release'].includes(name));
     assert.deepEqual([...release.needs].sort(), testJobs.sort());
     assert.deepEqual(release.concurrency, { group: 'release', 'cancel-in-progress': false });
-    assert.equal(release.steps.find(step => step.name === 'Release').env.FOLIO_RELEASE_VERSION,
+    assert.equal(release.steps.find(step => step.name === 'Release').env.FARISTOL_RELEASE_VERSION,
       '${{ needs.select.outputs.version }}');
   });
   it('checks out without persisted credentials', () => {

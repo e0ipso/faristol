@@ -16,9 +16,9 @@ kk_relates_to:
 kk_depends_on: []
 kk_confidence: high
 ---
-Every item file that Joplin writes to a File system sync target ends with its last value, `type_: <n>`, and no newline. When a file ends with a newline, Joplin cannot read it. The sync logs `Error: On file <id>.md: Missing required property: type_` and skips the item. So when Folio or a test fixture writes an item file, the last character must be the `type_` value.
+Every item file that Joplin writes to a File system sync target ends with its last value, `type_: <n>`, and no newline. When a file ends with a newline, Joplin cannot read it. The sync logs `Error: On file <id>.md: Missing required property: type_` and skips the item. So when Faristol or a test fixture writes an item file, the last character must be the `type_` value.
 
-Joplin does not clear `temp/` during a sync. It deletes only the `timeCheck` file that it wrote. A temporary file that Folio leaves in `temp/` stays there, so Folio must remove its own temporary files.
+Joplin does not clear `temp/` during a sync. It deletes only the `timeCheck` file that it wrote. A temporary file that Faristol leaves in `temp/` stays there, so Faristol must remove its own temporary files.
 
 The evidence is in `docs/research/joplin-filesystem-sync.md` (Joplin Desktop 3.7.24).
 

@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
 import org.kde.kirigami as K
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
 TestCase {
@@ -25,7 +25,7 @@ TestCase {
     readonly property string publishingBody: "Check credits and review captions. ".repeat(20) + latePassage
     readonly property int titleMatchCount: 20
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
     SignalSpy { id: previewReady; target: test.service; signalName: "notePreviewReady" }
     SignalSpy { id: createdSpy; target: test.lib; signalName: "resourceCreated" }
     Component { id: signalSpy; SignalSpy {} }
@@ -65,7 +65,7 @@ TestCase {
     }
 
     function openWindow(properties) {
-        win = folio.createObject(test, properties)
+        win = faristol.createObject(test, properties)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -292,7 +292,7 @@ TestCase {
     }
 
     // JOPL-0190: a line that holds only a link to an image resource shows the image, in the preview
-    // and the reader. An image that Folio cannot decode shows a card with its type, size and icon,
+    // and the reader. An image that Faristol cannot decode shows a card with its type, size and icon,
     // and Open hands a copy of the file to the default application.
     function test_linkOnlyImageResources() {
         const folder = fixture.makeSyncFolder("")
@@ -331,7 +331,7 @@ TestCase {
         win.readNote(sampleNote("linked-heic", "Holiday photo", "[photo.heic](:/" + heic.id + ")"))
         let card
         tryVerify(() => !!(card = visibleItems(reader, item => item.objectName === "noteAttachment")[0]), 5000,
-                  "An image that Folio cannot decode shows a card")
+                  "An image that Faristol cannot decode shows a card")
         compare(visibleItems(reader, item => item.objectName === "noteImagePicture").length, 0)
         compare(visibleItems(reader, item => item.objectName === "noteImagePlaceholder").length, 0)
         compare(visibleItems(card, item => item.objectName === "noteAttachmentName")[0].text, "photo.heic")
@@ -1082,7 +1082,7 @@ TestCase {
         return fixture.requests.filter(request => request.method === method && request.path === path)
     }
 
-    // JOPL-0213: the service searches the bodies itself, so Folio reads none before a search, and
+    // JOPL-0213: the service searches the bodies itself, so Faristol reads none before a search, and
     // a confirmed edit shows in the next search.
     function test_connectedSearchAndConfirmedEdit() {
         startConnected(connectedNote(firstNoteId, "Premiere handbook", "Publish after reviews are signed off."),
@@ -1157,7 +1157,7 @@ TestCase {
         tryCompare(win, "searchState", "complete")
         startSearch()
 
-        // The service decides which notes match (JOPL-0213); Folio makes the excerpt from the HTML.
+        // The service decides which notes match (JOPL-0213); Faristol makes the excerpt from the HTML.
         const term = data.connected ? "saffron" : "fish & rice"
         enterQuery(term)
         compare(win.searchResults.notes.map(result => result.id), [secondNoteId])
@@ -1296,7 +1296,7 @@ TestCase {
         const reader = visibleItems(control("readerScroll"), item => item.objectName === "noteBody")[0]
         // findLinks() assigns a new array after layout, so read reader.links on each try (JOPL-0151).
         tryVerify(() => reader.links.length === 2, 5000, "The reader finds its tag links")
-        compare(reader.links.map(link => link.href), ["folio-tag:work", "folio-tag:work-log"])
+        compare(reader.links.map(link => link.href), ["faristol-tag:work", "faristol-tag:work-log"])
         for (let step = 0; step < 40 && win.activeFocusItem?.objectName !== "readerLink"; ++step)
             keyClick(Qt.Key_Tab)
         compare(win.activeFocusItem.objectName, "readerLink")

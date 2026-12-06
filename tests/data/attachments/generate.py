@@ -33,7 +33,7 @@ def write_webm(path):
 
 
 def write_pdf(path):
-    text = b"BT /F1 18 Tf 24 60 Td (Folio fixture: warranty) Tj ET"
+    text = b"BT /F1 18 Tf 24 60 Td (Faristol fixture: warranty) Tj ET"
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -67,7 +67,7 @@ def write_odt(path):
         '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
         'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2">\n'
         ' <office:body><office:text>\n'
-        '  <text:p>Folio fixture: home inventory.</text:p>\n'
+        '  <text:p>Faristol fixture: home inventory.</text:p>\n'
         ' </office:text></office:body>\n'
         '</office:document-content>\n'
     )

@@ -1,7 +1,7 @@
 import QtQuick
 import QtTest
 import org.kde.kirigami as K
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
 // Importing a Markdown file (JOPL-0138) or a Word document (JOPL-0139) through the wizard. The files
@@ -16,19 +16,19 @@ TestCase {
     // qmllint disable unqualified
     readonly property var service: harnessService
     readonly property var fixture: harnessFixture
-    readonly property var folioLibrary: library
+    readonly property var faristolLibrary: library
     // qmllint enable unqualified
 
     property var win
-    Component { id: folio; Folio.Main {} }
-    SignalSpy { id: deletions; target: test.folioLibrary; signalName: "resourceDeleted" }
-    SignalSpy { id: created; target: test.folioLibrary; signalName: "resourceCreated" }
-    SignalSpy { id: saves; target: test.folioLibrary; signalName: "saved" }
+    Component { id: faristol; Faristol.Main {} }
+    SignalSpy { id: deletions; target: test.faristolLibrary; signalName: "resourceDeleted" }
+    SignalSpy { id: created; target: test.faristolLibrary; signalName: "resourceCreated" }
+    SignalSpy { id: saves; target: test.faristolLibrary; signalName: "saved" }
     // A sync folder that becomes read-only as soon as the import's image is stored, so the note
-    // save fails at its rename after Folio chose the note's ID.
+    // save fails at its rename after Faristol chose the note's ID.
     property string lockAfterImage: ""
     Connections {
-        target: test.folioLibrary
+        target: test.faristolLibrary
         function onResourceCreated() {
             if (test.lockAfterImage)
                 test.fixture.setSyncFolderWritable(test.lockAfterImage, false)
@@ -99,7 +99,7 @@ TestCase {
     }
 
     function openSample() {
-        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         tryVerify(() => win.books.count > 0)
         compare(win.librarySource, "fixture")
@@ -111,7 +111,7 @@ TestCase {
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
@@ -203,7 +203,7 @@ TestCase {
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
         verify(win.importWizard.fileReady, win.importWizard.file?.reason ?? "")
         compare(win.importWizard.file.type, "word")
-        compare(wizardControl("importDetectedType").text, "Folio converted the Word document to Markdown. Choose Next to import it.")
+        compare(wizardControl("importDetectedType").text, "Faristol converted the Word document to Markdown. Choose Next to import it.")
         const media = win.importWizard.wordFile.mediaFolder
         verify(fixture.pathExists(media + "/media/image1.png"), "pandoc extracted the image into the temporary folder")
         compare(win.importWizard.images.length, 1)
@@ -227,9 +227,9 @@ TestCase {
         compare(win.current.body, reportBody(":/" + id))
         compare(win.current.title, "Quarterly report")
         compare(win.confirmation, "Imported “Quarterly report”")
-        tryVerify(() => folioLibrary.resource(id).state === "ready")
-        compare(folioLibrary.resource(id).kind, "image")
-        compare(folioLibrary.resource(id).mime, "image/png")
+        tryVerify(() => faristolLibrary.resource(id).state === "ready")
+        compare(faristolLibrary.resource(id).kind, "image")
+        compare(faristolLibrary.resource(id).mime, "image/png")
         compare(win.importWizard.wordFile.mediaFolder, "")
         verify(!fixture.pathExists(media), "The temporary folder is gone after the import")
     }
@@ -295,7 +295,7 @@ TestCase {
         win.importWizard.next()
         const warning = wizardControl("importImageWarning")
         verify(warning.visible)
-        compare(warning.text, "Folio skipped 3 image(s) in this Word document because they are not image files that it can attach.")
+        compare(warning.text, "Faristol skipped 3 image(s) in this Word document because they are not image files that it can attach.")
         win.importWizard.next()
         tryCompare(win.importWizard, "visible", false)
         tryCompare(win, "pending", false)
@@ -379,7 +379,7 @@ TestCase {
         compare(deletion(0), [id, true])
         compare(fixture.createdResourceIds(), [])
         compare(fixture.createdNoteCount, 0)
-        // Folio checked the unconfirmed note and the resource's notes before the delete.
+        // Faristol checked the unconfirmed note and the resource's notes before the delete.
         const paths = fixture.requests.map(request => request.method + " " + request.path)
         verify(paths.some(path => /^GET \/notes\/[0-9a-f]{32}$/.test(path)), paths.join(", "))
         compare(paths.slice(-2), ["GET /resources/" + id + "/notes", "DELETE /resources/" + id])
@@ -430,29 +430,29 @@ TestCase {
         return fixture.createdResourceIds()[0]
     }
 
-    // The entries that Folio must still delete from the library `key`: a resource ID, and after a
+    // The entries that Faristol must still delete from the library `key`: a resource ID, and after a
     // colon the unconfirmed note of its import, if any (JOPL-0196, JOPL-0201).
     function pendingEntries(key) {
         return String(fixture.settingsValues()["PendingDeletes/" + key] ?? "").split(" ").filter(entry => entry)
     }
 
-    // The resource IDs that Folio must still delete from the library `key` (JOPL-0196).
+    // The resource IDs that Faristol must still delete from the library `key` (JOPL-0196).
     function pendingDeletes(key) {
         return pendingEntries(key).map(entry => entry.split(":")[0])
     }
 
-    // Starts Folio again with the same settings, as after a quit.
-    function restartFolio() {
+    // Starts Faristol again with the same settings, as after a quit.
+    function restartFaristol() {
         win.destroy()
         win = null
         // destroy() deletes the window later; it must not answer the next load as well.
         wait(0)
         deletions.clear()
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
     }
 
-    // JOPL-0196: quitting Folio with the wizard open after a failed save deletes the stored image
+    // JOPL-0196: quitting Faristol with the wizard open after a failed save deletes the stored image
     // before the window closes.
     function test_quittingAfterAFailedSaveDeletesTheImages() {
         const id = failServiceImport()
@@ -466,7 +466,7 @@ TestCase {
         compare(pendingDeletes("service-" + fixture.port), [])
     }
 
-    // JOPL-0196: a delete that fails stays in Folio's settings as a resource ID, and the next load
+    // JOPL-0196: a delete that fails stays in Faristol's settings as a resource ID, and the next load
     // of the same library tries it again. A note that links the resource by then keeps it.
     function test_failedDeleteIsRetriedOnTheNextLoad_data() {
         return [{tag: "unlinked", linked: false}, {tag: "linked", linked: true}]
@@ -483,7 +483,7 @@ TestCase {
         compare(fixture.createdResourceIds(), [id])
         compare(pendingDeletes(key), [id])
 
-        // Folio starts again and loads the same library.
+        // Faristol starts again and loads the same library.
         win.destroy()
         win = null
         // destroy() deletes the window later; it must not answer the next load as well.
@@ -492,7 +492,7 @@ TestCase {
         if (data.linked)
             fixture.editStoredNote({body: "![Red dot](:/" + id + ")"})
         deletions.clear()
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
@@ -529,7 +529,7 @@ TestCase {
         if (!data.exists)
             fixture.clearDetailReplies()
         const before = fixture.requests.length
-        restartFolio()
+        restartFaristol()
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
         tryCompare(deletions, "count", 1)
@@ -560,7 +560,7 @@ TestCase {
         })
         fixture.writeSyncFile(path, travel + ".md", notebook)
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         tryVerify(() => win.books.count === 1)
         const before = fixture.syncFolderSnapshot(path)
         openWizardWithKeyboard()
@@ -590,7 +590,7 @@ TestCase {
             verify(fixture.pathExists(path + "/" + id + ".md"))
             verify(fixture.pathExists(path + "/.resource/" + id))
             // The saved note links the resource, so the library refuses to delete it.
-            folioLibrary.deleteUnlinkedResource(id)
+            faristolLibrary.deleteUnlinkedResource(id)
             tryCompare(deletions, "count", 1)
             compare(deletion(0), [id, false])
             verify(fixture.pathExists(path + "/" + id + ".md"))
@@ -603,13 +603,13 @@ TestCase {
         compare(deletion(0), [id, true])
         verify(!fixture.pathExists(path + "/" + id + ".md"))
         verify(!fixture.pathExists(path + "/.resource/" + id))
-        // No other file is left: only the folders that Folio writes through.
+        // No other file is left: only the folders that Faristol writes through.
         const added = Object.keys(fixture.syncFolderSnapshot(path)).filter(name => !(name in before))
         verify(added.every(name => name === ".resource" || name === "temp"), added.join(", "))
     }
 
-    // JOPL-0194: the note save fails after Folio chose the note's ID, so the note is unconfirmed.
-    // When its file is in the folder, as after a write that Folio could not confirm, the note may
+    // JOPL-0194: the note save fails after Faristol chose the note's ID, so the note is unconfirmed.
+    // When its file is in the folder, as after a write that Faristol could not confirm, the note may
     // link the image, so closing keeps the image. Without the file, closing deletes the image.
     function test_syncFolderKeepsImagesAnUnconfirmedNoteMayLink_data() {
         return [{tag: "note file exists", landed: true}, {tag: "no note file", landed: false}]
@@ -624,7 +624,7 @@ TestCase {
         }))
         fixture.makeSyncDirectory(path, "temp")
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
@@ -644,7 +644,7 @@ TestCase {
         verify(fixture.pathExists(path + "/" + id + ".md"))
         verify(fixture.pathExists(path + "/.resource/" + id))
         // The temporary file of the failed note write names the note's ID.
-        const notes = fixture.syncCreations().map(name => /^([0-9a-f]{32})\.md\.folio-tmp-/.exec(name)).filter(match => match && match[1] !== id)
+        const notes = fixture.syncCreations().map(name => /^([0-9a-f]{32})\.md\.faristol-tmp-/.exec(name)).filter(match => match && match[1] !== id)
         compare(notes.length, 1)
         const note = notes[0][1]
         verify(!fixture.pathExists(path + "/" + note + ".md"))
@@ -681,7 +681,7 @@ TestCase {
         fixture.makeSyncDirectory(path, "temp")
         fixture.setSetting("Connection/syncFolder", path)
         const key = "folder-" + encodeURIComponent(path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
@@ -695,7 +695,7 @@ TestCase {
         verify(!!win.importWizard.problem)
         compare(created.count, 1)
         const id = created.signalArguments[0][1].id
-        const notes = fixture.syncCreations().map(name => /^([0-9a-f]{32})\.md\.folio-tmp-/.exec(name)).filter(match => match && match[1] !== id)
+        const notes = fixture.syncCreations().map(name => /^([0-9a-f]{32})\.md\.faristol-tmp-/.exec(name)).filter(match => match && match[1] !== id)
         compare(notes.length, 1)
         const note = notes[0][1]
         if (data.landed) {
@@ -716,7 +716,7 @@ TestCase {
         fixture.setSyncFolderWritable(path, true)
         lockAfterImage = ""
         // The next load reads the note file, which does not link the image.
-        restartFolio()
+        restartFaristol()
         tryVerify(() => win.books.count === 1)
         tryCompare(deletions, "count", 1)
         compare(deletion(0), [id, !data.landed])
@@ -737,7 +737,7 @@ TestCase {
         fixture.writeSyncFile(path, travel + ".md", notebook)
         fixture.setSetting("Connection/syncFolder", path)
         const key = "folder-" + encodeURIComponent(path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         convertWord(fileUrl(fixture.wordFolder + "/report.docx"))
@@ -768,7 +768,7 @@ TestCase {
         // destroy() deletes the window later; it must not answer the next load as well.
         wait(0)
         deletions.clear()
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         tryVerify(() => win.books.count === 1)
         tryCompare(deletions, "count", 1)
         compare(deletion(0), [id, true])
@@ -778,27 +778,27 @@ TestCase {
     }
 
     // JOPL-0194: the sample library deletes a stored image that no note links, and keeps a linked
-    // one and any resource that Folio did not store.
+    // one and any resource that Faristol did not store.
     function test_sampleLibraryDeletesOnlyUnlinkedStoredImages() {
         openSample()
-        folioLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 901)
-        folioLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 902)
+        faristolLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 901)
+        faristolLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 902)
         tryCompare(created, "count", 2)
         const unlinked = created.signalArguments[0][1].id
         const linked = created.signalArguments[1][1].id
-        folioLibrary.saveNote(win.books.at(0).id, {}, {title: "Linked", body: "![board](:/" + linked + ")"})
+        faristolLibrary.saveNote(win.books.at(0).id, {}, {title: "Linked", body: "![board](:/" + linked + ")"})
         tryCompare(saves, "count", 1)
 
-        folioLibrary.deleteUnlinkedResource(unlinked)
-        folioLibrary.deleteUnlinkedResource(linked)
-        folioLibrary.deleteUnlinkedResource(missingResource)
+        faristolLibrary.deleteUnlinkedResource(unlinked)
+        faristolLibrary.deleteUnlinkedResource(linked)
+        faristolLibrary.deleteUnlinkedResource(missingResource)
         compare(deletions.count, 0, "No answer before control returns to the event loop")
         tryCompare(deletions, "count", 3)
         compare([deletion(0), deletion(1), deletion(2)], [[unlinked, true], [linked, false], [missingResource, false]])
-        folioLibrary.deleteUnlinkedResource(unlinked)
+        faristolLibrary.deleteUnlinkedResource(unlinked)
         tryCompare(deletions, "count", 4)
         compare(deletion(3), [unlinked, false])
-        tryVerify(() => folioLibrary.resource(linked).state === "ready")
+        tryVerify(() => faristolLibrary.resource(linked).state === "ready")
     }
 
     // JOPL-0179: a document chosen after a Word document drops the first one's images.
@@ -827,7 +827,7 @@ TestCase {
         win.importWizard.chooseFile(fileUrl(fixture.wordFolder + "/report.docx"))
         verify(!win.importWizard.wordFile.converting)
         verify(!win.importWizard.fileReady)
-        compare(wizardControl("importFileProblem").text, "Folio needs pandoc to import Word documents. Install pandoc, then choose the file again.")
+        compare(wizardControl("importFileProblem").text, "Faristol needs pandoc to import Word documents. Install pandoc, then choose the file again.")
         verify(!wizardControl("importNext").enabled)
         win.importWizard.next()
         compare(win.importWizard.step, 0)
@@ -857,7 +857,7 @@ TestCase {
         tryCompare(win.importWizard.wordFile, "converting", false)
         verify(!win.importWizard.fileReady)
         verify(!fixture.pathExists(media), "A timeout removes the temporary folder")
-        compare(wizardControl("importFileProblem").text, "pandoc did not finish converting this file in 1 second(s), so Folio stopped it.")
+        compare(wizardControl("importFileProblem").text, "pandoc did not finish converting this file in 1 second(s), so Faristol stopped it.")
         verify(!wizardControl("importNext").enabled)
         clickWizard("importCancel")
         tryCompare(win.importWizard, "visible", false)
@@ -1171,7 +1171,7 @@ TestCase {
         tryCompare(dialog, "visible", false)
     }
 
-    // JOPL-0170: a file Folio cannot import shows an error whose action opens the file dialog.
+    // JOPL-0170: a file Faristol cannot import shows an error whose action opens the file dialog.
     function test_fileProblemOffersAnotherFile() {
         openSample()
         openWizardWithKeyboard()
@@ -1212,11 +1212,11 @@ TestCase {
         verify(!wizardControl("importNext").enabled)
         const problem = wizardControl("importFileProblem")
         verify(problem.visible)
-        verify(problem.text.startsWith("Folio imports Markdown files only."), problem.text)
+        verify(problem.text.startsWith("Faristol imports Markdown files only."), problem.text)
 
         win.importWizard.chooseFile(importFile("binary.md", "text\u0000more"))
         verify(!win.importWizard.fileReady)
-        compare(wizardControl("importFileProblem").text, "This file is not UTF-8 text, so Folio cannot import it as Markdown.")
+        compare(wizardControl("importFileProblem").text, "This file is not UTF-8 text, so Faristol cannot import it as Markdown.")
         win.importWizard.next()
         compare(win.importWizard.step, 0)
 
@@ -1241,7 +1241,7 @@ TestCase {
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
@@ -1264,7 +1264,7 @@ TestCase {
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)
@@ -1308,7 +1308,7 @@ TestCase {
         fixture.writeSyncFile(path, travel + ".md", notebook(travel, "Travel", ""))
         fixture.writeSyncFile(path, archive + ".md", notebook(archive, "Archive", travel))
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         tryVerify(() => win.books.count === 2)
         compare(win.librarySource, "folder")
@@ -1329,7 +1329,7 @@ TestCase {
             encryption_applied: 0, parent_id: "", deleted_time: 0, type_: 2
         }))
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         tryVerify(() => win.books.count === 1)
         openWizardWithKeyboard()
         reviewImport(importFile("Fails.md", body), travel)
@@ -1496,7 +1496,7 @@ TestCase {
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         service.connectLibrary("fixture", fixture.port)
         tryCompare(win, "serviceLibrary", true)

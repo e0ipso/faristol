@@ -42,7 +42,7 @@ QString ScratchpadSource::defaultDirectory()
 {
     if (!qEnvironmentVariableIsEmpty("FLATPAK_ID"))
         return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(u"scratchpad"_s);
-    return QDir::temp().filePath(u"joplin-folio-scratchpad-"_s + QString::number(geteuid()));
+    return QDir::temp().filePath(u"faristol-scratchpad-"_s + QString::number(geteuid()));
 }
 
 bool ScratchpadSource::privateDirectory() const
@@ -59,7 +59,7 @@ QString ScratchpadSource::open()
     if (QDir().mkpath(path.absolutePath()))
         mkdir(QFile::encodeName(path.absoluteFilePath()).constData(), 0700);
     if (!privateDirectory())
-        return tr("Folio could not open a private directory for Scratchpad.");
+        return tr("Faristol could not open a private directory for Scratchpad.");
 
     directory.refresh();
     listLibrary(
@@ -172,7 +172,7 @@ void ScratchpadSource::loadNotebook(QString id, int requestId)
 void ScratchpadSource::savePreflight(const QString &folder, const QString &id, qint64 version, std::function<void()> proceed)
 {
     if (folder != notebookId || !privateDirectory()) {
-        Q_EMIT failed(tr("Folio could not open the Scratchpad directory to save this note."));
+        Q_EMIT failed(tr("Faristol could not open the Scratchpad directory to save this note."));
         return;
     }
     QLockFile lock(directory.filePath(u"notes.lock"_s));
@@ -198,7 +198,7 @@ void ScratchpadSource::saveNote(QString folder, QVariantMap original, QVariantMa
 {
     const auto originalId = original.value(u"id"_s).toString();
     if (!original.isEmpty() && !validResourceId(originalId)) {
-        Q_EMIT failed(tr("Folio could not identify the original Scratchpad note."));
+        Q_EMIT failed(tr("Faristol could not identify the original Scratchpad note."));
         return;
     }
     const auto version = original.value(u"updated_time"_s).toLongLong();
@@ -216,7 +216,7 @@ void ScratchpadSource::saveNote(QString folder, QVariantMap original, QVariantMa
         if (!writeFile(notePath(id),
                        QJsonDocument(QJsonObject::fromVariantMap(data)).toJson(QJsonDocument::Compact),
                        QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-            Q_EMIT failed(tr("Folio could not save this Scratchpad note."));
+            Q_EMIT failed(tr("Faristol could not save this Scratchpad note."));
             return;
         }
         stored = data;
@@ -241,7 +241,7 @@ QString ScratchpadSource::deleteNote(const QVariantMap &original)
         if (note.value(u"updated_time"_s).toLongLong() != original.value(u"updated_time"_s).toLongLong())
             return tr("This Scratchpad note changed. Reopen it before deleting it.");
         if (!QFile::remove(notePath(id)))
-            return tr("Folio could not delete this Scratchpad note.");
+            return tr("Faristol could not delete this Scratchpad note.");
     }
     // Other scratch notes or open drafts may link the same attachments. Their files expire with
     // the temporary directory.
@@ -306,7 +306,7 @@ void ScratchpadSource::createResource(QByteArray data, QVariantMap file, int req
             }
             resource.removeRecursively();
         }
-        Q_EMIT resourceCreateFailed(requestId, tr("Folio could not store this file in Scratchpad."));
+        Q_EMIT resourceCreateFailed(requestId, tr("Faristol could not store this file in Scratchpad."));
     });
 }
 

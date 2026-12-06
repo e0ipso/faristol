@@ -20,7 +20,7 @@ private Q_SLOTS:
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert(u"XDG_CACHE_HOME"_s, fixture.filePath(u"cache"_s));
         environment.insert(u"XDG_DATA_HOME"_s, fixture.filePath(u"data"_s));
-        environment.insert(u"FLATPAK_ID"_s, u"com.canpicasoft.joplin-folio"_s);
+        environment.insert(u"FLATPAK_ID"_s, u"com.canpicasoft.faristol"_s);
 
         QProcess abandoned;
         QProcess active;

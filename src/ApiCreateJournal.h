@@ -10,7 +10,7 @@
 
 class QSqlDatabase;
 
-// Lives in Folio's profile, outside the selected backend. Only confirmed or terminal
+// Lives in Faristol's profile, outside the selected backend. Only confirmed or terminal
 // outcomes expire. An ambiguous write keeps its planned ID until it can be resolved.
 class ApiCreateJournal
 {

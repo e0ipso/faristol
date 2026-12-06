@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
 TestCase {
@@ -21,7 +21,7 @@ TestCase {
     readonly property string folderId: "22222222222222222222222222222222"
     readonly property string deniedProblem: "Joplin denied access to the note details. Open the note in Joplin or check your connection."
 
-    Component { id: folio; Folio.Main {} }
+    Component { id: faristol; Faristol.Main {} }
 
     SignalSpy { id: openFailed; target: test.service; signalName: "noteOpenFailed" }
 
@@ -32,8 +32,8 @@ TestCase {
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
         openFailed.clear()
-        // The tests start in the injected fixture library; Folio itself never opens it (JOPL-0105).
-        win = folio.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        // The tests start in the injected fixture library; Faristol itself never opens it (JOPL-0105).
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
     }
 
@@ -275,7 +275,7 @@ TestCase {
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
             is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
         }, {}, [], false)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -323,7 +323,7 @@ TestCase {
         // After a restart the successful port is remembered and the token is not,
         // so only the token is typed again.
         win.destroy()
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -506,7 +506,7 @@ TestCase {
         })
     }
 
-    // Opens a new window on a configured sync folder, as Folio does at start.
+    // Opens a new window on a configured sync folder, as Faristol does at start.
     function openFolderWindow() {
         win.destroy()
         fixture.clearSettings()
@@ -514,7 +514,7 @@ TestCase {
         fixture.writeSyncFile(path, folderBook + ".md", syncNotebook(folderBook, "Field notes"))
         fixture.writeSyncFile(path, folderNote + ".md", syncNote(folderNote, folderBook, "Trail log", "Folder body"))
         fixture.setSetting("Connection/syncFolder", path)
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
@@ -576,12 +576,12 @@ TestCase {
         verifyActions("folder shelf after Disconnect", "Connect Joplin", true, false)
     }
 
-    // JOPL-0113: with no sync folder, Folio starts in the first-run state and Disconnect
+    // JOPL-0113: with no sync folder, Faristol starts in the first-run state and Disconnect
     // returns to it (JOPL-0111).
     function test_connectionActionVisibilityWithoutSyncFolder() {
         win.destroy()
         fixture.clearSettings()
-        win = folio.createObject(test)
+        win = faristol.createObject(test)
         verify(win)
         compare(win.librarySource, "none")
         verifyFirstRunActions("first run")
@@ -600,7 +600,7 @@ TestCase {
         win.openBook(win.books.rows().find(book => book.id === folderId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
 
-        // A note Joplin synced into the folder while Folio showed the service.
+        // A note Joplin synced into the folder while Faristol showed the service.
         fixture.writeSyncFile(path, laterNote + ".md", syncNote(laterNote, folderBook, "Later", "Synced later"))
         mouseClick(disconnectAction())
         verifyFolderLibraryAfterDisconnect([folderNote, laterNote])
@@ -660,7 +660,7 @@ TestCase {
         }
     }
 
-    // A configured folder that Folio can no longer open leaves the first-run state with the reason.
+    // A configured folder that Faristol can no longer open leaves the first-run state with the reason.
     function test_disconnectToAnUnusableSyncFolderShowsFirstRun() {
         const path = openFolderWindow()
         connectThroughDialog()

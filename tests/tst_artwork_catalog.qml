@@ -1,6 +1,6 @@
 import QtQuick
 import QtTest
-import "../src" as Folio
+import "../src" as Faristol
 import "../src/NotebookArtwork.js" as NotebookArtwork
 
 TestCase {
@@ -15,7 +15,7 @@ TestCase {
 
     Component {
         id: jacketComponent
-        Folio.Jacket {
+        Faristol.Jacket {
             width: 80
             height: 32
             paper: "#ff0000"

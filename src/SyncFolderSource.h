@@ -13,7 +13,7 @@
 // A Joplin File system sync target, read as a library. docs/research/joplin-filesystem-sync.md
 // is the format contract. A save writes one note item file atomically through temp/ and reads it
 // back. The source never deletes or renames an item file, except to replace it with that write
-// and to delete a resource that Folio stored and no note links (JOPL-0194).
+// and to delete a resource that Faristol stored and no note links (JOPL-0194).
 class SyncFolderSource : public LibrarySource
 {
     Q_OBJECT

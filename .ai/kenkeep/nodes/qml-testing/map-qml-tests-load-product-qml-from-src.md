@@ -16,11 +16,11 @@ kk_relates_to:
 kk_depends_on: []
 kk_confidence: high
 ---
-The files `tests/tst_*.qml` import product code by relative path, for example `import "../src" as Folio` and `import "../src/NotebookArtwork.js" as NotebookArtwork`. The test runners load these files at run time, so a change to a `.qml` or `.js` file in `src` takes effect on the next test run without a rebuild.
+The files `tests/tst_*.qml` import product code by relative path, for example `import "../src" as Faristol` and `import "../src/NotebookArtwork.js" as NotebookArtwork`. The test runners load these files at run time, so a change to a `.qml` or `.js` file in `src` takes effect on the next test run without a rebuild.
 
-Rebuild after changing C++. The connected QML runner links `folio-desktop-library`, which provides the Qt Quick adapters and links the shared `folio-library` target. Display-free integration tests link `folio-library` directly and run as `folio.headless-library` under `QCoreApplication`. See `src/CMakeLists.txt` and `tests/CMakeLists.txt` for the target boundaries.
+Rebuild after changing C++. The connected QML runner links `faristol-desktop-library`, which provides the Qt Quick adapters and links the shared `faristol-library` target. Display-free integration tests link `faristol-library` directly and run as `faristol.headless-library` under `QCoreApplication`. See `src/CMakeLists.txt` and `tests/CMakeLists.txt` for the target boundaries.
 
-The app is different from the tests. `qt_add_qml_module` in `src/CMakeLists.txt` compiles the product QML and JS into the `joplin-folio` binary as resources. `docs/tools/design-capture/capture.sh` runs `build/dev/bin/joplin-folio`, so build the dev preset again after any QML or JS edit and before a design capture. If you do not, the capture shows the old QML.
+The app is different from the tests. `qt_add_qml_module` in `src/CMakeLists.txt` compiles the product QML and JS into the `faristol` binary as resources. `docs/tools/design-capture/capture.sh` runs `build/dev/bin/faristol`, so build the dev preset again after any QML or JS edit and before a design capture. If you do not, the capture shows the old QML.
 
 <!-- kk:related:start -->
 # Related

@@ -1,6 +1,6 @@
 # KDE compatibility acceptance
 
-All three JOPL-0019 criteria passed on 1 December 2026 with Folio built
+All three JOPL-0019 criteria passed on 1 December 2026 with Faristol built
 from `3734035a1a339786b3646700c95b906ccfa13402`. The test used the sample
 library, Qt 6.10.2, KDE Frameworks 6.24.0, Plasma Workspace 6.6.6, and Plasma
 Integration and Breeze 6.6.5.
@@ -8,7 +8,7 @@ Integration and Breeze 6.6.5.
 ## Setup
 
 Build with `cmake --preset dev` and `cmake --build --preset dev --parallel 4`.
-Run `build/dev/bin/joplin-folio` with private HOME and XDG directories, a
+Run `build/dev/bin/faristol` with private HOME and XDG directories, a
 private D-Bus session, and a 1600 × 1000 Xvfb display at 96 DPI. Use XCB,
 `QT_QPA_PLATFORMTHEME=kde`, and the `org.kde.desktop` Qt Quick Controls style
 with Breeze. Start with Breeze Light, the Breeze icon theme, and DejaVu Sans
@@ -16,17 +16,17 @@ and DejaVu Sans Mono at 10 pt. The run used XTest for input and a read-only Qt
 observer for screenshots, control state and palette roles. KDE settings tools
 supplied the palette, fonts and icons.
 
-In the sample notebook **Receptes**, create **Folio theme proof** with the
+In the sample notebook **Receptes**, create **Faristol theme proof** with the
 paragraph `Theme proof [KDE documentation](https://kde.org)` followed by a
 fenced code block containing `code proof`. Add **Zulu proof companion** with
 the body `Additional proof.` so the result list shows both selected and
-unselected matches for `proof`. Keep **Folio theme proof** selected.
+unselected matches for `proof`. Keep **Faristol theme proof** selected.
 
 ## 1. Live schemes and accent
 
-Apply Breeze Dark, then Folio High Contrast with `plasma-apply-colorscheme`.
+Apply Breeze Dark, then Faristol High Contrast with `plasma-apply-colorscheme`.
 To recreate the custom scheme, copy Breeze Dark into the private
-`$XDG_DATA_HOME/color-schemes/FolioHighContrast.colors` and name it Folio High
+`$XDG_DATA_HOME/color-schemes/FaristolHighContrast.colors` and name it Faristol High
 Contrast. Set Window, View, and Button backgrounds to `#101010`, `#000000`,
 and `#262626` respectively. Give all three white normal text, `#ababab`
 inactive text, `#76d9ff` links, `#ffe77b` active text, and `#ffe035` focus
@@ -46,7 +46,7 @@ stayed the same for the full matrix and the font, icon and keyboard checks.
 | --- | --- | --- | --- | --- | --- |
 | Breeze Light | `#eff0f1` | `#ffffff` | `#ffffff` on `#3daee9` | `#2980b9` | `#3daee9` |
 | Breeze Dark | `#202326` | `#141618` | `#fcfcfc` on `#3daee9` | `#1d99f3` | `#3daee9` |
-| Folio High Contrast | `#101010` | `#000000` | `#000000` on `#ffe035` | `#76d9ff` | `#ffe035` |
+| Faristol High Contrast | `#101010` | `#000000` | `#000000` on `#ffe035` | `#76d9ff` | `#ffe035` |
 | Purple accent | `#101010` | `#000000` | `#ffffff` on `#763695` | `#d9c0ec` | `#a94ed6` |
 
 ## 2. Focus, contrast and artwork
@@ -70,8 +70,8 @@ The shelf cover, sidebar jacket and preview swatch each kept the same
 artwork pixel hash across the four settings. That run predates JOPL-0125.
 
 Since JOPL-0125, a dark color scheme selects a dimmed variant of each cover
-palette. Folio reads the scheme from Qt's color scheme style hint, which the
-KDE platform theme reports as dark for Breeze Dark and Folio High Contrast,
+palette. Faristol reads the scheme from Qt's color scheme style hint, which the
+KDE platform theme reports as dark for Breeze Dark and Faristol High Contrast,
 so the purple accent setting is dark too. The dark paper is each light paper
 channel scaled to 75.5%, which matches `docs/design/Library dark.png`. The
 ink darkens only as far as 4.5:1 contrast on that paper needs. The motif,
@@ -88,11 +88,11 @@ field and preview paragraph grew from 10 to 16 pt, the code grew to 14 pt,
 and the preview heading grew from 70 to 114 px without changing the selected
 result.
 
-Resize Folio to 720 × 660. With Ctrl+K, search `fi`. Down and Up move the
+Resize Faristol to 720 × 660. With Ctrl+K, search `fi`. Down and Up move the
 selection. Tab to **Preview**, then press Space. **Results** immediately
 shows a focus outline. Its capture had the same 306 purple outline pixels
 as after Tab and Shift+Tab. Press Space to return to the same query and
-result with the field focused. Search `proof`, select **Folio theme proof**,
+result with the field focused. Search `proof`, select **Faristol theme proof**,
 press Enter, then F2, and append `Saved by keyboard` to the body.
 
 With the draft still open, switch from Breeze to Humanity using

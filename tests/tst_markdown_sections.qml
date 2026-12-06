@@ -130,9 +130,9 @@ TestCase {
 
     function test_linkTags() {
         compare(MarkdownSections.linkTags("Plan #work, `#code` and [#x](https://e.test)\n\n    #indented"),
-                "Plan [#work](folio-tag:work), `#code` and [#x](https://e.test)\n\n    #indented")
-        compare(MarkdownSections.linkTags("# Heading #wip"), "# Heading [#wip](folio-tag:wip)")
-        compare(MarkdownSections.linkedTag("folio-tag:caf%C3%A9"), "café")
+                "Plan [#work](faristol-tag:work), `#code` and [#x](https://e.test)\n\n    #indented")
+        compare(MarkdownSections.linkTags("# Heading #wip"), "# Heading [#wip](faristol-tag:wip)")
+        compare(MarkdownSections.linkedTag("faristol-tag:caf%C3%A9"), "café")
         compare(MarkdownSections.linkedTag("https://example.com/#work"), "")
         compare(MarkdownSections.searchedTag("#work"), "work")
         compare(MarkdownSections.searchedTag("#work notes"), "")
@@ -201,7 +201,7 @@ TestCase {
 
     // NoteChunks is a C++ type that the test lint run cannot resolve without the build, so the test
     // makes it from a string.
-    readonly property var chunks: Qt.createQmlObject("import com.canpicasoft.folio.markdown; NoteChunks { size: 64 }", this)
+    readonly property var chunks: Qt.createQmlObject("import com.canpicasoft.faristol.markdown; NoteChunks { size: 64 }", this)
 
     // The parts that NoteChunks makes of `body`, once they are ready.
     function partsOf(body, markup = 1) {

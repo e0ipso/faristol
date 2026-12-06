@@ -1,6 +1,6 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:9af9d5cc003e65bcfc09e5c651aacc058abf6f315a37461cdb4c56f862c3067f'
+nodes_hash: 'sha256:3fc1e85bb879456a1a5ed02485bd1f368fd7b36fed6ec038100352f5abeb268f'
 node_count: 36
 ---
 # kenkeep Graph
@@ -85,7 +85,7 @@ Total nodes: 36
 - **title:** Bind ComboBox currentIndex to an index read from the model
 - **path:** qml-ui/practice-bind-combobox-currentindex-to-an-index-read-from-the-model.md
 - **tags:** qml, combobox, settings, bindings
-- **relates_to:** practice-read-and-write-folio-settings-explicitly
+- **relates_to:** practice-read-and-write-faristol-settings-explicitly
 
 ## practice-bind-harness-objects-to-testcase-properties
 
@@ -205,11 +205,11 @@ Total nodes: 36
 - **tags:** qml, javascript, qt6, regex, testing
 - **relates_to:** map-notesections-are-the-single-note-body-render-path
 
-## practice-read-and-write-folio-settings-explicitly
+## practice-read-and-write-faristol-settings-explicitly
 
 - **kind:** practice
-- **title:** Read and write stored Folio settings with value() and setValue()
-- **path:** qml-ui/practice-read-and-write-folio-settings-explicitly.md
+- **title:** Read and write stored Faristol settings with value() and setValue()
+- **path:** qml-ui/practice-read-and-write-faristol-settings-explicitly.md
 - **tags:** settings, qml, persistence
 
 ## practice-replace-sync-files-atomically-with-std-filesystem-rename
@@ -241,7 +241,7 @@ Total nodes: 36
 - **title:** Seed the window size in settings before a test opens Main
 - **path:** qml-testing/practice-seed-window-size-in-settings-before-opening-main.md
 - **tags:** testing, qml, window, settings
-- **relates_to:** practice-read-and-write-folio-settings-explicitly, map-qml-tests-run-on-the-offscreen-platform
+- **relates_to:** practice-read-and-write-faristol-settings-explicitly, map-qml-tests-run-on-the-offscreen-platform
 
 ## practice-show-help-text-in-a-focusable-label
 
@@ -265,7 +265,7 @@ Total nodes: 36
 - **title:** Store a typed SpinBox value when editing finishes
 - **path:** qml-ui/practice-store-typed-spinbox-values-when-editing-finishes.md
 - **tags:** qml, kde, spinbox, settings
-- **relates_to:** practice-read-and-write-folio-settings-explicitly
+- **relates_to:** practice-read-and-write-faristol-settings-explicitly
 
 ## practice-wait-a-frame-before-focusing-an-inlinemessage-action
 

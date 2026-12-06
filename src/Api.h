@@ -13,7 +13,7 @@ class QNetworkReply;
 // The library source for Joplin's Web Clipper service on the loopback address.
 //
 // A large library arrives in parts (JOPL-0213): libraryStarted shows the notebooks, then each page
-// of notes reaches the views as it arrives, with loadProgress. Folio never reads every note body:
+// of notes reaches the views as it arrives, with loadProgress. Faristol never reads every note body:
 // a note's body is read when it opens, and search runs on the service through /search, which
 // returns the bodies of one page of results for the excerpts. At most maxRequests requests for
 // notebooks, notes and search run at once; the others wait their turn, and a stale search leaves
@@ -64,7 +64,7 @@ public:
     // Searches the connected library through GET /search (JOPL-0213).
     void searchRemote(int channel, const QString &term, int offset, int count, PageReady done) override;
     void cancelRemoteSearch(int channel) override;
-    // The /search query for a term that Folio's search field holds: "#tag" finds a tag, one word
+    // The /search query for a term that Faristol's search field holds: "#tag" finds a tag, one word
     // finds words that start with it, and other text finds it as a phrase.
     Q_INVOKABLE QString serviceQuery(const QString &term) const;
 
@@ -142,7 +142,7 @@ private:
     // Asks for the next pages of notes, as many as may run at once.
     void loadNotePages(const std::shared_ptr<NotesLoad> &load);
     void finishNotes(const std::shared_ptr<NotesLoad> &load);
-    // One search on the service: Folio drops trashed rows and the locked rows whose title does not
+    // One search on the service: Faristol drops trashed rows and the locked rows whose title does not
     // match, so the service's position of a result can be after its place in the window's list.
     struct SearchRun {
         int channel = 0;

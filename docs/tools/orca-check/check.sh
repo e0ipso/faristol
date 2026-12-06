@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Orca against Folio in a private X session and check what Orca speaks.
+# Run Orca against Faristol in a private X session and check what Orca speaks.
 set -euo pipefail
 
 orca_session() {
@@ -41,9 +41,9 @@ orca_session() {
     fixture_pid=$FIXTURE_PID
     read -r -t 10 port <&"${FIXTURE[0]}"
     printf 'Fixture port: %s\n' "$port"
-    # Folio reads the port of the last connection from its settings.
+    # Faristol reads the port of the last connection from its settings.
     mkdir -p "$XDG_CONFIG_HOME/Can Picasoft"
-    printf '[Connection]\nport=%s\n' "$port" > "$XDG_CONFIG_HOME/Can Picasoft/Joplin Folio.conf"
+    printf '[Connection]\nport=%s\n' "$port" > "$XDG_CONFIG_HOME/Can Picasoft/Faristol.conf"
 
     kwin_x11 --no-kactivities > "$out/kwin.log" 2>&1 &
     wm_pid=$!
@@ -73,12 +73,12 @@ orca_session() {
     [[ $(atspi value "Local port") == "$port" ]] || { printf 'The dialog does not show the fixture port.\n' >&2; return 1; }
     # A wrong token first, so the dialog shows its connection error.
     mark connection-error
-    press 'str folio-wrong'
+    press 'str faristol-wrong'
     press 'key Return'
     atspi wait-name "Joplin rejected the request. Check the authorization token and try again." 10
     sleep 2
     press 'keydown Control_L' 'key a' 'keyup Control_L'
-    press 'str folio-orca'
+    press 'str faristol-orca'
     mark progress
     press 'key Return'
     atspi wait-gone "Connect to local Joplin" 20
@@ -155,7 +155,7 @@ if [[ "$output" == "$root" || "$output" == "$root/"* ]]; then
     printf 'Choose an output directory outside %s.\n' "$root" >&2
     exit 2
 fi
-app="$root/build/dev/bin/joplin-folio"
+app="$root/build/dev/bin/faristol"
 [[ -x "$app" ]] || { printf 'Build with the CMake dev preset first.\n' >&2; exit 2; }
 for tool in orca speech-dispatcher xvfb-run dbus-run-session kwin_x11 xte python3 /usr/libexec/at-spi-bus-launcher; do
     command -v "$tool" > /dev/null || { printf 'Missing %s.\n' "$tool" >&2; exit 2; }

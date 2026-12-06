@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the native package version for a Folio release version.
+# Prints the native package version for a Faristol release version.
 #
 #   native-version.sh [--style tilde|plain] <version>
 #
@@ -16,7 +16,7 @@
 # form, since a pkgver cannot hold "~" and vercmp sorts "rc" before the release anyway.
 # Other versions (build metadata, digits or more identifiers in the pre-release) exit 2.
 #
-# The CMake build accepts any semantic version (cmake/FolioVersion.cmake), so a development
+# The CMake build accepts any semantic version (cmake/FaristolVersion.cmake), so a development
 # build can use a version that cannot be packaged.
 set -euo pipefail
 

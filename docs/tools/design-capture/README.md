@@ -1,6 +1,6 @@
 # Capture the native design matrix
 
-Build Folio from a clean checkout with the development preset. Run these
+Build Faristol from a clean checkout with the development preset. Run these
 commands from the repository root on Linux with Qt's KDE platform plugin,
 Breeze, KWin X11, DejaVu Sans and DejaVu Sans Mono. The capture uses Bash,
 Python 3.9+, Xvfb with `xvfb-run` and `xauth`, `dbus-run-session`,
@@ -41,8 +41,8 @@ directory for each revision and record the commit before building.
 | `reader-narrow.png`, `reader-narrow-sidebar.png`, `editor-narrow.png` | At 720 px with 16 pt DejaVu Sans and 14 pt DejaVu Sans Mono, open **Gate a video** in Procedures. The note has the whole width. F9 opens the sidebar over the note; Escape closes it, and F2 captures the unchanged draft at the whole width. | **Notebook.png** for the note column; the narrow layout has no mockup (JOPL-0203) |
 | `search-narrow-results.png`, `search-narrow-preview.png`, `search-narrow-return.png` | At 720 px with 16 pt DejaVu Sans and 14 pt DejaVu Sans Mono, show the results, Tab past **Clear search** to **Preview**, press Space, then press Space on **Results** to return. The query and selected note persist. | **Search mockup.html** at 720 px for the matched viewport and at 540 px for the separate results and preview states |
 
-Every capture connects Folio to a loopback fixture, as a user connects to
-the Joplin service. Folio has no built-in sample library, so the captures
+Every capture connects Faristol to a loopback fixture, as a user connects to
+the Joplin service. Faristol has no built-in sample library, so the captures
 bring their own data. [The fixture](fixture.py) runs in two modes on a
 random loopback port:
 
@@ -51,7 +51,7 @@ random loopback port:
   inject. The shelf, reader, editor and Bravo captures use it. Joplin
   folders have no cover, so before these captures the script writes the six
   fixture covers from `fixture.py covers` to the private profile as stored
-  cover choices, the same settings that Folio's cover picker writes.
+  cover choices, the same settings that Faristol's cover picker writes.
 - `search` serves the search mockup's notebook tree and four notes. The
   search captures use it, from a profile with no stored covers. Its `gate`
   query matches **Gate a video**, **Gate a release**, **Publishing
@@ -71,7 +71,7 @@ actions do not change its target. It stops with
 with a disposable token after the script reads the fixture port back from
 the dialog's **Local port** field.
 
-A fresh profile opens on Folio's first-run page. The script checks through
+A fresh profile opens on Faristol's first-run page. The script checks through
 AT-SPI that the page shows **Open your Joplin notes** before it connects.
 Before each screenshot it checks that the page has gone. If the page still
 shows, the script saves `<capture>-first-run.png` and stops with a nonzero
@@ -79,7 +79,7 @@ exit status.
 
 ## Review a capture
 
-Compare the PNGs at 100% in pairs using the state table. Folio's light
+Compare the PNGs at 100% in pairs using the state table. Faristol's light
 desktop and fixed fonts are both 10 pt for the 1240 × 812 content captures.
 All native images exclude the title bar and window borders. The reference
 command crops the 28 px title bar from the tracked 1240 × 840 PNGs and

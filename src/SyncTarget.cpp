@@ -53,19 +53,19 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
     if (path.isEmpty() || folder.isRelative())
         return {tr("The stored sync folder is not a full path. Choose the Joplin sync folder again.")};
     if (!folder.exists())
-        return {tr("Folio cannot find the sync folder %1. Connect its drive or choose the folder again.").arg(shown)};
+        return {tr("Faristol cannot find the sync folder %1. Connect its drive or choose the folder again.").arg(shown)};
     if (!folder.isDir())
         return {tr("%1 is not a folder. Choose the Joplin sync folder again.").arg(shown)};
     if (!folder.isReadable() || !folder.isExecutable())
-        return {tr("Folio cannot read the sync folder %1. Check its permissions.").arg(shown)};
+        return {tr("Faristol cannot read the sync folder %1. Check its permissions.").arg(shown)};
 
     const QDir dir(path);
     const auto older =
         tr("The sync folder %1 uses an older Joplin sync format. Sync it once with a current Joplin Desktop to upgrade it, then try again.").arg(shown);
-    const auto newer = tr("The sync folder %1 uses a newer Joplin sync format than Folio supports. Update Folio, then try again.").arg(shown);
+    const auto newer = tr("The sync folder %1 uses a newer Joplin sync format than Faristol supports. Update Faristol, then try again.").arg(shown);
     const auto invalid =
         tr("The info.json file in the sync folder %1 is not valid Joplin sync data. Sync the folder with Joplin Desktop, then try again.").arg(shown);
-    const auto unreadable = tr("Folio cannot read the Joplin sync data in %1. Check the permissions of the folder’s files.").arg(shown);
+    const auto unreadable = tr("Faristol cannot read the Joplin sync data in %1. Check the permissions of the folder’s files.").arg(shown);
 
     QByteArray data;
     switch (readSyncFile(dir.filePath(u"info.json"_s), data)) {
@@ -115,7 +115,7 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
         if (required.isNull())
             return {invalid};
         if (QVersionNumber::compare(required, QVersionNumber::fromString(QLatin1StringView(validatedJoplinVersion))) > 0)
-            return {tr("The sync folder %1 needs a Joplin version newer than %2, the latest Folio supports. Update Folio, then try again.")
+            return {tr("The sync folder %1 needs a Joplin version newer than %2, the latest Faristol supports. Update Faristol, then try again.")
                         .arg(shown, QLatin1StringView(validatedJoplinVersion))};
     }
 
@@ -139,7 +139,7 @@ QString SyncTarget::writeProblem(const QString &path)
     if (!status.problem.isEmpty())
         return status.problem;
     if (status.encrypted)
-        return tr("The sync folder %1 uses end-to-end encryption, so Folio opens it read-only. Edit these notes in Joplin Desktop.")
+        return tr("The sync folder %1 uses end-to-end encryption, so Faristol opens it read-only. Edit these notes in Joplin Desktop.")
             .arg(QDir::toNativeSeparators(path));
     return {};
 }

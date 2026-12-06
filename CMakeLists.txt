@@ -1,17 +1,17 @@
 cmake_minimum_required(VERSION 3.25)
 
 # The version comes from the root package.json, which semantic-release updates. Builds outside
-# the checkout, or for a release that is not committed yet, pass -DFOLIO_VERSION=<version>.
-include("${CMAKE_CURRENT_LIST_DIR}/cmake/FolioVersion.cmake")
-set(FOLIO_VERSION "" CACHE STRING "Folio release version; empty reads the root package.json")
-set(FOLIO_PACKAGE_JSON "${CMAKE_CURRENT_LIST_DIR}/package.json" CACHE FILEPATH "package.json that gives the default version")
-folio_resolve_version(FOLIO_RESOLVED_VERSION PACKAGE_JSON "${FOLIO_PACKAGE_JSON}" OVERRIDE "${FOLIO_VERSION}")
-folio_version_core(folio_version_core "${FOLIO_RESOLVED_VERSION}")
-if(FOLIO_VERSION STREQUAL "")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${FOLIO_PACKAGE_JSON}")
+# the checkout, or for a release that is not committed yet, pass -DFARISTOL_VERSION=<version>.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/FaristolVersion.cmake")
+set(FARISTOL_VERSION "" CACHE STRING "Faristol release version; empty reads the root package.json")
+set(FARISTOL_PACKAGE_JSON "${CMAKE_CURRENT_LIST_DIR}/package.json" CACHE FILEPATH "package.json that gives the default version")
+faristol_resolve_version(FARISTOL_RESOLVED_VERSION PACKAGE_JSON "${FARISTOL_PACKAGE_JSON}" OVERRIDE "${FARISTOL_VERSION}")
+faristol_version_core(faristol_version_core "${FARISTOL_RESOLVED_VERSION}")
+if(FARISTOL_VERSION STREQUAL "")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${FARISTOL_PACKAGE_JSON}")
 endif()
 
-project(JoplinFolio VERSION ${folio_version_core} LANGUAGES CXX)
+project(Faristol VERSION ${faristol_version_core} LANGUAGES CXX)
 
 find_package(ECM 6.0 REQUIRED NO_MODULE)
 list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
@@ -22,8 +22,8 @@ include(KDEClangFormat)
 include(ECMFindQmlModule)
 include(FeatureSummary)
 # Every C++ source, as the declared clang-format check reads them.
-file(GLOB folio_format_files CONFIGURE_DEPENDS src/*.h src/*.cpp tests/*.cpp tests/bench/*.cpp)
-kde_clang_format(${folio_format_files})
+file(GLOB faristol_format_files CONFIGURE_DEPENDS src/*.h src/*.cpp tests/*.cpp tests/bench/*.cpp)
+kde_clang_format(${faristol_format_files})
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,18 +42,18 @@ qt_standard_project_setup(REQUIRES 6.10)
 
 add_subdirectory(src)
 # QCoreApplication::applicationVersion.
-target_compile_definitions(joplin-folio PRIVATE FOLIO_VERSION_STRING="${FOLIO_RESOLVED_VERSION}")
+target_compile_definitions(faristol PRIVATE FARISTOL_VERSION_STRING="${FARISTOL_RESOLVED_VERSION}")
 
-set(folio_id "com.canpicasoft.joplin-folio")
+set(faristol_id "com.canpicasoft.faristol")
 # The installed AppStream file lists the release this build is for.
-set(folio_metainfo "${PROJECT_BINARY_DIR}/data/${folio_id}.metainfo.xml")
-folio_write_metainfo(INPUT "${PROJECT_SOURCE_DIR}/data/${folio_id}.metainfo.xml" OUTPUT "${folio_metainfo}"
-    VERSION "${FOLIO_RESOLVED_VERSION}")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/data/${folio_id}.metainfo.xml")
-install(TARGETS joplin-folio ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
-install(FILES data/${folio_id}.desktop DESTINATION ${KDE_INSTALL_APPDIR})
-install(FILES data/${folio_id}.svg DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
-install(FILES "${folio_metainfo}" DESTINATION ${KDE_INSTALL_METAINFODIR})
+set(faristol_metainfo "${PROJECT_BINARY_DIR}/data/${faristol_id}.metainfo.xml")
+faristol_write_metainfo(INPUT "${PROJECT_SOURCE_DIR}/data/${faristol_id}.metainfo.xml" OUTPUT "${faristol_metainfo}"
+    VERSION "${FARISTOL_RESOLVED_VERSION}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/data/${faristol_id}.metainfo.xml")
+install(TARGETS faristol ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(FILES data/${faristol_id}.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+install(FILES data/${faristol_id}.svg DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
+install(FILES "${faristol_metainfo}" DESTINATION ${KDE_INSTALL_METAINFODIR})
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

@@ -1,4 +1,4 @@
-# Joplin Folio
+# Faristol
 
 The release requirements are in PRD.md. The interactive designs are in docs/design.
 Build and test the desktop app with the CMake dev preset described in README.md.

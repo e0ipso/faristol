@@ -1,7 +1,7 @@
 #include "Api.h"
-#include "FolioApiAccess.h"
-#include "FolioClientCredentials.h"
-#include "FolioServer.h"
+#include "FaristolApiAccess.h"
+#include "FaristolClientCredentials.h"
+#include "FaristolServer.h"
 #include "LibraryOperations.h"
 #include "SyncFolderSource.h"
 #include "clipperfixture.h"
@@ -38,7 +38,7 @@ using Kind = LibrarySource::CreateKind;
 using Status = LibrarySource::WriteStatus;
 using Request = LibraryOperations::ApiCreateRequest;
 using Result = LibraryOperations::ApiCreateResult;
-using FolioTest::ClipperFixture;
+using FaristolTest::ClipperFixture;
 
 const auto &folderId = ClipperFixture::folderId;
 const auto titleKey = u"title"_s;
@@ -220,7 +220,7 @@ public:
                 QJsonDocument::fromJson(bytes).object(),
                 reply->rawHeader("ETag"),
                 std::move(bytes),
-                reply->rawHeader("Folio-Note-ETag"),
+                reply->rawHeader("Faristol-Note-ETag"),
                 reply->rawHeader("Connection")};
     }
 
@@ -318,8 +318,8 @@ struct HttpsLibraryFixture {
     LibrarySource &source;
     LibraryOperations library;
     ClipperFixture clipper;
-    FolioHttpsListener listener;
-    FolioServer server;
+    FaristolHttpsListener listener;
+    FaristolServer server;
 };
 
 int signIn(FixtureHttpsClient &client, const QVariantMap &registration)
@@ -376,7 +376,7 @@ void ApiCreateTest::syncReplayAndIsolation()
     QVERIFY(seed(firstLibrary));
     QVERIFY(seed(secondLibrary));
 
-    FolioClientCredentials clients(root.filePath(u"clients.json"_s));
+    FaristolClientCredentials clients(root.filePath(u"clients.json"_s));
     QString error;
     const auto first = clients.createClient(u"First fixture client"_s, error).value(itemKey).toString();
     const auto second = clients.createClient(u"Second fixture client"_s, error).value(itemKey).toString();
@@ -487,7 +487,8 @@ void ApiCreateTest::syncReplayAndIsolation()
     }
 
     const auto details =
-        runWorker(u"syncReplayWorker"_s, {{u"FOLIO_CREATE_FIXTURE"_s, fixture.path()}, {u"FOLIO_CREATE_CLIENT"_s, first}, {u"FOLIO_CREATED_NOTE"_s, savedId}});
+        runWorker(u"syncReplayWorker"_s,
+                  {{u"FARISTOL_CREATE_FIXTURE"_s, fixture.path()}, {u"FARISTOL_CREATE_CLIENT"_s, first}, {u"FARISTOL_CREATED_NOTE"_s, savedId}});
     QVERIFY2(details.isEmpty(), details.constData());
     QCOMPARE(firstLibrary.entryList({u"*.md"_s}, QDir::Files).size(), 5);
     QVERIFY(inspectJournal(root, [&savedId](QSqlDatabase &database) {
@@ -520,15 +521,15 @@ void ApiCreateTest::syncReplayAndIsolation()
 
 void ApiCreateWorker::syncReplayWorker()
 {
-    const auto path = qEnvironmentVariable("FOLIO_CREATE_FIXTURE");
+    const auto path = qEnvironmentVariable("FARISTOL_CREATE_FIXTURE");
     QVERIFY(!path.isEmpty());
     SyncFolderSource source;
     LibraryOperations library(source, path, u"fixture"_s);
     source.open(QDir(path).filePath(u"first"_s), true);
     QTRY_COMPARE(library.activeSource(), &source);
-    const auto recovered = runCreate(library, qEnvironmentVariable("FOLIO_CREATE_CLIENT"), "note", newNote());
+    const auto recovered = runCreate(library, qEnvironmentVariable("FARISTOL_CREATE_CLIENT"), "note", newNote());
     QCOMPARE(recovered.status, Status::Confirmed);
-    QCOMPARE(id(recovered), qEnvironmentVariable("FOLIO_CREATED_NOTE"));
+    QCOMPARE(id(recovered), qEnvironmentVariable("FARISTOL_CREATED_NOTE"));
     QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
 }
 
@@ -536,7 +537,7 @@ void ApiCreateTest::clipperReconcilesUnconfirmedWrites()
 {
     QTemporaryDir fixture;
     QVERIFY(fixture.isValid());
-    FolioClientCredentials clients(QDir(fixture.path()).filePath(u"clients.json"_s));
+    FaristolClientCredentials clients(QDir(fixture.path()).filePath(u"clients.json"_s));
     ClipperFixture clipper;
     QVERIFY(clipper.start(clients));
     QString error;
@@ -597,11 +598,11 @@ void ApiCreateTest::clipperReconcilesUnconfirmedWrites()
         QCOMPARE(clipper.links, 1);
     }
     const auto details = runWorker(u"clipperRecoveryWorker"_s,
-                                   {{u"FOLIO_CREATE_FIXTURE"_s, fixture.path()},
-                                    {u"FOLIO_CREATE_CLIENT"_s, client},
-                                    {u"FOLIO_CLIPPER_PORT"_s, clipper.port()},
-                                    {u"FOLIO_CREATED_NOTE"_s, id(note)},
-                                    {u"FOLIO_NOTE_REVISION"_s, QString::fromLatin1(note.etag)}});
+                                   {{u"FARISTOL_CREATE_FIXTURE"_s, fixture.path()},
+                                    {u"FARISTOL_CREATE_CLIENT"_s, client},
+                                    {u"FARISTOL_CLIPPER_PORT"_s, clipper.port()},
+                                    {u"FARISTOL_CREATED_NOTE"_s, id(note)},
+                                    {u"FARISTOL_NOTE_REVISION"_s, QString::fromLatin1(note.etag)}});
     QVERIFY2(details.isEmpty(), details.constData());
     {
         Api source;
@@ -678,8 +679,8 @@ void ApiCreateTest::scopedAuthorization()
         Api api;
         auto &source = remote ? static_cast<LibrarySource &>(api) : static_cast<LibrarySource &>(sync);
         LibraryOperations library(source, fixture.path(), u"scope"_s, remote ? &api : nullptr);
-        FolioHttpsListener listener;
-        FolioServer server(library, listener, {}, {root.filePath(u"clients.json"_s), {}, {}});
+        FaristolHttpsListener listener;
+        FaristolServer server(library, listener, {}, {root.filePath(u"clients.json"_s), {}, {}});
         auto &clients = server.clientCredentials();
         ClipperFixture clipper;
         QVERIFY(clipper.start(clients));
@@ -742,7 +743,7 @@ void ApiCreateTest::scopedAuthorization()
         QVERIFY(read.noteSummary(u"55555555555555555555555555555555"_s).isEmpty());
         QCOMPARE(server.requestAccess({}).status(), Status::AuthenticationRequired);
 
-        const auto readItem = [](const FolioApiAccess &access, const QString &id, bool notebook = false) {
+        const auto readItem = [](const FaristolApiAccess &access, const QString &id, bool notebook = false) {
             auto result = std::make_shared<std::optional<LibrarySource::WriteResult>>();
             const auto done = [result](auto reply) {
                 *result = std::move(reply);
@@ -767,7 +768,7 @@ void ApiCreateTest::scopedAuthorization()
         QVERIFY(found.note.value(bodyKey).toString().contains(u"Visible search text"));
         QCOMPARE(readItem(read, hidden).status, Status::ItemNotFound);
 
-        const auto run = [](const FolioApiAccess &access, const QByteArray &key, Request request) {
+        const auto run = [](const FaristolApiAccess &access, const QByteArray &key, Request request) {
             auto result = std::make_shared<std::optional<Result>>();
             access.create(key, std::move(request), [result](Result reply) {
                 *result = std::move(reply);
@@ -781,7 +782,7 @@ void ApiCreateTest::scopedAuthorization()
         auto noteRequest = newNote();
         noteRequest.target = child;
         QCOMPARE(run(read, "reader-create", noteRequest).status, Status::PermissionDenied);
-        const auto manageNotebook = [](const FolioApiAccess &access, const QString &id, std::optional<QString> destination = std::nullopt) {
+        const auto manageNotebook = [](const FaristolApiAccess &access, const QString &id, std::optional<QString> destination = std::nullopt) {
             auto result = std::make_shared<std::optional<Status>>();
             access.manageNotebook(id, std::move(destination), [result](Status status) {
                 *result = status;
@@ -795,7 +796,7 @@ void ApiCreateTest::scopedAuthorization()
         QCOMPARE(manageNotebook(read, child), Status::PermissionDenied);
 
         int loads = 0;
-        const auto fetch = [&loads, &source](LibrarySource &selected, const QString &id, FolioApiAccess::ReadDone done) {
+        const auto fetch = [&loads, &source](LibrarySource &selected, const QString &id, FaristolApiAccess::ReadDone done) {
             QCOMPARE(&selected, &source);
             ++loads;
             done({Status::Confirmed, {{itemKey, id}, {u"data"_s, QByteArray("resource bytes")}}, {}});
@@ -867,16 +868,16 @@ void ApiCreateTest::scopedAuthorization()
         };
         QCOMPARE(move(outside).status, Status::ItemNotFound);
         QCOMPARE(move(folderId).status, Status::Confirmed);
-        QVERIFY(clients.setGrant(noteClient.value(itemKey).toString(), FolioClientCredentials::Grant{identity, child, true, false}, error));
+        QVERIFY(clients.setGrant(noteClient.value(itemKey).toString(), FaristolClientCredentials::Grant{identity, child, true, false}, error));
         QCOMPARE(run(write, "owned-note", noteRequest).status, Status::PermissionDenied);
         QVERIFY(readItem(write, id(created)).note.isEmpty());
 
-        FolioApiAccess::ReadDone completeResource;
+        FaristolApiAccess::ReadDone completeResource;
         std::optional<LibrarySource::WriteResult> late;
         read.readAttachment(
             visible,
             resourceId,
-            [&completeResource](LibrarySource &, const QString &, FolioApiAccess::ReadDone done) {
+            [&completeResource](LibrarySource &, const QString &, FaristolApiAccess::ReadDone done) {
                 completeResource = std::move(done);
             },
             [&late](auto result) {
@@ -905,17 +906,17 @@ void ApiCreateTest::scopedAuthorization()
 
 void ApiCreateWorker::clipperRecoveryWorker()
 {
-    const auto path = qEnvironmentVariable("FOLIO_CREATE_FIXTURE");
-    const auto port = qEnvironmentVariableIntValue("FOLIO_CLIPPER_PORT");
+    const auto path = qEnvironmentVariable("FARISTOL_CREATE_FIXTURE");
+    const auto port = qEnvironmentVariableIntValue("FARISTOL_CLIPPER_PORT");
     QVERIFY(!path.isEmpty() && port > 0);
     Api source;
     LibraryOperations library(source, path, u"clipper"_s, &source);
     source.connectLibrary(u"loopback-clipper-only"_s, port);
     QTRY_COMPARE(library.activeSource(), &source);
     Result original{};
-    original.item.insert(itemKey, qEnvironmentVariable("FOLIO_CREATED_NOTE"));
-    original.etag = qgetenv("FOLIO_NOTE_REVISION");
-    const auto recovered = runCreate(library, qEnvironmentVariable("FOLIO_CREATE_CLIENT"), "upload", newUpload(original));
+    original.item.insert(itemKey, qEnvironmentVariable("FARISTOL_CREATED_NOTE"));
+    original.etag = qgetenv("FARISTOL_NOTE_REVISION");
+    const auto recovered = runCreate(library, qEnvironmentVariable("FARISTOL_CREATE_CLIENT"), "upload", newUpload(original));
     QCOMPARE(recovered.status, Status::Confirmed);
     QVERIFY(LibrarySource::validResourceId(id(recovered)));
     QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
@@ -951,8 +952,8 @@ void ApiCreateTest::scopedHttpsRoutes()
     auto &source = remote ? static_cast<LibrarySource &>(api) : static_cast<LibrarySource &>(sync);
     LibraryOperations library(source, fixture.path(), u"https-routes"_s, remote ? &api : nullptr);
     ClipperFixture clipper;
-    FolioHttpsListener listener;
-    FolioServer server(library, listener, {}, {root.filePath(u"clients.json"_s), root.filePath(u"api/cert.pem"_s), root.filePath(u"api/key.pem"_s)});
+    FaristolHttpsListener listener;
+    FaristolServer server(library, listener, {}, {root.filePath(u"clients.json"_s), root.filePath(u"api/cert.pem"_s), root.filePath(u"api/key.pem"_s)});
     auto &clients = server.clientCredentials();
     if (remote)
         QVERIFY(clipper.start(clients));
@@ -1141,24 +1142,24 @@ void ApiCreateTest::httpsAttachments()
     if (remote)
         QCOMPARE(fixture.clipper.blobReads, 0);
 
-    const QByteArray bytes("Folio\nfixture\0bytes\r\n", 21);
+    const QByteArray bytes("Faristol\nfixture\0bytes\r\n", 24);
     const auto upload = [&](const QByteArray &key, const QByteArray &boundary, const QByteArray &content) {
         const QByteArray multipart = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"example.txt\""
             "\r\nContent-Type: text/plain\r\n\r\n" + content + "\r\n--" + boundary + "--\r\n";
         return client.send("POST", collection, {}, multipart, key, before.etag, "multipart/form-data; boundary=" + boundary);
     };
-    const auto rejected = upload("oversize-upload", "folio-oversize", QByteArray(tooLarge, 'f'));
+    const auto rejected = upload("oversize-upload", "faristol-oversize", QByteArray(tooLarge, 'f'));
     QCOMPARE(rejected.status, 413);
     QCOMPARE(rejected.body.value(u"code"_s).toString(), u"attachment_too_large"_s);
     QCOMPARE(rejected.connection, "close");
     QCOMPARE(client.send("GET", firstPath).etag, before.etag);
-    const auto uploaded = upload("upload", "folio-fixture", bytes);
+    const auto uploaded = upload("upload", "faristol-fixture", bytes);
     QCOMPARE(uploaded.status, 201);
     const auto resourceId = uploaded.body.value(itemKey).toString();
     QVERIFY(LibrarySource::validResourceId(resourceId));
     QCOMPARE(uploaded.body.value(u"sizeBytes"_s).toInteger(), bytes.size());
     QVERIFY(!uploaded.noteEtag.isEmpty());
-    const auto replay = upload("upload", "folio-fixture-retry", bytes);
+    const auto replay = upload("upload", "faristol-fixture-retry", bytes);
     QCOMPARE(replay.status, 201);
     QCOMPARE(replay.body, uploaded.body);
     QCOMPARE(replay.noteEtag, uploaded.noteEtag);
@@ -1275,7 +1276,7 @@ void ApiCreateTest::httpsTrashAndRestore()
         QCOMPARE(fixture.clipper.mutationRequests, writes + 1);
         QCOMPARE(fixture.clipper.notes.value(oldNote).value(deletedKey).toInteger(), priorStamp);
 
-        // An older Folio release recorded a batch that included this note.
+        // An older Faristol release recorded a batch that included this note.
         fixture.clipper.folders[parent].insert(deletedKey, priorStamp);
         fixture.clipper.notes[note].insert(deletedKey, priorStamp);
         {
@@ -1332,7 +1333,7 @@ void ApiCreateTest::httpsTrashAndRestore()
     fixture.sync.interruptedItem.clear();
     const auto originalNote = readFile(noteFile);
     auto externallyChangedNote = originalNote;
-    externallyChangedNote.replace(body.toUtf8(), "A newer edit made outside Folio.");
+    externallyChangedNote.replace(body.toUtf8(), "A newer edit made outside Faristol.");
     QVERIFY(externallyChangedNote != originalNote);
     QVERIFY(writeFile(noteFile, externallyChangedNote));
     const auto conflict = change(treeTrashPath, "subtree-trash", parentLive.etag);
@@ -1366,7 +1367,7 @@ void ApiCreateTest::httpsTrashAndRestore()
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    if (qEnvironmentVariableIsSet("FOLIO_CREATE_FIXTURE")) {
+    if (qEnvironmentVariableIsSet("FARISTOL_CREATE_FIXTURE")) {
         ApiCreateWorker worker;
         return QTest::qExec(&worker, argc, argv);
     }

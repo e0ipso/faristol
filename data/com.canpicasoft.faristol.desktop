@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Faristol
+GenericName=Notebook Browser
+Comment=Browse and edit local Joplin notebooks
+Exec=faristol
+Icon=com.canpicasoft.faristol
+Terminal=false
+Categories=Office;
+Keywords=notes;notebooks;Markdown;

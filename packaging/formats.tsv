@@ -8,6 +8,6 @@
 # "build" stage. qml_dir and plugin_dir are the distribution's Qt 6 QML and plugin directories.
 # target names the CI leg.
 id	family	extension	version_style	filename	native_version	architecture	dockerfile	qml_dir	plugin_dir	label	target
-kubuntu-deb	deb	deb	tilde	joplin-folio_{version}_amd64-ubuntu26.04.deb	{version}	amd64	ci/kubuntu-deb.Dockerfile	/usr/lib/x86_64-linux-gnu/qt6/qml	/usr/lib/x86_64-linux-gnu/qt6/plugins	Joplin Folio DEB for Kubuntu 26.04 (amd64)	Kubuntu 26.04
-fedora-rpm	rpm	rpm	tilde	joplin-folio-{version}-1.fc44.x86_64.rpm	{version}-1.fc44	x86_64	ci/fedora-rpm.Dockerfile	/usr/lib64/qt6/qml	/usr/lib64/qt6/plugins	Joplin Folio RPM for Fedora 44 (x86_64)	Fedora 44
-arch-pkg	arch	pkg.tar.zst	plain	joplin-folio-{version}-1-x86_64.pkg.tar.zst	{version}-1	x86_64	ci/arch-pkg.Dockerfile	/usr/lib/qt6/qml	/usr/lib/qt6/plugins	Joplin Folio package for Arch Linux (x86_64)	Arch Linux
+kubuntu-deb	deb	deb	tilde	faristol_{version}_amd64-ubuntu26.04.deb	{version}	amd64	ci/kubuntu-deb.Dockerfile	/usr/lib/x86_64-linux-gnu/qt6/qml	/usr/lib/x86_64-linux-gnu/qt6/plugins	Faristol DEB for Kubuntu 26.04 (amd64)	Kubuntu 26.04
+fedora-rpm	rpm	rpm	tilde	faristol-{version}-1.fc44.x86_64.rpm	{version}-1.fc44	x86_64	ci/fedora-rpm.Dockerfile	/usr/lib64/qt6/qml	/usr/lib64/qt6/plugins	Faristol RPM for Fedora 44 (x86_64)	Fedora 44
+arch-pkg	arch	pkg.tar.zst	plain	faristol-{version}-1-x86_64.pkg.tar.zst	{version}-1	x86_64	ci/arch-pkg.Dockerfile	/usr/lib/qt6/qml	/usr/lib/qt6/plugins	Faristol package for Arch Linux (x86_64)	Arch Linux

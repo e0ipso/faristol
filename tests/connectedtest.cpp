@@ -1,5 +1,5 @@
 #include "Api.h"
-#include "FolioApiHost.h"
+#include "FaristolApiHost.h"
 #include "Library.h"
 #include "SyncFolderCache.h"
 #include "WindowStartup.h"
@@ -54,7 +54,7 @@
 
 using namespace Qt::StringLiterals;
 
-Q_IMPORT_QML_PLUGIN(com_canpicasoft_folio_markdownPlugin)
+Q_IMPORT_QML_PLUGIN(com_canpicasoft_faristol_markdownPlugin)
 
 namespace
 {
@@ -284,8 +284,8 @@ public:
     }
 
     // Fills every thread of the global pool with a task that waits for releaseWorkers, so work
-    // that Folio queues after this call waits too: the sync folder's search body read and its
-    // note and preview reads (JOPL-0230). The harness only occupies the pool; Folio's code
+    // that Faristol queues after this call waits too: the sync folder's search body read and its
+    // note and preview reads (JOPL-0230). The harness only occupies the pool; Faristol's code
     // paths do not change.
     Q_INVOKABLE void holdWorkers()
     {
@@ -423,7 +423,7 @@ public:
     // The SHA-256 of the Word import image fixture tests/data/word/media/image1.png (JOPL-0179).
     Q_INVOKABLE QString wordImageHash() const
     {
-        QFile file(QStringLiteral(FOLIO_WORD_DIR "/media/image1.png"));
+        QFile file(QStringLiteral(FARISTOL_WORD_DIR "/media/image1.png"));
         if (!file.open(QIODevice::ReadOnly))
             qFatal("Could not read the Word image fixture");
         return QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha256).toHex());
@@ -529,7 +529,7 @@ public:
     {
         auto *operations = qobject_cast<LibraryOperations *>(library);
         if (!operations)
-            qFatal("Expected Folio library operations");
+            qFatal("Expected Faristol library operations");
         const auto id = operations->updateNoteFromApi(operations->mutationLibraryId(),
                                                       original.value(u"id"_s).toString(),
                                                       LibrarySource::noteETag(original),
@@ -677,7 +677,7 @@ public:
     // The Word import fixtures (JOPL-0139), such as report.docx.
     QString wordFolder() const
     {
-        return QStringLiteral(FOLIO_WORD_DIR);
+        return QStringLiteral(FARISTOL_WORD_DIR);
     }
 
     // Puts the stub pandoc in tests/data/word/bin first on the search path, or, with `stub` false,
@@ -686,7 +686,7 @@ public:
     {
         if (!emptyBin.isValid())
             qFatal("Could not create an empty search path folder");
-        const auto path = stub ? QStringLiteral(FOLIO_WORD_DIR "/bin").toLocal8Bit() + ':' + originalPath : emptyBin.path().toLocal8Bit();
+        const auto path = stub ? QStringLiteral(FARISTOL_WORD_DIR "/bin").toLocal8Bit() + ':' + originalPath : emptyBin.path().toLocal8Bit();
         qputenv("PATH", path);
     }
 
@@ -762,7 +762,7 @@ public:
         return QString::fromUtf8(in.readAll());
     }
 
-    // Lets Folio create, rename and remove entries in a folder that makeSyncFolder created, or
+    // Lets Faristol create, rename and remove entries in a folder that makeSyncFolder created, or
     // stops it, so a save fails at its rename.
     Q_INVOKABLE void setSyncFolderWritable(const QString &folder, bool writable)
     {
@@ -952,7 +952,7 @@ public:
 
     // Records the names of the files that are created in a directory of a disposable sync folder
     // (Linux inotify), until syncCreations reads them. A failed save removes its temporary file,
-    // so this is how a test learns the ID of a note that Folio tried to write.
+    // so this is how a test learns the ID of a note that Faristol tried to write.
     Q_INVOKABLE void watchSyncCreations(const QString &folder, const QString &name, bool replacement = false)
     {
         if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
@@ -1038,7 +1038,7 @@ private:
 
     static void writeLargeFile(const QJsonObject &fixtureResource, const QString &path, qint64 size)
     {
-        QFile source(QDir(QStringLiteral(FOLIO_ATTACHMENTS_DIR)).filePath(fixtureResource.value(u"filename"_s).toString()));
+        QFile source(QDir(QStringLiteral(FARISTOL_ATTACHMENTS_DIR)).filePath(fixtureResource.value(u"filename"_s).toString()));
         QFile out(path);
         if (fixtureResource.isEmpty() || !source.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly | QIODevice::Truncate))
             qFatal("Could not write a large fixture attachment");
@@ -1612,7 +1612,7 @@ private:
     QTemporaryDir emptyBin;
     const QByteArray originalPath = qgetenv("PATH");
     int syncFolderCount = 0;
-    QDir attachmentDir{QStringLiteral(FOLIO_ATTACHMENTS_DIR)};
+    QDir attachmentDir{QStringLiteral(FARISTOL_ATTACHMENTS_DIR)};
     QMap<QString, QJsonObject> attachments;
     // The bytes of the resources that POST /resources stored, by ID.
     QMap<QString, QByteArray> createdResourceData;
@@ -1660,10 +1660,10 @@ public:
         if (!apiDirectory->isValid())
             return nullptr;
         apiPreferences = std::make_unique<QSettings>(apiDirectory->filePath(u"settings.ini"_s), QSettings::IniFormat);
-        const FolioServerPaths paths{apiDirectory->filePath(u"clients.json"_s),
-                                     apiDirectory->filePath(u"tls/certificate.pem"_s),
-                                     apiDirectory->filePath(u"tls/key.pem"_s)};
-        apiHost = std::make_unique<FolioApiHost>(*library, paths, *apiPreferences);
+        const FaristolServerPaths paths{apiDirectory->filePath(u"clients.json"_s),
+                                        apiDirectory->filePath(u"tls/certificate.pem"_s),
+                                        apiDirectory->filePath(u"tls/key.pem"_s)};
+        apiHost = std::make_unique<FaristolApiHost>(*library, paths, *apiPreferences);
         return apiHost.get();
     }
 
@@ -1691,7 +1691,7 @@ public:
 
     Q_INVOKABLE void recordApiMutation(const QString &clientId, const QString &itemId)
     {
-        apiHost->recordMutation({clientId, FolioApiMutation::Operation::UpdateNote, itemId, FolioApiMutation::Outcome::Succeeded});
+        apiHost->recordMutation({clientId, FaristolApiMutation::Operation::UpdateNote, itemId, FaristolApiMutation::Outcome::Succeeded});
     }
 
     Q_INVOKABLE bool restartScratchpadFixture(bool removeTemporaryFiles)
@@ -1726,12 +1726,12 @@ public Q_SLOTS:
     {
         this->engine = engine;
         if (!settingsDir.isValid())
-            qFatal("Could not create disposable Folio settings");
+            qFatal("Could not create disposable Faristol settings");
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
         QDesktopServices::setUrlHandler(u"joplin"_s, this, "openNote");
         // Web links record the URL in the fixture instead of starting a browser.
         QDesktopServices::setUrlHandler(u"https"_s, this, "openNote");
-        // Attachments that Folio hands to the default application record their file URL (JOPL-0129).
+        // Attachments that Faristol hands to the default application record their file URL (JOPL-0129).
         QDesktopServices::setUrlHandler(u"file"_s, this, "openNote");
         // Product QML reads `library`. Test files bind `harnessService` and
         // `harnessFixture` to TestCase properties so qmllint can resolve them.
@@ -1776,16 +1776,16 @@ private:
     std::unique_ptr<Library> library;
     std::unique_ptr<QTemporaryDir> apiDirectory;
     std::unique_ptr<QSettings> apiPreferences;
-    std::unique_ptr<FolioApiHost> apiHost;
+    std::unique_ptr<FaristolApiHost> apiHost;
 };
 
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setOrganizationName(u"Folio tests"_s);
-    app.setOrganizationDomain(u"folio.test"_s);
+    app.setOrganizationName(u"Faristol tests"_s);
+    app.setOrganizationDomain(u"faristol.test"_s);
     ConnectedSetup setup;
-    return quick_test_main_with_setup(argc, argv, "folio_connected", nullptr, &setup);
+    return quick_test_main_with_setup(argc, argv, "faristol_connected", nullptr, &setup);
 }
 
 #include "connectedtest.moc"
