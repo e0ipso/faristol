@@ -90,9 +90,10 @@ The current launcher lists the app as **Faristol**, and its packages use the nam
 The x86-64 Flatpak uses KDE Platform 6.11. Each [GitHub release](https://github.com/e0ipso/faristol/releases) attaches `faristol-<version>-x86_64.flatpak`. Download it and `SHA256SUMS` into one directory, then check the file and install it.
 
 ```sh
+version=0.2.0  # the version you downloaded
 sha256sum -c --ignore-missing SHA256SUMS
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user --bundle faristol-<version>-x86_64.flatpak
+flatpak install --user --bundle "faristol-$version-x86_64.flatpak"
 flatpak run --user com.canpicasoft.faristol
 ```
 

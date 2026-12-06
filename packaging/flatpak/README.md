@@ -2,7 +2,7 @@
 
 ## Build the upstream bundle
 
-Install Git, Flatpak and Flatpak Builder on an x86-64 Linux host. On a minimal
+Install Git, jq, Flatpak and Flatpak Builder on an x86-64 Linux host. On a minimal
 Debian build host, install `elfutils`, `binutils` and `librsvg2-common` for
 Builder's binary tools and AppStream's SVG icon loading. Install the matching
 KDE runtime and SDK from Flathub.

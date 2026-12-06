@@ -22,6 +22,8 @@ if [[ ! $source_commit =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 package_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# native-version.sh treats an option such as --help as a request, not a version.
+[[ $version != -* ]] || { printf '%s is not a version.\n' "$version" >&2; exit 2; }
 "$package_dir/../scripts/native-version.sh" "$version" >/dev/null || exit 2
 repo_root=$(git -C "$package_dir" rev-parse --show-toplevel)
 if [[ $(git --no-replace-objects -C "$repo_root" cat-file -t "$source_commit" 2>/dev/null) != commit ]]; then

@@ -16,4 +16,4 @@ command -v jq >/dev/null || { echo "Install jq before writing the manifest." >&2
 jq --arg flag "-DFARISTOL_VERSION=$1" '
     if any(.modules[]; .name == "faristol") | not then error("the manifest has no faristol module") end
     | (.modules[] | select(.name == "faristol") | ."config-opts") += [$flag]
-' "$2" >"$3"
+' "$2" >"$3" || exit 1

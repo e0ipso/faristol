@@ -36,6 +36,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ -z "$version" ] || [ ! -f "$bundle" ]; then usage >&2; exit 2; fi
+# native-version.sh treats an option such as --help as a request, not a version.
+[[ $version != -* ]] || { printf '%s is not a version.\n' "$version" >&2; exit 2; }
 "$here/../scripts/native-version.sh" "$version" >/dev/null || exit 2
 bundle=$(realpath -- "$bundle")
 
@@ -113,12 +115,8 @@ flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/fl
 flatpak install --user --noninteractive flathub "$runtime" || fail "cannot install $runtime"
 flatpak install --user --noninteractive --bundle "$bundle" || fail "cannot install $bundle"
 
-info=$(flatpak info --user "$app_id") || fail "flatpak info cannot find $app_id"
-field() { awk -F': ' -v name="$1" '$1 ~ "^ *" name "$" { print $2; exit }' <<<"$info"; }
-if [ "$(field ID)|$(field Branch)|$(field Arch)" != "$app_id|stable|x86_64" ]; then
-    printf '%s\n' "$info" >&2
-    fail "flatpak info does not name $app_id, branch stable, arch x86_64"
-fi
+ref=$(flatpak info --user --show-ref "$app_id") || fail "flatpak info cannot find $app_id"
+[ "$ref" = "app/$app_id/x86_64/stable" ] || fail "the installed ref is $ref, expected app/$app_id/x86_64/stable"
 pass "metadata $app_id/x86_64/stable"
 
 expected=$(expected_permissions) || fail "cannot read the finish-args of $manifest"
@@ -133,7 +131,7 @@ fi
 pass "permissions match the manifest finish-args and the $runtime defaults"
 
 metainfo="$(flatpak info --user --show-location "$app_id")/files/share/metainfo/$app_id.metainfo.xml"
-grep -q "<release version=\"$version\"" "$metainfo" || fail "the AppStream file does not name release $version"
+grep -qF "<release version=\"$version\"" "$metainfo" || fail "the AppStream file does not name release $version"
 pass "metainfo names release $version"
 
 status=0
