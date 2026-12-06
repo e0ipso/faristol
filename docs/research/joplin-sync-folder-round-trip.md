@@ -68,8 +68,8 @@ newline.
 **Ctrl+N** in the reader opened "New note in Field notes". The title
 `Created in Faristol` and two body paragraphs were typed and saved. Faristol wrote
 one new item file with `parent_id` set to `Field notes`, the 31 note keys in
-Joplin's order, and `source_application: com.canpicasoft.faristol`. No
-file stayed in `temp/`.
+Joplin's order, and `source_application` set to the app ID of the tested
+revision. No file stayed in `temp/`.
 
 ### 3. Sync Joplin and compare
 

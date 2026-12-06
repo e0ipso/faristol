@@ -1142,7 +1142,7 @@ void ApiCreateTest::httpsAttachments()
     if (remote)
         QCOMPARE(fixture.clipper.blobReads, 0);
 
-    const QByteArray bytes("Faristol\nfixture\0bytes\r\n", 21);
+    const QByteArray bytes("Faristol\nfixture\0bytes\r\n", 24);
     const auto upload = [&](const QByteArray &key, const QByteArray &boundary, const QByteArray &content) {
         const QByteArray multipart = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"example.txt\""
             "\r\nContent-Type: text/plain\r\n\r\n" + content + "\r\n--" + boundary + "--\r\n";
