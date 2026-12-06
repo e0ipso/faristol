@@ -227,9 +227,9 @@ graph TD
 **Parallel Tasks:**
 - ✔️ Task 003: Round trip with the Flatpak bundle through the document portal (depends on: 002)
 
-### Phase 3: Fix
+### ✅ Phase 3: Fix
 **Parallel Tasks:**
-- Task 004: Fix the root cause, or record that there is no Faristol defect (depends on: 001, 002, 003)
+- ✔️ Task 004: Fix the root cause, or record that there is no Faristol defect (depends on: 001, 002, 003)
 
 ### Phase 4: Record
 **Parallel Tasks:**
