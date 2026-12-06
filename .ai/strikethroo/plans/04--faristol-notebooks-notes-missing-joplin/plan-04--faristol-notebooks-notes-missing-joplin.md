@@ -223,9 +223,9 @@ graph TD
 - ✔️ Task 001: Regression tests for the notebook file and a note in a new notebook
 - ✔️ Task 002: Round trip with the dev build and Joplin Desktop 3.7.24
 
-### Phase 2: Flatpak reproduction
+### ✅ Phase 2: Flatpak reproduction
 **Parallel Tasks:**
-- Task 003: Round trip with the Flatpak bundle through the document portal (depends on: 002)
+- ✔️ Task 003: Round trip with the Flatpak bundle through the document portal (depends on: 002)
 
 ### Phase 3: Fix
 **Parallel Tasks:**
