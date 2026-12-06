@@ -154,13 +154,16 @@ requestHttps(const QJsonObject &connection, const QString &path, const QHttpHead
             reply->rawHeader("WWW-Authenticate")};
 }
 
-HttpsResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret)
+HttpsResponse requestToken(const QJsonObject &connection, const QString &id, const QByteArray &secret, const QUrl &resource = {})
 {
     const QByteArray credentials = id.toLatin1() + ':' + secret;
     QHttpHeaders headers;
     headers.append(QHttpHeaders::WellKnownHeader::Authorization, "Basic " + credentials.toBase64());
     headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/x-www-form-urlencoded");
-    return requestHttps(connection, u"/oauth/token"_s, headers, QByteArrayLiteral("grant_type=client_credentials&scope=library%3Aread"));
+    auto form = QByteArrayLiteral("grant_type=client_credentials&scope=library%3Aread");
+    if (!resource.isEmpty())
+        form += "&resource=" + resource.toEncoded().toPercentEncoding();
+    return requestHttps(connection, u"/oauth/token"_s, headers, form);
 }
 
 QHttpHeaders bearer(const HttpsResponse &response)
@@ -512,12 +515,12 @@ void FaristolApiServerTest::scopedCredentialLifecycle()
             QVERIFY(!registry.isEmpty());
             QVERIFY(!registry.contains(secret));
             QVERIFY(!registry.contains(token));
-            QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+            QCOMPARE(credentials.authenticateBearer(bearer(issued), {}), id);
 
             server.stop();
             error = server.start();
             QVERIFY2(error.isEmpty(), qPrintable(error));
-            QVERIFY(credentials.authenticateBearer(bearer(issued)).isEmpty());
+            QVERIFY(credentials.authenticateBearer(bearer(issued), {}).isEmpty());
         }
 
         credentialTime = {};
@@ -536,34 +539,34 @@ void FaristolApiServerTest::scopedCredentialLifecycle()
         const auto connection = listener.connectionSettings();
         const auto issued = requestToken(connection, id, secret);
         QCOMPARE(issued.status, 200);
-        QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+        QCOMPARE(credentials.authenticateBearer(bearer(issued), {}), id);
         credentialTime += 899s;
-        QCOMPARE(credentials.authenticateBearer(bearer(issued)), id);
+        QCOMPARE(credentials.authenticateBearer(bearer(issued), {}), id);
         const auto notebooksPath = u"/v1/notebooks"_s;
         QCOMPARE(requestHttps(connection, notebooksPath, bearer(issued)).status, 200);
         credentialTime += 1s;
         const auto expired = requestHttps(connection, notebooksPath, bearer(issued));
         QCOMPARE(expired.status, 401);
         QCOMPARE(expired.body.value(u"code"_s).toString(), u"invalid_token"_s);
-        QVERIFY(credentials.authenticateBearer(bearer(issued)).isEmpty());
+        QVERIFY(credentials.authenticateBearer(bearer(issued), {}).isEmpty());
 
         const auto renewed = requestToken(connection, id, secret);
         QCOMPARE(renewed.status, 200);
-        QCOMPARE(credentials.authenticateBearer(bearer(renewed)), id);
+        QCOMPARE(credentials.authenticateBearer(bearer(renewed), {}), id);
         const auto rotated = credentials.rotateClient(id, error).value(u"secret"_s).toByteArray();
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(!rotated.isEmpty());
         QVERIFY(rotated != secret);
-        QVERIFY(credentials.authenticateBearer(bearer(renewed)).isEmpty());
+        QVERIFY(credentials.authenticateBearer(bearer(renewed), {}).isEmpty());
         const auto rejected = requestToken(connection, id, secret);
         QCOMPARE(rejected.status, 401);
         const QJsonObject invalidClient{{u"error"_s, u"invalid_client"_s}};
         QVERIFY(rejected.body == invalidClient);
         const auto replacement = requestToken(connection, id, rotated);
         QCOMPARE(replacement.status, 200);
-        QCOMPARE(credentials.authenticateBearer(bearer(replacement)), id);
+        QCOMPARE(credentials.authenticateBearer(bearer(replacement), {}), id);
         QVERIFY2(credentials.revokeClient(id, error), qPrintable(error));
-        QVERIFY(credentials.authenticateBearer(bearer(replacement)).isEmpty());
+        QVERIFY(credentials.authenticateBearer(bearer(replacement), {}).isEmpty());
         QCOMPARE(requestToken(connection, id, rotated).status, 401);
 
         const auto throttledClient = credentials.createClient(u"Throttle fixture"_s, error);
@@ -749,6 +752,17 @@ void FaristolApiServerTest::mcpStreamableHttp()
         QVERIFY2(error.isEmpty(), qPrintable(error));
         const auto defaultConnection = defaultListener.connectionSettings();
         QCOMPARE(requestHttps(defaultConnection, mcp, headers, body).status, 404);
+        const auto registered = defaultServer.clientCredentials().createClient(u"Audience fixture"_s, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto clientId = registered.value(u"id"_s).toString();
+        const auto clientSecret = registered.value(u"secret"_s).toByteArray();
+        const QJsonObject invalidTarget{{u"error"_s, u"invalid_target"_s}};
+        auto defaultResource = defaultListener.listeningUrl();
+        defaultResource.setPath(mcp);
+        const auto noMcp = requestToken(defaultConnection, clientId, clientSecret, defaultResource);
+        QCOMPARE(noMcp.status, 400);
+        QVERIFY(noMcp.body == invalidTarget);
+        QCOMPARE(noMcp.cacheControl, QByteArrayLiteral("no-store"));
         defaultServer.stop();
 
         FaristolHttpsListener listener(
@@ -767,6 +781,25 @@ void FaristolApiServerTest::mcpStreamableHttp()
         QCOMPARE(url.host(), u"127.0.0.1"_s);
         QCOMPARE(url, QUrl(connection.value(u"url"_s).toString()));
         QCOMPARE(exportedCertificate(connection), exportedCertificate(defaultConnection));
+
+        auto &credentials = server.clientCredentials();
+        auto mcpResource = url;
+        mcpResource.setPath(mcp);
+        const auto bound = requestToken(connection, clientId, clientSecret, mcpResource);
+        QCOMPARE(bound.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(bound), mcpResource), clientId);
+        QVERIFY(credentials.authenticateBearer(bearer(bound), {}).isEmpty());
+        QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(bound)).status, 401);
+        const auto plain = requestToken(connection, clientId, clientSecret);
+        QCOMPARE(plain.status, 200);
+        QCOMPARE(credentials.authenticateBearer(bearer(plain), {}), clientId);
+        QVERIFY(credentials.authenticateBearer(bearer(plain), mcpResource).isEmpty());
+        auto otherResource = url;
+        otherResource.setPath(u"/other"_s);
+        const auto wrongTarget = requestToken(connection, clientId, clientSecret, otherResource);
+        QCOMPARE(wrongTarget.status, 400);
+        QVERIFY(wrongTarget.body == invalidTarget);
+        QCOMPARE(requestToken(connection, clientId, QByteArray(64, '0'), mcpResource).body.value(u"error"_s).toString(), u"invalid_client"_s);
 
         const auto post = [&](const QHttpHeaders &requestHeaders, const QByteArray &request) {
             return requestHttps(connection, mcp, requestHeaders, request);

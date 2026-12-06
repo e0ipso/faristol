@@ -168,7 +168,7 @@ std::optional<QHash<QByteArray, QByteArray>> tokenForm(const QHttpServerRequest 
     if (!params)
         return std::nullopt;
     for (const auto &name : params->keys()) {
-        if (name != "grant_type" && name != "scope")
+        if (name != "grant_type" && name != "scope" && name != "resource")
             return std::nullopt;
     }
     return params;
@@ -342,7 +342,7 @@ bool FaristolClientCredentials::revokeClient(const QString &id, QString &error)
     return true;
 }
 
-QHttpServerResponse FaristolClientCredentials::exchange(const QHttpServerRequest &request)
+QHttpServerResponse FaristolClientCredentials::exchange(const QHttpServerRequest &request, const QUrl &mcpResource)
 {
     const auto time = now();
     if (const auto retry = retryAfter(request.remoteAddress(), time); retry > 0)
@@ -384,6 +384,15 @@ QHttpServerResponse FaristolClientCredentials::exchange(const QHttpServerRequest
         })))
         return tokenError(Status::BadRequest, u"invalid_scope"_s);
 
+    QUrl audience;
+    if (form->contains("resource")) {
+        // RFC 8707: accept only the listener's canonical /mcp URL, compared strictly.
+        const auto requested = QUrl::fromEncoded(form->value("resource"), QUrl::StrictMode);
+        if (mcpResource.isEmpty() || !requested.isValid() || requested != mcpResource)
+            return tokenError(Status::BadRequest, u"invalid_target"_s);
+        audience = mcpResource;
+    }
+
     tokens.removeIf([time](auto it) {
         return it.value().expires <= time;
     });
@@ -391,7 +400,7 @@ QHttpServerResponse FaristolClientCredentials::exchange(const QHttpServerRequest
     const auto digest = FaristolOAuth::digest(token);
     if (token.isEmpty() || tokens.contains(digest))
         return tokenError(Status::ServiceUnavailable, u"temporarily_unavailable"_s, 1);
-    tokens.insert(digest, {clientId, salt, now() + tokenLifetime, grant ? grant->library : QByteArray(), notes, notebooks});
+    tokens.insert(digest, {clientId, salt, now() + tokenLifetime, grant ? grant->library : QByteArray(), notes, notebooks, audience});
     QString scope = QString::fromLatin1(readScope);
     if (notes)
         scope += u" notes:write"_s;
@@ -402,19 +411,19 @@ QHttpServerResponse FaristolClientCredentials::exchange(const QHttpServerRequest
         {{u"access_token"_s, QString::fromLatin1(token)}, {u"token_type"_s, u"Bearer"_s}, {u"expires_in"_s, int(tokenLifetime.count())}, {u"scope"_s, scope}});
 }
 
-QString FaristolClientCredentials::authenticateBearer(const QHttpHeaders &headers) const
+QString FaristolClientCredentials::authenticateBearer(const QHttpHeaders &headers, const QUrl &audience) const
 {
-    const auto client = authenticatedClient(headers);
+    const auto client = authenticatedClient(headers, audience);
     return client ? client->id : QString();
 }
 
-std::optional<FaristolClientCredentials::Client> FaristolClientCredentials::authenticatedClient(const QHttpHeaders &headers) const
+std::optional<FaristolClientCredentials::Client> FaristolClientCredentials::authenticatedClient(const QHttpHeaders &headers, const QUrl &audience) const
 {
     const auto token = FaristolOAuth::credential(headers, "Bearer ", secretBytes * 2 + 8);
     if (token.size() != secretBytes * 2)
         return {};
     const auto match = tokens.constFind(FaristolOAuth::digest(token));
-    if (match == tokens.cend() || match->expires <= now())
+    if (match == tokens.cend() || match->expires <= now() || match->audience != audience)
         return {};
     ClientRegistry registry(registryPath);
     if (!registry.read())

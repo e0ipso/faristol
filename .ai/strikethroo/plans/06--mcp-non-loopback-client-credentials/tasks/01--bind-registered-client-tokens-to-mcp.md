@@ -2,7 +2,7 @@
 id: 1
 group: "token-audience"
 dependencies: []
-status: "pending"
+status: "completed"
 created: 2026-12-06
 skills:
   - qt-cpp
@@ -18,12 +18,12 @@ Let `FaristolClientCredentials` issue a token bound to the `/mcp` resource when 
 Qt 6 C++ (`QHttpServerRequest`, `QUrl`) and OAuth 2.0 (RFC 6749 client credentials, RFC 8707 resource indicators).
 
 ## Acceptance Criteria
-- [ ] `tokenForm` accepts an optional `resource` field next to `grant_type` and `scope`. Every other field still gives `invalid_request`.
-- [ ] `exchange` takes the listener's canonical `/mcp` URL as an argument (`const QUrl &mcpResource`). With no `resource`, it issues a plain token as today. With `resource` equal to `mcpResource` (strict `QUrl::fromEncoded` compare, the same as `validAudience` in `src/FaristolMcpOAuth.cpp`), it issues a token whose stored audience is `mcpResource`. Any other value, or a `resource` when `mcpResource` is empty, gives HTTP 400 `{"error":"invalid_target"}`.
-- [ ] The rate limit check stays first in `exchange`, so `/mcp`-bound and plain token requests share the same per-peer and global limits.
-- [ ] `authenticatedClient(headers, audience)` and `authenticateBearer(headers, audience)` take the expected audience (`QUrl`). An empty audience accepts only tokens with no audience (REST). A non-empty audience accepts only tokens whose stored audience equals it. Mismatch returns no client (which the callers already map to 401).
-- [ ] All existing REST callers (`src/FaristolApiAccess.cpp:84` and anything else found with `git grep -n 'authenticatedClient\|authenticateBearer' src tests`) pass the empty audience, so REST behaviour is unchanged.
-- [ ] The build passes and the existing suite passes in the `faristol-ci` image: `cmake --build --preset dev && ctest --preset dev` (see Implementation Notes for the Docker command).
+- [x] `tokenForm` accepts an optional `resource` field next to `grant_type` and `scope`. Every other field still gives `invalid_request`.
+- [x] `exchange` takes the listener's canonical `/mcp` URL as an argument (`const QUrl &mcpResource`). With no `resource`, it issues a plain token as today. With `resource` equal to `mcpResource` (strict `QUrl::fromEncoded` compare, the same as `validAudience` in `src/FaristolMcpOAuth.cpp`), it issues a token whose stored audience is `mcpResource`. Any other value, or a `resource` when `mcpResource` is empty, gives HTTP 400 `{"error":"invalid_target"}`.
+- [x] The rate limit check stays first in `exchange`, so `/mcp`-bound and plain token requests share the same per-peer and global limits.
+- [x] `authenticatedClient(headers, audience)` and `authenticateBearer(headers, audience)` take the expected audience (`QUrl`). An empty audience accepts only tokens with no audience (REST). A non-empty audience accepts only tokens whose stored audience equals it. Mismatch returns no client (which the callers already map to 401).
+- [x] All existing REST callers (`src/FaristolApiAccess.cpp:84` and anything else found with `git grep -n 'authenticatedClient\|authenticateBearer' src tests`) pass the empty audience, so REST behaviour is unchanged.
+- [x] The build passes and the existing suite passes in the `faristol-ci` image: `cmake --build --preset dev && ctest --preset dev` (see Implementation Notes for the Docker command).
 
 Use your internal Todo tool to track these and keep on track.
 

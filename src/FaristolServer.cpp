@@ -56,6 +56,14 @@ QUrl httpsUrl(const QHostAddress &address, quint16 port)
     return url;
 }
 
+// The canonical MCP resource URL that metadata publishes and token audiences use.
+QUrl httpsMcpUrl(const QHostAddress &address, quint16 port)
+{
+    auto url = httpsUrl(address, port);
+    url.setPath(QStringLiteral("/mcp"));
+    return url;
+}
+
 using Response = QHttpServerResponse;
 using HttpStatus = Response::StatusCode;
 using Header = QHttpHeaders::WellKnownHeader;
@@ -1240,11 +1248,6 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
     auto socket = std::make_unique<FaristolAttachmentIngress>();
     auto *const ingress = socket.get();
     auto *const context = http.get();
-    if (!http->route(QStringLiteral("/oauth/token"), QHttpServerRequest::Method::Post, context, [&credentials](const QHttpServerRequest &request) {
-            return credentials.exchange(request);
-        })) {
-        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS token endpoint.");
-    }
     const auto read = [context, &library, &credentials, cursorKey = newCursorKey()](ReadRoute route, const QHttpServerRequest &request, QString id = {}) {
         FaristolApiAccess access(library, credentials, request.headers());
         const auto url = request.url();
@@ -1376,6 +1379,13 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                                            "Cannot listen on %1. Check that the address is "
                                            "available on this device. %2")
             .arg(url, socket->errorString());
+    }
+    // Registered clients can request a /mcp-bound token only from a listener that serves MCP.
+    const auto mcpResource = oauthConfiguration || fixtureMcpClient ? httpsMcpUrl(socket->serverAddress(), socket->serverPort()) : QUrl();
+    if (!http->route(QStringLiteral("/oauth/token"), QHttpServerRequest::Method::Post, context, [&credentials, mcpResource](const QHttpServerRequest &request) {
+            return credentials.exchange(request, mcpResource);
+        })) {
+        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS token endpoint.");
     }
     std::shared_ptr<FaristolMcpOAuth> oauth;
     if (address.isLoopback() && (oauthConfiguration || fixtureMcpClient)) {

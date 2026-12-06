@@ -259,9 +259,9 @@ graph TD
 **Validation Gates:**
 - Reference: `/config/hooks/POST_PHASE.md`
 
-### Phase 1: Token audience
+### ✅ Phase 1: Token audience
 **Parallel Tasks:**
-- Task 001: Bind registered-client tokens to the /mcp resource
+- ✔️ Task 001: Bind registered-client tokens to the /mcp resource
 
 ### Phase 2: Listener routing
 **Parallel Tasks:**

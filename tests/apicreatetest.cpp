@@ -556,10 +556,10 @@ void ApiCreateTest::clipperReconcilesUnconfirmedWrites()
     const auto token = QJsonDocument::fromJson(tokenReply->readAll()).object().value(u"access_token"_s).toString().toLatin1();
     QHttpHeaders bearer;
     bearer.append(QHttpHeaders::WellKnownHeader::Authorization, "Bearer " + token);
-    const auto client = clients.authenticateBearer(bearer);
+    const auto client = clients.authenticateBearer(bearer, {});
     QCOMPARE(client, registrationId);
     const auto authorized = [&clients, &bearer, &client](const QString &) {
-        return clients.authenticateBearer(bearer) == client;
+        return clients.authenticateBearer(bearer, {}) == client;
     };
     Result note;
     Request upload;
