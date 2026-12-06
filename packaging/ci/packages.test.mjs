@@ -32,6 +32,16 @@ const edit = (format, change) => writeFileSync(recordFile(format), JSON.stringif
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'faristol-packages-')); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+describe('identities', () => {
+  it('follows the formats.tsv packages with the Flatpak bundle', () => {
+    assert.ok(info.length > 1);
+    assert.deepEqual(info.at(-1), {
+      format: 'flatpak', version: VERSION, nativeVersion: VERSION, filename: `faristol-${VERSION}-x86_64.flatpak`,
+      architecture: 'x86_64', label: 'Faristol Flatpak for KDE Plasma (x86_64)',
+    });
+  });
+});
+
 describe('record', () => {
   it('names the package, its identity, the commit, the run and the digest', () => {
     stage();
@@ -40,6 +50,19 @@ describe('record', () => {
       format: 'kubuntu-deb', version: VERSION, nativeVersion: '0.2.0', architecture: 'amd64', label: deb.label,
       package: deb.filename, revision: REVISION, runId: RUN_ID, sha256: sha256(join(dir, deb.filename)),
     });
+  });
+  it('records the Flatpak bundle like a native package', () => {
+    stage();
+    const file = `faristol-${VERSION}-x86_64.flatpak`;
+    assert.deepEqual(JSON.parse(readFileSync(recordFile('flatpak'), 'utf8')), {
+      format: 'flatpak', version: VERSION, nativeVersion: VERSION, architecture: 'x86_64',
+      label: 'Faristol Flatpak for KDE Plasma (x86_64)', package: file, revision: REVISION, runId: RUN_ID,
+      sha256: sha256(join(dir, file)),
+    });
+  });
+  it('refuses an unknown format, naming formats.tsv and the Flatpak bundle', () => {
+    assert.throws(() => record({ format: 'nope', version: VERSION, file: 'x', revision: REVISION, runId: RUN_ID, cwd }),
+      /nope is not a format of packaging\/formats\.tsv or the Flatpak bundle/);
   });
   it('refuses a file that is not the format package, a short commit or a missing run', () => {
     const file = join(dir, 'other.deb');
@@ -60,6 +83,7 @@ describe('verify', () => {
     const sums = readFileSync(join(dir, CHECKSUMS), 'utf8');
     const expected = info.map(item => item.filename).sort().map(name => `${sha256(join(dir, name))}  ${name}`);
     assert.deepEqual(sums.trimEnd().split('\n'), expected);
+    assert.match(sums, new RegExp(`^[0-9a-f]{64}  faristol-${VERSION.replaceAll('.', '\\.')}-x86_64\\.flatpak$`, 'm'));
     const result = spawnSync('sha256sum', ['--check', '--strict', CHECKSUMS], { cwd: dir, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   });
@@ -92,6 +116,22 @@ describe('verify', () => {
     stage();
     writeFileSync(join(dir, 'extra.deb'), '');
     assert.throws(() => check(), /extra.deb/);
+  });
+  it('stops a missing, renamed or extra Flatpak bundle, and a missing flatpak.json', () => {
+    const bundle = `faristol-${VERSION}-x86_64.flatpak`;
+    stage();
+    rmSync(join(dir, bundle));
+    assert.throws(() => check(), new RegExp(`Expected .*${bundle}.* found: `));
+    stage();
+    rmSync(recordFile('flatpak'));
+    assert.throws(() => check(), /Expected .*flatpak\.json.* found: /);
+    stage();
+    writeFileSync(join(dir, 'faristol-other.flatpak'), '');
+    assert.throws(() => check(), /faristol-other\.flatpak/);
+    rmSync(join(dir, 'faristol-other.flatpak'));
+    rmSync(join(dir, bundle));
+    writeFileSync(join(dir, `faristol-${VERSION}-aarch64.flatpak`), '');
+    assert.throws(() => check(), /aarch64\.flatpak/);
   });
   it('stops a record that is not JSON, and a package that is a link', () => {
     stage();

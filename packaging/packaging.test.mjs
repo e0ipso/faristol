@@ -2,7 +2,8 @@
 // three package recipes must agree on. Run with `npm run test:packaging`.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -10,10 +11,11 @@ import { fileURLToPath } from 'node:url';
 const packaging = dirname(fileURLToPath(import.meta.url));
 const root = dirname(packaging);
 const scripts = join(packaging, 'scripts');
+const flatpak = join(packaging, 'flatpak');
 
 /** Runs a packaging script and returns its status and output. */
-function run(script, args, env = {}) {
-  const result = spawnSync(join(scripts, script), args, { encoding: 'utf8', env: { ...process.env, ...env } });
+function run(script, args, env = {}, dir = scripts) {
+  const result = spawnSync(join(dir, script), args, { encoding: 'utf8', env: { ...process.env, ...env } });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -133,5 +135,46 @@ test('the RPM requires every QML module of packaging/runtime-modules.txt', () =>
   for (const line of rows('runtime-modules.txt')) {
     const [kind, path] = line.split('\t');
     if (kind === 'qml') assert.ok(required.has(path), `the spec does not require qt6qml(${path})`);
+  }
+});
+
+test('the Flatpak build rejects a missing or unpackageable version before it builds', () => {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  const work = mkdtempSync(join(tmpdir(), 'faristol-flatpak-'));
+  try {
+    // Stand-ins for the Flatpak tools record any call, so a usage error must leave no marker.
+    const marker = join(work, 'called');
+    for (const tool of ['flatpak', 'flatpak-builder']) {
+      writeFileSync(join(work, tool), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+    }
+    const env = { PATH: `${work}:${process.env.PATH}` };
+    const usage = run('build.sh', [head, join(work, 'out')], env, flatpak);
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /<full Git commit> <version> <output directory>/);
+    for (const version of ['1.2', '1.2.0+b']) {
+      assert.equal(run('build.sh', [head, version, join(work, 'out')], env, flatpak).status, 2, version);
+    }
+    assert.equal(existsSync(marker), false);
+    assert.equal(existsSync(join(work, 'out')), false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the versioned Flatpak manifest passes the version to the faristol module only', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-manifest-'));
+  try {
+    const source = join(flatpak, 'com.canpicasoft.faristol.json');
+    const output = join(work, 'manifest.json');
+    const result = run('versioned-manifest.sh', ['1.2.0-rc.1', source, output], {}, flatpak);
+    assert.equal(result.status, 0, result.stderr);
+    const original = JSON.parse(readFileSync(source, 'utf8'));
+    const versioned = JSON.parse(readFileSync(output, 'utf8'));
+    const faristol = original.modules.find(module => module.name === 'faristol');
+    faristol['config-opts'].push('-DFARISTOL_VERSION=1.2.0-rc.1');
+    assert.deepEqual(versioned, original);
+    assert.equal(run('versioned-manifest.sh', ['1.2.0'], {}, flatpak).status, 2);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });
