@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QHostAddress>
 #include <QObject>
+#include <QUrl>
 #include <QVariant>
 #include <chrono>
 #include <optional>
@@ -39,11 +40,13 @@ public:
     QVariantMap rotateClient(const QString &id, QString &error);
     bool revokeClient(const QString &id, QString &error);
 
-    QHttpServerResponse exchange(const QHttpServerRequest &request);
+    // mcpResource is the listener's canonical /mcp URL, or empty when the listener serves no MCP.
+    QHttpServerResponse exchange(const QHttpServerRequest &request, const QUrl &mcpResource);
+    // An empty audience accepts only REST tokens. Otherwise the token audience must match.
     // Returns the active client ID, or an empty string on authentication failure.
-    QString authenticateBearer(const QHttpHeaders &headers) const;
+    QString authenticateBearer(const QHttpHeaders &headers, const QUrl &audience) const;
     // Resolves the current registration, intersected with this token's scopes.
-    std::optional<Client> authenticatedClient(const QHttpHeaders &headers) const;
+    std::optional<Client> authenticatedClient(const QHttpHeaders &headers, const QUrl &audience) const;
     void clearTokens();
 
 private:
@@ -54,6 +57,7 @@ private:
         QByteArray library;
         bool notesWrite;
         bool notebooksWrite;
+        QUrl audience;
     };
 
     QVariantMap createClient(const QString &name, std::optional<Grant> grant, QString &error);

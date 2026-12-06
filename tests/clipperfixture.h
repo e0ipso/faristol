@@ -31,7 +31,7 @@ public:
                             Method::Post,
                             &server,
                             [&credentials](const QHttpServerRequest &request) {
-                                return credentials.exchange(request);
+                                return credentials.exchange(request, {});
                             })
             && routes();
     }

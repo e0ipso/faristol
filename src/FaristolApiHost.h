@@ -14,6 +14,7 @@ class FaristolApiHost final : public QObject
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY statusChanged)
     Q_PROPERTY(QUrl listeningUrl READ listeningUrl NOTIFY statusChanged)
+    Q_PROPERTY(bool listeningOnLoopback READ listeningOnLoopback NOTIFY statusChanged)
     Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY statusChanged)
     Q_PROPERTY(QUrl mcpUrl READ mcpUrl NOTIFY statusChanged)
     Q_PROPERTY(bool mcpConsentPending READ mcpConsentPending NOTIFY mcpConsentChanged)
@@ -29,6 +30,9 @@ public:
 
     bool running() const;
     QUrl listeningUrl() const;
+    // True when the configured listener address is loopback. Before the first start() it is
+    // true, because start() uses 127.0.0.1 when no address is given.
+    bool listeningOnLoopback() const;
     bool mcpEnabled() const;
     void setMcpEnabled(bool enabled);
     QUrl mcpUrl() const;

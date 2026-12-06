@@ -201,6 +201,11 @@ QUrl FaristolApiHost::listeningUrl() const
     return m_listener.listeningUrl();
 }
 
+bool FaristolApiHost::listeningOnLoopback() const
+{
+    return m_requestedAddress.isNull() || m_requestedAddress.isLoopback();
+}
+
 bool FaristolApiHost::mcpEnabled() const
 {
     return m_mcpEnabled;
