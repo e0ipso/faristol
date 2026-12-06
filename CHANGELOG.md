@@ -1,3 +1,9 @@
+## [0.2.1](https://github.com/e0ipso/faristol/compare/v0.2.0...v0.2.1) (2026-12-06)
+
+### Bug Fixes
+
+* clip scrolled content in the API Server dialog ([#7](https://github.com/e0ipso/faristol/issues/7)) ([082057f](https://github.com/e0ipso/faristol/commit/082057fef6da89dcaab6f4e1934e5cc14e472d1f))
+
 ## [0.2.0](https://github.com/e0ipso/faristol/compare/v0.1.1...v0.2.0) (2026-12-06)
 
 ### Features
