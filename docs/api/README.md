@@ -61,12 +61,15 @@ refresh token. Approve-flow tokens work only on `/mcp`.
 A registered client can use MCP on every listen address, loopback included.
 Create the client under **Registered clients** as described in
 [Register the agent and choose its access](connection-setup.md#register-the-agent-and-choose-its-access).
+Turn on **Enable MCP Server**. It is off on a fresh setup, and while it is off
+`/mcp` returns 404.
 
 1. Send the client ID and secret with HTTP Basic to `POST /oauth/token`. Send the
    form fields `grant_type=client_credentials` and `resource=<origin>/mcp`.
    `<origin>` is the `url` from the connection export, for example
-   `https://192.0.2.10:8443`. The `resource` value must be exactly the listener's
-   `/mcp` URL. Any other value returns `400` with `{"error":"invalid_target"}`.
+   `https://192.0.2.10:8443`. Use the `resource` value exactly as shown: the listener's
+   `/mcp` URL. Faristol parses it and compares it with that URL. Any other URL
+   returns `400` with `{"error":"invalid_target"}`.
 2. Send the returned token as `Authorization: Bearer <token>` on each `/mcp` request.
 
 Faristol shows no Approve prompt for a registered client. The MCP tools use the
@@ -109,7 +112,7 @@ A valid tool call that cannot read the requested item returns a tool error with
 
 Send the registered client ID and secret using HTTP Basic to `POST /oauth/token` with the form field `grant_type=client_credentials`. Send the returned opaque token as `Authorization: Bearer <token>` on v1 requests. Tokens expire after 900 seconds. Obtain a fresh token with the client credentials. Secret rotation invalidates the old secret and that client's tokens. Revocation applies on the next request. Restarting Faristol clears access tokens and preserves client registrations. The token endpoint rate-limits attempts and returns `429 rate_limited` with `Retry-After` when throttled. [OAuth 2.0 client authentication and client credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)
 
-The token form accepts only `grant_type`, `scope` and `resource`. Any other field returns `400 invalid_request`. Omit `resource` to get a REST token. Set `resource` to the listener's `/mcp` URL, such as `https://192.0.2.10:8443/mcp`, to get an [MCP token](#registered-clients-on-any-address). Faristol compares the value exactly and returns `400` with `{"error":"invalid_target"}` for any other value. An MCP token gets `401 invalid_token` on v1 requests, and a REST token gets 401 on `/mcp`. [OAuth 2.0 resource indicators](https://www.rfc-editor.org/rfc/rfc8707.html)
+The token form accepts only `grant_type`, `scope` and `resource`. Any other field returns `400 invalid_request`. Omit `resource` to get a REST token. Set `resource` to the listener's `/mcp` URL, such as `https://192.0.2.10:8443/mcp`, to get an [MCP token](#registered-clients-on-any-address). Faristol parses the value, compares it with that URL and returns `400` with `{"error":"invalid_target"}` for any other URL. An MCP token gets `401 invalid_token` on v1 requests, and a REST token gets 401 on `/mcp`. [OAuth 2.0 resource indicators](https://www.rfc-editor.org/rfc/rfc8707.html)
 
 Every v1 operation requires `library:read`. New registrations grant read access in a selected subtree. `notes:write` adds note and attachment mutations. `notebooks:write` adds notebook mutations, including changing the trash state of a notebook and its contents. A notebook trash or restore does not grant separate edits to descendant notes. Scopes supplement the registration's library, subtree and content permissions. Faristol resolves the active registration and authorization on every request. Serving a different library requires the owner's explicit selection and grants for that library.
 

@@ -117,6 +117,9 @@ Many desktop MCP clients support only the authorization code flow, so they
 cannot use this path. Whether the MCP specification defines the
 `client_credentials` grant was not checked.
 
+Turn on **Enable MCP Server** in Faristol first. It is off on a fresh setup,
+and while it is off `/mcp` returns 404.
+
 This example uses `curl` and `jq`. Save the connection export as
 `connection.json`. Set `FARISTOL_CLIENT_ID` and `FARISTOL_CLIENT_SECRET` from
 your credential store. `printf` is a shell builtin, so the secret and the token
@@ -132,7 +135,8 @@ token=$(printf 'user = "%s:%s"\n' "$FARISTOL_CLIENT_ID" "$FARISTOL_CLIENT_SECRET
   curl --fail-with-body --silent --show-error --config - --cacert faristol.pem \
     --data-urlencode grant_type=client_credentials \
     --data-urlencode "resource=$origin/mcp" \
-    "$origin/oauth/token" | jq -r .access_token)
+    "$origin/oauth/token" | jq -er '.access_token // empty') ||
+  echo 'The token request failed. Check the error above.' >&2
 ```
 
 Then send `server/discover` to `/mcp` with that token:

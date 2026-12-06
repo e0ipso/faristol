@@ -1345,8 +1345,8 @@ components:
           format: uri
           description: RFC 8707 resource indicator. The only accepted value is the listener's
             canonical MCP URL, the exported url followed by /mcp, for example
-            https://192.0.2.10:8443/mcp. Faristol compares it exactly. Any other value returns
-            400 invalid_target. Omit it for a REST token.
+            https://192.0.2.10:8443/mcp. Faristol parses the value and compares it with that
+            URL. Any other URL returns 400 invalid_target. Omit it for a REST token.
     Token:
       type: object
       required: [access_token, token_type, expires_in, scope]

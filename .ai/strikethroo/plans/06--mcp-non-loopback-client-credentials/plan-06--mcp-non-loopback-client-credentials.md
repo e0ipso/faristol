@@ -200,7 +200,7 @@ Update the current assertions at `tests/faristolapiservertest.cpp:876-879` and `
 
 ## Self Validation
 
-1. Run `cmake --preset dev`, `cmake --build --preset dev` and `ctest --preset dev`. Confirm zero failures and that the new `faristolapiservertest` cases ran (`ctest --preset dev -R faristolapiserver -V`).
+1. Run `cmake --preset dev`, `cmake --build --preset dev` and `ctest --preset dev`. Confirm zero failures and that the new `faristolapiservertest` cases ran (`ctest --preset dev -R faristol.headless-api-server -V`).
 2. Find the host's LAN or tailnet address with `ip -brief addr`. If one exists, start Faristol on it with a disposable library, turn on MCP, register a client with a notebook grant, and use `curl --cacert <exported cert>` to:
    - get `/.well-known/oauth-authorization-server` and check that it lists only `client_credentials` at `/oauth/token`;
    - get `/mcp/oauth/authorize` and check for 404;
