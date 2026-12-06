@@ -231,9 +231,9 @@ graph TD
 **Parallel Tasks:**
 - ✔️ Task 004: Fix the root cause, or record that there is no Faristol defect (depends on: 001, 002, 003)
 
-### Phase 4: Record
+### ✅ Phase 4: Record
 **Parallel Tasks:**
-- Task 005: Record the round-trip results and draft the reporter questions (depends on: 002, 003, 004)
+- ✔️ Task 005: Record the round-trip results and draft the reporter questions (depends on: 002, 003, 004)
 
 ### Post-phase Actions
 
