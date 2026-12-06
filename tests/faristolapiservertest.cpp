@@ -262,6 +262,7 @@ private Q_SLOTS:
     void unavailableIdentity();
     void scopedCredentialLifecycle();
     void grantsStayWithSelectedLibrary();
+    void notebookRowsShowTheTree();
     void mcpStreamableHttp();
     void mcpOAuthAuthorization();
     void desktopMcpLifecycle();
@@ -638,6 +639,81 @@ void FaristolApiServerTest::grantsStayWithSelectedLibrary()
         QCOMPARE(secondNotebook.body.value(u"title"_s).toString(), secondTitle);
     }
     QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::notebookRowsShowTheTree()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library"_s));
+    const auto id = [](char digit) {
+        return QString(32, QLatin1Char(digit));
+    };
+    const auto work = id('1');
+    const auto workProjects = id('2');
+    const auto faristol = id('3');
+    const auto archive = id('4');
+    const auto home = id('5');
+    const auto homeProjects = id('6');
+    const auto lost = id('7');
+    const auto loopOne = id('8');
+    const auto loopTwo = id('9');
+    const auto loopChild = id('a');
+    const auto seedNotebook = [&](const QString &notebookId, const QString &title, const QString &parentId) {
+        QFile notebook(root.filePath(u"library/"_s + notebookId + u".md"_s));
+        const auto data = u"%1\n\nid: %2\nparent_id: %3\ntype_: 2"_s.arg(title, notebookId, parentId).toUtf8();
+        return notebook.open(QIODevice::WriteOnly) && notebook.write(data) == data.size();
+    };
+    // Siblings are seeded out of title order, so the rows must sort them.
+    QVERIFY(seedNotebook(work, u"Work"_s, {}));
+    QVERIFY(seedNotebook(workProjects, u"Projects"_s, work));
+    QVERIFY(seedNotebook(faristol, u"Faristol"_s, workProjects));
+    QVERIFY(seedNotebook(archive, u"Archive"_s, work));
+    QVERIFY(seedNotebook(home, u"Home"_s, {}));
+    QVERIFY(seedNotebook(homeProjects, u"Projects"_s, home));
+    QVERIFY(seedNotebook(lost, u"Lost"_s, id('f')));
+    QVERIFY(seedNotebook(loopOne, u"Loop one"_s, loopTwo));
+    QVERIFY(seedNotebook(loopTwo, u"Loop two"_s, loopOne));
+    // Sorts first, but hangs off the cycle, so the cycle and not this notebook goes to the top level.
+    QVERIFY(seedNotebook(loopChild, u"Again"_s, loopTwo));
+
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+    FaristolApiHost host(library, statePaths(root), settings);
+    QVERIFY(host.notebooks().isEmpty());
+    QVERIFY(selectFixtureLibrary(root, source, library, host));
+
+    const auto row = [](const QString &value, const QString &text, int depth, const QString &parent, const QStringList &path) {
+        return QVariantMap{{u"value"_s, value}, {u"text"_s, text}, {u"depth"_s, depth}, {u"parent"_s, parent}, {u"path"_s, path.join(u"  ›  "_s)}};
+    };
+    const QList<QVariantMap> expected{
+        row(home, u"Home"_s, 0, {}, {u"Home"_s}),
+        row(homeProjects, u"Projects"_s, 1, home, {u"Home"_s, u"Projects"_s}),
+        row(loopOne, u"Loop one"_s, 0, {}, {u"Loop one"_s}),
+        row(loopTwo, u"Loop two"_s, 1, loopOne, {u"Loop one"_s, u"Loop two"_s}),
+        row(loopChild, u"Again"_s, 2, loopTwo, {u"Loop one"_s, u"Loop two"_s, u"Again"_s}),
+        row(lost, u"Lost"_s, 0, {}, {u"Lost"_s}),
+        row(work, u"Work"_s, 0, {}, {u"Work"_s}),
+        row(archive, u"Archive"_s, 1, work, {u"Work"_s, u"Archive"_s}),
+        row(workProjects, u"Projects"_s, 1, work, {u"Work"_s, u"Projects"_s}),
+        row(faristol, u"Faristol"_s, 2, workProjects, {u"Work"_s, u"Projects"_s, u"Faristol"_s}),
+    };
+    const auto rows = host.notebooks();
+    QStringList ids;
+    for (const auto &value : rows)
+        ids.append(value.toMap().value(u"value"_s).toString());
+    QCOMPARE(QSet<QString>(ids.cbegin(), ids.cend()).size(), ids.size());
+    QCOMPARE(rows.size(), expected.size());
+    for (qsizetype index = 0; index < rows.size(); ++index) {
+        const auto actual = rows.at(index).toMap();
+        QCOMPARE(actual.value(u"value"_s).toString(), expected.at(index).value(u"value"_s).toString());
+        QCOMPARE(actual.value(u"text"_s).toString(), expected.at(index).value(u"text"_s).toString());
+        QCOMPARE(actual.value(u"depth"_s).toInt(), expected.at(index).value(u"depth"_s).toInt());
+        QCOMPARE(actual.value(u"parent"_s).toString(), expected.at(index).value(u"parent"_s).toString());
+        QCOMPARE(actual.value(u"path"_s).toString(), expected.at(index).value(u"path"_s).toString());
+    }
 }
 
 void FaristolApiServerTest::mcpStreamableHttp()

@@ -134,6 +134,7 @@ qt_add_qml_module(faristol
         SearchText.js
         NotebookArtwork.js
         NotebookTree.qml
+        NotebookScopePicker.qml
         NotebookTreeRows.js
         StartupProgress.qml
 )

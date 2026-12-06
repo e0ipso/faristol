@@ -9,6 +9,7 @@
 #include <QNetworkInterface>
 #include <QPointer>
 #include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 #include <algorithm>
 #include <limits>
@@ -33,6 +34,133 @@ QByteArray certificateFingerprint(const QJsonObject &connection)
 {
     return QCryptographicHash::hash(connection.value(u"certificate"_s).toString().toLatin1(), QCryptographicHash::Sha256);
 }
+
+// Turns the library's notebook rows into the depth-first rows of the notebook scope tree.
+// Siblings sort by title, then by ID. A notebook whose parent is not in the library is a top-level
+// row. A parent_id cycle has no top-level ancestor, so its first member by title becomes a
+// top-level row and the rest of the cycle and its descendants go below it. Every notebook is listed
+// exactly once.
+class NotebookTreeRows
+{
+public:
+    explicit NotebookTreeRows(const QVariantList &rows)
+    {
+        m_notebooks.reserve(rows.size());
+        for (const auto &row : rows) {
+            const auto notebook = row.toMap();
+            m_notebooks.append({notebook.value(u"id"_s).toString(), notebook.value(u"parent_id"_s).toString(), notebook.value(u"title"_s).toString()});
+        }
+        for (qsizetype index = 0; index < m_notebooks.size(); ++index)
+            m_indexById.insert(m_notebooks.at(index).id, index);
+        for (qsizetype index = 0; index < m_notebooks.size(); ++index) {
+            const auto &parentId = m_notebooks.at(index).parentId;
+            if (parentId.isEmpty() || !m_indexById.contains(parentId))
+                m_roots.append(index);
+            else
+                m_children[parentId].append(index);
+        }
+        for (auto &children : m_children)
+            sortByTitle(children);
+    }
+
+    QVariantList build()
+    {
+        auto roots = m_roots;
+        for (const auto root : std::as_const(m_roots))
+            markReached(root);
+        QList<qsizetype> unreached;
+        for (qsizetype index = 0; index < m_notebooks.size(); ++index) {
+            if (!m_visited.contains(m_notebooks.at(index).id))
+                unreached.append(index);
+        }
+        for (const auto index : std::as_const(unreached)) {
+            if (m_visited.contains(m_notebooks.at(index).id))
+                continue;
+            const auto root = firstCycleMember(index);
+            roots.append(root);
+            markReached(root);
+        }
+
+        m_visited.clear();
+        sortByTitle(roots);
+        QVariantList result;
+        result.reserve(m_notebooks.size());
+        for (const auto root : std::as_const(roots))
+            visit(root, 0, {}, {}, result);
+        return result;
+    }
+
+private:
+    struct Notebook {
+        QString id;
+        QString parentId;
+        QString title;
+    };
+
+    bool before(qsizetype left, qsizetype right) const
+    {
+        const auto &a = m_notebooks.at(left);
+        const auto &b = m_notebooks.at(right);
+        const auto order = a.title.localeAwareCompare(b.title);
+        return order != 0 ? order < 0 : a.id < b.id;
+    }
+
+    void sortByTitle(QList<qsizetype> &indexes) const
+    {
+        std::ranges::sort(indexes, [this](qsizetype left, qsizetype right) {
+            return before(left, right);
+        });
+    }
+
+    // Follows the parents of an unreached notebook to the cycle above it and returns the cycle's
+    // first member by title.
+    qsizetype firstCycleMember(qsizetype index) const
+    {
+        QList<qsizetype> chain;
+        auto current = index;
+        while (!chain.contains(current)) {
+            chain.append(current);
+            const auto parent = m_indexById.constFind(m_notebooks.at(current).parentId);
+            if (parent == m_indexById.cend())
+                return current;
+            current = *parent;
+        }
+        const auto cycle = chain.mid(chain.indexOf(current));
+        return *std::ranges::min_element(cycle, [this](qsizetype left, qsizetype right) {
+            return before(left, right);
+        });
+    }
+
+    void markReached(qsizetype root)
+    {
+        QList<qsizetype> pending{root};
+        while (!pending.isEmpty()) {
+            const auto &notebook = m_notebooks.at(pending.takeLast());
+            if (m_visited.contains(notebook.id))
+                continue;
+            m_visited.insert(notebook.id);
+            pending.append(m_children.value(notebook.id));
+        }
+    }
+
+    void visit(qsizetype index, int depth, const QString &parent, const QString &parentPath, QVariantList &result)
+    {
+        const auto &notebook = m_notebooks.at(index);
+        if (m_visited.contains(notebook.id))
+            return;
+        m_visited.insert(notebook.id);
+        const auto path = depth == 0 ? notebook.title : parentPath + u"  ›  "_s + notebook.title;
+        result.append(QVariantMap{{u"value"_s, notebook.id}, {u"text"_s, notebook.title}, {u"depth"_s, depth}, {u"parent"_s, parent}, {u"path"_s, path}});
+        for (const auto child : m_children.value(notebook.id))
+            visit(child, depth + 1, notebook.id, path, result);
+    }
+
+    QList<Notebook> m_notebooks;
+    QHash<QString, qsizetype> m_indexById;
+    QList<qsizetype> m_roots;
+    QHash<QString, QList<qsizetype>> m_children;
+    QSet<QString> m_visited;
+};
 } // namespace
 
 FaristolApiHost::FaristolApiHost(LibraryOperations &library, FaristolServerPaths paths, QSettings &preferences)
@@ -212,23 +340,7 @@ QVariantList FaristolApiHost::notebooks() const
 {
     if (!librarySelected() || !m_library.apiMetadataReady())
         return {};
-    const auto rows = m_library.notebooks()->rows();
-    QHash<QString, qsizetype> titleCounts;
-    for (const auto &row : rows)
-        ++titleCounts[row.toMap().value(u"title"_s).toString()];
-
-    QVariantList choices;
-    for (const auto &row : rows) {
-        const auto notebook = row.toMap();
-        const auto id = notebook.value(u"id"_s).toString();
-        const auto title = notebook.value(u"title"_s).toString();
-        const auto label = titleCounts.value(title) > 1 ? tr("%1 (%2)").arg(title, id) : title;
-        choices.append(QVariantMap{{u"value"_s, id}, {u"text"_s, label}});
-    }
-    std::ranges::sort(choices, [](const QVariant &left, const QVariant &right) {
-        return left.toMap().value(u"text"_s).toString().localeAwareCompare(right.toMap().value(u"text"_s).toString()) < 0;
-    });
-    return choices;
+    return NotebookTreeRows(m_library.notebooks()->rows()).build();
 }
 
 QStringList FaristolApiHost::localAddresses() const
