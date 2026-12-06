@@ -2,7 +2,7 @@
 id: 4
 group: "qml-tests"
 dependencies: [3]
-status: "pending"
+status: "completed"
 created: 2026-12-06
 skills:
   - qml-testing

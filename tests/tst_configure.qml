@@ -113,13 +113,47 @@ TestCase {
         keyClick(Qt.Key_Space)
     }
 
-    function apiLibrary(title, notebookId) {
+    // Writes a sync folder with the notebooks {id, title, parent}, in the given file order.
+    function apiNotebooks(notebooks) {
         const folder = fixture.makeSyncFolder(JSON.stringify({
             version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"
         }))
-        fixture.writeSyncFile(folder, notebookId + ".md",
-            `${title}\n\nid: ${notebookId}\nparent_id: \ntype_: 2`)
+        for (const notebook of notebooks) {
+            fixture.writeSyncFile(folder, notebook.id + ".md",
+                `${notebook.title}\n\nid: ${notebook.id}\nparent_id: ${notebook.parent ?? ""}\ntype_: 2`)
+        }
         return folder
+    }
+
+    function apiLibrary(title, notebookId) {
+        return apiNotebooks([{id: notebookId, title}])
+    }
+
+    // Opens the API Server dialog on `folder` as the selected library and returns its page.
+    function openApiServerPage(host, folder) {
+        fixture.setSetting("Connection/syncFolder", folder)
+        openWindow({faristolApiHost: host})
+        tryCompare(host, "currentLibrary", folder)
+        const configure = openWithShortcut()
+        pressApiButton(configure.contentItem, "apiServerSettings")
+        const dialog = windowObject("apiServerDialog")
+        tryCompare(dialog, "opened", true)
+        const page = dialog.contentItem
+        page.port = 0
+        pressApiButton(page, "apiUseCurrentLibrary")
+        compare(host.selectedLibrary, folder)
+        return page
+    }
+
+    // The delegate that shows the notebook `id` in a notebook scope picker, or null.
+    function scopeRow(picker, id) {
+        const index = picker.shown.findIndex(row => row.id === id)
+        for (const item of apiControl(picker, "notebookScopeList").contentItem.children) {
+            if (item.objectName === "notebookScopeRow" && item.visible && item.index === index
+                    && item.modelData?.id === id)
+                return item
+        }
+        return null
     }
 
     function test_apiServerControlsAndLibraryConfirmation() {
@@ -216,6 +250,7 @@ TestCase {
         scopes.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Down)
         tryCompare(scopes, "currentValue", notebookId)
+        compare(apiControl(scopes, "notebookScopePath").text, "First notebook")
         const noteWrite = apiControl(grant, "apiGrantNotesWrite")
         const notebookWrite = apiControl(grant, "apiGrantNotebooksWrite")
         verify(!noteWrite.checked)
@@ -234,6 +269,9 @@ TestCase {
         compare(page.clients.length, 1)
         compare(page.clients[0].grant, {root: notebookId, notesWrite: false, notebooksWrite: false})
         verify(!JSON.stringify(page.clients).includes(originalSecret))
+        const summary = apiControl(page, "apiClientGrant").description
+        verify(summary.includes("Notebook subtree First notebook"), summary)
+        verify(!summary.includes(notebookId), summary)
 
         pressApiButton(page, "apiEditGrant")
         tryCompare(grant, "opened", true)
@@ -285,6 +323,143 @@ TestCase {
         tryCompare(clientAction, "opened", true)
         clientAction.accept()
         compare(page.clients.length, 0)
+    }
+
+    // The notebook scope of a grant is a tree: it starts collapsed, expands with the keys and the
+    // mouse, highlights the subtree, shows the path, and offers "All notebooks" only when editing.
+    function test_apiNotebookScopeTree() {
+        const ids = {
+            work: "11111111111111111111111111111111", home: "22222222222222222222222222222222",
+            workProjects: "33333333333333333333333333333333", homeProjects: "44444444444444444444444444444444",
+            faristol: "55555555555555555555555555555555", lost: "66666666666666666666666666666666"
+        }
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const page = openApiServerPage(host, apiNotebooks([
+            {id: ids.work, title: "Work"},
+            {id: ids.faristol, title: "Faristol", parent: ids.workProjects},
+            {id: ids.home, title: "Home"},
+            {id: ids.lost, title: "Lost", parent: "ffffffffffffffffffffffffffffffff"},
+            {id: ids.workProjects, title: "Projects", parent: ids.work},
+            {id: ids.homeProjects, title: "Projects", parent: ids.home}
+        ]))
+
+        pressApiButton(page, "apiCreateClient")
+        const grant = apiControl(page, "apiGrantDialog")
+        tryCompare(grant, "opened", true)
+        apiControl(grant, "apiClientName").text = "Tree agent"
+        const picker = apiControl(grant, "apiNotebookScope")
+        const list = apiControl(picker, "notebookScopeList")
+        const path = apiControl(picker, "notebookScopePath")
+        const labels = () => picker.shown.map(row => row.label).join(", ")
+        compare(labels(), "Home, Lost, Work", "Only the sorted top level shows, with no All row")
+        compare(picker.currentIndex, -1)
+        compare(path.text, "")
+        verify(!grant.standardButton(C.Dialog.Ok).enabled)
+
+        picker.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Down)
+        tryCompare(picker, "currentValue", ids.home)
+        keyClick(Qt.Key_End)
+        tryCompare(picker, "currentValue", ids.work)
+        keyClick(Qt.Key_Right)
+        tryVerify(() => labels() === "Home, Lost, Work, Projects", 5000, "Right expands Work")
+        compare(picker.currentValue, ids.work)
+        keyClick(Qt.Key_Right)
+        tryCompare(picker, "currentValue", ids.workProjects)
+        const workProjectsPath = path.text
+        compare(workProjectsPath, "Work  \u203a  Projects")
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Right)
+        tryCompare(picker, "currentValue", ids.faristol)
+        compare(path.text, "Work  \u203a  Projects  \u203a  Faristol")
+        keyClick(Qt.Key_Left)
+        tryCompare(picker, "currentValue", ids.workProjects, 5000, "Left on a child goes to its parent")
+
+        tryVerify(() => picker.coveredIds.has(ids.faristol) && picker.coveredIds.size === 1,
+                  5000, "Only the descendants of the selection are covered")
+        verify(picker.isCovered(ids.faristol) && !picker.isCovered(ids.workProjects))
+        tryVerify(() => scopeRow(picker, ids.faristol)?.covered === true)
+        verify(scopeRow(picker, ids.workProjects).selected)
+        verify(!scopeRow(picker, ids.workProjects).covered)
+
+        keyClick(Qt.Key_Left)
+        tryVerify(() => !picker.expandedIds.has(ids.workProjects), 5000, "Left collapses an expanded row")
+        compare(labels(), "Home, Lost, Work, Projects")
+        compare(picker.currentValue, ids.workProjects)
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Right)
+        tryCompare(picker, "currentValue", ids.faristol)
+
+        // Collapsing an ancestor of the selection selects the ancestor.
+        verify(waitForPolish(win))
+        tryVerify(() => scopeRow(picker, ids.work))
+        mouseClick(findChild(scopeRow(picker, ids.work), "notebookScopeExpander"))
+        tryCompare(picker, "currentValue", ids.work)
+        tryVerify(() => labels() === "Home, Lost, Work", 5000, "The click collapses Work")
+        verify(waitForPolish(win))
+        tryVerify(() => scopeRow(picker, ids.home))
+        mouseClick(findChild(scopeRow(picker, ids.home), "notebookScopeExpander"))
+        tryVerify(() => labels() === "Home, Projects, Lost, Work", 5000, "The click expands Home")
+        compare(picker.currentValue, ids.work)
+
+        // Duplicate titles differ by path.
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Home)
+        keyClick(Qt.Key_Down)
+        tryCompare(picker, "currentValue", ids.homeProjects)
+        compare(path.text, "Home  \u203a  Projects")
+        verify(path.text !== workProjectsPath)
+
+        // Work › Projects stays expanded below a collapsed Work, so End reaches Faristol.
+        keyClick(Qt.Key_End)
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_End)
+        tryCompare(picker, "currentValue", ids.faristol)
+        verify(grant.standardButton(C.Dialog.Ok).enabled)
+        grant.accept()
+        const credentials = apiControl(page, "apiSecretDialog")
+        tryCompare(credentials, "opened", true)
+        credentials.close()
+        tryCompare(credentials, "opened", false)
+        compare(page.clients[0].grant, {root: ids.faristol, notesWrite: false, notebooksWrite: false})
+        const summary = apiControl(page, "apiClientGrant")
+        verify(summary.description.includes("Notebook subtree Work  \u203a  Projects  \u203a  Faristol"),
+               summary.description)
+
+        // Editing reveals the stored notebook and pins "All notebooks" first.
+        pressApiButton(page, "apiEditGrant")
+        tryCompare(grant, "opened", true)
+        compare(labels(), "All notebooks, Home, Lost, Work, Projects, Faristol")
+        verify(picker.shown[0].all)
+        compare(picker.currentValue, ids.faristol)
+        verify(picker.expandedIds.has(ids.work) && picker.expandedIds.has(ids.workProjects))
+        compare(picker.expandedIds.size, 2)
+        compare(path.text, "Work  \u203a  Projects  \u203a  Faristol")
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Home)
+        tryCompare(picker, "currentValue", "")
+        compare(picker.currentIndex, 0)
+        compare(path.text, "All notebooks")
+        tryVerify(() => Object.values(ids).every(id => picker.isCovered(id)), 5000, "All covers every notebook")
+        grant.accept()
+        compare(page.clients[0].grant, {root: "", notesWrite: false, notebooksWrite: false})
+        verify(summary.description.startsWith("All notebooks"), summary.description)
+
+        // The orphan sits at the top level and can be stored.
+        pressApiButton(page, "apiEditGrant")
+        tryCompare(grant, "opened", true)
+        compare(picker.currentIndex, 0)
+        compare(labels(), "All notebooks, Home, Lost, Work")
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        tryCompare(picker, "currentValue", ids.lost)
+        compare(path.text, "Lost")
+        grant.accept()
+        compare(page.clients[0].grant, {root: ids.lost, notesWrite: false, notebooksWrite: false})
+        verify(summary.description.includes("Notebook subtree Lost"), summary.description)
     }
 
     function test_portEditIsStored() {

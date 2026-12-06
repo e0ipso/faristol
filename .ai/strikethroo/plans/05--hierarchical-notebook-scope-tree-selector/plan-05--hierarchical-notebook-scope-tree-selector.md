@@ -250,9 +250,9 @@ graph TD
 **Parallel Tasks:**
 - ✔️ Task 3: Use the picker in both dialogs, show the path in the summary, update docs (depends on: 1, 2)
 
-### Phase 3: QML tests
+### ✅ Phase 3: QML tests
 **Parallel Tasks:**
-- Task 4: Test the picker in the configure QML suite (depends on: 3)
+- ✔️ Task 4: Test the picker in the configure QML suite (depends on: 3)
 
 ### Post-phase Actions
 
