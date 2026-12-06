@@ -128,6 +128,17 @@ C.Page {
                     }
                     FormCard.FormDelegateSeparator {}
                     Details {
+                        objectName: "apiSelectedLibrary"
+                        text: qsTr("Selected library")
+                        description: page.host?.selectedLibrary || qsTr("None")
+                    }
+                    Details {
+                        visible: !page.host?.selectedLibrary
+                        text: qsTr("Current library")
+                        description: page.host?.currentLibrary || qsTr("Open a library and wait for it to finish loading.")
+                    }
+                    FormCard.FormDelegateSeparator {}
+                    Details {
                         text: qsTr("Listen address")
                         description: qsTr("Use loopback for agents on this computer or select a specific local address.")
                     }
@@ -143,6 +154,20 @@ C.Page {
                             onActivated: {
                                 page.address = currentText
                                 currentIndex = Qt.binding(() => page.addresses.indexOf(page.address))
+                            }
+                        }
+                        C.Button {
+                            objectName: "apiUseCurrentLibrary"
+                            visible: !page.host?.selectedLibrary
+                            text: qsTr("Use current library")
+                            icon.name: "folder-open"
+                            enabled: !!page.host?.currentLibrary
+                            Accessible.description: qsTr("Choose which library the API server will serve when you start it.")
+                            onClicked: {
+                                if (page.host.selectCurrentLibrary()) {
+                                    page.actionMessage = qsTr("Library selected.")
+                                    listenerButton.forceActiveFocus(Qt.TabFocusReason)
+                                }
                             }
                         }
                         C.Button {
@@ -219,40 +244,6 @@ C.Page {
                             onClicked: {
                                 if (page.host.copyMcpUrl())
                                     page.actionMessage = qsTr("MCP URL copied.")
-                            }
-                        }
-                    }
-                }
-
-                FormCard.FormHeader {
-                    title: qsTr("Library")
-                    maximumWidth: page.cardWidth
-                }
-                FormCard.FormCard {
-                    maximumWidth: page.cardWidth
-                    Details {
-                        objectName: "apiSelectedLibrary"
-                        text: qsTr("Selected library")
-                        description: page.host?.selectedLibrary || qsTr("None")
-                    }
-                    Details {
-                        visible: !page.host?.selectedLibrary
-                        text: qsTr("Current library")
-                        description: page.host?.currentLibrary || qsTr("Open a library and wait for it to finish loading.")
-                    }
-                    Controls {
-                        visible: !page.host?.selectedLibrary
-                        C.Button {
-                            objectName: "apiUseCurrentLibrary"
-                            text: qsTr("Use current library")
-                            icon.name: "folder-open"
-                            enabled: !!page.host?.currentLibrary
-                            Accessible.description: qsTr("Choose which library the API server will serve when you start it.")
-                            onClicked: {
-                                if (page.host.selectCurrentLibrary()) {
-                                    page.actionMessage = qsTr("Library selected.")
-                                    listenerButton.forceActiveFocus(Qt.TabFocusReason)
-                                }
                             }
                         }
                     }
