@@ -201,9 +201,9 @@ graph TD
 **Parallel Tasks:**
 - ✔️ Task 003: Add the flatpak CI job, gate the release on it and publish the asset (depends on: 001, 002)
 
-### Phase 3: Documentation
+### ✅ Phase 3: Documentation
 **Parallel Tasks:**
-- Task 004: Document the Flatpak release asset and the new build interface (depends on: 001, 003)
+- ✔️ Task 004: Document the Flatpak release asset and the new build interface (depends on: 001, 003)
 
 ### Post-phase Actions
 

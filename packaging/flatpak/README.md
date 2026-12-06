@@ -17,13 +17,26 @@ manifest. This keeps the manifest and archived code at the same commit.
 
 ```sh
 commit=$(git rev-parse HEAD)
-packaging/flatpak/build.sh "$commit" out/flatpak
+version=$(jq -r .version package.json)
+packaging/flatpak/build.sh "$commit" "$version" out/flatpak
 ```
 
-The script writes `out/flatpak/faristol-$commit-x86_64.flatpak`. It
+The script writes `out/flatpak/faristol-$version-x86_64.flatpak`. It
 archives the chosen commit, pins the bundled Pandoc 3.14 inputs by checksum and
-disables downloads during the build and AppStream composition. CMake reads
-the Faristol version from the archived `package.json`.
+disables downloads during the build and AppStream composition. It passes the
+version to CMake as `FARISTOL_VERSION`, so the app and its AppStream release
+carry that version.
+
+To check the bundle, run `check-bundle.sh`. It needs `flatpak`, `jq`,
+`dbus-run-session` and `timeout`, and network access to Flathub. It installs the
+bundle and the KDE runtime in a temporary Flatpak installation, so it does not
+change your own. It then checks the app's permissions and AppStream version and
+starts the app offscreen.
+
+```sh
+packaging/flatpak/check-bundle.sh --version "$version" \
+  --bundle "out/flatpak/faristol-$version-x86_64.flatpak"
+```
 
 The KDE runtime supplies Qt, Kirigami and FormCard. The manifest points the
 CMake version check at the SDK's QML directory.
@@ -34,12 +47,14 @@ Use a KDE Plasma session with the KDE desktop portal available. If you install
 on a second machine, add the Flathub remote as shown above and install
 `org.kde.Platform/x86_64/6.11`.
 
-From the checkout that built the bundle, run the following. If you copied the
-bundle to another machine, pass its file path to `flatpak install --user --bundle`.
+To install a released bundle, see
+[Flatpak on KDE Plasma](../../README.md#flatpak-on-kde-plasma). From the
+checkout that built the bundle, run the following. If you copied the bundle to
+another machine, pass its file path to `flatpak install --user --bundle`.
 
 ```sh
-commit=$(git rev-parse HEAD)
-flatpak install --user --bundle "out/flatpak/faristol-$commit-x86_64.flatpak"
+version=$(jq -r .version package.json)
+flatpak install --user --bundle "out/flatpak/faristol-$version-x86_64.flatpak"
 flatpak run --user com.canpicasoft.faristol
 ```
 
