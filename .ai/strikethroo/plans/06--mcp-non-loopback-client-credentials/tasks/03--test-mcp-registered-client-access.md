@@ -2,7 +2,7 @@
 id: 3
 group: "tests"
 dependencies: [2]
-status: "pending"
+status: "completed"
 created: 2026-12-06
 skills:
   - qt-test
@@ -18,7 +18,7 @@ Add C++ integration tests in `tests/faristolapiservertest.cpp` that prove the ne
 Qt Test (C++) and OAuth 2.0 / MCP authorization.
 
 ## Acceptance Criteria
-- [ ] Non-loopback listener (predicate forced false, OAuth configuration present, MCP enabled), one new test function:
+- [x] Non-loopback listener (predicate forced false, OAuth configuration present, MCP enabled), one new test function:
   - a registered client with a notebook grant gets a token from `/oauth/token` with `resource=<origin>/mcp`, then `server/discover` gives 200 and a read tool call returns only items inside the grant root (fixture with one notebook inside and one outside the grant);
   - a plain REST token gives 401 on `/mcp`; the `/mcp`-bound token gives 401 on `/v1/notebooks`;
   - `resource=<origin>/v1` gives 400 `invalid_target`;
@@ -26,10 +26,10 @@ Qt Test (C++) and OAuth 2.0 / MCP authorization.
   - `/mcp/oauth/authorize` and `/mcp/oauth/token` give 404 and the consent callback counter stays 0;
   - server metadata has exactly the non-loopback fields from task 2, and the protected-resource metadata `resource` is `<origin>/mcp`;
   - `setMcpEnabled(false)` gives 404 on `/mcp` and both metadata routes while `/v1/notebooks` with a plain token still gives 200; `mcpUrl()` is non-empty while enabled.
-- [ ] Loopback: in `mcpOAuthAuthorization`, an `/mcp`-bound registered-client token also gives 200 on `/mcp`, and the existing Approve-flow and metadata assertions are unchanged. The existing `discover(bearer(restToken))` 401 assertion stays.
-- [ ] Rate limit: `/mcp`-bound token requests count against the same per-peer limit as plain ones (for example 10 mixed requests succeed, the 11th gives 429), in whichever existing test already covers the limit, or the new test.
-- [ ] An IPv6 loopback listener (`::1`) accepts `resource=https://[::1]:<port>/mcp` if the image supports IPv6; skip with `QSKIP` otherwise.
-- [ ] `ctest --preset dev -R faristol.headless-api-server -V` (or the actual test name from `ctest -N`) passes in the `faristol-ci` image and lists the new function.
+- [x] Loopback: in `mcpOAuthAuthorization`, an `/mcp`-bound registered-client token also gives 200 on `/mcp`, and the existing Approve-flow and metadata assertions are unchanged. The existing `discover(bearer(restToken))` 401 assertion stays.
+- [x] Rate limit: `/mcp`-bound token requests count against the same per-peer limit as plain ones (for example 10 mixed requests succeed, the 11th gives 429), in whichever existing test already covers the limit, or the new test.
+- [x] An IPv6 loopback listener (`::1`) accepts `resource=https://[::1]:<port>/mcp` if the image supports IPv6; skip with `QSKIP` otherwise.
+- [x] `ctest --preset dev -R faristol.headless-api-server -V` (or the actual test name from `ctest -N`) passes in the `faristol-ci` image and lists the new function.
 
 Use your internal Todo tool to track these and keep on track.
 

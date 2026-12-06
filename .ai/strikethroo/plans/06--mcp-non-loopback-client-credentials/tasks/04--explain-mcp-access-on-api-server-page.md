@@ -2,7 +2,7 @@
 id: 4
 group: "ui"
 dependencies: [2]
-status: "pending"
+status: "completed"
 created: 2026-12-06
 skills:
   - qml-kirigami
@@ -18,15 +18,15 @@ Expose whether the listener address is loopback from `FaristolApiHost` and updat
 QML/Kirigami (KDE theme and accessibility rules) and a small Qt C++ property.
 
 ## Acceptance Criteria
-- [ ] `FaristolApiHost` has a read-only `Q_PROPERTY(bool listeningOnLoopback ...)` (notify with the existing status signal) that is true when the configured or bound address is loopback.
-- [ ] MCP card (`objectName` `apiMcpStatus` and the other existing objectNames kept):
+- [x] `FaristolApiHost` has a read-only `Q_PROPERTY(bool listeningOnLoopback ...)` (notify with the existing status signal) that is true when the configured or bound address is loopback.
+- [x] MCP card (`objectName` `apiMcpStatus` and the other existing objectNames kept):
   - MCP available on loopback: the current "MCP endpoint available" status, unchanged.
   - MCP available on non-loopback: an available status plus a short description: only registered clients with a notebook grant can connect; the approval prompt works only on a loopback address.
   - MCP on but unavailable (listener stopped or no library): hint no longer mentions loopback (for example "Start the API server with a library selected.").
   - MCP off: the blurb mentions both approved local clients and registered clients.
-- [ ] Strings are short (they are spoken through `Accessible.StatusBar` and `Announcer`), translatable with `qsTr`, and use only theme colors and Kirigami/QQC2 controls (AGENTS.md).
-- [ ] `tests/tst_configure.qml` (~185-226) asserts the changed strings, and a non-loopback case if the harness can set the property (check how the harness fakes `FaristolApiHost`; if it is a real host, add the case only if a non-loopback address can be configured without binding).
-- [ ] `cmake --build --preset dev --target all_qmllint`, `qmllint tests/*.qml` and `ctest --preset dev -R faristol.configure` pass in the `faristol-ci` image.
+- [x] Strings are short (they are spoken through `Accessible.StatusBar` and `Announcer`), translatable with `qsTr`, and use only theme colors and Kirigami/QQC2 controls (AGENTS.md).
+- [x] `tests/tst_configure.qml` (~185-226) asserts the changed strings, and a non-loopback case if the harness can set the property (check how the harness fakes `FaristolApiHost`; if it is a real host, add the case only if a non-loopback address can be configured without binding).
+- [x] `cmake --build --preset dev --target all_qmllint`, `qmllint tests/*.qml` and `ctest --preset dev -R faristol.configure` pass in the `faristol-ci` image.
 
 Use your internal Todo tool to track these and keep on track.
 

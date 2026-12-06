@@ -267,11 +267,11 @@ graph TD
 **Parallel Tasks:**
 - ✔️ Task 002: Serve /mcp on every listener address and keep the Approve flow on loopback (depends on: 001)
 
-### Phase 3: Tests, UI and docs
+### ✅ Phase 3: Tests, UI and docs
 **Parallel Tasks:**
-- Task 003: Test registered-client MCP access on loopback and non-loopback listeners (depends on: 002)
-- Task 004: Explain MCP access per address type on the API Server page (depends on: 002)
-- Task 005: Document the MCP loopback rule and the registered-client path (depends on: 002)
+- ✔️ Task 003: Test registered-client MCP access on loopback and non-loopback listeners (depends on: 002)
+- ✔️ Task 004: Explain MCP access per address type on the API Server page (depends on: 002)
+- ✔️ Task 005: Document the MCP loopback rule and the registered-client path (depends on: 002)
 
 ### Post-phase Actions
 

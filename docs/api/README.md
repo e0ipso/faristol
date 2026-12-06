@@ -13,34 +13,75 @@ Faristol keeps the same certificate across restarts at the same address. If the 
 ## Connect a local MCP client
 
 1. Open a library in Faristol. Go to **Configure Faristol → API Server**, then choose **Use current library**.
-2. Keep the listener on a loopback address, such as the default `127.0.0.1`, and choose **Start**.
+2. Keep the listener on a loopback address, such as the default `127.0.0.1`, and choose **Start**. The Approve flow in step 5 works only on loopback addresses. On a network address, any peer could start the flow, and the prompt cannot show who asked. To connect from another computer, use a [registered client](#registered-clients-on-any-address) instead.
 3. Turn on **Enable MCP Server**. It is off on a fresh setup. When the status reads **MCP endpoint available**, use **Copy MCP URL** and **Export connection settings…**. The copied URL ends in `/mcp`. The export contains the HTTPS origin and public certificate. Both can be shared with the client without passing credentials.
 4. Configure the client with the copied URL and the exported certificate. Use the exact host and port Faristol shows and keep TLS certificate and hostname verification enabled. Follow the [MCP Python SDK 2.3.0 example](connect-mcp.md) for a compatible client setup.
 5. When the client connects, Faristol asks for local approval. Approve only a connection you started. Choose the notebook the client may search and read, including its subnotebooks, then select **Allow read access**.
 
-Keep Faristol and its API listener running while the client is connected. Turn off **Enable MCP Server** to end all MCP approvals while keeping REST available. Stopping the listener, quitting Faristol or switching libraries also ends MCP approvals. After a library switch, select the new library and start the listener before approving access again.
+Keep Faristol and its API listener running while the client is connected. Turn off **Enable MCP Server** to end all MCP approvals while keeping REST available. While it is off, `/mcp` returns 404 for every client, registered clients included. Stopping the listener, quitting Faristol or switching libraries also ends MCP approvals. After a library switch, select the new library and start the listener before approving access again.
 
 ### MCP transport and authorization
 
-Faristol serves MCP on its existing HTTPS listener at loopback addresses. The route checks `Host` against the listener's authority. When a client sends `Origin`, it must match the listener's HTTPS origin.
+Faristol serves MCP at `/mcp` on its existing HTTPS listener, on every listen address. While **Enable MCP Server** is off, `/mcp` and its discovery metadata return 404. The route checks `Host` against the listener's authority. When a client sends `Origin`, it must match the listener's HTTPS origin.
 
 Faristol implements Streamable HTTP revision `2026-07-28`. Each POST contains one JSON-RPC 2.0 request and advertises both `application/json` and `text/event-stream` in `Accept`. Send `Mcp-Protocol-Version` and `Mcp-Method` with values matching the request. Put the protocol version and client capabilities in `params._meta` under `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities`. [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) · [Request metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/index#meta)
 
 `server/discover` returns the supported version, server identity and the tools capability in a JSON response. Each request is independent. GET and DELETE return 405. Faristol ignores legacy session headers and rejects legacy initialization, notifications and request batches. [Discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) · [Versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 
 Faristol answers an unauthenticated MCP request with HTTP 401 and a Bearer challenge
-containing `resource_metadata` and the `library:read` scope. OAuth discovery
-identifies the canonical HTTPS `/mcp` resource, authorization and token endpoints,
-and the `S256` PKCE method. Faristol provides one built-in public client registration
+containing `resource_metadata` and the `library:read` scope. The protected
+resource metadata at `/.well-known/oauth-protected-resource/mcp` names the
+canonical HTTPS `/mcp` resource. A client gets an MCP token in one of two ways:
+the Approve flow on a loopback address, or a registered client on any address.
+[MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+
+#### Approve flow on loopback
+
+On a loopback address, OAuth discovery identifies the authorization and token
+endpoints and the `S256` PKCE method. Faristol provides one built-in public client registration
 with ID `faristol-local-client` and exact redirect URI
 `http://127.0.0.1:49152/callback`. Use authorization code flow,
 `token_endpoint_auth_method=none` and the `library:read` scope. Use the exact
-advertised resource in both OAuth requests. [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
+advertised resource in both OAuth requests.
+
+The Approve flow works only on loopback addresses. The built-in client has no
+secret, so the Approve prompt in Faristol is the only check. On a network
+address, any peer could start the flow and make Faristol show the prompt. The
+prompt cannot show who asked. If the owner approved, Faristol would send the
+authorization code to that peer. On other addresses, `/mcp/oauth/authorize` and
+`/mcp/oauth/token` return 404.
 
 A pending approval times out after 90 seconds. An authorization code is valid
 for one exchange within two minutes. Access tokens expire after 15 minutes.
 Start a new authorization flow after expiry or revocation. Faristol issues no
-refresh token. REST uses its own token endpoint and registered clients.
+refresh token. Approve-flow tokens work only on `/mcp`.
+
+#### Registered clients on any address
+
+A registered client can use MCP on every listen address, loopback included.
+Create the client under **Registered clients** as described in
+[Register the agent and choose its access](connection-setup.md#register-the-agent-and-choose-its-access).
+
+1. Send the client ID and secret with HTTP Basic to `POST /oauth/token`. Send the
+   form fields `grant_type=client_credentials` and `resource=<origin>/mcp`.
+   `<origin>` is the `url` from the connection export, for example
+   `https://192.0.2.10:8443`. The `resource` value must be exactly the listener's
+   `/mcp` URL. Any other value returns `400` with `{"error":"invalid_target"}`.
+2. Send the returned token as `Authorization: Bearer <token>` on each `/mcp` request.
+
+Faristol shows no Approve prompt for a registered client. The MCP tools use the
+notebook grant stored with the registration. The token works only on `/mcp`, and
+REST returns 401 for it. A plain REST token, requested without `resource`, gets
+401 on `/mcp`. Token lifetime, throttling, secret rotation and revocation follow
+the [REST rules](#authentication-and-library-access).
+See [Connect with client credentials](connect-mcp.md#connect-with-client-credentials) for an example.
+
+On a non-loopback address, OAuth discovery at
+`/.well-known/oauth-authorization-server` advertises only this path. Its
+`token_endpoint` is `<origin>/oauth/token`, `grant_types_supported` is
+`["client_credentials"]` and `token_endpoint_auth_methods_supported` is
+`["client_secret_basic"]`. On a loopback address, discovery advertises the
+Approve flow, and the registered-client path also works.
 
 ### MCP read tools
 
@@ -58,15 +99,17 @@ Faristol's REST reads. [MCP tools](https://modelcontextprotocol.io/specification
 
 Pages default to 50 items and accept limits from 1 to 100. If `nextCursor` is a
 string, pass it as `cursor` with the same arguments on the next call. A null
-`nextCursor` ends the list. Cursors are tied to the approval, library, grant and
-tool call. Item paths stop at the granted notebook. For search, use `all`,
-`notebookTitle`, `noteTitle` or `noteBody` as `field`. The default is `all`.
+`nextCursor` ends the list. Cursors are tied to the approval or registered
+client, the library, the grant and the tool call. Item paths stop at the granted
+notebook. For search, use `all`, `notebookTitle`, `noteTitle` or `noteBody` as `field`. The default is `all`.
 A valid tool call that cannot read the requested item returns a tool error with
 `isError` set to true.
 
 ## Authentication and library access
 
 Send the registered client ID and secret using HTTP Basic to `POST /oauth/token` with the form field `grant_type=client_credentials`. Send the returned opaque token as `Authorization: Bearer <token>` on v1 requests. Tokens expire after 900 seconds. Obtain a fresh token with the client credentials. Secret rotation invalidates the old secret and that client's tokens. Revocation applies on the next request. Restarting Faristol clears access tokens and preserves client registrations. The token endpoint rate-limits attempts and returns `429 rate_limited` with `Retry-After` when throttled. [OAuth 2.0 client authentication and client credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)
+
+The token form accepts only `grant_type`, `scope` and `resource`. Any other field returns `400 invalid_request`. Omit `resource` to get a REST token. Set `resource` to the listener's `/mcp` URL, such as `https://192.0.2.10:8443/mcp`, to get an [MCP token](#registered-clients-on-any-address). Faristol compares the value exactly and returns `400` with `{"error":"invalid_target"}` for any other value. An MCP token gets `401 invalid_token` on v1 requests, and a REST token gets 401 on `/mcp`. [OAuth 2.0 resource indicators](https://www.rfc-editor.org/rfc/rfc8707.html)
 
 Every v1 operation requires `library:read`. New registrations grant read access in a selected subtree. `notes:write` adds note and attachment mutations. `notebooks:write` adds notebook mutations, including changing the trash state of a notebook and its contents. A notebook trash or restore does not grant separate edits to descendant notes. Scopes supplement the registration's library, subtree and content permissions. Faristol resolves the active registration and authorization on every request. Serving a different library requires the owner's explicit selection and grants for that library.
 
@@ -143,4 +186,4 @@ Except for OAuth token errors, errors return `code`, `message` and `requestId`. 
 | 503 | `write_unconfirmed` | Write outcome is pending verification or recovery. Retry a mutation with the same key. |
 | 500 | `internal_error` | Faristol could not process the request. |
 
-For a temporary interruption Faristol may send `Retry-After` in seconds. Token errors use the OAuth `error` and optional `error_description` fields. The token endpoint uses 400 for invalid requests, grants or scopes, 401 with a Basic challenge for invalid client authentication, 429 for throttling, and 503 when token issuance is temporarily unavailable.
+For a temporary interruption Faristol may send `Retry-After` in seconds. Token errors use the OAuth `error` and optional `error_description` fields. The token endpoint uses 400 for invalid requests, grants, scopes or resources, 401 with a Basic challenge for invalid client authentication, 429 for throttling, and 503 when token issuance is temporarily unavailable.

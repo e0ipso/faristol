@@ -21,7 +21,9 @@ paths:
       summary: Exchange client credentials for a Faristol token
       description: Use HTTP Basic with the locally registered client ID and secret, encoded as specified
         by OAuth 2.0 section 2.3.1. The requested scope must be a subset of the registration and must
-        include library:read. Omit scope to request all registered scopes.
+        include library:read. Omit scope to request all registered scopes. Omit resource to get
+        a REST token. Set resource to the listener's /mcp URL to get a token that works only on
+        /mcp. A token without resource gets 401 on /mcp, and a /mcp token gets 401 on v1 requests.
       security:
       - ClientCredentials: []
       requestBody:
@@ -46,6 +48,8 @@ paths:
                 $ref: '#/components/schemas/Token'
         '400':
           $ref: '#/components/responses/TokenFailure'
+          description: Invalid request, grant type, scope or resource. invalid_target means the
+            resource field is not the listener's /mcp URL.
         '401':
           $ref: '#/components/responses/TokenUnauthorized'
         '429':
@@ -1336,6 +1340,13 @@ components:
       properties:
         grant_type: {const: client_credentials}
         scope: {type: string, description: Space-delimited Faristol scope names.}
+        resource:
+          type: string
+          format: uri
+          description: RFC 8707 resource indicator. The only accepted value is the listener's
+            canonical MCP URL, the exported url followed by /mcp, for example
+            https://192.0.2.10:8443/mcp. Faristol compares it exactly. Any other value returns
+            400 invalid_target. Omit it for a REST token.
     Token:
       type: object
       required: [access_token, token_type, expires_in, scope]
@@ -1350,5 +1361,6 @@ components:
       properties:
         error:
           type: string
-          enum: [invalid_request, invalid_client, unauthorized_client, unsupported_grant_type, invalid_scope, rate_limited, temporarily_unavailable]
+          enum: [invalid_request, invalid_client, unauthorized_client, unsupported_grant_type, invalid_scope, invalid_target, rate_limited, temporarily_unavailable]
+          description: invalid_target means the resource field is not the listener's /mcp URL.
         error_description: {type: string}
