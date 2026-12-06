@@ -75,6 +75,9 @@ describe('CI release jobs', () => {
   it('builds the Flatpak in a digest-pinned privileged container and hands it to the release', () => {
     const { flatpak } = jobs;
     assert.equal(flatpak.needs, 'select');
+    for (const name of ['package', 'flatpak']) {
+      assert.equal(jobs[name].if, "!cancelled() && needs.select.result == 'success'", `job ${name} runs on pull requests`);
+    }
     assert.match(flatpak.container.image, /^ghcr\.io\/flathub-infra\/flatpak-github-actions:kde-6\.11@sha256:[0-9a-f]{64}$/);
     assert.equal(flatpak.container.options, '--privileged');
     const upload = flatpak.steps.find(step => String(step.uses ?? '').startsWith('actions/upload-artifact@'));

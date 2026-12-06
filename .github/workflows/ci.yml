@@ -169,6 +169,9 @@ jobs:
   package:
     name: package (${{ matrix.target }})
     needs: select
+    # On a pull request analyze-release is skipped, and a job without its own condition is
+    # skipped with it.
+    if: "!cancelled() && needs.select.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -265,6 +268,9 @@ jobs:
   # in a container job, ${{ runner.temp }} names the host path, not the container path.
   flatpak:
     needs: select
+    # On a pull request analyze-release is skipped, and a job without its own condition is
+    # skipped with it.
+    if: "!cancelled() && needs.select.result == 'success'"
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
