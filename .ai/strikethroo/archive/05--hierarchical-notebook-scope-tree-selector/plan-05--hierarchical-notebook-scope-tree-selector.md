@@ -259,3 +259,30 @@ graph TD
 ### Execution Summary
 - Total Phases: 3
 - Total Tasks: 4
+
+## Execution Summary
+
+**Status**: ✅ Completed Successfully
+**Completed Date**: 2026-12-06
+
+### Results
+- `FaristolApiHost::notebooks()` returns depth-first rows with siblings sorted by title, then ID. Each row has `value`, `text`, `depth`, `parent` and `path`. Orphans and `parent_id` cycle members go to the top level, and each notebook appears once. A new C++ test, `notebookRowsShowTheTree`, covers this.
+- New `src/NotebookScopePicker.qml` replaces the scope ComboBox in the API grant dialog (`apiNotebookScope`) and in the MCP consent dialog (`mcpNotebookScope`). It provides the collapsed start, reveal of the selection, expand and collapse, subtree highlight, the path label, Up/Down/Left/Right (RTL)/Home/End keys, Tree/TreeItem roles, a bounded height, and refresh that keeps state. `reset(id)` starts each dialog afresh.
+- "All notebooks" is the first row only when you edit a grant. The "Library access" summary shows the notebook path, and falls back to the raw ID.
+- `docs/api/connection-setup.md` describes the tree. `docs/api/README.md` did not describe a list, so it is unchanged.
+- `tests/tst_configure.qml` has the updated existing test and a new nested-tree test, `test_apiNotebookScopeTree`.
+- Gates: `packaging/ci/check.sh` ran in the `faristol-ci` image. Workflow checks, configure, build, app and test QML lint, C++ format and shell checks passed, and ctest passed 33 of 33. After the last cleanup commit, `all_qmllint` and `faristol.configure` (20 of 20, 0 binding-loop lines) passed again.
+
+### Noteworthy Events
+- The host has no Qt6 HttpServer development files, so `cmake --preset dev` fails on the host. All builds and tests ran in the `faristol-ci` Docker image. DAC_OVERRIDE, DAC_READ_SEARCH and FOWNER were dropped, as in plan 4.
+- Task 1 differs from its own step 5. Promoted cycle members sort with the other top-level rows; they are not appended at the end. Of a cycle, the member that sorts first is promoted. Appending broke the "siblings sorted" criterion, as the RED test run showed.
+- Task 3 found a focus defect in the phase 1 picker. `forceActiveFocus()` did not reach the list, because the ScrollView is a focus scope. The fix is `focus: true` on the ScrollView.
+- In review, I found that reopening the grant dialog kept the old expansion and did not reveal the path again. `reset(id)` fixes this. After that, the dialogs' `notebookId` properties had no readers, and the picker's `activated` signal had no listener. I removed all three as dead code. The plan listed an activated-style signal, but no caller needs it.
+- "All notebooks" is row 0 of the scrolling list, not a fixed header above it. This keeps one keyboard model and the `currentIndex` contract.
+- Self-validation, steps 4 and 5: the dev binary needs the container's Qt, so I took screenshots offscreen through `faristol-connected-tests`. I used a temporary script with nested notebooks, a duplicate title, an orphan and a two-notebook cycle, and I deleted the script afterwards. I confirmed these points: the collapsed sorted start; the subtree highlight; the path label; the edit dialog reveals Work › Projects › Faristol with "All notebooks" first; the OK button stays inside the window; a cycle member (Loop B) can be selected and is stored as the root.
+- Self-validation, step 6: the keyboard behavior is covered by the QML tests. A throwaway picker harness asserted the Tree/TreeItem roles. I did not run the AT-SPI/Orca check, because offscreen Qt has no AT-SPI bus. The picker root has `Accessible.ignored: true`, so only the tree carries "Notebook scope". Its exposure to screen readers is unverified.
+- Code review gate result (verbatim): `{"kind":"skipped","reason":"review-disabled","detail":"Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in.","action":"continue","codeReview":"Skipped; Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in."}`. The gate produced no findings, so there was nothing to act on or ignore.
+
+### Necessary follow-ups
+- Run the headless Orca check from the kenkeep accessibility branch on a desktop build, and confirm that the scope tree reports "Notebook scope" with tree and tree-item roles.
+- There is no QML test for the MCP consent dialog, because the harness has no hook to start a pending consent.
