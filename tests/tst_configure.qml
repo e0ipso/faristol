@@ -187,11 +187,14 @@ TestCase {
         const mcpCopy = apiControl(page, "apiCopyMcpUrl")
         verify(!mcpToggle.checked)
         compare(mcpStatus.text, "MCP is off")
+        compare(mcpStatus.description, "Lets approved local clients and registered clients read the selected library over MCP.")
         verify(!mcpCopy.enabled)
+        verify(host.listeningOnLoopback)
         pressApiButton(page, "apiMcpEnabled")
         verify(mcpToggle.checked)
         verify(host.mcpEnabled)
         compare(mcpStatus.text, "MCP endpoint unavailable")
+        compare(mcpStatus.description, "Start the API server with a library selected.")
         verify(!mcpCopy.enabled)
 
         fixture.recordAnnouncements(true)
@@ -206,7 +209,9 @@ TestCase {
         tryVerify(() => fixture.announcements().some(entry => entry.message.includes("API server running at " + url)))
 
         const mcpUrl = url + "/mcp"
+        verify(host.listeningOnLoopback)
         compare(mcpStatus.text, "MCP endpoint available")
+        compare(mcpStatus.description, mcpUrl)
         compare(mcpStatus.Accessible.role, Accessible.StatusBar)
         verify(mcpStatus.Accessible.name.includes(mcpUrl))
         tryVerify(() => fixture.announcements().some(entry => entry.message.includes("MCP endpoint available")))
@@ -323,6 +328,63 @@ TestCase {
         tryCompare(clientAction, "opened", true)
         clientAction.accept()
         compare(page.clients.length, 0)
+    }
+
+    // A configured address that is not loopback clears listeningOnLoopback. 192.0.2.1 is a
+    // documentation address (RFC 5737), so the listener cannot bind it and nothing is exposed.
+    function test_apiNonLoopbackAddressIsNotLoopback() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const page = openApiServerPage(host, apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        host.mcpEnabled = true
+        verify(host.listeningOnLoopback)
+        verify(!host.start("192.0.2.1", 0))
+        verify(!host.listeningOnLoopback)
+        const mcpStatus = apiControl(page, "apiMcpStatus")
+        compare(mcpStatus.text, "MCP endpoint unavailable")
+        compare(mcpStatus.description, "Start the API server with a library selected.")
+        verify(host.start("127.0.0.1", 0))
+        verify(host.listeningOnLoopback)
+        host.stop()
+    }
+
+    // The page with a stand-in host that serves MCP on a network address. A real listener on a
+    // network address would need a LAN interface, so the stand-in carries the host properties the
+    // MCP card reads.
+    Component {
+        id: networkApiHost
+        QtObject {
+            property bool running: true
+            property url listeningUrl: "https://192.0.2.1:8443"
+            property bool mcpEnabled: true
+            property url mcpUrl: "https://192.0.2.1:8443/mcp"
+            property bool listeningOnLoopback: false
+            property string selectedLibrary: "/library"
+            property string currentLibrary: "/library"
+            property var notebooks: []
+            property var activity: []
+            property string errorString: ""
+            property string refreshMessage: ""
+            signal clientsChanged()
+            function registeredClients() { return [] }
+        }
+    }
+    Component { id: apiServerPage; Faristol.ApiServerPage {} }
+
+    function test_apiMcpStatusOnNetworkAddress() {
+        const host = createTemporaryObject(networkApiHost, test)
+        const page = createTemporaryObject(apiServerPage, test, {host})
+        verify(page)
+        const mcpStatus = apiControl(page, "apiMcpStatus")
+        compare(mcpStatus.text, "MCP endpoint available")
+        compare(mcpStatus.description, "https://192.0.2.1:8443/mcp\n"
+            + "Only registered clients with a notebook grant can connect here. "
+            + "Approval prompts work only on a loopback address.")
+        compare(mcpStatus.Accessible.role, Accessible.StatusBar)
+        verify(mcpStatus.Accessible.name.includes("Only registered clients"))
+        verify(apiControl(page, "apiCopyMcpUrl").enabled)
+        host.listeningOnLoopback = true
+        compare(mcpStatus.description, "https://192.0.2.1:8443/mcp")
     }
 
     // The notebook scope of a grant is a tree: it starts collapsed, expands with the keys and the
