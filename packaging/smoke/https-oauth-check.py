@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
+from gi.repository import Atspi, GLib
 
 
 NOTEBOOK = "Package smoke notebook"
@@ -43,15 +43,20 @@ def wait_for(predicate, description):
 def control(name, role, root=None, *, enabled=False, editable=False):
     def lookup():
         scope = root if root is not None else Atspi.get_desktop(0)
-        for node in walk(scope):
-            if node.get_role() == role and node.get_name() == name:
-                state = node.get_state_set()
-                if (
-                    state.contains(Atspi.StateType.SHOWING)
-                    and (not enabled or state.contains(Atspi.StateType.ENABLED))
-                    and (not editable or (state.contains(Atspi.StateType.EDITABLE) and node.get_component_iface()))
-                ):
-                    return node
+        try:
+            for node in walk(scope):
+                if node.get_role() == role and node.get_name() == name:
+                    state = node.get_state_set()
+                    if (
+                        state.contains(Atspi.StateType.SHOWING)
+                        and (not enabled or state.contains(Atspi.StateType.ENABLED))
+                        and (not editable or (state.contains(Atspi.StateType.EDITABLE) and node.get_component_iface()))
+                    ):
+                        return node
+        except GLib.Error:
+            # An object can go away while the walk reads it, for example while the window starts.
+            # The next try walks the new tree.
+            pass
         return None
 
     return wait_for(lookup, repr(name))
@@ -99,8 +104,10 @@ def register_client():
     focus_window("— Faristol$")
     click(control("Client name", Atspi.Role.TEXT, dialog))
     xdo("type", "Package smoke")
-    click(control("Notebook scope", Atspi.Role.COMBO_BOX, dialog))
-    xdo("key", "Home", "Return")
+    # The notebook scope is a tree with one item per notebook. Qt gives tree items the AT-SPI
+    # table cell role.
+    scope = control("Notebook scope", Atspi.Role.TREE, dialog)
+    click(control(NOTEBOOK, Atspi.Role.TABLE_CELL, scope))
     press("OK", dialog)
 
     dialog = control("Client credentials", Atspi.Role.DIALOG)
