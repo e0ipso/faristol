@@ -52,6 +52,7 @@ TestCase {
     SignalSpy { id: conflicts; target: test.lib; signalName: "saveConflict" }
     SignalSpy { id: createFailures; target: test.lib; signalName: "resourceCreateFailed" }
     SignalSpy { id: deletions; target: test.lib; signalName: "resourceDeleted" }
+    SignalSpy { id: notebookCreates; target: test.lib; signalName: "notebookCreateFinished" }
     Component { id: searchResults; SignalSpy {} }
     // Holds the worker threads as soon as the folder's rows are listed, before the source queues
     // its search body read (JOPL-0230).
@@ -65,7 +66,7 @@ TestCase {
     }
 
     function init() {
-        for (const spy of [ready, listed, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions])
+        for (const spy of [ready, listed, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions, notebookCreates])
             spy.clear()
     }
 
@@ -622,6 +623,88 @@ TestCase {
         const library = reload(path)
         compare(failures.count, 0)
         compare(library.notes.filter(row => row.id === created.id || row.id === titleOnly.id).length, 2)
+        compare(loaded(created.id).body, body)
+    }
+
+    // GitHub issue #11: a child notebook made in Faristol, and a note made in it in the same
+    // session, must be item files that Joplin Desktop reads. The key lists and the file ending are
+    // the ones in docs/research/joplin-filesystem-sync.md.
+    function test_createsANewChildNotebookAndANoteInIt() {
+        const path = richFolder()
+        load(path)
+        const timeFormat = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
+        const times = ["created_time", "updated_time", "user_created_time", "user_updated_time"]
+        const rootItems = snapshot => Object.keys(snapshot).filter(name => /^[^/]+\.md$/.test(name))
+        const itemsBefore = rootItems(fixture.syncFolderSnapshot(path))
+        const before = Date.now()
+
+        // The New notebook dialog calls createChildNotebook (src/Main.qml, notebookCreate).
+        const request = lib.createChildNotebook(travel, "Fresh child", "")
+        tryCompare(notebookCreates, "count", 1)
+        compare(notebookCreates.signalArguments[0][0], request)
+        compare(notebookCreates.signalArguments[0][1], "", "The create has no refusal reason")
+        compare(notebookCreates.signalArguments[0][2], false, "The write is confirmed")
+
+        const added = rootItems(fixture.syncFolderSnapshot(path)).filter(name => !itemsBefore.includes(name))
+        compare(added.length, 1, JSON.stringify(added))
+        const bookId = added[0].slice(0, -3)
+        verify(/^[0-9a-f]{32}$/.test(bookId), bookId)
+        let book
+        tryVerify(() => !!(book = lib.notebooks.get(bookId)), 5000, "The new notebook is in the library")
+        compare(book.title, "Fresh child")
+        compare(book.parent_id, travel)
+
+        const bookText = fixture.readSyncFile(path, bookId + ".md")
+        verify(bookText.startsWith("Fresh child\n\nid: " + bookId + "\n"), bookText)
+        verify(bookText.endsWith("type_: 2"), "The notebook file ends with the last value and no newline")
+        compare(properties(bookText).map(line => line.split(":")[0]), [
+            "id", "created_time", "updated_time", "user_created_time", "user_updated_time", "encryption_cipher_text",
+            "encryption_applied", "parent_id", "is_shared", "share_id", "master_key_id", "icon", "user_data",
+            "deleted_time", "type_"
+        ])
+        compare(property(bookText, "id"), bookId)
+        compare(property(bookText, "parent_id"), travel)
+        for (const key of times) {
+            verify(timeFormat.test(property(bookText, key)), key + ": " + property(bookText, key))
+            verify(Date.parse(property(bookText, key)) >= before, key + " is the time of the create")
+        }
+        // The kernel stamps files with a coarse clock that can trail Date.now() by a few
+        // milliseconds, so the bound is the start of the second.
+        verify(modified(path, bookId + ".md") >= Math.floor(before / 1000) * 1000, "The file mtime is not older than the create")
+        compare(tempEntries(path), [], "No temporary file stays in temp/")
+
+        // A note in the notebook that this session made.
+        const body = "Inside the new notebook."
+        lib.saveNote(bookId, {}, {title: "Child note", body: body})
+        compare(failures.count, 0, failures.count ? failures.signalArguments[0][0] : "")
+        compare(saves.count, 1)
+        const created = saves.signalArguments[0][0]
+        verify(/^[0-9a-f]{32}$/.test(created.id), created.id)
+        compare(created.parent_id, bookId)
+
+        const noteText = fixture.readSyncFile(path, created.id + ".md")
+        verify(noteText.startsWith("Child note\n\n" + body + "\n\nid: " + created.id + "\n"), noteText)
+        verify(noteText.endsWith("type_: 1"), "The note file ends with the last value and no newline")
+        compare(properties(noteText).map(line => line.split(":")[0]), [
+            "id", "parent_id", "created_time", "updated_time", "is_conflict", "latitude", "longitude", "altitude", "author",
+            "source_url", "is_todo", "todo_due", "todo_completed", "source", "source_application", "application_data",
+            "order", "user_created_time", "user_updated_time", "encryption_cipher_text", "encryption_applied",
+            "markup_language", "is_shared", "share_id", "conflict_original_id", "master_key_id", "user_data",
+            "deleted_time", "is_locked", "extracted_resource_ids", "type_"
+        ])
+        compare(property(noteText, "parent_id"), bookId)
+        for (const key of times)
+            verify(timeFormat.test(property(noteText, key)), key + ": " + property(noteText, key))
+        compare(tempEntries(path), [], "No temporary file stays in temp/")
+
+        const library = reload(path)
+        compare(failures.count, 0, failures.count ? failures.signalArguments[0][0] : "")
+        const listedBook = library.folders.find(row => row.id === bookId)
+        verify(listedBook, "The new notebook is listed after a reload")
+        compare(listedBook.parent_id, travel)
+        const listedNote = library.notes.find(row => row.id === created.id)
+        verify(listedNote, "The new note is listed after a reload")
+        compare(listedNote.parent_id, bookId)
         compare(loaded(created.id).body, body)
     }
 
