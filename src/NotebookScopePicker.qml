@@ -63,9 +63,6 @@ FocusScope {
         return covered
     }
 
-    // The user chose the row with `value`.
-    signal activated(string value)
-
     implicitWidth: layout.implicitWidth
     implicitHeight: layout.implicitHeight
     // The list carries the name for assistive technology; the scope only passes focus to it.
@@ -126,7 +123,6 @@ FocusScope {
     // Chooses a row for the user.
     function choose(id: string) {
         selectedId = id
-        activated(id)
     }
 
     // True when the notebook `id` is inside the notebook `ancestorId`.
