@@ -278,3 +278,39 @@ graph TD
 ### Execution Summary
 - Total Phases: 3
 - Total Tasks: 5
+
+## Execution Summary
+
+**Status**: ✅ Completed Successfully
+**Completed Date**: 2026-12-07
+
+### Results
+- `/oauth/token` accepts an optional RFC 8707 `resource`. The only accepted value is the listener's `/mcp` URL. Any other URL gives 400 `invalid_target`. Each token validation states the audience it expects. REST accepts only tokens with no audience, and `/mcp` accepts only `/mcp`-bound registered-client tokens or Approve-flow tokens.
+- A listener that serves MCP (OAuth configuration or test fixture) serves `/mcp` and both discovery documents on every address. `/mcp/oauth/authorize`, `/mcp/oauth/token` and the consent callback exist only when the address is loopback. Off loopback, the authorization server metadata lists only `client_credentials` at `/oauth/token` with `client_secret_basic`. Loopback metadata is unchanged. The listener owns the MCP enabled flag, so the toggle and `mcpUrl()` work on every address. `FaristolMcpOAuth::resourceUrl` builds the canonical `/mcp` URL for every use. Tests can replace the loopback decision (`isLoopback`).
+- The API Server page shows, on a non-loopback address: "Only registered clients with a notebook grant can connect here. Approval prompts work only on a loopback address." The unavailable hint and the off text no longer mention loopback only. `FaristolApiHost.listeningOnLoopback` is new.
+- Tests: `nonLoopbackMcpListener` and `ipv6LoopbackMcpResource` are new. `mcpStreamableHttp`, `mcpOAuthAuthorization` and `scopedCredentialLifecycle` (shared rate limit) are extended. `tst_configure.qml` has two new MCP status cases.
+- Docs: `docs/api/README.md`, `connect-mcp.md` (client_credentials example), `connection-setup.md` and `openapi.yaml`.
+- Gates: `packaging/ci/check.sh` ran in the `faristol-ci` image and passed, with workflows, configure, build, QML lint, C++ format, shell and Python checks, and ctest 33/33. It passed after phase 3, and again after the review fixes.
+
+### Noteworthy Events
+- The host has no Qt6 HttpServer development files. All builds and tests ran in the `faristol-ci` image, with DAC_OVERRIDE, DAC_READ_SEARCH and FOWNER dropped.
+- Tasks and the blueprint did not exist; they were generated at the start of execution (routing: no config).
+- Task 2 behaviour note: a fixture listener on loopback now serves the client_credentials discovery metadata. It has no Approve flow, so this is correct. Before, it served no metadata.
+- Self-validation, steps 2 to 4: the app needs the container's Qt, so the live check ran in the container. The real `FaristolApiHost` ran from a throwaway QML test under `faristol-connected-tests` (offscreen). It listened on the container's non-loopback interface `172.17.0.2`, with no test seam. A Python client with certificate verification checked these results:
+  - Non-loopback: the metadata lists only client_credentials at `/oauth/token`. `/mcp/oauth/authorize` gives 404. The /mcp-bound token gets 200, `server/discover` gets 200, and `list_notebooks` returns the granted notebook and not the other one. The /mcp token on REST gets 401. A plain token gets 401 on /mcp and 200 on REST. `resource=<origin>/v1` gives 400 invalid_target.
+  - Loopback (127.0.0.1): the metadata is unchanged (authorization_code at `/mcp/oauth/token`). The /mcp-bound token works on /mcp, and the same cross-use results hold.
+  - The MCP card text and its accessible name were read and logged, and screenshots were taken for both address types. The host's own LAN and tailnet addresses were not used, because the app cannot run outside the image.
+- In an early run of the throwaway check, an assertion failed in a test with no `cleanup()`. The window and the host fixture were left alive, and `faristol-connected-tests` dumped core at exit. With `cleanup()` (as `tst_configure.qml` has), three later runs exited cleanly. The core file was moved out of the worktree. The cause was not investigated.
+- Code review gate result (verbatim): `{"kind":"reviewed","harness":"codex","baseCommit":"d6f8393633708d6f8544f0cb0ef27163eb73b300","reviewFile":"/home/e0ipso/.t3/worktrees/faristol/t3-6b9c660b-66bb185797f50e42/.ai/strikethroo/plans/06--mcp-non-loopback-client-credentials/review/review.xml","verdict":{"kind":"review-recorded"},"counts":{"total":5,"critical":0,"major":1,"minor":4,"info":0,"unlabelled":0},"detail":"The reviewer raised 5 finding(s) (1 major, 4 minor). They are recorded, not applied: read them and decide which to act on. See /home/e0ipso/.t3/worktrees/faristol/t3-6b9c660b-66bb185797f50e42/.ai/strikethroo/plans/06--mcp-non-loopback-client-credentials/review/findings.json.","action":"continue","codeReview":"Address; Harness: codex; model: CLI-selected (exact model unknown). Findings: 5."}`
+- Findings acted on:
+  - `docs/api/connect-mcp.md` (major): the registered-client steps did not say to turn on **Enable MCP Server**. README and connect-mcp.md now say this.
+  - `docs/api/connect-mcp.md` (minor): `jq -r` turned a failed token response into `null`. The example now uses `jq -er '.access_token // empty'` and prints an error.
+  - `docs/api/openapi.yaml` and README (minor): the docs said "compares exactly", but the code compares parsed `QUrl` values. The text now describes the parsed comparison.
+  - Plan (minor): the focused ctest command named a test that does not exist. It now uses `faristol.headless-api-server`.
+- Findings ignored:
+  - `src/FaristolServer.cpp` (minor, medium confidence): the zone ID of a link-local IPv6 address goes into the advertised origin. `httpsUrl(serverAddress)` built the REST export URL and the Host check this way before this plan. The plan does not cover link-local addresses, so this stays out of scope.
+
+### Necessary follow-ups
+- Check whether `faristol-connected-tests` can crash at exit when a QML test leaves a running API host fixture without cleanup.
+- Link-local IPv6 listeners publish the server-side zone ID in their URLs. This also affects REST, and it is older than this plan.
+- The MCP spec status of `client_credentials` is still unverified, as the docs say.
