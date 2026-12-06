@@ -240,3 +240,25 @@ graph TD
 ### Execution Summary
 - Total Phases: 4
 - Total Tasks: 5
+
+## Execution Summary
+
+**Status**: ✅ Completed Successfully
+**Completed Date**: 2026-12-06
+
+### Results
+- Issue #11 did not reproduce. With the dev build (`9f7a468`) and with the Flatpak bundle (`308ba1f`, same app code) through the document portal, Joplin Desktop 3.7.24 created the child notebook under its parent and the note with its title and body after one sync (`createLocal: 2`, no `On file` or `Missing required property` lines).
+- New regression test `test_createsANewChildNotebookAndANoteInIt` in `tests/tst_sync_folder.qml`. It checks the notebook item file (keys and order, no final newline, time format, mtime, empty `temp/`) and a note created in that notebook in the same session. It passes on unchanged code.
+- No source change: no Faristol defect was found (task 4).
+- `docs/research/joplin-sync-folder-round-trip.md` has a new section for this run. `reporter-comment-draft.md` in this plan directory has the questions for the reporter. It was not posted.
+- `ctest --preset dev` (in the `faristol-ci` container): 33 of 33 tests passed. `qmllint tests/tst_sync_folder.qml`: exit 0.
+
+### Noteworthy Events
+- Code review gate result: `{"kind":"skipped","reason":"review-disabled","detail":"Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in.","action":"continue","codeReview":"Skipped; Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in."}`. No findings existed, so none were acted on or ignored.
+- `cmake --preset dev` fails on the host because Qt HTTP Server is missing. Tests ran in the `faristol-ci` image with `DAC_OVERRIDE`, `DAC_READ_SEARCH` and `FOWNER` dropped. The round-trip dev build used extracted SDK copies.
+- Inside Bubblewrap, `dbus-daemon` needed `<apparmor mode="disabled"/>` and no service activation. The portal FUSE mount does not work in Bubblewrap on this host, so the Flatpak app ran outside it with a private bus, portal, runtime directory and Xvfb. The portal returned a path under the private runtime directory, and the harness wrote the in-sandbox `/run/user/1000/doc/<id>/sync` path into Faristol's settings.
+- Joplin 3.7.24 always uses the enhanced basic delta for the File system target. A file with an unknown id is always fetched, so mtime or clock skew cannot hide a new item in that version. This was already recorded, so no new rule was added.
+
+### Necessary follow-ups
+- Post the reporter questions (`reporter-comment-draft.md`) on issue #11 after a person checks the Joplin menu names in it.
+- Open candidates that need the reporter's input: a different or third-party-synced folder, an unfinished Joplin sync, an older Joplin or another sync target with clock skew, a collapsed parent in Joplin, a failed create that was not seen.
