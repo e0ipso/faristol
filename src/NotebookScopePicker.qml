@@ -35,9 +35,15 @@ FocusScope {
     readonly property var rowsById: rowMap(treeRows)
     readonly property var rows: NotebookTreeRows.visibleRows(treeRows, id => expandedIds.has(id))
     // The rows that show: {id, label, depth, hasChildren, expanded}, and `all` on the pinned row.
+    // The pinned row is the list's header, so it stays in view while the notebooks scroll.
     readonly property var shown: allowAll
         ? [{id: "", label: qsTr("All notebooks"), depth: 0, hasChildren: false, expanded: false, all: true}].concat(rows)
         : rows
+    // The index in `shown` of the first notebook row.
+    readonly property int firstNotebookIndex: allowAll ? 1 : 0
+    // The layout is right to left. A ListView reports its own direction, which does not follow the
+    // application, so the picker asks a control.
+    readonly property bool rightToLeft: frame.mirrored || Application.layoutDirection === Qt.RightToLeft
     readonly property bool hasSelection: (allowAll && selectedId === "") || rowsById.has(selectedId)
     // The index of the chosen row in the rows that show, or -1. The pinned row is 0 when it shows.
     readonly property int currentIndex: hasSelection ? shown.findIndex(row => row.id === selectedId) : -1
@@ -174,7 +180,7 @@ FocusScope {
         if (!row)
             return
         event.accepted = true
-        const inward = (event.key === Qt.Key_Right) !== (list.effectiveLayoutDirection === Qt.RightToLeft)
+        const inward = (event.key === Qt.Key_Right) !== rightToLeft
         if (inward) {
             if (row.hasChildren && !row.expanded)
                 setExpanded(row.id, true)
@@ -201,6 +207,7 @@ FocusScope {
 
         // A framed tree with a bounded height, so it scrolls inside a dialog with a capped height.
         C.ScrollView {
+            id: frame
             objectName: "notebookScopeFrame"
             // A control is a focus scope, so it passes the picker's focus on to the list.
             focus: true
@@ -216,7 +223,9 @@ FocusScope {
                 objectName: "notebookScopeList"
                 clip: true
                 focus: true
-                model: picker.shown
+                model: picker.rows
+                header: picker.allowAll ? allRow : null
+                headerPositioning: ListView.OverlayHeader
                 // The chosen notebook drives the current row. A new model, after an expand or a
                 // collapse, resets the current row, so the keys below move the choice instead of
                 // the list's own key navigation.
@@ -227,11 +236,25 @@ FocusScope {
                 Accessible.description: picker.Accessible.description
 
                 function showChosen() {
-                    currentIndex = picker.currentIndex
-                    if (currentIndex >= 0)
-                        positionViewAtIndex(currentIndex, ListView.Contain)
+                    currentIndex = picker.currentIndex - picker.firstNotebookIndex
+                    // A list that has not laid out its rows yet ignores positionViewAtIndex().
+                    Qt.callLater(scrollToChosen)
+                }
+                // Scrolls the chosen notebook into view below the pinned row.
+                function scrollToChosen() {
+                    if (currentIndex < 0) {
+                        positionViewAtBeginning()
+                        return
+                    }
+                    positionViewAtIndex(currentIndex, ListView.Contain)
+                    const item = itemAtIndex(currentIndex)
+                    const top = contentY + (headerItem?.height ?? 0)
+                    if (item && item.y < top)
+                        contentY -= top - item.y
                 }
                 onModelChanged: showChosen()
+                // The list has no height while it loads, so it shows the choice again once it has one.
+                onHeightChanged: showChosen()
                 Component.onCompleted: showChosen()
                 Connections {
                     target: picker
@@ -255,9 +278,9 @@ FocusScope {
                     objectName: "notebookScopeRow"
                     required property var modelData
                     required property int index
-                    readonly property bool selected: index === picker.currentIndex
+                    readonly property bool selected: index + picker.firstNotebookIndex === picker.currentIndex
                     // Inside the chosen scope, but not chosen itself.
-                    readonly property bool covered: !modelData.all && picker.coveredIds.has(modelData.id)
+                    readonly property bool covered: picker.coveredIds.has(modelData.id)
                     width: ListView.view.width
                     height: controls.implicitHeight
 
@@ -282,7 +305,7 @@ FocusScope {
                             focusPolicy: Qt.NoFocus
                             display: C.AbstractButton.IconOnly
                             icon.name: row.modelData.expanded ? "go-down-symbolic"
-                                : mirrored ? "go-previous-symbolic" : "go-next-symbolic"
+                                : picker.rightToLeft ? "go-previous-symbolic" : "go-next-symbolic"
                             icon.width: K.Units.iconSizes.small
                             text: row.modelData.expanded ? qsTr("Collapse %1").arg(row.modelData.label)
                                 : qsTr("Expand %1").arg(row.modelData.label)
@@ -317,8 +340,7 @@ FocusScope {
                                 K.Icon {
                                     Layout.preferredWidth: K.Units.iconSizes.sizeForLabels
                                     Layout.preferredHeight: Layout.preferredWidth
-                                    source: row.modelData.all ? "view-list-tree"
-                                        : row.modelData.expanded ? "folder-open" : "folder"
+                                    source: row.modelData.expanded ? "folder-open" : "folder"
                                 }
                                 C.Label {
                                     Layout.fillWidth: true
@@ -339,16 +361,88 @@ FocusScope {
                         }
                     }
                 }
+
+                // "All notebooks" stays above the notebooks as they scroll. Its opaque view
+                // background hides the rows that scroll below it.
+                Component {
+                    id: allRow
+                    Rectangle {
+                        objectName: "notebookScopeAllRow"
+                        readonly property bool selected: picker.currentIndex === 0
+                        width: ListView.view.width
+                        height: allEntry.implicitHeight + allSeparator.height
+                        z: 2
+                        K.Theme.colorSet: K.Theme.View
+                        K.Theme.inherit: false
+                        color: K.Theme.backgroundColor
+
+                        C.ItemDelegate {
+                            id: allEntry
+                            objectName: "notebookScopeEntry"
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: K.Units.smallSpacing + K.Units.gridUnit
+                            focusPolicy: Qt.NoFocus
+                            text: qsTr("All notebooks")
+                            highlighted: parent.selected
+                            Accessible.role: Accessible.TreeItem
+                            Accessible.name: text
+                            Accessible.selected: highlighted
+                            onClicked: {
+                                list.forceActiveFocus(Qt.MouseFocusReason)
+                                picker.choose("")
+                            }
+                            contentItem: RowLayout {
+                                spacing: K.Units.smallSpacing
+                                K.Icon {
+                                    Layout.preferredWidth: K.Units.iconSizes.sizeForLabels
+                                    Layout.preferredHeight: Layout.preferredWidth
+                                    source: "view-list-tree"
+                                }
+                                C.Label {
+                                    Layout.fillWidth: true
+                                    text: allEntry.text
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    color: allEntry.highlighted ? K.Theme.highlightedTextColor : K.Theme.textColor
+                                }
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: list.activeFocus && allEntry.highlighted
+                                color: "transparent"
+                                radius: K.Units.cornerRadius
+                                border.color: K.Theme.focusColor
+                                border.width: Math.max(1, K.Units.smallSpacing / 2)
+                            }
+                        }
+                        K.Separator {
+                            id: allSeparator
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                        }
+                    }
+                }
             }
         }
 
-        // The full path of the choice, which tells notebooks with the same title apart.
+        // The full path of the choice, which tells notebooks with the same title apart. A long
+        // path keeps its end, the chosen notebook, on one line; the tooltip and assistive
+        // technology get the full path.
         C.Label {
             objectName: "notebookScopePath"
             Layout.fillWidth: true
             text: picker.currentPath
             textFormat: Text.PlainText
-            wrapMode: Text.Wrap
+            elide: Text.ElideLeft
+            Accessible.name: text
+            C.ToolTip.text: text
+            C.ToolTip.visible: truncated && pathHover.hovered
+            C.ToolTip.delay: K.Units.toolTipDelay
+            HoverHandler {
+                id: pathHover
+            }
         }
     }
 }

@@ -147,7 +147,7 @@ TestCase {
 
     // The delegate that shows the notebook `id` in a notebook scope picker, or null.
     function scopeRow(picker, id) {
-        const index = picker.shown.findIndex(row => row.id === id)
+        const index = picker.rows.findIndex(row => row.id === id)
         for (const item of apiControl(picker, "notebookScopeList").contentItem.children) {
             if (item.objectName === "notebookScopeRow" && item.visible && item.index === index
                     && item.modelData?.id === id)
@@ -339,7 +339,7 @@ TestCase {
             {id: ids.work, title: "Work"},
             {id: ids.faristol, title: "Faristol", parent: ids.workProjects},
             {id: ids.home, title: "Home"},
-            {id: ids.lost, title: "Lost", parent: "ffffffffffffffffffffffffffffffff"},
+            {id: ids.lost, title: "Lost %1", parent: "ffffffffffffffffffffffffffffffff"},
             {id: ids.workProjects, title: "Projects", parent: ids.work},
             {id: ids.homeProjects, title: "Projects", parent: ids.home}
         ]))
@@ -352,7 +352,7 @@ TestCase {
         const list = apiControl(picker, "notebookScopeList")
         const path = apiControl(picker, "notebookScopePath")
         const labels = () => picker.shown.map(row => row.label).join(", ")
-        compare(labels(), "Home, Lost, Work", "Only the sorted top level shows, with no All row")
+        compare(labels(), "Home, Lost %1, Work", "Only the sorted top level shows, with no All row")
         compare(picker.currentIndex, -1)
         compare(path.text, "")
         verify(!grant.standardButton(C.Dialog.Ok).enabled)
@@ -364,7 +364,7 @@ TestCase {
         keyClick(Qt.Key_End)
         tryCompare(picker, "currentValue", ids.work)
         keyClick(Qt.Key_Right)
-        tryVerify(() => labels() === "Home, Lost, Work, Projects", 5000, "Right expands Work")
+        tryVerify(() => labels() === "Home, Lost %1, Work, Projects", 5000, "Right expands Work")
         compare(picker.currentValue, ids.work)
         keyClick(Qt.Key_Right)
         tryCompare(picker, "currentValue", ids.workProjects)
@@ -386,7 +386,7 @@ TestCase {
 
         keyClick(Qt.Key_Left)
         tryVerify(() => !picker.expandedIds.has(ids.workProjects), 5000, "Left collapses an expanded row")
-        compare(labels(), "Home, Lost, Work, Projects")
+        compare(labels(), "Home, Lost %1, Work, Projects")
         compare(picker.currentValue, ids.workProjects)
         keyClick(Qt.Key_Right)
         keyClick(Qt.Key_Right)
@@ -397,11 +397,11 @@ TestCase {
         tryVerify(() => scopeRow(picker, ids.work))
         mouseClick(findChild(scopeRow(picker, ids.work), "notebookScopeExpander"))
         tryCompare(picker, "currentValue", ids.work)
-        tryVerify(() => labels() === "Home, Lost, Work", 5000, "The click collapses Work")
+        tryVerify(() => labels() === "Home, Lost %1, Work", 5000, "The click collapses Work")
         verify(waitForPolish(win))
         tryVerify(() => scopeRow(picker, ids.home))
         mouseClick(findChild(scopeRow(picker, ids.home), "notebookScopeExpander"))
-        tryVerify(() => labels() === "Home, Projects, Lost, Work", 5000, "The click expands Home")
+        tryVerify(() => labels() === "Home, Projects, Lost %1, Work", 5000, "The click expands Home")
         compare(picker.currentValue, ids.work)
 
         // Duplicate titles differ by path.
@@ -431,11 +431,16 @@ TestCase {
         // Editing reveals the stored notebook and pins "All notebooks" first.
         pressApiButton(page, "apiEditGrant")
         tryCompare(grant, "opened", true)
-        compare(labels(), "All notebooks, Home, Lost, Work, Projects, Faristol")
+        compare(labels(), "All notebooks, Home, Lost %1, Work, Projects, Faristol")
         verify(picker.shown[0].all)
         compare(picker.currentValue, ids.faristol)
         verify(picker.expandedIds.has(ids.work) && picker.expandedIds.has(ids.workProjects))
         compare(picker.expandedIds.size, 2)
+        // "All notebooks" stays at the top of the tree while the list shows Faristol.
+        const pinned = list.headerItem
+        verify(pinned && pinned.visible)
+        compare(pinned.mapToItem(list, 0, 0).y, 0)
+        tryVerify(() => scopeRow(picker, ids.faristol)?.mapToItem(list, 0, 0).y >= pinned.height)
         compare(path.text, "Work  \u203a  Projects  \u203a  Faristol")
         tryCompare(list, "activeFocus", true)
         keyClick(Qt.Key_Home)
@@ -451,15 +456,16 @@ TestCase {
         pressApiButton(page, "apiEditGrant")
         tryCompare(grant, "opened", true)
         compare(picker.currentIndex, 0)
-        compare(labels(), "All notebooks, Home, Lost, Work")
+        compare(labels(), "All notebooks, Home, Lost %1, Work")
         tryCompare(list, "activeFocus", true)
         keyClick(Qt.Key_Down)
         keyClick(Qt.Key_Down)
         tryCompare(picker, "currentValue", ids.lost)
-        compare(path.text, "Lost")
+        compare(path.text, "Lost %1")
         grant.accept()
         compare(page.clients[0].grant, {root: ids.lost, notesWrite: false, notebooksWrite: false})
-        verify(summary.description.includes("Notebook subtree Lost"), summary.description)
+        // A "%1" in the title stays as it is in the summary.
+        compare(summary.description, "Notebook subtree Lost %1\nRead")
     }
 
     function test_portEditIsStored() {

@@ -294,7 +294,8 @@ C.Page {
                                 permissions.push(qsTr("Write notes"))
                             if (grant.notebooksWrite)
                                 permissions.push(qsTr("Manage notebooks"))
-                            return qsTr("%1\n%2").arg(scope).arg(permissions.join(qsTr(", ")))
+                            // The path can hold "%1", so no arg() call runs after the path is in.
+                            return [scope, permissions.join(qsTr(", "))].join("\n")
                         }
                     }
                     Controls {
