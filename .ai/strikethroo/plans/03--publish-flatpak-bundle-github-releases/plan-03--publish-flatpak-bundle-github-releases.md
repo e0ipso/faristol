@@ -197,9 +197,9 @@ graph TD
 - ✔️ Task 001: Version the Flatpak build and add the bundle install check
 - ✔️ Task 002: Add the Flatpak identity to packages.mjs record, verify and SHA256SUMS
 
-### Phase 2: CI Job and Release Gating
+### ✅ Phase 2: CI Job and Release Gating
 **Parallel Tasks:**
-- Task 003: Add the flatpak CI job, gate the release on it and publish the asset (depends on: 001, 002)
+- ✔️ Task 003: Add the flatpak CI job, gate the release on it and publish the asset (depends on: 001, 002)
 
 ### Phase 3: Documentation
 **Parallel Tasks:**

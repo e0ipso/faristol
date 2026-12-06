@@ -47,15 +47,12 @@ for tool in flatpak jq dbus-run-session timeout; do
 done
 
 # expected_permissions: the finish-args of the manifest as sorted "section/key=value" lines.
-# Flatpak stores --socket=fallback-x11 as the x11 and fallback-x11 sockets.
 expected_permissions() {
     jq -r '."finish-args"[]' "$manifest" | while IFS= read -r arg; do
         option=${arg%%=*} value=${arg#*=}
         case "$option" in
             --share) echo "Context/shared=$value" ;;
-            --socket)
-                [ "$value" != fallback-x11 ] || echo "Context/sockets=x11"
-                echo "Context/sockets=$value" ;;
+            --socket) echo "Context/sockets=$value" ;;
             --device) echo "Context/devices=$value" ;;
             --filesystem) echo "Context/filesystems=$value" ;;
             --persist) echo "Context/persistent=$value" ;;
@@ -83,8 +80,26 @@ metadata_permissions() {
         }'
 }
 
+# fold_fallback_x11: Flatpak 1.16 stores --socket=fallback-x11 as the x11 and fallback-x11
+# sockets, and Flatpak 1.18 as fallback-x11 only. In a set of "section/key=value" lines that
+# has fallback-x11, x11 is dropped, so both forms compare equal.
+fold_fallback_x11() {
+    awk '{ line[NR] = $0 } $0 == "Context/sockets=fallback-x11" { fallback = 1 }
+        END { for (i = 1; i <= NR; i++) if (!fallback || line[i] != "Context/sockets=x11") print line[i] }'
+}
+
+# cleanup: on a desktop host, flatpak run starts xdg-document-portal, which mounts its FUSE file
+# system at $XDG_RUNTIME_DIR/doc and can keep it after the run. Unmount it before removing the
+# temporary directory, and never let the cleanup change the exit status of the checks.
+cleanup() {
+    local doc="$work/runtime/doc"
+    if mountpoint -q -- "$doc" 2>/dev/null; then
+        fusermount3 -uz -- "$doc" 2>/dev/null || fusermount -uz -- "$doc" 2>/dev/null || true
+    fi
+    rm -rf -- "$work" 2>/dev/null || echo "warning: cannot remove $work" >&2
+}
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+trap cleanup EXIT
 mkdir -p -- "$work/home" "$work/runtime" "$work/user" "$work/system"
 chmod 0700 "$work/runtime"
 export HOME="$work/home" XDG_RUNTIME_DIR="$work/runtime"
@@ -108,8 +123,9 @@ pass "metadata $app_id/x86_64/stable"
 
 expected=$(expected_permissions) || fail "cannot read the finish-args of $manifest"
 defaults=$(metadata_permissions "$runtime") || fail "cannot read the metadata of $runtime"
-expected=$(printf '%s\n' "$expected" "$defaults" | grep -v '^$' | LC_ALL=C sort -u)
-actual=$(metadata_permissions "$app_id" | LC_ALL=C sort -u) || fail "cannot read the metadata of $app_id"
+expected=$(printf '%s\n' "$expected" "$defaults" | grep -v '^$' | fold_fallback_x11 | LC_ALL=C sort -u)
+actual=$(metadata_permissions "$app_id" | fold_fallback_x11 | LC_ALL=C sort -u) \
+    || fail "cannot read the metadata of $app_id"
 if [ "$actual" != "$expected" ]; then
     diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") >&2 || true
     fail "the permissions differ from the manifest finish-args and runtime defaults (< expected, > installed)"

@@ -259,6 +259,64 @@ jobs:
           retention-days: 3
           overwrite: true
 
+  # Builds the Flatpak bundle of the candidate version, installs it in a new Flatpak installation
+  # and starts it offscreen (packaging/flatpak/check-bundle.sh). flatpak-builder and flatpak run
+  # use bubblewrap, so the container is privileged. The bundle stays in the checkout under out/:
+  # in a container job, ${{ runner.temp }} names the host path, not the container path.
+  flatpak:
+    needs: select
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    container:
+      # The kde-6.11 tag of flathub-infra/actions-images, pinned to its multi-arch index digest.
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11@sha256:176cabd582921c60bcfe1362f870017000f2556162b66bf33ddc1071c4693a85
+      options: --privileged
+    env:
+      VERSION: ${{ needs.select.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The container runs as root, and the runner user owns the workspace directory.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The image has both. This installs them only if a new image drops them.
+      - name: Install the KDE 6.11 runtime and SDK
+        run: |
+          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --noninteractive flathub org.kde.Platform//6.11 org.kde.Sdk//6.11
+
+      - name: Build the bundle
+        run: packaging/flatpak/build.sh "$GITHUB_SHA" "$VERSION" out/flatpak
+      - name: Install and start the bundle in a new Flatpak installation
+        run: >-
+          packaging/flatpak/check-bundle.sh --version "$VERSION"
+          --bundle "out/flatpak/faristol-$VERSION-x86_64.flatpak"
+
+      - if: needs.select.outputs.publish == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Record the checked bundle
+        if: needs.select.outputs.publish == 'true'
+        run: |
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$GITHUB_SHA"
+          node packaging/ci/packages.mjs record --format flatpak --version "$VERSION" \
+            --file "out/flatpak/faristol-$VERSION-x86_64.flatpak" --revision "$revision" \
+            --run-id "$GITHUB_RUN_ID" > out/flatpak/flatpak.json
+      - if: needs.select.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faristol-release-flatpak
+          path: out/flatpak/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
   # The next release version, from the commit-analyzer rules in .releaserc.json and the vX.Y.Z
   # tags. It needs no token: semantic-release runs only in the release job.
   analyze-release:
@@ -285,13 +343,13 @@ jobs:
           version="$(node packaging/ci/next-release.mjs)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # Only a main push whose tests and package legs all pass, and whose commits call for a release,
-  # gets here. It is the only job with write access. semantic-release tags vX.Y.Z, commits
-  # CHANGELOG.md and the package.json version as chore(release), and publishes a GitHub release
-  # with the notes, checked packages and their checksums.
+  # Only a main push whose tests, package legs and Flatpak bundle all pass, and whose commits call
+  # for a release, gets here. It is the only job with write access. semantic-release tags vX.Y.Z,
+  # commits CHANGELOG.md and the package.json version as chore(release), and publishes a GitHub
+  # release with the notes, checked packages and their checksums.
   release:
-    needs: [test, select, package]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.select.outputs.publish == 'true' && needs.package.result == 'success'
+    needs: [test, select, package, flatpak]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.select.outputs.publish == 'true' && needs.package.result == 'success' && needs.flatpak.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:

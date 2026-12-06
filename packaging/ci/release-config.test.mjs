@@ -29,12 +29,13 @@ describe('.releaserc.json', () => {
     assert.deepEqual(git.assets, ['CHANGELOG.md', 'package.json', 'package-lock.json']);
     assert.equal(git.message, 'chore(release): ${nextRelease.version} [skip ci]');
   });
-  it('publishes the three labeled packages and checksums without posting comments or applying PR labels', () => {
+  it('publishes the labeled packages, the Flatpak bundle and checksums without posting comments or applying PR labels', () => {
     const [, github] = plugin('@semantic-release/github');
     assert.deepEqual(github.assets, [
       { path: 'out/release/*.deb', label: 'Faristol DEB for Kubuntu 26.04 (amd64)' },
       { path: 'out/release/*.rpm', label: 'Faristol RPM for Fedora 44 (x86_64)' },
       { path: 'out/release/*.pkg.tar.zst', label: 'Faristol package for Arch Linux (x86_64)' },
+      { path: 'out/release/*.flatpak', label: 'Faristol Flatpak for KDE Plasma (x86_64)' },
       { path: 'out/release/SHA256SUMS', label: 'SHA-256 checksums' },
     ]);
     assert.equal(github.successComment, false);
@@ -61,14 +62,26 @@ describe('CI release jobs', () => {
     assert.equal(jobs['analyze-release'].if, MAIN_PUSH);
     assert.deepEqual(jobs['analyze-release'].permissions, { contents: 'read' });
   });
-  it('releases selected main pushes after every test job and a successful package matrix', () => {
+  it('releases selected main pushes after every test job, a successful package matrix and Flatpak job', () => {
     const { release } = jobs;
-    assert.equal(release.if, `${MAIN_PUSH} && needs.select.outputs.publish == 'true' && needs.package.result == 'success'`);
+    assert.equal(release.if, `${MAIN_PUSH} && needs.select.outputs.publish == 'true' && needs.package.result == 'success'`
+      + " && needs.flatpak.result == 'success'");
     const testJobs = Object.keys(jobs).filter(name => !['analyze-release', 'release'].includes(name));
     assert.deepEqual([...release.needs].sort(), testJobs.sort());
     assert.deepEqual(release.concurrency, { group: 'release', 'cancel-in-progress': false });
     assert.equal(release.steps.find(step => step.name === 'Release').env.FARISTOL_RELEASE_VERSION,
       '${{ needs.select.outputs.version }}');
+  });
+  it('builds the Flatpak in a digest-pinned privileged container and hands it to the release', () => {
+    const { flatpak } = jobs;
+    assert.equal(flatpak.needs, 'select');
+    assert.match(flatpak.container.image, /^ghcr\.io\/flathub-infra\/flatpak-github-actions:kde-6\.11@sha256:[0-9a-f]{64}$/);
+    assert.equal(flatpak.container.options, '--privileged');
+    const upload = flatpak.steps.find(step => String(step.uses ?? '').startsWith('actions/upload-artifact@'));
+    assert.equal(upload.if, "needs.select.outputs.publish == 'true'");
+    assert.equal(upload.with.name, 'faristol-release-flatpak');
+    const download = jobs.release.steps.find(step => String(step.uses ?? '').startsWith('actions/download-artifact@'));
+    assert.equal(download.with.pattern, 'faristol-release-*');
   });
   it('checks out without persisted credentials', () => {
     for (const job of Object.values(jobs)) {
