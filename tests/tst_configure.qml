@@ -580,6 +580,38 @@ TestCase {
         }
     }
 
+    function scrollingAncestor(item) {
+        for (let ancestor = item.parent; ancestor; ancestor = ancestor.parent) {
+            if (ancestor.flicking !== undefined)
+                return ancestor
+        }
+        return null
+    }
+
+    // Scrolled API Server content stays inside the scroll viewport, not over the title (issue #7).
+    function test_apiServerDialogClipsScrolledContent() {
+        fixture.setSetting("Window/width", 720)
+        fixture.setSetting("Window/height", 400)
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        openWindow({faristolApiHost: host})
+        const configure = openWithShortcut()
+        pressApiButton(configure.contentItem, "apiServerSettings")
+        const dialog = windowObject("apiServerDialog")
+        tryCompare(dialog, "opened", true)
+        verify(waitForPolish(win))
+
+        const status = findChild(dialog.contentItem, "apiListenerStatus")
+        const viewport = scrollingAncestor(status)
+        verify(viewport)
+        verify(viewport.contentHeight > viewport.height,
+               viewport.contentHeight + " needs to scroll in " + viewport.height)
+        viewport.contentY = viewport.contentHeight - viewport.height
+        verify(waitForPolish(win))
+        verify(status.mapToItem(viewport, 0, 0).y + status.height < 0, "the listener status scrolled above the viewport")
+        verify(viewport.clip, "the viewport clips content scrolled past its edges")
+    }
+
     function visibleText(item, text) {
         return findVisibleItem(item, candidate => candidate.text === text)
     }

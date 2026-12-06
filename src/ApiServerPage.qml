@@ -106,6 +106,8 @@ C.Page {
         Flickable {
             id: viewport
             contentHeight: form.implicitHeight
+            // A Flickable does not clip, so scrolled cards would draw over the dialog title.
+            clip: true
             ColumnLayout {
                 id: form
                 width: viewport.width
