@@ -270,6 +270,7 @@ private Q_SLOTS:
     void mcpOAuthAuthorization();
     void desktopMcpLifecycle();
     void nonLoopbackMcpListener();
+    void ipv6LoopbackMcpResource();
     void guardedMcpReadTools_data();
     void guardedMcpReadTools();
 };
@@ -532,7 +533,10 @@ void FaristolApiServerTest::scopedCredentialLifecycle()
         const auto clients = credentials.clients(error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QVERIFY(clients == expectedClients);
-        FaristolHttpsListener listener;
+        // Serves MCP (with no fixture callers) so the rate limit below can mix /mcp-bound token requests.
+        FaristolHttpsListener listener({}, [](const QHttpHeaders &) -> std::optional<FaristolClientCredentials::Client> {
+            return std::nullopt;
+        });
         error = listener.start(library, credentials, {}, paths);
         QVERIFY2(error.isEmpty(), qPrintable(error));
         const QLoggingCategory httpLogs("qt.httpserver.http1handler");
@@ -574,12 +578,18 @@ void FaristolApiServerTest::scopedCredentialLifecycle()
         QVERIFY2(error.isEmpty(), qPrintable(error));
         const auto throttledId = throttledClient.value(u"id"_s).toString();
         const auto throttleSecret = throttledClient.value(u"secret"_s).toByteArray();
+        auto mcpResource = listener.listeningUrl();
+        mcpResource.setPath(u"/mcp"_s);
         credentialTime += 60s;
+        // Plain and /mcp-bound token requests share one per-peer budget.
         for (int i = 0; i < 10; ++i)
-            QCOMPARE(requestToken(connection, throttledId, throttleSecret).status, 200);
+            QCOMPARE(requestToken(connection, throttledId, throttleSecret, i % 2 ? mcpResource : QUrl()).status, 200);
         const auto throttled = requestToken(connection, throttledId, throttleSecret);
         QCOMPARE(throttled.status, 429);
         QCOMPARE(throttled.retryAfter, QByteArrayLiteral("60"));
+        const auto throttledMcp = requestToken(connection, throttledId, throttleSecret, mcpResource);
+        QCOMPARE(throttledMcp.status, 429);
+        QCOMPARE(throttledMcp.retryAfter, QByteArrayLiteral("60"));
         credentialTime += 60s;
         QCOMPARE(requestToken(connection, throttledId, throttleSecret).status, 200);
         listener.stop();
@@ -1024,6 +1034,10 @@ void FaristolApiServerTest::mcpOAuthAuthorization()
     QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(restToken)).status, 200);
     QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(token)).status, 401);
     QCOMPARE(discover(bearer(restToken)).status, 401);
+    // Registered clients with a /mcp-bound token also reach /mcp on loopback.
+    const auto registeredMcpToken = requestToken(connection, rest.value(u"id"_s).toString(), rest.value(u"secret"_s).toByteArray(), QUrl(resource));
+    QCOMPARE(registeredMcpToken.status, 200);
+    QCOMPARE(discover(bearer(registeredMcpToken)).status, 200);
 
     source.open(root.filePath(u"other"_s), false);
     QTRY_VERIFY(library.apiMetadataReady() && library.activeSource()->mutationIdentity() != identity);
@@ -1180,9 +1194,19 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
     QVERIFY(fixture.isValid());
     const QDir root(fixture.path());
     const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto outsideId = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto insideNote = u"11111111111111111111111111111111"_s;
+    const auto outsideNote = u"22222222222222222222222222222222"_s;
     QVERIFY(root.mkpath(u"library"_s));
-    QVERIFY(
-        writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s), u"Network fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+    QVERIFY(writeFixtureFile(root.filePath(u"library/info.json"_s), R"({"version":3})"));
+    for (const auto &[id, title] : {std::pair{notebookId, u"Network fixture"_s}, std::pair{outsideId, u"Outside fixture"_s}})
+        QVERIFY(writeFixtureFile(root.filePath(u"library/"_s + id + u".md"_s), u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, id).toUtf8()));
+    for (const auto &[id, parent] : {std::pair{insideNote, notebookId}, std::pair{outsideNote, outsideId}})
+        QVERIFY(writeFixtureFile(
+            root.filePath(u"library/"_s + id + u".md"_s),
+            u"Lighthouse report\n\nThe lighthouse fixture body.\n\nid: %1\nparent_id: %2\nupdated_time: 2023-11-14T22:13:20.000Z\nmarkup_language: 1\nencryption_applied: 0\ntype_: 1"_s
+                .arg(id, parent)
+                .toUtf8()));
     SyncFolderSource source;
     LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
     source.open(root.filePath(u"library"_s), false);
@@ -1240,6 +1264,52 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
     QCOMPARE(requestMcp(connection, u"server/discover"_s, mcpBearer).status, 200);
     const auto plain = requestToken(connection, id, secret);
     QCOMPARE(requestMcp(connection, u"server/discover"_s, bearer(plain).value(Header::Authorization).toByteArray()).status, 401);
+    QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(bound)).status, 401);
+    const auto restTarget = requestToken(connection, id, secret, QUrl(origin + u"/v1"_s));
+    QCOMPARE(restTarget.status, 400);
+    QVERIFY(restTarget.body == QJsonObject({{u"error"_s, u"invalid_target"_s}}));
+
+    // Read tools see only the grant root, not the notebook or note outside it.
+    const auto call = [&](const QString &name, const QJsonObject &arguments) {
+        return requestMcp(connection, u"tools/call"_s, mcpBearer, {{u"name"_s, name}, {u"arguments"_s, arguments}});
+    };
+    const auto itemIds = [](const HttpsResponse &response, bool hits) {
+        QSet<QString> ids;
+        const auto items = response.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject().value(u"items"_s).toArray();
+        for (const auto value : items)
+            ids.insert((hits ? value.toObject().value(u"item"_s).toObject() : value.toObject()).value(u"id"_s).toString());
+        return ids;
+    };
+    const auto notebooks = call(u"list_notebooks"_s, {});
+    QCOMPARE(notebooks.status, 200);
+    QCOMPARE(itemIds(notebooks, false), QSet<QString>{notebookId});
+    const auto hits = call(u"search_library"_s, {{u"query"_s, u"lighthouse"_s}, {u"field"_s, u"noteBody"_s}});
+    QCOMPARE(hits.status, 200);
+    QCOMPARE(itemIds(hits, true), QSet<QString>{insideNote});
+    for (const auto &response : {notebooks, hits}) {
+        QVERIFY(!response.payload.contains(outsideId.toLatin1()));
+        QVERIFY(!response.payload.contains(outsideNote.toLatin1()));
+        QVERIFY(!response.payload.contains("Outside fixture"));
+    }
+
+    const auto ungranted = server.clientCredentials().createClient(u"Ungranted client"_s, createError);
+    QVERIFY2(createError.isEmpty(), qPrintable(createError));
+    const auto ungrantedToken = requestToken(connection, ungranted.value(u"id"_s).toString(), ungranted.value(u"secret"_s).toByteArray(), QUrl(resource));
+    QCOMPARE(ungrantedToken.status, 200);
+    QCOMPARE(requestMcp(connection, u"server/discover"_s, bearer(ungrantedToken).value(Header::Authorization).toByteArray()).status, 403);
+
+    const auto replaced = server.createScopedClient(u"Replaced client"_s, notebookId, createError);
+    QVERIFY2(createError.isEmpty(), qPrintable(createError));
+    const auto replacedId = replaced.value(u"id"_s).toString();
+    const auto beforeRotation = bearer(requestToken(connection, replacedId, replaced.value(u"secret"_s).toByteArray(), QUrl(resource)));
+    QCOMPARE(requestMcp(connection, u"server/discover"_s, beforeRotation.value(Header::Authorization).toByteArray()).status, 200);
+    const auto rotated = server.clientCredentials().rotateClient(replacedId, createError).value(u"secret"_s).toByteArray();
+    QVERIFY2(createError.isEmpty(), qPrintable(createError));
+    QCOMPARE(requestMcp(connection, u"server/discover"_s, beforeRotation.value(Header::Authorization).toByteArray()).status, 401);
+    const auto beforeRevocation = bearer(requestToken(connection, replacedId, rotated, QUrl(resource)));
+    QCOMPARE(requestMcp(connection, u"server/discover"_s, beforeRevocation.value(Header::Authorization).toByteArray()).status, 200);
+    QVERIFY2(server.clientCredentials().revokeClient(replacedId, createError), qPrintable(createError));
+    QCOMPARE(requestMcp(connection, u"server/discover"_s, beforeRevocation.value(Header::Authorization).toByteArray()).status, 401);
 
     listener.setMcpEnabled(false);
     QVERIFY(listener.mcpUrl().isEmpty());
@@ -1247,6 +1317,54 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
     QCOMPARE(requestHttps(connection, u"/.well-known/oauth-authorization-server"_s, {}).status, 404);
     QCOMPARE(requestHttps(connection, u"/.well-known/oauth-protected-resource/mcp"_s, {}).status, 404);
     QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(plain)).status, 200);
+}
+
+// The canonical /mcp URL keeps the IPv6 brackets in the token audience and the metadata.
+void FaristolApiServerTest::ipv6LoopbackMcpResource()
+{
+    {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHostIPv6))
+            QSKIP("IPv6 loopback is unavailable.");
+    }
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    QVERIFY(root.mkpath(u"library"_s));
+    QVERIFY(
+        writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s), u"IPv6 fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const McpOAuthFixture oauth{u"faristol-ipv6-fixture"_s};
+    FaristolHttpsListener listener({},
+                                   FaristolMcpOAuth::Configuration{
+                                       {oauth.clientId, u"Faristol IPv6 fixture"_s, QUrl(oauth.redirectUri)},
+                                       [](const FaristolMcpOAuth::Registration &) {
+                                           return QtFuture::makeReadyValueFuture(std::optional<FaristolMcpOAuth::Grant>());
+                                       },
+                                   });
+    FaristolServer server(library, listener, {QHostAddress::LocalHostIPv6}, statePaths(root));
+    const auto error = server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(listener.mcpOAuth);
+    const auto connection = listener.connectionSettings();
+    const auto port = listener.listeningUrl().port();
+    QVERIFY(port > 0);
+    const auto resource = u"https://[::1]:%1/mcp"_s.arg(port);
+    QCOMPARE(listener.mcpUrl(), QUrl(resource));
+    const auto prm = requestHttps(connection, u"/.well-known/oauth-protected-resource/mcp"_s, {});
+    QCOMPARE(prm.status, 200);
+    QCOMPARE(prm.body.value(u"resource"_s).toString(), resource);
+
+    QString createError;
+    const auto client = server.createScopedClient(u"IPv6 client"_s, notebookId, createError);
+    QVERIFY2(createError.isEmpty(), qPrintable(createError));
+    const auto bound = requestToken(connection, client.value(u"id"_s).toString(), client.value(u"secret"_s).toByteArray(), QUrl(resource));
+    QCOMPARE(bound.status, 200);
+    QCOMPARE(requestMcp(connection, u"server/discover"_s, bearer(bound).value(Header::Authorization).toByteArray()).status, 200);
 }
 
 void FaristolApiServerTest::guardedMcpReadTools_data()
