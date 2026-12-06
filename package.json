@@ -1,6 +1,6 @@
 {
   "name": "faristol-dev",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "Development tools for the native Faristol application",
   "engines": {

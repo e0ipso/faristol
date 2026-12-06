@@ -1,3 +1,14 @@
+## [0.2.0](https://github.com/e0ipso/faristol/compare/v0.1.1...v0.2.0) (2026-12-06)
+
+### Features
+
+* **packaging:** version the Flatpak bundle and record it for releases ([877df4f](https://github.com/e0ipso/faristol/commit/877df4f00c1b27056b7eea57a120e3d6d528d35a)), closes [#6](https://github.com/e0ipso/faristol/issues/6)
+
+### Bug Fixes
+
+* **api:** put Use current library next to the Start button ([e8d6cdb](https://github.com/e0ipso/faristol/commit/e8d6cdb68d91f11feb4a9d155b13921f043a0aa4))
+* **packaging:** harden the Flatpak build and bundle checks ([fc1e918](https://github.com/e0ipso/faristol/commit/fc1e918ea59f95c58a3775eb3395d8d00ef4705b)), closes [#6](https://github.com/e0ipso/faristol/issues/6)
+
 ## [0.1.1](https://github.com/e0ipso/faristol/compare/v0.1.0...v0.1.1) (2026-12-06)
 
 ### Bug Fixes
