@@ -73,6 +73,9 @@ FocusScope {
     Accessible.ignored: true
 
     onSelectedIdChanged: reveal(rowsById)
+    // A refresh keeps the expansion and drops a choice that is gone. It builds its own map, because
+    // `rowsById` can still hold the old notebooks while this handler runs. A dialog that calls
+    // reset() after it sets `notebooks` replaces the expansion and the choice.
     onNotebooksChanged: {
         const byId = rowMap(treeRowsOf(notebooks))
         if (selectedId !== "" && selectedId !== "-" && !byId.has(selectedId))
@@ -109,6 +112,15 @@ FocusScope {
         }
         if (branches.size !== expandedIds.size)
             expandedIds = branches
+    }
+
+    // Starts afresh when a dialog opens: collapses the tree below the top level, chooses `id` and
+    // expands the path to it. Call it after `notebooks` is set. It reveals the path itself, because
+    // assigning the same `selectedId` again does not.
+    function reset(id: string) {
+        expandedIds = new Set()
+        selectedId = id
+        reveal(rowsById)
     }
 
     // Chooses a row for the user.
@@ -194,6 +206,8 @@ FocusScope {
         // A framed tree with a bounded height, so it scrolls inside a dialog with a capped height.
         C.ScrollView {
             objectName: "notebookScopeFrame"
+            // A control is a focus scope, so it passes the picker's focus on to the list.
+            focus: true
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: 8 * K.Units.gridUnit

@@ -246,9 +246,9 @@ graph TD
 - ✔️ Task 1: Build hierarchical notebook rows in FaristolApiHost
 - ✔️ Task 2: Create the shared NotebookScopePicker QML component
 
-### Phase 2: Dialog integration
+### ✅ Phase 2: Dialog integration
 **Parallel Tasks:**
-- Task 3: Use the picker in both dialogs, show the path in the summary, update docs (depends on: 1, 2)
+- ✔️ Task 3: Use the picker in both dialogs, show the path in the summary, update docs (depends on: 1, 2)
 
 ### Phase 3: QML tests
 **Parallel Tasks:**

@@ -4831,7 +4831,7 @@ C.ApplicationWindow {
         target: win.faristolApiHost
         function onMcpConsentChanged() {
             if (win.faristolApiHost.mcpConsentPending) {
-                mcpConsent.notebookId = ""
+                mcpNotebook.reset("-")
                 mcpConsent.open()
             } else {
                 mcpConsent.close()
@@ -4849,7 +4849,6 @@ C.ApplicationWindow {
         title: qsTr("Allow local MCP access?")
         closePolicy: C.Popup.CloseOnEscape
         standardButtons: C.Dialog.Ok | C.Dialog.Cancel
-        property string notebookId: ""
 
         onOpened: {
             const allow = standardButton(C.Dialog.Ok)
@@ -4872,20 +4871,12 @@ C.ApplicationWindow {
             C.Label {
                 text: qsTr("Notebook scope")
             }
-            C.ComboBox {
+            NotebookScopePicker {
                 id: mcpNotebook
                 objectName: "mcpNotebookScope"
                 Layout.fillWidth: true
-                model: win.faristolApiHost?.notebooks ?? []
-                textRole: "text"
-                valueRole: "value"
-                currentIndex: model.findIndex(entry => entry.value === mcpConsent.notebookId)
-                Accessible.name: qsTr("Notebook scope")
+                notebooks: win.faristolApiHost?.notebooks ?? []
                 Accessible.description: mcpConsentMessage.text
-                onActivated: {
-                    mcpConsent.notebookId = currentValue
-                    currentIndex = Qt.binding(() => model.findIndex(entry => entry.value === mcpConsent.notebookId))
-                }
             }
         }
     }
