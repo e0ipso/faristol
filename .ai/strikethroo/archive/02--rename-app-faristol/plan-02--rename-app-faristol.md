@@ -229,3 +229,40 @@ graph TD
 ### Execution Summary
 - Total Phases: 2
 - Total Tasks: 3
+
+## Execution Summary
+
+**Status**: ✅ Completed Successfully
+**Completed Date**: 2026-12-06
+
+### Results
+Joplin Folio is now Faristol at every level: build system, C++/QML sources, tests, app ID data files (`com.canpicasoft.faristol`), packaging and CI, the `faristol-api` skill, docs, and AI guidance. Commits on `feature/2--rename-app-faristol`: `21e747d` (phase 1, tasks 1 and 3), `b055d25` (phase 2, task 2), `7363d14` (review fixes).
+
+Self Validation evidence:
+1. `git grep -n -i folio -- ':!.ai/strikethroo/archive' ':!.ai/strikethroo/plans'` and `git grep -n -E 'joplin-faristol|Joplin Faristol'`: no matches.
+2. `git ls-files | grep -i folio`: only `.ai/strikethroo/archive` and this plan's directory.
+3. Fresh configure, build, and `ctest --preset dev`: 100% tests passed, 0 failed out of 33 (re-run after the review fixes).
+4. `npm run test:packaging`: 11 pass, 0 fail. `npm run test:release`: 38 pass, 0 fail.
+5. `desktop-file-validate data/com.canpicasoft.faristol.desktop`: no output, exit 0. `appstreamcli validate --no-net` on the built metainfo: "Validation was successful."
+6. `build/dev/bin/faristol` launched on wayland-headless with a disposable profile. The first-run screen shows "Faristol" and "Configure Faristol…". Stderr has no QML import or `qrc:` errors. The Configure page screenshot was not taken (it needs input automation).
+7. The app wrote `~/.config/Can Picasoft/Faristol.conf` and `~/.cache/Can Picasoft/Faristol`. No app-data directory appears until a library opens.
+8. The Flatpak manifest has `"id": "com.canpicasoft.faristol"` and `"command": "faristol"`.
+
+Justified exceptions to Success Criterion 1:
+- This plan and its task files under `.ai/strikethroo/plans/02--rename-app-faristol/` name the old identifiers because they define the rename. They move to the archive, which the criterion excludes.
+- `docs/design/Library.png`, `Notebook hierarchy.png`, and `Notebook.png` are design mockups whose title bars show "Joplin Folio". The plan excludes new artwork; they stay as historical design references.
+
+### Noteworthy Events
+- The working tree had an uncommitted media, screenshot, and README change outside `.ai/strikethroo`. The user chose to include it in this work. It was stashed for branch creation and restored on the feature branch.
+- A T3 server restart interrupted task 1 after its renames. The agent was resumed and finished verification.
+- On this host, `cmake --preset dev --fresh` cannot find Qt6HttpServer without four `-D` flags that point at SDK and OpenSSL roots under `/tmp`. The task 1 agent reported that HEAD fails the same way (not independently verified).
+- commitlint rejects co-author trailers, so commits carry none.
+- Stderr shows two `Main.qml` Shortcut warnings ("Only binding to one of multiple key bindings"). They are not import or resource errors.
+- Code review gate result: `{"kind":"reviewed","harness":"codex","baseCommit":"796ec4b823dbce4a83a231b6a6ab096f74322f81","reviewFile":"/home/e0ipso/workspace/apps/joplin-folio/.ai/strikethroo/plans/02--rename-app-faristol/review/review.xml","verdict":{"kind":"review-recorded"},"counts":{"total":7,"critical":0,"major":0,"minor":7,"info":0,"unlabelled":0},"detail":"The reviewer raised 7 finding(s) (7 minor). They are recorded, not applied: read them and decide which to act on. See /home/e0ipso/workspace/apps/joplin-folio/.ai/strikethroo/plans/02--rename-app-faristol/review/findings.json.","action":"continue","codeReview":"Address; Harness: codex; model: CLI-selected (exact model unknown). Findings: 7."}`
+- Findings acted on: stale kenkeep indexes (rebuilt), AppStream screenshots pinned to the old commit (repinned to `21e747d`), the research report's `source_application` value (now states the tested revision's app ID without inventing a value), and the attachment fixture length (21 → 24 bytes).
+- Findings not acted on: plan and task self-references (recorded as exceptions above); PRD design PNGs (out of scope, recorded above); `package.json` repository URL (the base file had no `repository` field, so adding one is new metadata, not a rename).
+
+### Necessary follow-ups
+- Rename the GitHub repository `e0ipso/joplin-folio` to `e0ipso/faristol` before merge.
+- Merge without squashing, or repin the AppStream screenshot URLs after merge, so `21e747d` stays reachable.
+- `kenkeep doctor` warns that 17 nodes may describe code changed since curation; run `npx kenkeep freshness --verbose`.
