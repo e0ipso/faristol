@@ -4,7 +4,7 @@ Faristol serves its automation API over HTTPS while the desktop app is running a
 
 ## Start the server and export its connection settings
 
-1. Open the library you want to serve and wait for it to load. Open **Configure Faristol… → API Server**. Under **Library**, click **Use current library** and check **Selected library**. If you switch libraries, Faristol stops serving the previous one. Explicitly select the new library and configure grants for it before serving it.
+1. Open the library you want to serve and wait for it to load. Open **Configure Faristol… → API Server**. Under **Listener**, click **Use current library** and check **Selected library**. If you switch libraries, Faristol stops serving the previous one. Explicitly select the new library and configure grants for it before serving it.
 2. Under **Listener**, choose a **Listen address** that the agent can reach.
 
    | Where the agent runs | Address to select |
