@@ -263,9 +263,9 @@ graph TD
 **Parallel Tasks:**
 - ✔️ Task 001: Bind registered-client tokens to the /mcp resource
 
-### Phase 2: Listener routing
+### ✅ Phase 2: Listener routing
 **Parallel Tasks:**
-- Task 002: Serve /mcp on every listener address and keep the Approve flow on loopback (depends on: 001)
+- ✔️ Task 002: Serve /mcp on every listener address and keep the Approve flow on loopback (depends on: 001)
 
 ### Phase 3: Tests, UI and docs
 **Parallel Tasks:**

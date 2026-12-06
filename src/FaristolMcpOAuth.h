@@ -29,9 +29,16 @@ public:
 
     FaristolMcpOAuth(const QUrl &origin, Configuration configuration);
     static bool valid(const Configuration &configuration);
+    // The canonical /mcp URL for an HTTPS origin. Metadata, challenges and token audiences use it.
+    static QUrl resourceUrl(const QUrl &origin);
+    static QByteArray challenge(const QUrl &origin, bool invalidToken);
+    // Registers the discovery metadata. publicFlow advertises the loopback authorization code
+    // flow; otherwise only client_credentials at the REST token endpoint is advertised.
+    // Both routes give 404 while *enabled is false.
+    static bool registerMetadataRoutes(QHttpServer &http, const QUrl &origin, bool publicFlow, const std::shared_ptr<const bool> &enabled);
+    // Registers the public authorization code flow. Call it only for a loopback listener.
     static bool registerRoutes(QHttpServer &http, const std::shared_ptr<FaristolMcpOAuth> &self);
     std::optional<FaristolClientCredentials::Client> authenticatedClient(const QHttpHeaders &headers) const;
-    QByteArray challenge(bool invalidToken) const;
     bool enabled() const;
     void setEnabled(bool enabled);
     void revoke();
@@ -47,8 +54,8 @@ private:
         QByteArray challenge;
     };
 
-    QJsonObject resourceMetadata() const;
-    QJsonObject serverMetadata() const;
+    static QJsonObject resourceMetadata(const QUrl &origin);
+    static QJsonObject serverMetadata(const QUrl &origin, bool publicFlow);
     QFuture<QHttpServerResponse> authorize(const QHttpServerRequest &request, QObject *context);
     QHttpServerResponse exchange(const QHttpServerRequest &request);
     void prune();

@@ -94,8 +94,16 @@ private:
 
     const MutationSink mutationSink;
     const std::optional<FaristolMcpOAuth::Configuration> oauthConfiguration;
-    bool mcpEnabled = true;
+    // Shared with every MCP route. MCP routes give 404 while it is false.
+    const std::shared_ptr<bool> mcpEnabled = std::make_shared<bool>(true);
+    // The public authorization code flow runs only when this returns true for the listener address.
+    // FaristolApiServerTest replaces it before start() to run the non-loopback paths on 127.0.0.1.
+    std::function<bool(const QHostAddress &)> isLoopback = [](const QHostAddress &address) {
+        return address.isLoopback();
+    };
     std::shared_ptr<FaristolMcpOAuth> mcpOAuth;
     const McpClientResolver fixtureMcpClient;
+    // The canonical /mcp URL of the running listener, or empty when it serves no MCP.
+    QUrl mcpResource;
     std::unique_ptr<QHttpServer> httpServer;
 };
