@@ -466,14 +466,14 @@ C.Page {
             C.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: notebookPicker.count === 0 ? qsTr("Create a notebook in the selected library first.") : qsTr("Notebook scope")
+                text: qsTr("Notebook scope")
             }
             NotebookScopePicker {
                 id: notebookPicker
                 objectName: "apiNotebookScope"
                 Layout.fillWidth: true
                 notebooks: grantDialog.choices
-                allowAll: !grantDialog.creating
+                allowAll: true
             }
             C.Label {
                 Layout.fillWidth: true
