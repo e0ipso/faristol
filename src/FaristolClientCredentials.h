@@ -27,6 +27,29 @@ public:
         QString id;
         std::optional<Grant> grant;
     };
+    // A registry entry without its verifier. secretVersion changes on every rotation.
+    struct Registration {
+        QString id;
+        QString name;
+        std::optional<Grant> grant;
+        QString secretVersion;
+    };
+    enum class BasicStatus {
+        Missing,
+        Invalid,
+        Unavailable,
+        Ok
+    };
+    struct BasicCredentials {
+        BasicStatus status = BasicStatus::Invalid;
+        // Set only when status is Ok.
+        Registration client;
+    };
+    struct IssuedToken {
+        QByteArray accessToken;
+        QString scope;
+        int expiresIn = 0;
+    };
 
     using Clock = std::chrono::steady_clock;
     explicit FaristolClientCredentials(QString path, Clock::time_point (*now)() = Clock::now);
@@ -49,6 +72,16 @@ public:
     std::optional<Client> authenticatedClient(const QHttpHeaders &headers, const QUrl &audience) const;
     void clearTokens();
 
+    // Returns nullopt for a malformed or unknown ID and when the registry cannot be read.
+    std::optional<Registration> registration(const QString &id) const;
+    // Verifies client_secret_basic. Missing means the request has no Authorization header.
+    BasicCredentials verifyBasic(const QHttpHeaders &headers) const;
+    // Issues a token for an already verified client. The write flags are limited to the client's grant.
+    // Returns nullopt when the client has no grant or no token can be generated.
+    std::optional<IssuedToken> issueToken(const Registration &client, bool notesWrite, bool notebooksWrite, const QUrl &audience);
+    // Counts one token or authorization request from peer. Returns the seconds to wait, or 0 when allowed.
+    int retryAfter(const QHostAddress &peer);
+
 private:
     struct Token {
         QString clientId;
@@ -63,6 +96,7 @@ private:
     QVariantMap createClient(const QString &name, std::optional<Grant> grant, QString &error);
     QVariantMap writeClient(const QString &id, const QString &name, const std::optional<Grant> &grant, QString &error);
     void clearClientTokens(const QString &id);
+    std::optional<IssuedToken> issue(const Registration &client, const QByteArray &library, bool notesWrite, bool notebooksWrite, const QUrl &audience);
     int retryAfter(QHostAddress peer, Clock::time_point time);
 
     const QString registryPath;
