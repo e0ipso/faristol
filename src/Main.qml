@@ -2098,21 +2098,39 @@ C.ApplicationWindow {
             return
         trashNotebookDialog.choose(notebook)
     }
-    // Why the note row `note` cannot move to the Trash, or "" when it can. The rules are those of
-    // FaristolTrashTree::writable, which refuses these notes before anything is written.
-    function noteTrashReason(note) {
+    // Why Faristol cannot write the note row `note`: "conflict", "locked", "shared", "trash" or
+    // "format", or "" when it can. The rules are those of FaristolTrashTree::writable and of the
+    // backends' editable checks, which refuse these notes before anything is written. A trash and a
+    // move both use them.
+    function noteWriteBlock(note) {
         if (!note)
             return ""
         if (Number(note.is_conflict))
-            return qsTr("This note is a conflict copy. Resolve or delete it in Joplin.")
+            return "conflict"
         if (Number(note.encryption_applied) || Number(note.is_locked) || note.read_only_reason === "encrypted")
-            return qsTr("This note is encrypted or locked, so Faristol cannot move it to the Trash.")
+            return "locked"
         if (Number(note.is_shared) || !!note.share_id || note.read_only_reason === "shared")
-            return qsTr("This note is shared, so Faristol cannot move it to the Trash.")
+            return "shared"
         if (Number(note.deleted_time) || note.read_only_reason === "trash")
-            return qsTr("This note is already in the Trash.")
+            return "trash"
         if (Number(note.markup_language ?? 1) !== 1 || note.read_only_reason === "html" || note.read_only_reason === "format")
+            return "format"
+        return ""
+    }
+    // Why the note row `note` cannot move to the Trash, or "" when it can.
+    function noteTrashReason(note) {
+        switch (noteWriteBlock(note)) {
+        case "conflict":
+            return qsTr("This note is a conflict copy. Resolve or delete it in Joplin.")
+        case "locked":
+            return qsTr("This note is encrypted or locked, so Faristol cannot move it to the Trash.")
+        case "shared":
+            return qsTr("This note is shared, so Faristol cannot move it to the Trash.")
+        case "trash":
+            return qsTr("This note is already in the Trash.")
+        case "format":
             return qsTr("Faristol moves only Markdown notes to the Trash. Move this note in Joplin.")
+        }
         return ""
     }
     // Why no notebook can move to the Trash in the open library, or "" when one can. The Web
@@ -2413,21 +2431,23 @@ C.ApplicationWindow {
     // list row that had the focus before the move (see focusedListRow).
     property var moveRequests: ({})
     // Why the note row `note` cannot move to another notebook now, or "" when it can. The note
-    // rules are those of noteTrashReason. A move never starts while a draft is open, because the
+    // rules are those of noteWriteBlock. A move never starts while a draft is open, because the
     // open note would then report a false save conflict (onApiNoteChanged).
     function noteMoveReason(note) {
         if (!note)
             return ""
-        if (Number(note.is_conflict))
+        switch (noteWriteBlock(note)) {
+        case "conflict":
             return qsTr("This note is a conflict copy. Resolve or delete it in Joplin.")
-        if (Number(note.encryption_applied) || Number(note.is_locked) || note.read_only_reason === "encrypted")
+        case "locked":
             return qsTr("This note is encrypted or locked, so Faristol cannot move it.")
-        if (Number(note.is_shared) || !!note.share_id || note.read_only_reason === "shared")
+        case "shared":
             return qsTr("This note is shared, so Faristol cannot move it.")
-        if (Number(note.deleted_time) || note.read_only_reason === "trash")
+        case "trash":
             return qsTr("This note is in the Trash.")
-        if (Number(note.markup_language ?? 1) !== 1 || note.read_only_reason === "html" || note.read_only_reason === "format")
+        case "format":
             return qsTr("Faristol moves only Markdown notes. Move this note in Joplin.")
+        }
         if (editing)
             return qsTr("Save or cancel the draft before you move a note.")
         if (pending)
