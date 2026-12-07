@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
 import org.kde.kirigami as K
+import com.canpicasoft.faristol.markdown
 import "../src" as Faristol
 
 TestCase {
@@ -459,6 +460,26 @@ TestCase {
             expectConfirmation("Copied")
         }
         expectConfirmationHides()
+    }
+
+    // Code is coloured by its fence language. An unlabelled block stays plain and gets no highlighter.
+    function test_codeBlockHighlighting() {
+        const css = "a { color: red; }"
+        const plain = "plain words"
+        resetFixture("```css\n" + css + "\n```\n\n```\n" + plain + "\n```\n")
+        connectFixture()
+        openFixtureNotebook()
+
+        const codeText = text => findVisibleItem(win.contentItem, item =>
+            item.textDocument !== undefined && item.text === text)
+        let cssText, plainText
+        tryVerify(() => !!(cssText = codeText(css)) && !!(plainText = codeText(plain)), 5000)
+        const colours = item => CodeHighlighting.layoutFormats(item.textDocument, 0)
+            .filter(format => format.length > 0).map(format => String(format.foreground))
+        tryVerify(() => new Set(colours(cssText)).size >= 2, 5000, "Distinct CSS token colours")
+        verify(findChild(cssText, "codeHighlighter"), "The CSS block has a highlighter")
+        compare(colours(plainText), [], "No formats in the unlabelled block")
+        compare(findChild(plainText, "codeHighlighter"), null, "The unlabelled block has no highlighter")
     }
 
     // A confirmation is announced as a status, never takes focus and hides by itself.

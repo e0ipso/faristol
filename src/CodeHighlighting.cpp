@@ -5,7 +5,12 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QPalette>
+#include <QJSEngine>
 #include <QPointer>
+#include <QQuickTextDocument>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextLayout>
 
 using namespace Qt::StringLiterals;
 
@@ -14,6 +19,13 @@ CodeHighlighting *CodeHighlighting::instance()
     static QPointer<CodeHighlighting> shared;
     if (!shared)
         shared = new CodeHighlighting(QCoreApplication::instance());
+    return shared;
+}
+
+CodeHighlighting *CodeHighlighting::create(QQmlEngine *, QJSEngine *)
+{
+    CodeHighlighting *shared = instance();
+    QJSEngine::setObjectOwnership(shared, QJSEngine::CppOwnership);
     return shared;
 }
 
@@ -68,6 +80,28 @@ QTextCharFormat CodeHighlighting::charFormatFor(const KSyntaxHighlighting::Forma
     if (format.isStrikeThrough(theme))
         charFormat.setFontStrikeOut(true);
     return charFormat;
+}
+
+QVariantList CodeHighlighting::layoutFormats(const QTextBlock &block)
+{
+    QVariantList formats;
+    if (!block.isValid() || !block.layout())
+        return formats;
+    for (const QTextLayout::FormatRange &range : block.layout()->formats()) {
+        formats.append(QVariantMap{
+            {u"start"_s, range.start},
+            {u"length"_s, range.length},
+            {u"foreground"_s, range.format.foreground().color()},
+        });
+    }
+    return formats;
+}
+
+QVariantList CodeHighlighting::layoutFormats(QQuickTextDocument *document, int blockNumber) const
+{
+    if (!document || !document->textDocument())
+        return {};
+    return layoutFormats(document->textDocument()->findBlockByNumber(blockNumber));
 }
 
 bool CodeHighlighting::eventFilter(QObject *watched, QEvent *event)
