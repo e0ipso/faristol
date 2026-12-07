@@ -1,4 +1,5 @@
 #include "MarkdownDocument.h"
+#include "MarkdownCodeHighlighter.h"
 #include "MarkdownImport.h"
 #include "MarkdownStyle.h"
 #include "MarkdownWriter.h"
@@ -879,6 +880,9 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument *textDocument)
         return;
     if (QTextDocument *previous = document())
         previous->disconnect(this);
+    // Its colours leave the previous document after the disconnect, so they reach no handler here.
+    delete m_codeHighlighter;
+    m_codeHighlighter = nullptr;
     if (m_textDocument && m_textDocument->parent())
         m_textDocument->parent()->removeEventFilter(this);
     m_textDocument = textDocument;
@@ -904,6 +908,9 @@ void MarkdownDocument::setTextDocument(QQuickTextDocument *textDocument)
             endTypedLink(position, removed, added);
             scheduleRestyle(position, added);
         });
+        // Its passes change layout formats only. They emit contentsChanged, which writes the same
+        // Markdown, but not contentsChange, so they do not mark segments changed or restyle.
+        m_codeHighlighter = new MarkdownCodeHighlighter(current, this);
     }
     load();
     Q_EMIT textDocumentChanged();

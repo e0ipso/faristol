@@ -38,7 +38,7 @@ packaging/flatpak/check-bundle.sh --version "$version" \
   --bundle "out/flatpak/faristol-$version-x86_64.flatpak"
 ```
 
-The KDE runtime supplies Qt, Kirigami and FormCard. The manifest points the
+The KDE runtime supplies Qt, Kirigami, FormCard and KSyntaxHighlighting. The manifest points the
 CMake version check at the SDK's QML directory.
 
 ## Install the upstream bundle

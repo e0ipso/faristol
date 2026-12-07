@@ -2854,6 +2854,8 @@ C.ApplicationWindow {
         // The marked areas, one per match and line. The arguments make the binding follow text changes and line wrapping.
         readonly property var matchAreas:highlighter && length ? markAreas(textRevision, width, contentHeight) : []
         property int textRevision:0
+        // The fence language that colours a code block, such as "css". Empty text gets no highlighter.
+        property string syntaxLanguage:""
         readOnly:true;selectByMouse:true;wrapMode:TextEdit.Wrap
         onTextChanged:++textRevision
         color:K.Theme.textColor
@@ -2879,6 +2881,14 @@ C.ApplicationWindow {
             return areas
         }
 
+        Loader {
+            active:readOnlyText.syntaxLanguage !== ""
+            sourceComponent:CodeBlockHighlighter {
+                objectName:"codeHighlighter"
+                document:readOnlyText.textDocument
+                language:readOnlyText.syntaxLanguage
+            }
+        }
         Repeater {
             model:readOnlyText.matchAreas
             Rectangle {
@@ -3441,6 +3451,7 @@ C.ApplicationWindow {
                     id:codeText;Layout.fillWidth:true
                     textFormat:TextEdit.PlainText;font:section.noteStyle.fixedFont;text:section.modelData.text
                     highlighter:section.highlighter
+                    syntaxLanguage:section.modelData.lang ?? ""
                     function copyAll(){selectAll();copy();deselect()}
                 }
             }

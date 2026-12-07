@@ -31,6 +31,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Qt6 6.10 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network HttpServer DBus Sql)
 find_package(KF6Kirigami 6.0 REQUIRED)
+find_package(KF6SyntaxHighlighting 6.0 REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 # The settings and form dialogs use the kirigami-addons FormCard QML module. Only its run-time
 # QML module is needed, not the KF6KirigamiAddons development package.

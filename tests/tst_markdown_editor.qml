@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import org.kde.kirigami as Kirigami
+import com.canpicasoft.faristol.markdown
 import "../src" as Faristol
 import "../src/MarkdownSections.js" as MarkdownSections
 import "../src/NoteLink.js" as NoteLink
@@ -27,6 +28,12 @@ TestCase {
         anchors.fill: parent
         anchors.topMargin: bar.height
         focus: true
+    }
+    // The Markdown that the document writes.
+    SignalSpy {
+        id: writes
+        target: editor
+        signalName: "textChanged"
     }
 
     readonly property url whiteboard: Qt.resolvedUrl("data/attachments/whiteboard.png")
@@ -164,6 +171,7 @@ TestCase {
         const body = "# Start\n\n" + longFiller(300 * 1024) + "\n\nLast words here."
         editor.text = body
         tryCompare(editor, "loading", false, 30000)
+        verify(new Set(tokenColours("let value = 27")).size >= 2, "code that loaded in runs is coloured (#33)")
         editor.textArea.cursorPosition = positionOf("Part 40")
         typeText("New ")
         const heading = body.replace("## Part 40\n", "## New Part 40\n")
@@ -782,6 +790,102 @@ TestCase {
         verify(editor.text !== "* one\n\n_two_")
         keyClick(Qt.Key_Z, Qt.ControlModifier)
         compare(editor.text, "* one\n\n_two_")
+    }
+
+    // The number of the document block that shows `text`. Each line of code is a block of its own.
+    function blockOf(text) {
+        return shown().slice(0, positionOf(text)).split("\n").length - 1
+    }
+
+    // The code colours of the block that shows `text` (#33). They are layout formats, so neither
+    // formatAt() nor the Markdown shows them.
+    function tokenColours(text) {
+        return CodeHighlighting.layoutFormats(editor.textArea.textDocument, blockOf(text))
+            .filter(format => format.length > 0).map(format => String(format.foreground))
+    }
+
+    // #33: code shows coloured by its fence language. Unlabelled code, code in an unknown language and
+    // text stay plain. A comment goes on over the lines of its block.
+    function test_codeBlocksAreHighlighted() {
+        editor.text = "Intro\n\n```css\n/* open\nstill comment */\na { color: red; }\n```\n\n```\nplain words\n```\n\n"
+            + "```nosuchlang\nunknown words\n```"
+        tryVerify(() => new Set(tokenColours("a { color: red; }")).size >= 2, 5000, "distinct CSS token colours")
+        compare(new Set(tokenColours("still comment */")).size, 1, "the comment goes on in the next line")
+        compare(tokenColours("still comment */")[0], tokenColours("/* open")[0])
+        compare(tokenColours("plain words"), [])
+        compare(tokenColours("unknown words"), [])
+        compare(tokenColours("Intro"), [])
+    }
+
+    // #33: each fence starts afresh. A comment left open in a fence does not go on in the next fence,
+    // though the two fences show as adjacent code blocks of one language. A line that Return splits
+    // off stays in its fence, so the comment goes on in it.
+    function test_codeFencesStartAfresh() {
+        editor.text = "```css\n/* open\n```\n\n```css\na { color: red; }\n```"
+        tryVerify(() => tokenColours("/* open").length > 0, 5000, "the first fence is coloured")
+        verify(new Set(tokenColours("a { color: red; }")).size >= 2, "the second fence starts outside the comment")
+
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = positionOf("/* open") + "/* open".length
+        keyClick(Qt.Key_Return)
+        typeText("inside")
+        compare(editor.text, "```css\n/* open\ninside\n```\n\n```css\na { color: red; }\n```")
+        tryVerify(() => tokenColours("inside").length > 0, 5000, "the new line is coloured")
+        compare(new Set(tokenColours("inside")).size, 1, "the comment goes on in the new line")
+        compare(tokenColours("inside")[0], tokenColours("/* open")[0])
+        verify(new Set(tokenColours("a { color: red; }")).size >= 2, "and stops at the fence")
+    }
+
+    // #33: the colours are not edits. Loading a note with code adds no undo step and writes no
+    // Markdown, Undo after typing in the code takes back only the typing, and the note saves byte
+    // for byte.
+    function test_codeColoursLeaveTheNoteUnchanged() {
+        const body = "Intro\n\n```css\na { color: red; }\n\nb { color: blue; }\n```\n\nAfter"
+        editor.savedText = body
+        editor.text = body
+        writes.clear()
+        tryVerify(() => new Set(tokenColours("a { color: red; }")).size >= 2, 5000, "the CSS block is coloured")
+        // A restyle or a write waits for the event loop.
+        wait(50)
+        compare(writes.count, 0, "the colours write no Markdown")
+        compare(editor.text, body)
+        verify(!editor.differsFromSaved)
+        verify(!editor.textArea.canUndo, "loading adds no undo step")
+
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = positionOf("red")
+        typeText("x")
+        compare(editor.text, body.replace("red", "xred"))
+        tryVerify(() => new Set(tokenColours("a { color: xred; }")).size >= 2, 5000, "the typed line is coloured")
+        wait(50)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(editor.text, body, "one Undo takes back the typing")
+        verify(!editor.textArea.canUndo, "the typing was the only undo step")
+        verify(!editor.differsFromSaved)
+        touch(0)
+        compare(editor.text, body, "the note saves byte for byte")
+        editor.savedText = ""
+    }
+
+    // #33: the colours follow the block format, which a command or Undo changes with no edit of the
+    // text. A code line made text loses its colours, and the line after it, now the first of its
+    // block, starts outside the comment that the text line opened.
+    function test_codeColoursFollowTheBlockFormat() {
+        const body = "```css\n/* open\na { color: red; }\n```"
+        editor.text = body
+        tryVerify(() => tokenColours("/* open").length > 0, 5000, "the CSS block is coloured")
+        compare(new Set(tokenColours("a { color: red; }")).size, 1, "the comment goes on in the next line")
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = positionOf("open")
+        keyClick(Qt.Key_C, Qt.ControlModifier | Qt.ShiftModifier)
+        verify(!editor.formatAt(positionOf("open")).codeBlock)
+        compare(tokenColours("/* open"), [], "text has no code colours")
+        verify(new Set(tokenColours("a { color: red; }")).size >= 2, "the code now starts outside the comment")
+        wait(0)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        compare(editor.text, body)
+        tryVerify(() => tokenColours("/* open").length > 0, 5000, "Undo brings the colours back")
+        compare(new Set(tokenColours("a { color: red; }")).size, 1, "and the comment goes on again")
     }
 
     function control(name) {

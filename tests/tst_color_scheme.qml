@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import com.canpicasoft.faristol.markdown
 import "../src" as Faristol
 import "../src/NotebookArtwork.js" as NotebookArtwork
 
@@ -240,5 +241,69 @@ TestCase {
         tryVerify(() => JSON.stringify(look(editorDocuments, editorFrame)) === JSON.stringify(light), 5000,
                   "the editor restyles in light")
         compare(editor.text, markdown, "restyling changes no Markdown")
+    }
+
+    // #33: code token colours follow the scheme in the reader and the editor. The highlighter
+    // sets no background, so the tokens sit on the code fill.
+    function test_codeTokenColoursFollowLiveSchemeSwitch() {
+        const css = "a { color: red; }"
+        fixture.reset({
+            id: noteId, parent_id: folderId, title: "Known title", body: "Intro\n\n```css\n" + css + "\n```",
+            updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
+            is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        }, {}, [], false)
+        win = faristol.createObject(test)
+        verify(win)
+        service.connectLibrary("fixture", fixture.port)
+        tryCompare(win, "serviceLibrary", true)
+        tryVerify(() => win.byId.has(folderId))
+        win.openBook(win.byId.get(folderId))
+        tryVerify(() => win.current?.id === noteId && !win.pending)
+
+        // The token formats of the first block of `document` that has any. The note is short.
+        const tokens = document => {
+            for (let block = 0; block < 8; ++block) {
+                const formats = CodeHighlighting.layoutFormats(document, block).filter(format => format.length > 0)
+                if (formats.length)
+                    return formats
+            }
+            return []
+        }
+        const colours = document => tokens(document).map(format => String(format.foreground)).join(" ")
+        const coloured = (document, label) => {
+            const found = tokens(document)
+            verify(new Set(found.map(format => String(format.foreground))).size >= 2, label + " has distinct token colours")
+            verify(found.every(format => format.hasBackground === false), label + " tokens have no background")
+        }
+
+        let reader = null
+        tryVerify(() => !!(reader = findVisibleItem(win.contentItem, item =>
+            item.textDocument !== undefined && item.text === css)) && colours(reader.textDocument) !== "", 5000, "reader CSS block")
+        const readerDocument = reader.textDocument
+        coloured(readerDocument, "light reader")
+        const light = colours(readerDocument)
+        setScheme("BreezeDark", Qt.ColorScheme.Dark)
+        tryVerify(() => colours(readerDocument) !== "" && colours(readerDocument) !== light, 5000,
+                  "reader token colours after switching to dark: " + colours(readerDocument))
+        coloured(readerDocument, "dark reader")
+        const dark = colours(readerDocument)
+        setScheme("BreezeLight", Qt.ColorScheme.Light)
+        tryVerify(() => colours(readerDocument) === light, 5000,
+                  "reader token colours after switching back to light: " + colours(readerDocument))
+
+        win.edit(false)
+        const editor = findChild(win.contentItem, "draftBody")
+        tryVerify(() => win.editing && editor.visible)
+        const editorDocument = editor.textArea.textDocument
+        tryVerify(() => colours(editorDocument) === light, 5000, "light editor token colours: " + colours(editorDocument))
+        coloured(editorDocument, "light editor")
+        setScheme("BreezeDark", Qt.ColorScheme.Dark)
+        tryVerify(() => colours(editorDocument) === dark, 5000,
+                  "editor token colours after switching to dark: " + colours(editorDocument))
+        coloured(editorDocument, "dark editor")
+        setScheme("BreezeLight", Qt.ColorScheme.Light)
+        tryVerify(() => colours(editorDocument) === light, 5000,
+                  "editor token colours after switching back to light: " + colours(editorDocument))
+        compare(editor.text, "Intro\n\n```css\n" + css + "\n```", "the colours change no Markdown")
     }
 }
