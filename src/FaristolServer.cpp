@@ -203,20 +203,59 @@ WriteFailure writeFailure(Status status, bool notebook)
     }
 }
 
-QFuture<Response> mutateItem(LibraryOperations &library,
-                             const FaristolApiAccess &access,
-                             const QString &clientId,
-                             const FaristolHttpsListener::MutationSink &sink,
-                             const QHttpServerRequest &request,
-                             bool notebook,
-                             std::optional<QString> id)
+QJsonObject failureBody(const WriteFailure &failure, const QByteArray &requestId)
 {
-    auto promise = std::make_shared<QPromise<Response>>();
+    return {{u"code"_s, failure.code}, {u"message"_s, failure.message}, {u"requestId"_s, QString::fromLatin1(requestId)}};
+}
+
+WriteFailure unsupportedJsonBody()
+{
+    return {HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use an application/json request body."_s, Outcome::Denied};
+}
+
+bool jsonContentType(const QHttpHeaders &headers)
+{
+    const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+    return types.size() == 1 && types.constFirst().split(';').constFirst().trimmed().toLower() == "application/json";
+}
+
+// The result of a note or notebook write, independent of the transport that requested it.
+struct WriteOutcome {
+    HttpStatus status;
+    QJsonObject body; // Error {code, message, requestId}, projected item, or StateChange.
+    QByteArray requestId;
+    QByteArray etag;
+    QString location;
+};
+
+Response writeResponse(const WriteOutcome &outcome)
+{
+    return apiResponse(outcome.body, outcome.requestId, outcome.status, outcome.etag, outcome.location);
+}
+
+// Transport-neutral input for creating, updating or moving a note or notebook.
+struct ItemWriteInput {
+    bool notebook = false;
+    std::optional<QString> id; // Absent for a create.
+    QJsonObject fields;
+    QList<QByteArray> keys; // Idempotency keys; exactly one valid key is accepted.
+    QList<QByteArray> conditions; // Revision conditions; exactly one is required for an update.
+    std::optional<WriteFailure> transportFailure; // HTTP-only refusal checked after the item ID.
+    bool malformed = false; // HTTP-only: the request has a query string.
+};
+
+QFuture<WriteOutcome> writeItem(LibraryOperations &library,
+                                const FaristolApiAccess &access,
+                                const QString &clientId,
+                                const FaristolHttpsListener::MutationSink &sink,
+                                ItemWriteInput input)
+{
+    auto promise = std::make_shared<QPromise<WriteOutcome>>();
     promise->start();
     auto future = promise->future();
     const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
-    const auto finish = [promise](Response response) {
-        promise->addResult(std::move(response));
+    const auto finish = [promise](WriteOutcome outcome) {
+        promise->addResult(std::move(outcome));
         promise->finish();
     };
     const auto report = [clientId, sink](Operation operation, const QString &itemId, Outcome outcome) {
@@ -225,19 +264,18 @@ QFuture<Response> mutateItem(LibraryOperations &library,
     };
     const auto reject = [finish, requestId, report](const WriteFailure &failure, Operation operation, const QString &itemId) {
         report(operation, itemId, failure.outcome);
-        finish(apiResponse({{u"code"_s, failure.code}, {u"message"_s, failure.message}, {u"requestId"_s, QString::fromLatin1(requestId)}},
-                           requestId,
-                           failure.status));
+        finish({failure.status, failureBody(failure, requestId), requestId, {}, {}});
     };
 
+    const auto notebook = input.notebook;
+    const auto &id = input.id;
+    const auto &object = input.fields;
+    const auto &keys = input.keys;
+    const auto &conditions = input.conditions;
     const auto initialOperation =
         notebook ? (id ? Operation::UpdateNotebook : Operation::CreateNotebook) : (id ? Operation::UpdateNote : Operation::CreateNote);
     const auto itemId = id && validItemId(*id) ? *id : QString();
     const auto invalid = writeFailure(Status::InvalidRequest, notebook);
-    const auto headers = request.headers();
-    const auto contentTypes = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
-    const auto keys = headers.values("Idempotency-Key");
-    const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
 
     const auto process = [&] {
         if (const auto status = access.status(); status != Status::Confirmed) {
@@ -248,18 +286,14 @@ QFuture<Response> mutateItem(LibraryOperations &library,
             reject(writeFailure(Status::ItemNotFound, notebook), initialOperation, {});
             return;
         }
-        if (contentTypes.size() != 1 || contentTypes.constFirst().split(';').constFirst().trimmed().toLower() != "application/json") {
-            reject({HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use an application/json request body."_s, Outcome::Denied},
-                   initialOperation,
-                   itemId);
+        if (input.transportFailure) {
+            reject(*input.transportFailure, initialOperation, itemId);
             return;
         }
 
-        const auto json = QJsonDocument::fromJson(request.body());
-        const auto object = json.object();
         const auto destinationKey = notebook ? u"parentId"_s : u"notebookId"_s;
         const auto operation = id && object.contains(destinationKey) ? (notebook ? Operation::MoveNotebook : Operation::MoveNote) : initialOperation;
-        if (request.url().hasQuery() || object.isEmpty() || (!id && object.size() != (notebook ? 2 : 3))) {
+        if (input.malformed || object.isEmpty() || (!id && object.size() != (notebook ? 2 : 3))) {
             reject(invalid, operation, itemId);
             return;
         }
@@ -310,7 +344,7 @@ QFuture<Response> mutateItem(LibraryOperations &library,
             if (!notebook)
                 response.insert(bodyKey, item.value(bodyKey).toString());
             report(operation, item.value(idKey).toString(), Outcome::Succeeded);
-            finish(apiResponse(std::move(response), requestId, location.isEmpty() ? HttpStatus::Ok : HttpStatus::Created, etag, location));
+            finish({location.isEmpty() ? HttpStatus::Ok : HttpStatus::Created, std::move(response), requestId, etag, location});
         };
         const auto snapshotPath = [library = QPointer<LibraryOperations>(&library), access, notebook](const QVariantMap &item) -> QVariantMap {
             const auto anchor = item.value(notebook ? idKey : parentKey).toString();
@@ -345,6 +379,25 @@ QFuture<Response> mutateItem(LibraryOperations &library,
     return future;
 }
 
+QFuture<Response> mutateItem(LibraryOperations &library,
+                             const FaristolApiAccess &access,
+                             const QString &clientId,
+                             const FaristolHttpsListener::MutationSink &sink,
+                             const QHttpServerRequest &request,
+                             bool notebook,
+                             std::optional<QString> id)
+{
+    const auto headers = request.headers();
+    ItemWriteInput input{notebook,
+                         std::move(id),
+                         QJsonDocument::fromJson(request.body()).object(),
+                         headers.values("Idempotency-Key"),
+                         headers.values(QHttpHeaders::WellKnownHeader::IfMatch),
+                         jsonContentType(headers) ? std::nullopt : std::optional(unsupportedJsonBody()),
+                         request.url().hasQuery()};
+    return writeItem(library, access, clientId, sink, std::move(input)).then(writeResponse);
+}
+
 QString attachmentPath(const QString &note, const QString &resource = {})
 {
     const QString collection = u"/v1/notes/"_s + note + u"/attachments"_s;
@@ -371,9 +424,7 @@ WriteFailure attachmentFailure(Status status)
 
 Response errorResponse(const WriteFailure &failure, const QByteArray &requestId)
 {
-    return apiResponse({{u"code"_s, failure.code}, {u"message"_s, failure.message}, {u"requestId"_s, QString::fromLatin1(requestId)}},
-                       requestId,
-                       failure.status);
+    return apiResponse(failureBody(failure, requestId), requestId, failure.status);
 }
 
 QFuture<Response> mutateAttachment(LibraryOperations &library,
@@ -537,59 +588,64 @@ QByteArray newCursorKey()
     return key;
 }
 
-QFuture<Response> mutateTrash(const FaristolApiAccess &access,
-                              const QString &clientId,
-                              const FaristolHttpsListener::MutationSink &sink,
-                              const QHttpServerRequest &request,
-                              const QString &id,
-                              bool notebook,
-                              bool restore)
+// Transport-neutral input for trashing or restoring a note or notebook.
+struct TrashWriteInput {
+    bool notebook = false;
+    bool restore = false;
+    QString id;
+    std::optional<QJsonObject> fields; // Absent when there is no body; only a restore accepts one.
+    QList<QByteArray> keys; // Idempotency keys; exactly one valid key is accepted.
+    QList<QByteArray> conditions; // Revision conditions; exactly one is required.
+    std::optional<WriteFailure> transportFailure; // HTTP-only refusal of a present body.
+    bool invalidBody = false; // HTTP-only: the body is not a JSON object.
+    bool malformed = false; // HTTP-only: the request has a query string.
+};
+
+QFuture<WriteOutcome>
+writeTrash(const FaristolApiAccess &access, const QString &clientId, const FaristolHttpsListener::MutationSink &sink, TrashWriteInput input)
 {
-    auto promise = std::make_shared<QPromise<Response>>();
+    auto promise = std::make_shared<QPromise<WriteOutcome>>();
     promise->start();
     const auto future = promise->future();
     const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto notebook = input.notebook;
+    const auto restore = input.restore;
+    const auto &id = input.id;
     const auto operation =
         notebook ? (restore ? Operation::RestoreNotebook : Operation::TrashNotebook) : (restore ? Operation::RestoreNote : Operation::TrashNote);
-    const auto finish = [promise, id, operation, sink, clientId](Response response, Outcome outcome) {
+    const auto finish = [promise, id, operation, sink, clientId](WriteOutcome outcome, Outcome result) {
         if (sink && !clientId.isEmpty())
-            sink({clientId, operation, validItemId(id) ? id : QString(), outcome});
-        promise->addResult(std::move(response));
+            sink({clientId, operation, validItemId(id) ? id : QString(), result});
+        promise->addResult(std::move(outcome));
         promise->finish();
     };
-    const auto reject = [finish, requestId, notebook](Status status) {
-        const auto failure = writeFailure(status, notebook);
-        finish(errorResponse(failure, requestId), failure.outcome);
+    const auto fail = [finish, requestId](const WriteFailure &failure) {
+        finish({failure.status, failureBody(failure, requestId), requestId, {}, {}}, failure.outcome);
+    };
+    const auto reject = [fail, notebook](Status status) {
+        fail(writeFailure(status, notebook));
     };
     const auto process = [&] {
         if (const auto status = access.status(); status != Status::Confirmed)
             return reject(status);
         if (!validItemId(id))
             return reject(Status::ItemNotFound);
-        const auto headers = request.headers();
-        const auto keys = headers.values("Idempotency-Key");
-        const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+        const auto &keys = input.keys;
+        const auto &conditions = input.conditions;
         if (conditions.isEmpty())
             return reject(Status::PreconditionRequired);
-        if (request.url().hasQuery() || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
+        if (input.malformed || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
             || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch())
             return reject(Status::InvalidRequest);
         std::optional<QString> destination;
-        if (!request.body().isEmpty()) {
+        if (input.fields) {
             if (!restore)
                 return reject(Status::InvalidRequest);
-            const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
-            if (types.size() != 1 || types.constFirst().split(';').constFirst().trimmed().toLower() != "application/json") {
-                const WriteFailure failure{HttpStatus::UnsupportedMediaType,
-                                           u"unsupported_media_type"_s,
-                                           u"Use an application/json request body."_s,
-                                           Outcome::Denied};
-                return finish(errorResponse(failure, requestId), failure.outcome);
-            }
-            const auto json = QJsonDocument::fromJson(request.body());
-            const auto object = json.object();
+            if (input.transportFailure)
+                return fail(*input.transportFailure);
+            const auto &object = *input.fields;
             const auto parent = object.value(u"parentId"_s);
-            if (!json.isObject() || (!object.isEmpty() && (object.size() != 1 || parent.isUndefined())))
+            if (input.invalidBody || (!object.isEmpty() && (object.size() != 1 || parent.isUndefined())))
                 return reject(Status::InvalidRequest);
             if (notebook && parent.isNull())
                 destination = QString();
@@ -599,16 +655,37 @@ QFuture<Response> mutateTrash(const FaristolApiAccess &access,
                 destination = parent.toString();
             }
         }
-        access.changeTrash(keys.constFirst(),
-                           {notebook, restore, id, destination, conditions.constFirst()},
+        access.changeTrash(input.keys.constFirst(),
+                           {notebook, restore, id, destination, input.conditions.constFirst()},
                            [finish, reject, requestId](LibraryOperations::ApiWriteResult result) {
                                if (result.status != Status::Confirmed)
                                    return reject(result.status);
-                               finish(apiResponse(QJsonObject::fromVariantMap(result.note), requestId, HttpStatus::Ok, result.etag), Outcome::Succeeded);
+                               finish({HttpStatus::Ok, QJsonObject::fromVariantMap(result.note), requestId, result.etag, {}}, Outcome::Succeeded);
                            });
     };
     process();
     return future;
+}
+
+QFuture<Response> mutateTrash(const FaristolApiAccess &access,
+                              const QString &clientId,
+                              const FaristolHttpsListener::MutationSink &sink,
+                              const QHttpServerRequest &request,
+                              const QString &id,
+                              bool notebook,
+                              bool restore)
+{
+    const auto headers = request.headers();
+    TrashWriteInput input{notebook, restore, id, std::nullopt, headers.values("Idempotency-Key"), headers.values(QHttpHeaders::WellKnownHeader::IfMatch)};
+    input.malformed = request.url().hasQuery();
+    if (!request.body().isEmpty()) {
+        const auto json = QJsonDocument::fromJson(request.body());
+        input.fields = json.object();
+        input.invalidBody = !json.isObject();
+        if (!jsonContentType(headers))
+            input.transportFailure = unsupportedJsonBody();
+    }
+    return writeTrash(access, clientId, sink, std::move(input)).then(writeResponse);
 }
 
 enum class ReadRoute {

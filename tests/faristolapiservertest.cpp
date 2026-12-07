@@ -213,11 +213,11 @@ struct McpOAuthFixture {
     QString redirectUri = u"http://127.0.0.1:49152/callback"_s;
     QByteArray verifier = QByteArray(64, 'V');
 
-    HttpsResponse authorize(const QJsonObject &connection, const QString &resource) const
+    HttpsResponse authorize(const QJsonObject &connection, const QString &resource, const QString &scope = {}) const
     {
         const auto pkce =
             QCryptographicHash::hash(verifier, QCryptographicHash::Sha256).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-        const QUrlQuery query{
+        QUrlQuery query{
             {u"client_id"_s, clientId},
             {u"redirect_uri"_s, redirectUri},
             {u"response_type"_s, u"code"_s},
@@ -226,6 +226,8 @@ struct McpOAuthFixture {
             {u"state"_s, u"fixture-state"_s},
             {u"resource"_s, resource},
         };
+        if (!scope.isEmpty())
+            query.addQueryItem(u"scope"_s, scope);
         return requestHttps(connection, u"/mcp/oauth/authorize"_s, {}, {}, query);
     }
 
@@ -986,9 +988,12 @@ void FaristolApiServerTest::mcpOAuthAuthorization()
     const auto prm = requestHttps(connection, u"/.well-known/oauth-protected-resource/mcp"_s, {});
     QCOMPARE(prm.status, 200);
     QCOMPARE(prm.body.value(u"resource"_s).toString(), resource);
+    const QJsonArray supportedScopes{u"library:read"_s, u"notes:write"_s, u"notebooks:write"_s};
+    QCOMPARE(prm.body.value(u"scopes_supported"_s).toArray(), supportedScopes);
     const auto metadata = requestHttps(connection, u"/.well-known/oauth-authorization-server"_s, {});
     QCOMPARE(metadata.status, 200);
     QCOMPARE(metadata.body.value(u"issuer"_s).toString(), origin);
+    QCOMPARE(metadata.body.value(u"scopes_supported"_s).toArray(), supportedScopes);
 
     const auto &verifier = oauth.verifier;
     const auto authorize = [&](const QString &audience) {
@@ -1025,6 +1030,22 @@ void FaristolApiServerTest::mcpOAuthAuthorization()
     QCOMPARE(exchange(code, resource, verifier).status, 400);
     QCOMPARE(discover(bearer(token)).status, 200);
     QVERIFY(!listener.connectionSettings().contains(u"access_token"_s));
+
+    // Write scopes are known but not granted through this flow.
+    const auto widened = oauth.authorize(connection, resource, u"library:read notes:write notebooks:write"_s);
+    QCOMPARE(widened.status, 303);
+    const auto widenedCode = QUrlQuery(QUrl::fromEncoded(widened.location)).queryItemValue(u"code"_s);
+    QVERIFY(!widenedCode.isEmpty());
+    QCOMPARE(decisions, 3);
+    const auto widenedToken = exchange(widenedCode, resource, verifier);
+    QCOMPARE(widenedToken.status, 200);
+    QCOMPARE(widenedToken.body.value(u"scope"_s).toString(), u"library:read"_s);
+    for (const auto &invalid : {u"library:read bogus:scope"_s, u"notes:write"_s}) {
+        const auto rejected = oauth.authorize(connection, resource, invalid);
+        QCOMPARE(rejected.status, 400);
+        QCOMPARE(rejected.body.value(u"error"_s).toString(), u"invalid_scope"_s);
+    }
+    QCOMPARE(decisions, 3);
 
     QString createError;
     const auto rest = server.createScopedClient(u"REST fixture"_s, notebookId, createError);
@@ -1243,7 +1264,7 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
                                {u"token_endpoint"_s, QString(origin + u"/oauth/token"_s)},
                                {u"grant_types_supported"_s, QJsonArray{u"client_credentials"_s}},
                                {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
-                               {u"scopes_supported"_s, QJsonArray{u"library:read"_s}}};
+                               {u"scopes_supported"_s, QJsonArray{u"library:read"_s, u"notes:write"_s, u"notebooks:write"_s}}};
     QCOMPARE(metadata.body, expected);
     const auto prm = requestHttps(connection, u"/.well-known/oauth-protected-resource/mcp"_s, {});
     QCOMPARE(prm.status, 200);
