@@ -263,6 +263,7 @@ The desktop wrapper uses the same `LibraryOperations` instance and mutation queu
 - Out of scope: permanent delete, Empty trash, a Trash view inside Faristol, Clipper notebook trash, and HTTPS API contract changes.
 - The line numbers in the work order are approximate. For example, `pendingDeletePrefs` is at `src/Main.qml:180`, not `:155`. Locate symbols by name.
 - Write Conventional Commits with no co-author trailers, AI attribution or ticket IDs (AGENTS.md).
+- Execution decision: the work order asks both to focus the Undo action and to return focus to the list row. These conflict. Focus returns to the row, as in Dolphin, so repeated Delete presses keep working. Undo has the keyboard path Ctrl+Z (`StandardKey.Undo`) while the Undo message shows, and Tab still reaches the Undo button.
 
 ## Task Dependencies
 
@@ -296,9 +297,9 @@ Task 03 depends on task 02 because both build in the same `build/dev` directory,
 **Parallel Tasks:**
 - ✔️ Task 03: QML trash flow: trashNote, trashNotebook, dialog, Undo, errors, recovery (depends on: 01, 02)
 
-### Phase 4: Navigation
+### ✅ Phase 4: Navigation
 **Parallel Tasks:**
-- Task 04: Navigation and state cleanup after a trash (depends on: 03)
+- ✔️ Task 04: Navigation and state cleanup after a trash (depends on: 03)
 
 ### Phase 5: Entry points
 **Parallel Tasks:**

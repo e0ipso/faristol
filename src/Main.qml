@@ -517,11 +517,13 @@ C.ApplicationWindow {
         }
         ++coverRevision
     }
-    // Focus outside the shelf ends the shelf's focus tracking (keepShelfFocus).
+    // Focus outside the shelf ends the shelf's focus tracking (keepShelfFocus). The list row that
+    // has the focus is kept for a trash (focusedList).
     onActiveFocusItemChanged: {
         const focused = activeFocusItem
         if (focused && focused !== contentItem && shown(focused) && !within(focused, shelfList))
             shelfList.focusedId = ""
+        trackFocusedList(focused)
     }
     readonly property int defaultWidth: 1240
     readonly property int defaultHeight: 812
@@ -1988,8 +1990,11 @@ C.ApplicationWindow {
     }
     // Where the window is before a trash, so that the navigation after it (afterTrash) knows what
     // was open: the open note, its position among the notes of the open notebook and its
-    // neighbours there, the open notebook and its ancestors (top first).
-    function trashOrigin() {
+    // neighbours there, the open notebook and its ancestors (top first), the Resume note and its
+    // notebook, and the list row that had the focus. A notebook trash also records the notebook
+    // and the notebooks inside it as the window knows them, because they leave the rows before the
+    // result arrives.
+    function trashOrigin(fields) {
         const noteId = current?.id ?? ""
         const index = noteId ? contents.indexOf(noteId) : -1
         return {
@@ -1999,8 +2004,49 @@ C.ApplicationWindow {
             noteIndex: index,
             nextNoteId: index >= 0 && index + 1 < contents.count ? contents.at(index + 1).id : "",
             previousNoteId: index > 0 ? contents.at(index - 1).id : "",
-            searchActive: searchActive
+            searchActive: searchActive,
+            lastReadId: lastReadId,
+            lastReadBookId: lastReadId ? notes.get(lastReadId)?.parent_id ?? "" : "",
+            trashedBookIds: fields.notebook ? bookSubtree(fields.id) : [],
+            focus: focusedListRow()
         }
+    }
+    // The notebook `id` and every notebook inside it that the rows hold.
+    function bookSubtree(id) {
+        const found = [id], seen = new Set(found)
+        for (let next = 0; next < found.length; ++next) {
+            for (const child of win.viewLibrary.notebookRows.childrenOf(found[next])) {
+                if (!seen.has(child.id)) {
+                    seen.add(child.id)
+                    found.push(child.id)
+                }
+            }
+        }
+        return found
+    }
+    // The list whose row had the keyboard focus last: "sidebar", "shelf" or "tree", or "" for any
+    // other control. A menu or dialog keeps the value, so a trash started from a row's menu knows
+    // the row, and so does the window when the focused row leaves the list. The shelf has no
+    // current row, so focusedShelfPosition keeps the position of its focused cover or note.
+    property string focusedList: ""
+    property int focusedShelfPosition: -1
+    function trackFocusedList(item) {
+        if (!item?.parent || item === contentItem || within(item, C.Overlay.overlay))
+            return
+        focusedList = within(item, toc) ? "sidebar" : within(item, shelfList) ? "shelf"
+            : within(item, notebookNavigation) ? "tree" : ""
+        if (focusedList === "shelf" && item.shelfEntry)
+            focusedShelfPosition = item.position
+    }
+    // The list and index of the row that had the focus last, see focusedList.
+    function focusedListRow() {
+        if (focusedList === "sidebar")
+            return {list: "sidebar", index: toc.currentIndex}
+        if (focusedList === "shelf")
+            return {list: "shelf", index: focusedShelfPosition}
+        if (focusedList === "tree")
+            return {list: "tree", index: notebookNavigation.cursorIndex}
+        return {list: "", index: -1}
     }
     // The trash and restore requests that have not ended in the library `key`, stored as JSON so
     // that an interrupted request resumes with its retry key after a restart. Only IDs, keys and
@@ -2055,7 +2101,7 @@ C.ApplicationWindow {
     // Sends a new trash or restore. Its pending entry is stored before the call.
     function startTrash(fields) {
         const operation = Object.assign({restore: false, etag: "", revision: "", retried: false, resumed: false,
-                                         origin: fields.restore ? null : trashOrigin()}, fields)
+                                         origin: fields.restore ? null : trashOrigin(fields)}, fields)
         operation.retryKey = newTrashKey()
         operation.prefsKey = resumeKey
         hideTrashMessages()
@@ -2152,11 +2198,130 @@ C.ApplicationWindow {
             undoable: true
         })
     }
-    // Navigation after a successful trash, not after Undo or a restore. `operation` is the
-    // operation record (see trashRequests) with the trash result's title and etag; its `origin`
-    // says where the window was before the call, and is null for a request resumed after a
-    // restart. Task 4 of plan 1 (navigation and state cleanup) fills this in.
+    // Navigation and cleanup after a successful trash, not after Undo or a restore. `operation`
+    // is the operation record (see trashRequests) with the trash result's title and etag; its
+    // `origin` says where the window was before the call, and is null for a request resumed after
+    // a restart. The window never stays on a trashed note or notebook, Resume and search forget
+    // the trashed items, and the focus goes back to the row the person acted from.
     function afterTrash(operation, result) {
+        forgetTrashedResume(operation)
+        dropTrashedSearchResults(operation)
+        const origin = operation.origin
+        if (!origin)
+            return
+        leaveTrashedView(operation, origin)
+        Qt.callLater(focusAfterTrash, origin.focus)
+    }
+    // Whether the successful trash `operation` moved the notebook `id`: the notebook itself or one
+    // inside it, as the window knew them before the call. A resumed request knows only the rows.
+    function trashMovedBook(operation, id) {
+        if (!operation.notebook || !id)
+            return false
+        const moved = operation.origin?.trashedBookIds
+        return moved ? moved.includes(id) : !hasBook(id)
+    }
+    // Whether the successful trash `operation` moved the note `id`, whose notebook is `parentId`.
+    function trashMovedNote(operation, id, parentId) {
+        if (!id)
+            return false
+        if (!operation.notebook)
+            return id === operation.id
+        return operation.origin ? trashMovedBook(operation, parentId) : !notes.has(id)
+    }
+    // Whether a trash that this window started, and that has no result yet, moves the note `note`.
+    function trashingNoteFromWindow(note) {
+        return Object.values(trashRequests).some(operation => !operation.restore && !!operation.origin
+                                                 && trashMovedNote(operation, note.id, note.parent_id))
+    }
+    // Resume no longer offers a trashed note, in this session or after a restart.
+    function forgetTrashedResume(operation) {
+        const origin = operation.origin
+        const parentOf = id => origin && id === origin.lastReadId ? origin.lastReadBookId : notes.get(id)?.parent_id ?? ""
+        if (operation.prefsKey === resumeKey && trashMovedNote(operation, lastReadId, parentOf(lastReadId)))
+            lastReadId = ""
+        const stored = operation.prefsKey ? String(resumePrefs.value(operation.prefsKey, "")) : ""
+        if (trashMovedNote(operation, stored, parentOf(stored)))
+            resumePrefs.setValue(operation.prefsKey, "")
+    }
+    // The search results lose the trashed notes and notebooks at once, and the search runs again.
+    function dropTrashedSearchResults(operation) {
+        const kept = entry => entry.kind === "note" ? !trashMovedNote(operation, entry.id, entry.notebookId)
+                                                    : !trashMovedBook(operation, entry.id)
+        const notesKept = searchResults.notes.filter(kept)
+        const removed = searchResults.notes.length - notesKept.length
+        const notebooksKept = searchResults.notebooks.filter(kept)
+        if (removed || notebooksKept.length !== searchResults.notebooks.length) {
+            searchNoteTotal = Math.max(notesKept.length, searchNoteTotal - removed)
+            searchNotebooks = searchNotebooks.filter(kept)
+            searchResults = {notes: notesKept, notebooks: notebooksKept}
+        }
+        if (typedQuery)
+            searchRefresh.restart()
+    }
+    // Moves away from a trashed note or notebook. A trashed notebook, or one of its ancestors,
+    // shows the nearest live ancestor or the shelf. A trashed note opens the next note of its
+    // notebook, else the previous one, else the notebook's overview.
+    function leaveTrashedView(operation, origin) {
+        if (editing)
+            return
+        if (origin.bookId && book?.id === origin.bookId && trashMovedBook(operation, origin.bookId)) {
+            const ancestor = origin.bookTrail.slice().reverse().find(id => !trashMovedBook(operation, id) && hasBook(id))
+            if (ancestor)
+                openBook(bookById(ancestor))
+            else
+                home()
+            return
+        }
+        if (!current || current.id !== origin.noteId || !trashMovedNote(operation, current.id, current.parent_id))
+            return
+        const neighbour = [origin.nextNoteId, origin.previousNoteId].map(id => id ? notes.get(id) : null)
+            .find(note => !!note && !trashMovedNote(operation, note.id, note.parent_id))
+        if (neighbour && book && neighbour.parent_id === book.id)
+            openNote(neighbour)
+        else if (book)
+            showBook(book)
+        else
+            home()
+    }
+    // Focuses the row at the index the person acted from in the list `focus.list`, or the last row
+    // when the list is now shorter. A trash started from another control keeps its focus, and
+    // focus that the trash lost goes to the view. A closing notebook dialog gives the window its
+    // focus when it has closed, so the focus moves after that.
+    function focusAfterTrash(focus) {
+        if (trashNotebookDialog.visible) {
+            const later = () => {
+                trashNotebookDialog.closed.disconnect(later)
+                Qt.callLater(focusAfterTrash, focus)
+            }
+            trashNotebookDialog.closed.connect(later)
+            return
+        }
+        if (editing || searchActive || discard.visible || connection.visible)
+            return
+        let focused = false
+        if (focus.list === "sidebar")
+            focused = focusSidebarRowNear(focus.index)
+        else if (focus.list === "shelf")
+            focused = focusShelfEntry(Math.min(Math.max(focus.index, 0), shelfRows.count + contents.count - 1))
+        else if (focus.list === "tree")
+            focused = shown(notebookNavigation) && notebookNavigation.focusRow(focus.index)
+        else
+            focused = !!activeFocusItem?.parent && activeFocusItem !== contentItem
+        if (!focused)
+            focusTarget("view")
+    }
+    // Focuses the sidebar row at `index`, clamped to the rows; a heading gives the focus to the
+    // next row, else the row before it.
+    function focusSidebarRowNear(index) {
+        const last = sidebarRows.count - 1
+        if (last < 0)
+            return false
+        let row = Math.min(Math.max(index, 0), last)
+        if (sidebarRows.isHeading(row)) {
+            const after = sidebarRows.step(row, 1)
+            row = after >= 0 ? after : sidebarRows.step(row, -1)
+        }
+        return focusSidebarRow(row)
     }
     // Undo restores exactly what the shown trash moved: the same kind and ID, with its etag.
     function undoTrash() {
@@ -2164,15 +2329,20 @@ C.ApplicationWindow {
         if (!operation || !canTrash || pending)
             return
         trashOperation = null
+        // The Undo button hides with the result, so its focus goes back to the view. Undo leaves
+        // the view as it is; the restored items come back through the rows.
+        if (contains(trashUndo, activeFocusItem))
+            restoreFocus("reader")
         startTrash({notebook: operation.notebook, id: operation.id, title: operation.title, restore: true, etag: operation.etag, count: operation.count})
     }
+    // Shows the Undo message without taking the focus, so the focus stays on the row the person
+    // acted from and Delete can trash the next row. Undo is Ctrl+Z (undoTrashShortcut), and Tab
+    // reaches the button.
     function showTrashNotice(notice) {
         trashNotice = notice
         trashUndo.visible = true
         if (!trashUndoHeld)
             trashUndoTimer.restart()
-        if (notice.undoable)
-            focusTrashUndo()
     }
     // The Undo message stays while the pointer is over it or it has the focus, and its timeout
     // starts again when both leave.
@@ -2190,32 +2360,6 @@ C.ApplicationWindow {
     function hideTrashMessages() {
         trashUndo.visible = false
         trashError.visible = false
-    }
-    // Moves focus to the Undo button. Its tool bar places the button when the window draws the
-    // next frame, so this waits for that frame when the button does not show yet.
-    function focusTrashUndo() {
-        const button = actionButton(trashUndo, trashUndoAction)
-        if (button) {
-            button.forceActiveFocus(Qt.TabFocusReason)
-            return
-        }
-        const retry = () => {
-            win.frameSwapped.disconnect(retry)
-            if (trashUndo.visible && win.trashNotice?.undoable)
-                actionButton(trashUndo, trashUndoAction)?.forceActiveFocus(Qt.TabFocusReason)
-        }
-        win.frameSwapped.connect(retry)
-    }
-    // The visible button under `item` that shows `action`, or null.
-    function actionButton(item: Item, action: K.Action): Item {
-        for (const child of item.children) {
-            if (child.visible && child.action === action)
-                return child
-            const found = actionButton(child, action)
-            if (found)
-                return found
-        }
-        return null
     }
     onClosing: event=>{
         if(pending){event.accepted=false;return}
@@ -2384,6 +2528,10 @@ C.ApplicationWindow {
             }
             if (win.current?.id !== note.id)
                 return
+            // A trash that this window started moves away from the note after its result
+            // (afterTrash), so the window does not show the trashed row meanwhile.
+            if (note.deleted_time && win.trashingNoteFromWindow(note))
+                return
             if (win.editing) {
                 if (!win.creating && !win.pending) {
                     win.saveConflicted = true
@@ -2429,6 +2577,19 @@ C.ApplicationWindow {
     Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:win.toggleSidebar()}
     Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:win.edit(false)}
     // Ctrl+F finds in the note text from anywhere in the draft; the editor handles it while it has the focus (JOPL-0048).
+    // Ctrl+Z undoes the last trash while its Undo message shows, as in Dolphin. It is off while a
+    // draft is open, so the editor keeps its own Undo, and while a dialog or menu is open. A text
+    // field takes Ctrl+Z before a window shortcut.
+    Shortcut {
+        id:undoTrashShortcut
+        objectName:"undoTrashShortcut"
+        sequences:[StandardKey.Undo]
+        enabled:trashUndo.visible && trashUndoAction.visible && trashUndoAction.enabled && !win.editing
+            && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !connection.visible
+            && !importer.visible && !configure.visible && !notebookCreate.visible && !coverMenu.visible && !coverPicker.visible
+            && !apiSettings.visible && !mcpConsent.visible
+        onActivated:trashUndoAction.trigger()
+    }
     Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
     Shortcut {
         sequence:"Escape"
@@ -4765,6 +4926,7 @@ C.ApplicationWindow {
                 icon.name:win.themedIcon("edit-undo")
                 visible:win.trashNotice?.undoable ?? false
                 enabled:!win.pending && win.canTrash && !!win.trashOperation
+                tooltip:win.withShortcut(text, undoTrashShortcut)
                 onTriggered:win.undoTrash()
             }
         ]
@@ -4783,7 +4945,8 @@ C.ApplicationWindow {
     }
     Timer {
         id:trashUndoTimer
-        interval:(win.trashNotice?.undoable ? 8 : 2)*K.Units.humanMoment
+        // Undo stays at least 16 seconds, so a keyboard or screen reader user has time to reach it.
+        interval:win.trashNotice?.undoable ? Math.max(16000, 8*K.Units.humanMoment) : 2*K.Units.humanMoment
         onTriggered:trashUndo.visible = false
     }
     C.Dialog {

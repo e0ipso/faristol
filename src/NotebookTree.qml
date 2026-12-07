@@ -17,6 +17,8 @@ C.ScrollView {
     property bool canCreateNotebook: false
     property bool refreshingIcons: false
     readonly property alias navigationFocus: view.activeFocus
+    // The index of the cursor row among the visible rows, or -1.
+    readonly property alias cursorIndex: view.currentIndex
 
     signal notebookActivated(string notebookId)
     signal newNotebookRequested(string notebookId)
@@ -70,6 +72,16 @@ C.ScrollView {
     function moveCursor(index) {
         if (visibleRows.length)
             cursorId = visibleRows[Math.max(0, Math.min(index, visibleRows.length - 1))].id
+    }
+
+    // Moves the cursor to the row at `index`, clamped to the visible rows, and gives the tree the
+    // keyboard focus.
+    function focusRow(index) {
+        if (!visibleRows.length)
+            return false
+        moveCursor(index)
+        view.forceActiveFocus(Qt.TabFocusReason)
+        return true
     }
 
     function activate(row) {
