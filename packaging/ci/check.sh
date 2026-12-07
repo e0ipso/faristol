@@ -53,7 +53,7 @@ end
 
 step 'Check the shell and Python tools'
 shellcheck -x -P SCRIPTDIR docs/tools/design-capture/capture.sh packaging/ci/check.sh packaging/scripts/*.sh \
-    tools/test-check-workflows.sh tools/test-commitlint.sh
+    packaging/macos/*.sh tools/test-check-workflows.sh tools/test-commitlint.sh
 PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -m py_compile docs/tools/design-capture/fixture.py \
     docs/tools/design-capture/references.py docs/tools/design-capture/resize.py \
     docs/tools/orca-check/atspi.py tools/check-workflows.py

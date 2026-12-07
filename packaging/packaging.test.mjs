@@ -267,3 +267,102 @@ test('the macOS dmg script rejects missing arguments and unpackageable versions'
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+const macos = join(packaging, 'macos');
+
+/** Sources a macOS script and runs one of its functions, as the script itself would. */
+function macosFunction(script, name, args, env = {}) {
+  const result = spawnSync('bash', ['-c', 'source "$1" && shift && "$@"', 'bash', join(macos, script), name, ...args],
+    { encoding: 'utf8', env: { ...process.env, ...env } });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+test('the Craft setup accepts Qt 6.10 or later only', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-craft-'));
+  try {
+    const prefix = join(work, 'prefix');
+    mkdirSync(join(prefix, 'bin'), { recursive: true });
+    const tool = (name, version) => writeFileSync(join(prefix, 'bin', name), `#!/bin/sh\necho '${version}'\n`, { mode: 0o755 });
+    const check = () => macosFunction('craft.sh', 'check_qt', [prefix]);
+    const none = check();
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no qtpaths or qmake/);
+    for (const [version, status] of [['6.9.3', 1], ['5.15.17', 1], ['6.10.0', 0], ['6.12.0', 0], ['7.0', 0], ['six', 1]]) {
+      tool('qtpaths', version);
+      const result = check();
+      assert.equal(result.status, status, `${version}: ${result.stderr}`);
+      if (status) assert.match(result.stderr, version === 'six' ? /is not a Qt version/ : /is older than 6\.10/);
+      else assert.match(result.stdout, new RegExp(`^ok: Qt ${version.replace(/\./g, '\\.')} in `));
+    }
+    // qmake answers when there is no qtpaths.
+    rmSync(join(prefix, 'bin', 'qtpaths'));
+    tool('qmake', '6.9.0');
+    assert.equal(check().status, 1);
+    const usage = spawnSync(join(macos, 'craft.sh'), [], { encoding: 'utf8' });
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /--root <dir>/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the Craft package list names blueprints only', () => {
+  const packages = rows('macos/craft-packages.txt');
+  assert.ok(packages.length > 0);
+  for (const name of packages) assert.match(name, /^[a-z0-9-]+(\/[a-z0-9-]+)+$/, name);
+  for (const name of ['libs/qt6/qtbase', 'libs/qt6/qtmultimedia', 'libs/ffmpeg', 'libs/openssl',
+    'kde/frameworks/tier1/kirigami', 'kde/unreleased/kirigami-addons', 'kde/frameworks/tier1/syntax-highlighting']) {
+    assert.ok(packages.includes(name), name);
+  }
+});
+
+test('the Breeze icon theme script refuses an archive with another SHA-256', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-breeze-'));
+  try {
+    const archive = join(work, 'breeze-icons.tar.xz');
+    writeFileSync(archive, 'not the release');
+    const out = join(work, 'out');
+    const result = spawnSync(join(macos, 'breeze-icons.sh'), [out],
+      { encoding: 'utf8', env: { ...process.env, BREEZE_ICONS_ARCHIVE: archive } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /has SHA-256 [0-9a-f]{64}, not 3e14087f/);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(readdirSync(out), []);
+    assert.equal(spawnSync(join(macos, 'breeze-icons.sh'), [], { encoding: 'utf8' }).status, 2);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the Breeze icon theme script writes index.theme as the breeze-icons build does', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-breeze-'));
+  try {
+    writeFileSync(join(work, 'breeze.theme.in'), '[Icon Theme]\nName=Breeze\n');
+    writeFileSync(join(work, 'commonthemeinfo.theme.in'), 'Directories=actions/16\n');
+    const result = macosFunction('breeze-icons.sh', 'theme_index', [work]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(work, 'index.theme'), 'utf8'), '[Icon Theme]\nName=Breeze\nDirectories=actions/16\n');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the macOS build script rejects missing arguments and root', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-macos-build-'));
+  try {
+    const script = join(macos, 'ci-build.sh');
+    const usage = spawnSync(script, [], { encoding: 'utf8' });
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /--craft-root <dir> --version <semver> --build-dir <dir>/);
+    // A stand-in for id reports root.
+    writeFileSync(join(work, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
+    const build = join(work, 'build');
+    const root = spawnSync(script, ['--craft-root', work, '--version', '1.2.0', '--build-dir', build],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${work}:${process.env.PATH}` } });
+    assert.equal(root.status, 1);
+    assert.match(root.stderr, /other than root/);
+    assert.equal(existsSync(build), false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

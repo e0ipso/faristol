@@ -51,8 +51,22 @@
 #include <optional>
 #include <utility>
 
+#ifdef Q_OS_LINUX
 #include <sys/inotify.h>
 #include <unistd.h>
+#elif defined(Q_OS_MACOS)
+// Keeps AssertMacros.h, which CoreServices includes, from defining check(), verify() and require().
+#ifndef __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES
+#define __ASSERT_MACROS_DEFINE_VERSIONS_WITHOUT_UNDERSCORES 0
+#endif
+#include <CoreServices/CoreServices.h>
+#include <chrono>
+#include <condition_variable>
+#include <dispatch/dispatch.h>
+#include <mutex>
+#include <set>
+#include <sys/stat.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -80,6 +94,152 @@ void recordAnnouncement(QAccessibleEvent *event)
     if (previousAccessibilityHandler)
         previousAccessibilityHandler(event);
 }
+
+#ifdef Q_OS_MACOS
+using FileIdentity = std::pair<dev_t, ino_t>;
+
+// The device and inode of a path. A symbolic link at the end of the path is not followed.
+std::optional<FileIdentity> fileIdentity(const QString &path)
+{
+    struct stat status{};
+    if (::lstat(QFile::encodeName(path).constData(), &status) != 0)
+        return std::nullopt;
+    return FileIdentity{status.st_dev, status.st_ino};
+}
+
+// ConnectedFixture::watchSyncCreations on macOS, which has no inotify. The file events of FSEvents
+// name each file that is created in a directory or renamed into it, also a file that is removed
+// again at once. One stream watches the folder of the disposable sync folders. FSEvents reports
+// events in order, so a marker file written in that folder shows when every earlier event is in.
+class SyncCreationWatch
+{
+public:
+    SyncCreationWatch(const QString &root, const QString &directory, bool renamedInto)
+        : rootPath(QDir(root).canonicalPath())
+        , rootId(fileIdentity(rootPath))
+        , directoryId(fileIdentity(directory))
+        , replacement(renamedInto)
+    {
+        if (!rootId || !directoryId)
+            qFatal("Could not watch a disposable sync folder");
+        const auto watched = CFStringCreateWithFileSystemRepresentation(kCFAllocatorDefault, QFile::encodeName(rootPath).constData());
+        const void *watchedPaths[] = {watched};
+        const auto pathList = CFArrayCreate(kCFAllocatorDefault, watchedPaths, 1, &kCFTypeArrayCallBacks);
+        FSEventStreamContext context{0, this, nullptr, nullptr, nullptr};
+        const FSEventStreamCreateFlags streamFlags =
+            kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer;
+        stream = FSEventStreamCreate(kCFAllocatorDefault, &SyncCreationWatch::received, &context, pathList, kFSEventStreamEventIdSinceNow, 0, streamFlags);
+        CFRelease(pathList);
+        CFRelease(watched);
+        queue = dispatch_queue_create("com.canpicasoft.faristol.sync-creations", DISPATCH_QUEUE_SERIAL);
+        if (!stream || !queue)
+            qFatal("Could not watch a disposable sync folder");
+        FSEventStreamSetDispatchQueue(stream, queue);
+        if (!FSEventStreamStart(stream))
+            qFatal("Could not watch a disposable sync folder");
+        // The stream is live once it reports a change.
+        settle();
+    }
+
+    ~SyncCreationWatch()
+    {
+        FSEventStreamStop(stream);
+        FSEventStreamInvalidate(stream);
+        FSEventStreamRelease(stream);
+        // Waits for a callback that is still running.
+        dispatch_sync_f(queue, nullptr, [](void *) { });
+        dispatch_release(queue);
+    }
+
+    Q_DISABLE_COPY_MOVE(SyncCreationWatch)
+
+    // The names of the files created in the directory, or renamed into it, until now, in order.
+    QStringList creations()
+    {
+        settle();
+        const std::lock_guard lock(mutex);
+        return names;
+    }
+
+private:
+    // Writes a marker file in the root folder and waits until FSEvents reports it.
+    void settle()
+    {
+        const auto marker = u".sync-creations-"_s + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        {
+            const std::lock_guard lock(mutex);
+            pendingMarker = marker;
+        }
+        QFile file(QDir(rootPath).filePath(marker));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            qFatal("Could not write a marker file next to the disposable sync folders");
+        file.close();
+        std::unique_lock lock(mutex);
+        const bool delivered = markerReported.wait_for(lock, std::chrono::seconds(30), [this] {
+            return pendingMarker.isEmpty();
+        });
+        lock.unlock();
+        file.remove();
+        if (!delivered)
+            qFatal("FSEvents did not report the changes in the disposable sync folders");
+    }
+
+    static void received(ConstFSEventStreamRef, void *watch, size_t count, void *events, const FSEventStreamEventFlags flags[], const FSEventStreamEventId[])
+    {
+        static_cast<SyncCreationWatch *>(watch)->record(static_cast<CFArrayRef>(events), count, flags);
+    }
+
+    // Runs on the dispatch queue. Each event is a dictionary with the path and the inode.
+    void record(CFArrayRef events, size_t count, const FSEventStreamEventFlags flags[])
+    {
+        const std::lock_guard lock(mutex);
+        for (size_t i = 0; i < count; ++i) {
+            const auto event = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(events, static_cast<CFIndex>(i)));
+            const auto pathValue = static_cast<CFStringRef>(CFDictionaryGetValue(event, kFSEventStreamEventExtendedDataPathKey));
+            const auto inodeValue = static_cast<CFNumberRef>(CFDictionaryGetValue(event, kFSEventStreamEventExtendedFileIDKey));
+            if (flags[i] & (kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped))
+                qWarning("FSEvents dropped events in the disposable sync folders");
+            if (!pathValue)
+                continue;
+            const QFileInfo file(QString::fromCFString(pathValue));
+            const auto parent = fileIdentity(file.path());
+            if (parent == rootId && !pendingMarker.isEmpty() && file.fileName() == pendingMarker) {
+                pendingMarker.clear();
+                markerReported.notify_all();
+                continue;
+            }
+            SInt64 inode = 0;
+            if (parent != directoryId || !inodeValue || !CFNumberGetValue(inodeValue, kCFNumberSInt64Type, &inode))
+                continue;
+            // FSEvents marks both ends of a rename. The end that inotify reports as IN_MOVED_TO is the
+            // path that has the renamed file now, so a file that is renamed into the directory and
+            // replaced again before syncCreations is not listed. Every creation is IN_CREATE.
+            bool wanted = false;
+            if (replacement) {
+                const auto current = fileIdentity(file.filePath());
+                wanted = (flags[i] & kFSEventStreamEventFlagItemRenamed) != 0 && current && current->second == static_cast<ino_t>(inode);
+            } else {
+                wanted = (flags[i] & kFSEventStreamEventFlagItemCreated) != 0;
+            }
+            // FSEvents may report one file in more than one event.
+            if (wanted && reported.emplace(file.fileName(), inode).second)
+                names.append(file.fileName());
+        }
+    }
+
+    const QString rootPath;
+    const std::optional<FileIdentity> rootId;
+    const std::optional<FileIdentity> directoryId;
+    const bool replacement;
+    FSEventStreamRef stream = nullptr;
+    dispatch_queue_t queue = nullptr;
+    std::mutex mutex;
+    std::condition_variable markerReported;
+    QString pendingMarker;
+    QStringList names;
+    std::set<std::pair<QString, SInt64>> reported;
+};
+#endif
 } // namespace
 
 class ConnectedFixture : public QObject
@@ -947,23 +1107,32 @@ public:
     }
 
     // Records the names of the files that are created in a directory of a disposable sync folder
-    // (Linux inotify), until syncCreations reads them. A failed save removes its temporary file,
-    // so this is how a test learns the ID of a note that Faristol tried to write.
+    // (inotify on Linux, FSEvents on macOS), until syncCreations reads them. A failed save removes
+    // its temporary file, so this is how a test learns the ID of a note that Faristol tried to write.
     Q_INVOKABLE void watchSyncCreations(const QString &folder, const QString &name, bool replacement = false)
     {
         if (!QDir(syncFolders.path()).relativeFilePath(folder).startsWith(u"sync-"_s))
             qFatal("Only disposable sync folders are watched");
         stopWatchingSyncCreations();
+#ifdef Q_OS_LINUX
         creationWatch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
         const auto mask = replacement ? IN_MOVED_TO : IN_CREATE;
         if (creationWatch < 0 || inotify_add_watch(creationWatch, QFile::encodeName(QDir(folder).filePath(name)).constData(), mask) < 0)
             qFatal("Could not watch a disposable sync folder");
+#elif defined(Q_OS_MACOS)
+        creationWatch = std::make_unique<SyncCreationWatch>(syncFolders.path(), QDir(folder).filePath(name), replacement);
+#else
+        Q_UNUSED(name)
+        Q_UNUSED(replacement)
+        qFatal("Watching a sync folder needs inotify (Linux) or FSEvents (macOS)");
+#endif
     }
 
     // The names of the files created since watchSyncCreations, in order. Stops the watch.
     Q_INVOKABLE QStringList syncCreations()
     {
         QStringList names;
+#ifdef Q_OS_LINUX
         alignas(inotify_event) char buffer[4096];
         ssize_t length = 0;
         while (creationWatch >= 0 && (length = ::read(creationWatch, buffer, sizeof buffer)) > 0) {
@@ -974,6 +1143,10 @@ public:
                 offset += static_cast<ssize_t>(sizeof(inotify_event) + event->len);
             }
         }
+#elif defined(Q_OS_MACOS)
+        if (creationWatch)
+            names = creationWatch->creations();
+#endif
         stopWatchingSyncCreations();
         return names;
     }
@@ -1627,14 +1800,23 @@ private:
     QTemporaryDir largeFiles;
     QMap<QString, QJsonObject> largeAttachments;
     QMap<QString, QString> largePaths;
+#ifdef Q_OS_LINUX
     // The inotify descriptor of watchSyncCreations, or -1.
     int creationWatch = -1;
+#elif defined(Q_OS_MACOS)
+    // The FSEvents watch of watchSyncCreations, or null.
+    std::unique_ptr<SyncCreationWatch> creationWatch;
+#endif
 
     void stopWatchingSyncCreations()
     {
+#ifdef Q_OS_LINUX
         if (creationWatch >= 0)
             ::close(creationWatch);
         creationWatch = -1;
+#elif defined(Q_OS_MACOS)
+        creationWatch.reset();
+#endif
     }
 };
 

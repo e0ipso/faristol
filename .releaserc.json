@@ -114,6 +114,10 @@
             "label": "Faristol Flatpak for KDE Plasma (x86_64)"
           },
           {
+            "path": "out/release/*.dmg",
+            "label": "Faristol disk image for macOS (Apple silicon, arm64)"
+          },
+          {
             "path": "out/release/SHA256SUMS",
             "label": "SHA-256 checksums"
           }

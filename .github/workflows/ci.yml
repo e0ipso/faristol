@@ -323,6 +323,96 @@ jobs:
           retention-days: 3
           overwrite: true
 
+  # Builds the candidate version for macOS on Apple silicon with the Qt and KDE Frameworks of a
+  # KDE Craft root (packaging/macos/craft.sh), runs ctest without the benchmark as the runner user
+  # (packaging/macos/ci-build.sh), and makes and checks the disk image (packaging/macos/make-dmg.sh).
+  # The Craft root comes from KDE's binary cache. It is cached here and changes only with the
+  # committed Craft settings, package list and setup script.
+  macos:
+    needs: select
+    # On a pull request analyze-release is skipped, and a job without its own condition is
+    # skipped with it.
+    if: "!cancelled() && needs.select.result == 'success'"
+    runs-on: macos-latest
+    # Enough for a cold Craft root that must build packages missing from KDE's binary cache.
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.select.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Craft needs Python 3.11 or later.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # The Craft root has absolute paths, so it is always at the same path.
+      - id: restore-craft
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/craft
+          key: craft-macos-arm64-${{ hashFiles('packaging/macos/CraftSettings.ini', 'packaging/macos/craft-packages.txt', 'packaging/macos/craft.sh') }}
+      - name: Set up the Craft root
+        run: packaging/macos/craft.sh --root "$RUNNER_TEMP/craft"
+      # Saved before the build, so a failed build still keeps a cold setup.
+      - if: steps.restore-craft.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/craft
+          key: ${{ steps.restore-craft.outputs.cache-primary-key }}
+
+      - name: Build and test
+        env:
+          CTEST_PARALLEL_LEVEL: '2'
+        run: >-
+          packaging/macos/ci-build.sh --craft-root "$RUNNER_TEMP/craft/macos-clang-arm64" --version "$VERSION"
+          --build-dir "$RUNNER_TEMP/build"
+      # Without every Apple secret, the image is not signed or notarized, and the step logs that.
+      - name: Make and check the disk image
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: >-
+          packaging/macos/make-dmg.sh --app "$RUNNER_TEMP/build/bin/Faristol.app" --version "$VERSION"
+          --craft-root "$RUNNER_TEMP/craft/macos-clang-arm64" --out-dir "$RUNNER_TEMP/dmg"
+
+      # Runs that publish nothing, such as pull requests, keep the image for review.
+      - if: needs.select.outputs.publish != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faristol-macos-dmg
+          path: ${{ runner.temp }}/dmg/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+      - if: needs.select.outputs.publish == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Record the checked disk image
+        if: needs.select.outputs.publish == 'true'
+        run: |
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$GITHUB_SHA"
+          node packaging/ci/packages.mjs record --format dmg --version "$VERSION" \
+            --file "$RUNNER_TEMP/dmg/faristol-$VERSION-arm64.dmg" --revision "$revision" \
+            --run-id "$GITHUB_RUN_ID" > "$RUNNER_TEMP/dmg/dmg.json"
+      - if: needs.select.outputs.publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faristol-release-dmg
+          path: ${{ runner.temp }}/dmg/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
   # The next release version, from the commit-analyzer rules in .releaserc.json and the vX.Y.Z
   # tags. It needs no token: semantic-release runs only in the release job.
   analyze-release:
@@ -349,13 +439,14 @@ jobs:
           version="$(node packaging/ci/next-release.mjs)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # Only a main push whose tests, package legs and Flatpak bundle all pass, and whose commits call
-  # for a release, gets here. It is the only job with write access. semantic-release tags vX.Y.Z,
-  # commits CHANGELOG.md and the package.json version as chore(release), and publishes a GitHub
-  # release with the notes, checked packages and their checksums.
+  # Only a main push whose tests, package legs, Flatpak bundle and macOS disk image all pass, and
+  # whose commits call for a release, gets here. It is the only job with write access.
+  # semantic-release tags vX.Y.Z, commits CHANGELOG.md and the package.json version as
+  # chore(release), and publishes a GitHub release with the notes, checked packages and their
+  # checksums.
   release:
-    needs: [test, select, package, flatpak]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.select.outputs.publish == 'true' && needs.package.result == 'success' && needs.flatpak.result == 'success'
+    needs: [test, select, package, flatpak, macos]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.select.outputs.publish == 'true' && needs.package.result == 'success' && needs.flatpak.result == 'success' && needs.macos.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:

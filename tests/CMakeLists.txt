@@ -48,6 +48,10 @@ target_compile_definitions(faristol-connected-tests PRIVATE FARISTOL_ATTACHMENTS
     FARISTOL_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word")
 target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Widgets Qt6::Sql faristol-desktop-library faristol-markdownplugin)
 faristol_link_dbus(faristol-connected-tests)
+# On macOS, watchSyncCreations reads file events from FSEvents, part of CoreServices.
+if(APPLE)
+    target_link_libraries(faristol-connected-tests PRIVATE "-framework CoreServices")
+endif()
 # The runners link the Markdown editor's static QML module. Distribution Qt builds find their
 # shared QML plugins at run time, as the app does.
 get_target_property(qt_library_type Qt6::Core TYPE)
