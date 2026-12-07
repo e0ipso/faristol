@@ -3884,6 +3884,9 @@ C.ApplicationWindow {
                             canTrash:win.canTrash
                             trashReason:win.notebookTrashReason
                             refreshingIcons:win.refreshingIcons
+                            // A sidebar note dropped on a notebook row moves there, by the Move dialog's rules.
+                            canDropNote:(noteId, notebookId) => win.canMoveNoteTo(win.notes.get(noteId), notebookId)
+                            onNoteMoveRequested: (noteId, notebookId) => win.moveNote(win.notes.get(noteId), notebookId)
                             onNotebookActivated: notebookId => win.pickFromSidebar(() => win.openBook(win.bookById(notebookId)))
                             onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)

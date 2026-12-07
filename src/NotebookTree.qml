@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Controls as C
 import QtQuick.Layouts
 import org.kde.kirigami as K
+import "NoteLink.js" as NoteLink
 import "NotebookTreeRows.js" as NotebookTreeRows
 
 C.ScrollView {
@@ -20,6 +21,9 @@ C.ScrollView {
     property bool canTrash: false
     property string trashReason: ""
     property bool refreshingIcons: false
+    // Whether a note dragged from a note list (NoteDragSource) can move into a notebook now:
+    // a function (noteId, notebookId) => bool. Without it, the rows refuse note drags.
+    property var canDropNote: null
     readonly property alias navigationFocus: view.activeFocus
     // The index of the cursor row among the visible rows, or -1.
     readonly property alias cursorIndex: view.currentIndex
@@ -28,6 +32,8 @@ C.ScrollView {
     signal newNotebookRequested(string notebookId)
     signal newNoteRequested(string notebookId)
     signal trashNotebookRequested(string notebookId)
+    // A note was dropped on the row of a notebook that canDropNote accepts.
+    signal noteMoveRequested(string noteId, string notebookId)
 
     property var expandedIds: new Set()
     property string cursorId: ""
@@ -118,6 +124,16 @@ C.ScrollView {
 
     function icon(name) {
         return refreshingIcons ? "" : name
+    }
+
+    // The note that the drag or drop `event` carries, {id, title}, when the row of `notebookId`
+    // can take it as a move, or null.
+    function droppableNote(event, notebookId) {
+        const accepts = canDropNote
+        if (typeof accepts !== "function" || !(event.supportedActions & Qt.MoveAction))
+            return null
+        const note = NoteLink.parse(event.getDataAsString(NoteLink.mimeType))
+        return note && accepts(note.id, notebookId) ? note : null
     }
 
     function openContextMenu(row, item, x, y, focusReason) {
@@ -240,10 +256,42 @@ C.ScrollView {
             required property int index
             width: view.width
             height: controls.implicitHeight
+            // Whether a note that can move here is dragged over the row.
+            property bool noteDropTarget: false
+
+            // A pooled or reused row never keeps the drop state of the drag that it last showed.
+            ListView.onPooled: row.noteDropTarget = false
+            ListView.onReused: row.noteDropTarget = false
 
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 onTapped: point => tree.openContextMenu(row.modelData, row, point.position.x, point.position.y, Qt.MouseFocusReason)
+            }
+
+            // Takes a note dragged from a note list as a move to this notebook (issue #19). The
+            // editor takes the same drag as a copy (a link), which the drag source proposes.
+            DropArea {
+                objectName: "notebookTreeNoteDrop"
+                anchors.fill: parent
+                keys: [NoteLink.mimeType]
+                onEntered: drag => {
+                    row.noteDropTarget = !!tree.droppableNote(drag, row.modelData.id)
+                    if (row.noteDropTarget)
+                        drag.accept(Qt.MoveAction)
+                    else
+                        drag.accepted = false
+                }
+                onExited: row.noteDropTarget = false
+                onDropped: drop => {
+                    row.noteDropTarget = false
+                    const note = tree.droppableNote(drop, row.modelData.id)
+                    if (!note) {
+                        drop.accepted = false
+                        return
+                    }
+                    drop.accept(Qt.MoveAction)
+                    tree.noteMoveRequested(note.id, row.modelData.id)
+                }
             }
 
             RowLayout {
@@ -306,6 +354,17 @@ C.ScrollView {
                             color: !entry.enabled ? K.Theme.disabledTextColor
                                                   : entry.highlighted ? K.Theme.highlightedTextColor : K.Theme.textColor
                         }
+                    }
+                    // The notebook that a dragged note moves to on a drop, drawn under the label.
+                    Rectangle {
+                        objectName: "notebookTreeDropHighlight"
+                        anchors.fill: parent
+                        z: -1
+                        visible: row.noteDropTarget
+                        color: Qt.alpha(K.Theme.highlightColor, 0.25)
+                        radius: K.Units.cornerRadius
+                        border.color: K.Theme.highlightColor
+                        border.width: Math.max(1, K.Units.smallSpacing / 2)
                     }
                     Rectangle {
                         anchors.fill: parent
