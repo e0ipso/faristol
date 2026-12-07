@@ -1,3 +1,9 @@
+## [0.8.1](https://github.com/e0ipso/faristol/compare/v0.8.0...v0.8.1) (2026-12-07)
+
+### Bug Fixes
+
+* **ui:** keep focus that a control takes before a queued focus move ([de0f25b](https://github.com/e0ipso/faristol/commit/de0f25b229033140312bee89c19ccd00942bfc3d))
+
 ## [0.8.0](https://github.com/e0ipso/faristol/compare/v0.7.0...v0.8.0) (2026-12-07)
 
 ### Features
