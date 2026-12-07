@@ -1,0 +1,89 @@
+# The Breeze icons that builds without a freedesktop icon theme (macOS) compile into Faristol, one
+# icon name per line. Linux uses the system icon theme and does not read this file.
+#
+# To update: add each icon name that src/ asks for (icon.name, iconName, Kirigami Icon source,
+# QIcon::fromTheme), then run `ctest --preset dev -R 'faristol\.breeze-icons$'`. The test names the
+# QML icons that are missing here, and fails when a listed icon is not in the Breeze theme.
+# A name that Breeze does not have (folder-home) falls back to a shorter listed name (folder), as Qt
+# does, so it is not listed.
+
+# src/*.qml
+application-vnd.openxmlformats-officedocument.wordprocessingml.document
+audio-volume-high
+audio-volume-muted
+checkbox
+code-context
+configure
+dialog-cancel
+dialog-close
+dialog-ok-apply
+document-edit
+document-export
+document-import
+document-new
+document-open
+document-open-folder
+document-preview
+document-save
+edit-copy
+edit-delete
+edit-move
+edit-none
+edit-reset
+edit-undo
+folder
+folder-new
+folder-open
+folder-sync
+format-list-ordered
+format-list-unordered
+format-text-bold
+format-text-code
+format-text-italic
+format-text-uppercase
+games-config-background
+go-down-search
+go-down-symbolic
+go-next
+go-next-symbolic
+go-previous
+go-previous-symbolic
+go-up
+go-up-search
+image-missing
+insert-link
+list-add
+media-playback-pause
+media-playback-start
+media-playback-stop
+network-connect
+network-disconnect
+network-server
+overflow-menu
+remove-link
+search
+sidebar-collapse-left-symbolic
+sidebar-expand-left-symbolic
+text-markdown
+text-x-generic
+unknown
+user-trash
+view-list-tree
+view-refresh
+
+# src/Library.cpp: the attachment icon when the MIME type is unknown. Other attachment types show
+# their MIME type icon, or "unknown" when this list does not have it.
+application-octet-stream
+
+# Kirigami and kirigami-addons controls that Faristol uses ask for these themselves.
+# SearchField:
+edit-clear-locationbar-ltr
+edit-clear-locationbar-rtl
+# InlineMessage (with dialog-close):
+emblem-error
+emblem-information
+emblem-success
+emblem-warning
+# FormCard.FormButtonDelegate:
+arrow-left-symbolic
+arrow-right-symbolic

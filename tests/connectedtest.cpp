@@ -940,23 +940,6 @@ public:
         writeLargeFile(attachments.value(fixtureId), QDir(folder).filePath(u".resource/"_s + id), size);
     }
 
-    // Resets the peak resident memory of this process (Linux /proc/self/clear_refs) and returns the
-    // resident memory now, in KiB, or -1 when the system does not report it.
-    Q_INVOKABLE double resetPeakMemory() const
-    {
-        QFile clear(u"/proc/self/clear_refs"_s);
-        if (!clear.open(QIODevice::WriteOnly) || clear.write("5") != 1)
-            return -1;
-        clear.close();
-        return memoryStatus("VmRSS:");
-    }
-
-    // The peak resident memory since resetPeakMemory, in KiB, or -1.
-    Q_INVOKABLE double peakMemory() const
-    {
-        return memoryStatus("VmHWM:");
-    }
-
     ~ConnectedFixture() override
     {
         stopWatchingSyncCreations();
@@ -1078,18 +1061,6 @@ private:
         const auto start = source.readAll();
         if (out.write(start) != start.size() || !out.resize(size))
             qFatal("Could not write a large fixture attachment");
-    }
-
-    static double memoryStatus(const QByteArray &key)
-    {
-        QFile status(u"/proc/self/status"_s);
-        if (!status.open(QIODevice::ReadOnly))
-            return -1;
-        for (const auto &line : status.readAll().split('\n')) {
-            if (line.startsWith(key))
-                return line.mid(key.size()).trimmed().split(' ').first().toDouble();
-        }
-        return -1;
     }
 
     // Sends a file in parts of at most 1 MiB, with at most 2 MiB waiting in the socket.

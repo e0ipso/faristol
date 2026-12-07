@@ -75,8 +75,14 @@ add_test(NAME faristol.scratchpad COMMAND faristol-connected-tests -input "${CMA
 add_test(NAME faristol.import COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_import.qml")
 add_test(NAME faristol.formcard COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_formcard.qml")
 add_test(NAME faristol.startup COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_startup.qml")
+# The style that the app sets when none is given (main.cpp).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(faristol_test_style org.kde.desktop)
+else()
+    set(faristol_test_style Fusion)
+endif()
 set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${faristol_test_style}")
 # These suites open Main.qml. A binding loop there may show while a test file loads, before
 # QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
 set_tests_properties(faristol.connected-reader faristol.notebook-navigation faristol.search faristol.connection-actions
@@ -117,6 +123,13 @@ add_test(NAME faristol.version COMMAND "${CMAKE_COMMAND}" -DFARISTOL_SOURCE_DIR=
     -DFARISTOL_BINARY_DIR=${PROJECT_BINARY_DIR} -DFARISTOL_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/faristol-version
     -DFARISTOL_BUILT_VERSION=${FARISTOL_RESOLVED_VERSION} -DFARISTOL_OVERRIDE=${FARISTOL_VERSION} -DFARISTOL_METAINFO=${faristol_metainfo}
     -P "${PROJECT_SOURCE_DIR}/cmake/FaristolVersionTest.cmake")
+# Builds without a freedesktop icon theme bundle the Breeze icons in data/macos/breeze-icons.txt.
+# The list must cover the icons that the QML asks for, and the Breeze theme found here must have them.
+include("${PROJECT_SOURCE_DIR}/cmake/FaristolBreezeIcons.cmake")
+faristol_find_breeze_icons()
+add_test(NAME faristol.breeze-icons COMMAND "${CMAKE_COMMAND}" -DFARISTOL_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+    -DFARISTOL_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/faristol-breeze-icons -DFARISTOL_BREEZE_ICONS_DIR=${FARISTOL_BREEZE_ICONS_DIR}
+    -P "${PROJECT_SOURCE_DIR}/cmake/FaristolBreezeIconsTest.cmake")
 find_program(DESKTOP_FILE_VALIDATE desktop-file-validate)
 if(DESKTOP_FILE_VALIDATE)
     add_test(NAME faristol.desktop-entry COMMAND "${DESKTOP_FILE_VALIDATE}"

@@ -145,3 +145,28 @@ qt_add_qml_module(faristol
         NotebookTreeRows.js
         StartupProgress.qml
 )
+
+# Without a freedesktop icon theme (macOS), the app carries the Breeze icons that it shows, as the
+# "breeze" theme under :/icons, and its own icon. main.cpp selects them. Linux uses the system theme.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include("${PROJECT_SOURCE_DIR}/cmake/FaristolBreezeIcons.cmake")
+    faristol_find_breeze_icons()
+    set(faristol_breeze_list "${PROJECT_SOURCE_DIR}/data/macos/breeze-icons.txt")
+    set(faristol_breeze_dir "${CMAKE_CURRENT_BINARY_DIR}/breeze-icons")
+    faristol_stage_breeze_icons(faristol_breeze_files
+        LIST "${faristol_breeze_list}"
+        ICONS_DIR "${FARISTOL_BREEZE_ICONS_DIR}"
+        OUTPUT_DIR "${faristol_breeze_dir}"
+    )
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${faristol_breeze_list}")
+    qt_add_resources(faristol "faristol_breeze_icons"
+        PREFIX "/icons/breeze"
+        BASE "${faristol_breeze_dir}"
+        FILES ${faristol_breeze_files}
+    )
+    qt_add_resources(faristol "faristol_app_icon"
+        PREFIX "/faristol/icons"
+        BASE "${PROJECT_SOURCE_DIR}/data"
+        FILES "${PROJECT_SOURCE_DIR}/data/com.canpicasoft.faristol.svg"
+    )
+endif()
