@@ -83,6 +83,8 @@ C.ApplicationWindow {
     property string lastReadId: ""
     // The resumePrefs key of the open library, or "" when its Resume is not stored.
     property string resumeKey: ""
+    // The focused item when restoreFocus queued its move (see focusTakenSince).
+    property Item restoreFocusOrigin: null
     // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
     // service), "scratchpad", or "fixture" (rows that only tests inject).
     // `library` routes loading, search indexing and saving to the active source.
@@ -1110,8 +1112,34 @@ C.ApplicationWindow {
     // visible item: "view" after notebook navigation, "search" after search closes and
     // "reader" after a draft closes. Focus moves after the event, when the new view has its
     // items and a closing popup has returned its own focus.
+    // A control that takes the focus before the move runs keeps it (see focusTakenSince).
     function restoreFocus(target) {
-        Qt.callLater(focusTarget, target)
+        restoreFocusOrigin = activeFocusItem
+        Qt.callLater(restoreQueuedFocus, target)
+    }
+    function restoreQueuedFocus(target) {
+        const origin = restoreFocusOrigin
+        restoreFocusOrigin = null
+        if (!focusTakenSince(origin))
+            focusTarget(target)
+    }
+    // Runs the focus move `move` after the event, as a dialog that gives the focus back when it
+    // has closed does, unless a control takes the focus first.
+    function queueFocusMove(move) {
+        const origin = activeFocusItem
+        Qt.callLater(() => {
+            if (!focusTakenSince(origin))
+                move()
+        })
+    }
+    // Whether a shown control took the focus from `origin`, which is still shown, after a focus
+    // move was queued there. A click, a key or another dialog put the focus there on purpose, so
+    // the queued move must not take it away. Focus that fell back to the window, because
+    // `origin` was hidden or destroyed or a closing popup gave it back, is not taken.
+    function focusTakenSince(origin) {
+        const focused = activeFocusItem
+        return !!origin && focused !== origin && shown(origin)
+            && !!focused?.parent && focused !== contentItem && shown(focused)
     }
     function focusTarget(target) {
         if (editing || searchActive || discard.visible || connection.visible)
@@ -5394,7 +5422,7 @@ C.ApplicationWindow {
             win.confirm(qsTr("Notebook created"))
         }
         onOpened:notebookName.forceActiveFocus()
-        onClosed:Qt.callLater(() => {
+        onClosed:win.queueFocusMove(() => {
             if (returnFocus?.visible)
                 returnFocus.forceActiveFocus(Qt.OtherFocusReason)
         })
@@ -5575,7 +5603,7 @@ C.ApplicationWindow {
             title:qsTr("Choose a notebook cover image")
             nameFilters:[qsTr("Images (*.png *.jpg *.jpeg *.webp)"), qsTr("All files (*)")]
             onAccepted:coverPicker.importImage(selectedFile)
-            onRejected:Qt.callLater(() => {
+            onRejected:win.queueFocusMove(() => {
                 if (coverPicker.opened)
                     importCoverButton.forceActiveFocus(Qt.TabFocusReason)
             })
@@ -5947,7 +5975,7 @@ C.ApplicationWindow {
             requestId = ""
             // After a trash, the navigation and the Undo message place the focus.
             if (!confirmed)
-                Qt.callLater(() => {
+                win.queueFocusMove(() => {
                     if (returnFocus?.visible)
                         returnFocus.forceActiveFocus(Qt.OtherFocusReason)
                     else
@@ -6061,7 +6089,7 @@ C.ApplicationWindow {
         onOpened:moveNotePicker.forceActiveFocus(Qt.TabFocusReason)
         onClosed:{
             // A successful move places the focus again once its result arrives (focusAfterMove).
-            Qt.callLater(() => {
+            win.queueFocusMove(() => {
                 if (returnFocus?.visible)
                     returnFocus.forceActiveFocus(Qt.OtherFocusReason)
                 else
