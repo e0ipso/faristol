@@ -305,10 +305,10 @@ Task 03 depends on task 02 because both build in the same `build/dev` directory,
 **Parallel Tasks:**
 - ✔️ Task 05: Trash entry points and their states (depends on: 04)
 
-### Phase 6: Tests and docs
+### ✅ Phase 6: Tests and docs
 **Parallel Tasks:**
-- Task 06: QML tests for trash in the UI (depends on: 05)
-- Task 07: Document Move to Trash in the README (depends on: 05)
+- ✔️ Task 06: QML tests for trash in the UI (depends on: 05)
+- ✔️ Task 07: Document Move to Trash in the README (depends on: 05)
 
 ### Post-phase Actions
 
