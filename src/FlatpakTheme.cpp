@@ -12,6 +12,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusVariant>
+#include <QDir>
 #include <QEvent>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -32,6 +33,24 @@ const auto kdeSettings = u"org.kde.kdeglobals."_s;
 bool paletteGroup(const QString &group)
 {
     return group.startsWith(u"Colors:"_s) || group.startsWith(u"ColorEffects:"_s) || group == u"WM"_s || group == u"KDE"_s;
+}
+
+// Flatpak shares $XDG_RUNTIME_DIR/app/$FLATPAK_ID with the host at the same path.
+// KWin reads KDE_COLOR_SCHEME_PATH on the host to color the window decoration,
+// so a snapshot in the sandbox /tmp gives the title bar fallback colors.
+std::unique_ptr<QTemporaryDir> createPaletteSnapshot()
+{
+    const auto runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    const auto appId = qEnvironmentVariable("FLATPAK_ID");
+    if (QDir::isAbsolutePath(runtime) && !appId.isEmpty() && !appId.contains(u'/')) {
+        const QDir shared(runtime + u"/app/"_s + appId);
+        if (shared.exists()) {
+            auto snapshot = std::make_unique<QTemporaryDir>(shared.filePath(u"palette-XXXXXX"_s));
+            if (snapshot->isValid())
+                return snapshot;
+        }
+    }
+    return std::make_unique<QTemporaryDir>();
 }
 
 class FlatpakTheme final : public QObject
@@ -101,7 +120,7 @@ private:
         if (!colors.value(u"Colors:View"_s).contains(u"BackgroundNormal"_s) || colors == activeColors)
             return;
 
-        auto snapshot = std::make_unique<QTemporaryDir>();
+        auto snapshot = createPaletteSnapshot();
         if (!snapshot->isValid())
             return;
         const auto path = snapshot->filePath(u"palette.colors"_s);
@@ -116,7 +135,8 @@ private:
             return;
 
         // Plasma replaces kdeglobals atomically and the Flatpak mount keeps the old file.
-        // Give KColorScheme and the desktop style the same settings as the Qt palette.
+        // Give KColorScheme, the desktop style and the KWin decoration the same settings as the Qt palette.
+        // A new path on each change makes KWin reload it; replacing the snapshot removes the old directory.
         application.setProperty("KDE_COLOR_SCHEME_PATH", path);
         paletteSnapshot = std::move(snapshot);
         activeColors = std::move(colors);
