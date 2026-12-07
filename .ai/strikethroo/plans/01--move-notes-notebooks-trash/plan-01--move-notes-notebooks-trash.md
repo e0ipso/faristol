@@ -301,9 +301,9 @@ Task 03 depends on task 02 because both build in the same `build/dev` directory,
 **Parallel Tasks:**
 - ✔️ Task 04: Navigation and state cleanup after a trash (depends on: 03)
 
-### Phase 5: Entry points
+### ✅ Phase 5: Entry points
 **Parallel Tasks:**
-- Task 05: Trash entry points and their states (depends on: 04)
+- ✔️ Task 05: Trash entry points and their states (depends on: 04)
 
 ### Phase 6: Tests and docs
 **Parallel Tasks:**

@@ -1,3 +1,4 @@
+#include "Api.h"
 #include "FaristolTrashTree.h"
 #include "Library.h"
 #include <QMetaEnum>
@@ -179,9 +180,7 @@ QVariantMap Library::trashInspection(Status status, const LibrarySource::Noteboo
 
     // The pipeline refuses these before it writes anything (docs/api/README.md, "Trash and restore").
     if (notebook && !rows.completeTrashInventory)
-        return block(
-            tr("Joplin's Web Clipper service can leave locked notes out of a notebook, so Faristol cannot move a notebook to the Trash there. "
-               "Move it to the Trash in Joplin."));
+        return block(incompleteInventoryRefusal());
     const auto parent = item.value(u"parent_id"_s).toString();
     if ((!notebook || !parent.isEmpty()) && !tree.livePath(parent))
         return block(trashReason(Status::InvalidState));
@@ -196,6 +195,18 @@ QVariantMap Library::trashInspection(Status status, const LibrarySource::Noteboo
                                      : tr("Faristol cannot move “%1”, which is in this notebook, so it cannot move the notebook.").arg(title));
     }
     return result;
+}
+
+QString Library::incompleteInventoryRefusal()
+{
+    return tr(
+        "Joplin's Web Clipper service can leave locked notes out of a notebook, so Faristol cannot move a notebook to the Trash there. "
+        "Move it to the Trash in Joplin.");
+}
+
+QString Library::notebookTrashRefusal() const
+{
+    return canTrash() && activeSource() == service ? incompleteInventoryRefusal() : QString();
 }
 
 QString Library::trashReason(Status status)

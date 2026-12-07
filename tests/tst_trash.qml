@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import QtTest
 import "../src" as Faristol
 
@@ -13,6 +14,7 @@ TestCase {
     // qmllint disable unqualified
     readonly property var lib: library
     readonly property var fixture: harnessFixture
+    readonly property var scratchFixture: harnessScratchpad
     // qmllint enable unqualified
 
     property var win
@@ -25,12 +27,19 @@ TestCase {
     readonly property string tickets: "2123456789abcdef0123456789abcdef"
     readonly property string visa: "3123456789abcdef0123456789abcdef"
 
+    // Set by a test that writes Scratchpad notes, so cleanup removes them.
+    property bool usedScratchpad: false
+
     function cleanup() {
         fixture.recordAnnouncements(false)
         if (win)
             win.destroy()
         win = null
+        wait(0)
         fixture.clearSettings()
+        if (usedScratchpad)
+            verify(scratchFixture.restartScratchpadFixture(true))
+        usedScratchpad = false
     }
 
     function item(title, body, props) {
@@ -552,5 +561,395 @@ TestCase {
         verify(control("trashUndo").visible)
         verify(!!win.trashOperation)
         verify(win.editing)
+    }
+
+    // Entry points (issue #18): each menu and key reaches win.trashNote or win.trashNotebook.
+
+    readonly property string conflict: "4123456789abcdef0123456789abcdef"
+
+    function windowObject(name) {
+        const found = Array.from(win.contentData).find(entry => entry?.objectName === name)
+        verify(found, "Missing window object: " + name)
+        return found
+    }
+    function overlayOf(content: Item): Item {
+        return content.Controls.Overlay.overlay
+    }
+    function menuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+    // Moves the menu's keyboard highlight to `item` with the arrow keys and triggers it.
+    function chooseWithKeys(menu, item) {
+        for (let step = 0; step <= menu.count && menu.itemAt(menu.currentIndex) !== item; ++step)
+            keyClick(Qt.Key_Down)
+        compare(menu.itemAt(menu.currentIndex), item, item.objectName + " is reachable with the arrow keys")
+        keyClick(Qt.Key_Return)
+        tryCompare(menu, "visible", false)
+    }
+    function clickMenuItem(menu, item) {
+        verify(item.visible && item.enabled, item.objectName)
+        verify(waitForPolish(win))
+        mouseClick(item)
+        tryCompare(menu, "visible", false)
+    }
+    // The shelf cover of the notebook `id`, focused.
+    function focusCover(id) {
+        tryVerify(() => win.onShelf && win.shelfRows.indexOf(id) >= 0)
+        const position = win.shelfRows.indexOf(id)
+        tryVerify(() => win.focusShelfEntry(position))
+        const cover = win.shelfEntry(position)
+        tryCompare(cover, "activeFocus", true)
+        return cover
+    }
+    // The sidebar row of the note `id`, focused.
+    function focusSidebarNote(id) {
+        const index = win.sidebarIndex(id)
+        verify(index >= 0, id)
+        tryVerify(() => win.focusSidebarRow(index))
+        const row = control("sidebarList").itemAtIndex(index).item
+        tryCompare(row, "activeFocus", true)
+        return row
+    }
+    function openTravel(path) {
+        openWindow(path)
+        win.openBook(win.bookById(travel))
+        tryVerify(() => win.book?.id === travel && !win.pending && !win.notebookSidebarDeferred)
+        // The opened notebook moves the focus to its view after the event; let it land first.
+        wait(50)
+    }
+
+    function test_coverMenuFromHeaderButton() {
+        const path = folder()
+        openTravel(path)
+        const gear = control("configureNotebook")
+        tryVerify(() => gear.visible && gear.enabled)
+        verify(waitForPolish(win))
+        mouseClick(gear)
+        const menu = windowObject("coverMenu")
+        tryCompare(menu, "opened", true)
+        const item = menuItem(menu, "trashNotebookCover")
+        compare(item.text, "Move Notebook to Trash…")
+        compare(item.icon.name, "user-trash")
+        compare(item.Accessible.description, "")
+        clickMenuItem(menu, item)
+        const d = dialog()
+        tryCompare(d, "opened", true)
+        compare(d.notebookId, travel)
+        tryCompare(d, "inspecting", false)
+        verify(waitForPolish(win))
+        mouseClick(findChild(d.footer, "trashNotebookConfirm"))
+        tryVerify(() => deletedTime(path, travel) > 0, 10000, win.trashProblem)
+        tryCompare(win, "book", null, 10000)
+    }
+
+    function test_coverMenuFromShelfCover() {
+        const path = folder()
+        openWindow(path)
+        const cover = focusCover(travel)
+        verify(waitForPolish(win))
+        mouseClick(cover, cover.width / 2, cover.height / 2, Qt.RightButton)
+        const menu = windowObject("coverMenu")
+        tryCompare(menu, "opened", true)
+        compare(menu.book.id, travel)
+        chooseWithKeys(menu, menuItem(menu, "trashNotebookCover"))
+        const d = dialog()
+        tryCompare(d, "opened", true)
+        compare(d.notebookId, travel)
+        keyClick(Qt.Key_Escape)
+        tryCompare(d, "visible", false)
+        compare(deletedTime(path, travel), 0)
+        // Cancel gives the focus back to the cover.
+        tryCompare(cover, "activeFocus", true)
+    }
+
+    // The tree menu acts on the right-clicked notebook, not on the open one.
+    function test_treeMenuTrashesRightClickedNotebook() {
+        const path = folder()
+        const spare = "cccccccccccccccccccccccccccccccc"
+        fixture.writeSyncFile(path, spare + ".md", notebook(spare, "Spare", {}))
+        openWindow(path)
+        win.openBook(win.bookById(spare))
+        tryVerify(() => win.book?.id === spare && !win.pending)
+        const tree = control("notebookTree")
+        const list = control("notebookTreeList")
+        tryVerify(() => tree.visibleRows.some(row => row.id === travel))
+        const index = tree.visibleRows.findIndex(row => row.id === travel)
+        tryVerify(() => !!list.itemAtIndex(index))
+        const entry = findChild(list.itemAtIndex(index), "notebookTreeEntry")
+        verify(waitForPolish(win))
+        mouseClick(entry, entry.width / 2, entry.height / 2, Qt.RightButton)
+        const overlay = overlayOf(win.contentItem)
+        let item
+        tryVerify(() => !!(item = findChild(overlay, "treeTrashNotebook")))
+        const menu = item.menu
+        tryCompare(menu, "opened", true)
+        compare(menu.notebookId, travel)
+        compare(item.text, "Move to Trash…")
+        clickMenuItem(menu, item)
+        const d = dialog()
+        tryCompare(d, "opened", true)
+        compare(d.notebookId, travel)
+        tryCompare(d, "inspecting", false)
+        verify(waitForPolish(win))
+        mouseClick(findChild(d.footer, "trashNotebookConfirm"))
+        tryVerify(() => deletedTime(path, travel) > 0, 10000, win.trashProblem)
+        compare(deletedTime(path, spare), 0)
+        compare(win.book.id, spare)
+    }
+
+    // The sidebar note menu opens with the Menu key and with a right click.
+    function test_sidebarNoteMenu() {
+        const path = largerFolder()
+        openTravel(path)
+        focusSidebarNote(tickets)
+        keyClick(Qt.Key_Menu)
+        const menu = windowObject("noteMenu")
+        tryVerify(() => menu.opened && menu.activeFocus)
+        compare(menu.note.id, tickets)
+        verify(menuItem(menu, "noteMenuOpenInJoplin").visible)
+        const trash = menuItem(menu, "noteMenuTrash")
+        compare(trash.text, "Move to Trash")
+        compare(trash.icon.name, "user-trash")
+        chooseWithKeys(menu, trash)
+        tryVerify(() => deletedTime(path, tickets) > 0, 10000, win.trashProblem)
+        tryVerify(() => !win.pending)
+
+        const row = focusSidebarNote(visa)
+        verify(waitForPolish(win))
+        mouseClick(row, row.width / 2, row.height / 2, Qt.RightButton)
+        tryCompare(menu, "opened", true)
+        compare(menu.note.id, visa)
+        clickMenuItem(menu, trash)
+        tryVerify(() => deletedTime(path, visa) > 0, 10000, win.trashProblem)
+    }
+
+    // The shelf Notes list shares the note menu; Shift+F10 opens it.
+    function test_shelfNoteMenu() {
+        const path = folder()
+        openTravel(path)
+        tryVerify(() => win.onShelf && win.contents.count === 1)
+        const position = win.shelfRows.count
+        tryVerify(() => win.focusShelfEntry(position))
+        const row = win.shelfEntry(position)
+        compare(row.record.id, packing)
+        tryCompare(row, "activeFocus", true)
+        keyClick(Qt.Key_F10, Qt.ShiftModifier)
+        const menu = windowObject("noteMenu")
+        tryVerify(() => menu.opened && menu.activeFocus)
+        compare(menu.note.id, packing)
+        keyClick(Qt.Key_Escape)
+        tryCompare(menu, "visible", false)
+
+        verify(waitForPolish(win))
+        mouseClick(row, row.width / 2, row.height / 2, Qt.RightButton)
+        tryCompare(menu, "opened", true)
+        compare(menu.note.id, packing)
+        clickMenuItem(menu, menuItem(menu, "noteMenuTrash"))
+        tryVerify(() => deletedTime(path, packing) > 0, 10000, win.trashProblem)
+    }
+
+    // A right click in the reader opens the note menu; a left drag still selects text.
+    function test_readerRightClickMenu() {
+        const path = folder()
+        openWindow(path)
+        openNote(packing)
+        const body = findChild(control("readerScroll"), "noteBody")
+        verify(body)
+        tryVerify(() => body.visible && body.length > 0)
+        verify(waitForPolish(win))
+        mouseDrag(body, 1, body.height / 2, body.width - 2, 0)
+        tryVerify(() => body.selectedText.length > 0, 5000, "A left drag selects the note text")
+        const menu = windowObject("noteMenu")
+        verify(!menu.visible)
+
+        mouseClick(body, body.width / 4, body.height / 2, Qt.RightButton)
+        tryCompare(menu, "opened", true)
+        compare(menu.note.id, packing)
+        clickMenuItem(menu, menuItem(menu, "noteMenuTrash"))
+        tryVerify(() => deletedTime(path, packing) > 0, 10000, win.trashProblem)
+        tryVerify(() => win.current?.id !== packing)
+    }
+
+    function test_toolbarOverflowTrashesOpenNote() {
+        const path = largerFolder()
+        openTravel(path)
+        openNote(tickets)
+        const overflow = control("toolbarOverflow")
+        tryVerify(() => overflow.visible && overflow.enabled)
+        compare(overflow.icon.name, "overflow-menu")
+        overflow.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        const overlay = overlayOf(win.contentItem)
+        let item
+        tryVerify(() => !!(item = findChild(overlay, "toolbarTrashNote")))
+        const menu = item.menu
+        tryCompare(menu, "opened", true)
+        compare(item.text, "Move to Trash")
+        chooseWithKeys(menu, item)
+        tryVerify(() => deletedTime(path, tickets) > 0, 10000, win.trashProblem)
+        tryVerify(() => !!win.current && win.current.id !== tickets && !win.pending)
+    }
+
+    // The Scratchpad keeps Delete note… and has no overflow Move to Trash.
+    function test_toolbarOverflowHiddenInScratchpad() {
+        openWindow(folder())
+        openNote(packing)
+        verify(control("toolbarOverflow").visible)
+        usedScratchpad = true
+        win.openScratchpad()
+        tryVerify(() => win.inScratchpad)
+        const first = control("writeFirstNote")
+        tryVerify(() => first.visible)
+        win.edit(true)
+        tryCompare(win, "editing", true)
+        control("draftTitle").text = "Scratch"
+        control("draftBody").text = "Draft"
+        win.save()
+        tryVerify(() => !win.editing && win.current?.title === "Scratch", 5000, win.problem)
+        verify(!win.canTrash)
+        verify(control("deleteScratchNote").visible)
+        verify(!control("toolbarOverflow").visible)
+        compare(windowObject("noteMenu").show(win.current, control("readerScroll"), 0, 0), false)
+    }
+
+    // Delete in the sidebar, the tree and the shelf.
+    function test_deleteKeyInLists() {
+        const path = largerFolder()
+        openTravel(path)
+        focusSidebarNote(tickets)
+        keyClick(Qt.Key_Delete)
+        tryVerify(() => deletedTime(path, tickets) > 0, 10000, win.trashProblem)
+        tryVerify(() => !win.pending)
+        // Ctrl+D is not Delete.
+        const next = win.sidebarRows.entry(control("sidebarList").currentIndex).note
+        verify(next)
+        tryVerify(() => win.contains(control("sidebarList"), win.activeFocusItem))
+        keyClick(Qt.Key_D, Qt.ControlModifier)
+        wait(100)
+        compare(deletedTime(path, next.id), 0)
+
+        const tree = control("notebookTree")
+        tryVerify(() => tree.visibleRows.some(row => row.id === archive))
+        verify(tree.focusRow(tree.visibleRows.findIndex(row => row.id === archive)))
+        tryVerify(() => tree.navigationFocus)
+        const d = dialog()
+        keyClick(Qt.Key_Delete)
+        tryCompare(d, "opened", true)
+        compare(d.notebookId, archive)
+        keyClick(Qt.Key_Escape)
+        tryCompare(d, "visible", false)
+        tryVerify(() => tree.navigationFocus)
+
+        win.home()
+        focusCover(travel)
+        keyClick(Qt.Key_Delete)
+        tryCompare(d, "opened", true)
+        compare(d.notebookId, travel)
+        keyClick(Qt.Key_Escape)
+        tryCompare(d, "visible", false)
+        compare(deletedTime(path, travel), 0)
+    }
+
+    // Delete in the editor and the search field deletes text, and the cover picker keeps its
+    // own Delete: nothing moves to the Trash.
+    function test_deleteKeyElsewhereKeepsItems() {
+        const path = folder()
+        openWindow(path)
+        openNote(packing)
+        keyClick(Qt.Key_F2)
+        const editor = control("draftBody")
+        tryCompare(editor, "activeFocus", true)
+        const original = editor.text
+        keyClick(Qt.Key_Home, Qt.ControlModifier)
+        keyClick(Qt.Key_Delete)
+        tryVerify(() => editor.text !== original && editor.text.length === original.length - 1, 5000, editor.text)
+        // While the draft is open, Delete on the note's sidebar row is inert.
+        verify(win.focusSidebarRow(win.sidebarIndex(packing)))
+        keyClick(Qt.Key_Delete)
+        wait(100)
+        verify(win.editing)
+        compare(deletedTime(path, packing), 0)
+        win.cancelEdit()
+        const discard = Array.from(win.contentData).find(entry => entry?.title === "Discard this draft?")
+        tryCompare(discard, "visible", true)
+        discard.discarded()
+        tryCompare(win, "editing", false)
+        compare(deletedTime(path, packing), 0)
+
+        win.home()
+        tryVerify(() => win.onShelf)
+        const field = control("searchField")
+        tryVerify(() => field.visible && field.enabled)
+        field.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_P)
+        keyClick(Qt.Key_A)
+        tryVerify(() => field.text === "pa")
+        keyClick(Qt.Key_Home)
+        keyClick(Qt.Key_Delete)
+        tryCompare(field, "text", "a")
+        win.closeSearch()
+
+        win.home()
+        const cover = focusCover(travel)
+        keyClick(Qt.Key_Menu)
+        const menu = windowObject("coverMenu")
+        tryVerify(() => menu.opened && menu.activeFocus)
+        chooseWithKeys(menu, menuItem(menu, "changeCover"))
+        const picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        keyClick(Qt.Key_Delete)
+        wait(100)
+        verify(!dialog().visible)
+        compare(deletedTime(path, travel), 0)
+        picker.close()
+        tryCompare(picker, "visible", false)
+        compare(cover.modelData.id, travel)
+    }
+
+    // A conflict copy keeps its trash items, disabled, with the reason as a tooltip and as the
+    // accessible description. Delete leaves it alone.
+    function test_conflictCopyCannotMoveToTrash() {
+        const path = folder()
+        const copy = note(conflict, travel, "Packing list (conflict)", "Passport, visa")
+            .replace("is_conflict: 0", "is_conflict: 1")
+        fixture.writeSyncFile(path, conflict + ".md", copy)
+        openTravel(path)
+        win.openNote({id: conflict, parent_id: travel, title: "Packing list (conflict)", updated_time: 0})
+        tryVerify(() => win.current?.id === conflict && !win.pending, 10000, win.problem)
+        compare(Number(win.current.is_conflict), 1)
+        const reason = "This note is a conflict copy. Resolve or delete it in Joplin."
+        compare(win.noteTrashReason(win.current), reason)
+
+        const overflow = control("toolbarOverflow")
+        tryVerify(() => overflow.visible)
+        verify(waitForPolish(win))
+        mouseClick(overflow)
+        const overlay = overlayOf(win.contentItem)
+        let item
+        tryVerify(() => !!(item = findChild(overlay, "toolbarTrashNote")))
+        tryCompare(item.menu, "opened", true)
+        verify(item.visible)
+        verify(!item.enabled)
+        compare(item.Controls.ToolTip.text, reason)
+        compare(item.Accessible.description, reason)
+        item.menu.close()
+        tryCompare(item.menu, "visible", false)
+
+        const body = findChild(control("readerScroll"), "noteBody")
+        tryVerify(() => body.visible && body.length > 0)
+        verify(waitForPolish(win))
+        mouseClick(body, body.width / 4, body.height / 2, Qt.RightButton)
+        const menu = windowObject("noteMenu")
+        tryCompare(menu, "opened", true)
+        const trash = menuItem(menu, "noteMenuTrash")
+        verify(trash.visible)
+        verify(!trash.enabled)
+        compare(trash.Accessible.description, reason)
+        menu.close()
+        tryCompare(menu, "visible", false)
+        verify(!win.trashNoteFromKey(win.current))
+        compare(deletedTime(path, conflict), 0)
     }
 }

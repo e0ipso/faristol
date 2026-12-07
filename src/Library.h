@@ -115,6 +115,9 @@ public:
     // result has `notebooks` (the notebooks inside it), `notes`, and `blockedReason`: why Faristol
     // cannot move it, or empty.
     Q_INVOKABLE QString inspectTrash(bool notebook, const QString &id);
+    // Why no notebook of the open library can move to the trash, or empty. The Web Clipper service
+    // cannot list every note of a notebook, so the pipeline refuses notebook trash there.
+    Q_INVOKABLE QString notebookTrashRefusal() const;
     // The text that tells the person why a trash or restore ended with `status`; empty for Confirmed.
     static QString trashReason(LibrarySource::WriteStatus status);
 
@@ -216,6 +219,7 @@ private:
     LibrarySource::StillCurrent stillCurrent(quint64 libraryId) const;
     void changeTrash(quint64 libraryId, const QString &requestId, TrashRequest request, const QString &title);
     void finishTrash(const QString &requestId, const TrashRequest &request, const QString &title, const ApiWriteResult &result);
+    static QString incompleteInventoryRefusal();
     static QVariantMap trashInspection(LibrarySource::WriteStatus status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id);
 
     void connectPresentation();

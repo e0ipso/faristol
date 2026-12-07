@@ -2098,6 +2098,52 @@ C.ApplicationWindow {
             return
         trashNotebookDialog.choose(notebook)
     }
+    // Why the note row `note` cannot move to the Trash, or "" when it can. The rules are those of
+    // FaristolTrashTree::writable, which refuses these notes before anything is written.
+    function noteTrashReason(note) {
+        if (!note)
+            return ""
+        if (Number(note.is_conflict))
+            return qsTr("This note is a conflict copy. Resolve or delete it in Joplin.")
+        if (Number(note.encryption_applied) || Number(note.is_locked) || note.read_only_reason === "encrypted")
+            return qsTr("This note is encrypted or locked, so Faristol cannot move it to the Trash.")
+        if (Number(note.is_shared) || !!note.share_id || note.read_only_reason === "shared")
+            return qsTr("This note is shared, so Faristol cannot move it to the Trash.")
+        if (Number(note.deleted_time) || note.read_only_reason === "trash")
+            return qsTr("This note is already in the Trash.")
+        if (Number(note.markup_language ?? 1) !== 1 || note.read_only_reason === "html" || note.read_only_reason === "format")
+            return qsTr("Faristol moves only Markdown notes to the Trash. Move this note in Joplin.")
+        return ""
+    }
+    // Why no notebook can move to the Trash in the open library, or "" when one can. The Web
+    // Clipper service refuses notebook trash by contract (see Library::notebookTrashRefusal).
+    readonly property string notebookTrashReason: serviceLibrary && library.canTrash ? library.notebookTrashRefusal() : ""
+    // Whether a list's Delete key may move a note or notebook to the Trash now. The key is inert
+    // while a draft is open.
+    readonly property bool trashKeyEnabled: canTrash && !pending && !editing
+    // The Delete key, as KDE's Move to Trash. StandardKey.Delete can also be an Emacs-style
+    // Ctrl+D on some platform themes, which must not trash anything.
+    function isTrashKey(event) {
+        return event.key === Qt.Key_Delete && event.matches(StandardKey.Delete)
+    }
+    // The Menu key or Shift+F10, which open a row's context menu as a right click does.
+    function isMenuKey(event) {
+        return event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && !!(event.modifiers & Qt.ShiftModifier))
+    }
+    // Delete on a focused note row moves the note to the Trash. Returns whether the key was used.
+    function trashNoteFromKey(note) {
+        if (!trashKeyEnabled || !note?.id || noteTrashReason(note))
+            return false
+        trashNote(note)
+        return true
+    }
+    // Delete on a focused notebook moves it to the Trash after the confirmation dialog.
+    function trashNotebookFromKey(notebook) {
+        if (!trashKeyEnabled || !notebook?.id || notebookTrashReason)
+            return false
+        trashNotebook(notebook)
+        return true
+    }
     // Sends a new trash or restore. Its pending entry is stored before the call.
     function startTrash(fields) {
         const operation = Object.assign({restore: false, etag: "", revision: "", retried: false, resumed: false,
@@ -2587,6 +2633,7 @@ C.ApplicationWindow {
         enabled:trashUndo.visible && trashUndoAction.visible && trashUndoAction.enabled && !win.editing
             && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !connection.visible
             && !importer.visible && !configure.visible && !notebookCreate.visible && !coverMenu.visible && !coverPicker.visible
+            && !noteMenu.visible && !toolbarMenu.visible
             && !apiSettings.visible && !mcpConsent.visible
         onActivated:trashUndoAction.trigger()
     }
@@ -3344,6 +3391,34 @@ C.ApplicationWindow {
         C.ToolTip.text:win.withShortcut(text, shortcut)
         C.ToolTip.visible:!!shortcut && (hovered || visualFocus)
     }
+    // A menu that runs an action after it has closed and given the focus back, so that a dialog
+    // the action opens, or the focus move after a trash, is not undone by the menu.
+    component DeferredMenu: C.Menu {
+        property var queued:null
+        function afterClose(action) {
+            if (visible)
+                queued = action
+            else
+                Qt.callLater(action)
+        }
+        onClosed: {
+            if (queued)
+                Qt.callLater(queued)
+            queued = null
+        }
+    }
+    // A menu item for an action that cannot run now for a reason, such as a note that Faristol
+    // cannot move to the Trash. It stays shown but disabled, the pointer gets the reason as a
+    // tooltip and assistive technology as the item's description.
+    component ReasonMenuItem: C.MenuItem {
+        id:reasonItem
+        property string reason
+        HoverHandler {id:reasonHover}
+        C.ToolTip.text:reason
+        C.ToolTip.visible:!!reason && (reasonHover.hovered || reasonItem.highlighted)
+        Accessible.name:text
+        Accessible.description:reason
+    }
     component Button: C.Button {
         property Shortcut shortcut:null
         icon.width:K.Units.iconSizes.sizeForLabels
@@ -3509,6 +3584,38 @@ C.ApplicationWindow {
                 }
                 Action {objectName:"cancelDraft";visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");icon.name:win.themedIcon("dialog-cancel");onClicked:win.cancelEdit()}
                 Button {id:saveAction;objectName:"saveDraft";shortcut:saveShortcut;visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
+                // More actions for the open note (issue #18). The Scratchpad has no Trash and keeps
+                // Delete note…, so the menu is hidden there.
+                Action {
+                    id:toolbarOverflow
+                    objectName:"toolbarOverflow"
+                    visible:win.canTrash && !!win.current && !win.editing
+                    display:C.AbstractButton.IconOnly
+                    text:qsTr("More")
+                    icon.name:win.themedIcon("overflow-menu")
+                    Accessible.name:qsTr("More actions")
+                    Accessible.role:Accessible.ButtonMenu
+                    C.ToolTip.text:Accessible.name
+                    C.ToolTip.visible:hovered || visualFocus
+                    down:pressed || toolbarMenu.visible
+                    onClicked:toolbarMenu.popup(toolbarOverflow, 0, toolbarOverflow.height)
+                    DeferredMenu {
+                        id:toolbarMenu
+                        objectName:"toolbarOverflowMenu"
+                        ReasonMenuItem {
+                            objectName:"toolbarTrashNote"
+                            text:qsTr("Move to Trash")
+                            icon.name:win.themedIcon("user-trash")
+                            visible:win.canTrash
+                            reason:win.noteTrashReason(win.current)
+                            enabled:!win.pending && !reason
+                            onTriggered: {
+                                const target = win.current
+                                toolbarMenu.afterClose(() => win.trashNote(target))
+                            }
+                        }
+                    }
+                }
             }
         }
         Rule {}
@@ -3650,10 +3757,13 @@ C.ApplicationWindow {
                             canNavigate:!win.editing && !win.pending
                             canCreateNote:win.canSaveNotes
                             canCreateNotebook:win.canCreateNotebooks
+                            canTrash:win.canTrash
+                            trashReason:win.notebookTrashReason
                             refreshingIcons:win.refreshingIcons
                             onNotebookActivated: notebookId => win.pickFromSidebar(() => win.openBook(win.bookById(notebookId)))
                             onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
+                            onTrashNotebookRequested: notebookId => win.trashNotebook(win.bookById(notebookId))
                             function resizeBy(delta) {
                                 C.SplitView.preferredHeight = Math.max(C.SplitView.minimumHeight,
                                     Math.min(height + delta, sidebarSections.height - notebookContents.C.SplitView.minimumHeight - K.Units.smallSpacing))
@@ -3874,6 +3984,24 @@ C.ApplicationWindow {
                                         }
                                         Keys.onReturnPressed:activate()
                                         Keys.onEnterPressed:activate()
+                                        // A note row opens the note's actions with the Menu key or Shift+F10, as a
+                                        // right click does, and Delete moves the note to the Trash.
+                                        Keys.onPressed: event => {
+                                            if (!row.note)
+                                                return
+                                            if (win.isMenuKey(event))
+                                                event.accepted = noteMenu.show(row.note, rowEntry, rowEntry.width/2, rowEntry.height/2)
+                                            else if (win.isTrashKey(event))
+                                                event.accepted = win.trashNoteFromKey(row.note)
+                                        }
+                                        TapHandler {
+                                            acceptedButtons:Qt.RightButton
+                                            enabled:!!rowEntry.row.note
+                                            onTapped: point => {
+                                                rowEntry.forceActiveFocus(Qt.MouseFocusReason)
+                                                noteMenu.show(rowEntry.row.note, rowEntry, point.position.x, point.position.y)
+                                            }
+                                        }
                                         // The style draws a selected row in the highlight color, which hides its
                                         // own focus tint, so keyboard focus gets a ring in the focus color.
                                         Rectangle {
@@ -4121,10 +4249,13 @@ C.ApplicationWindow {
                                     Keys.onReturnPressed:win.openBook(modelData)
                                     Keys.onEnterPressed:win.openBook(modelData)
                                     // The Menu key and Shift+F10 open the cover actions, as a right click does.
+                                    // Delete moves the notebook to the Trash after the confirmation.
                                     Keys.onPressed: event => {
-                                        if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier)) {
+                                        if (win.isMenuKey(event)) {
                                             coverMenu.show(modelData, cover, cover.width/2, cover.height/2)
                                             event.accepted = true
+                                        } else if (win.isTrashKey(event)) {
+                                            event.accepted = win.trashNotebookFromKey(modelData)
                                         }
                                     }
                                     // The list creates only the lines near its view, so Tab and Shift+Tab
@@ -4136,9 +4267,14 @@ C.ApplicationWindow {
                                         event.accepted = win.focusShelfEntry(position-1, Qt.BacktabFocusReason)
                                             || win.leaveShelf(cover, false)
                                     }
+                                    // A right click focuses the cover first, so an action from its menu
+                                    // knows where the focus goes back to.
                                     TapHandler {
                                         acceptedButtons:Qt.RightButton
-                                        onTapped: point => coverMenu.show(cover.modelData, cover, point.position.x, point.position.y)
+                                        onTapped: point => {
+                                            cover.forceActiveFocus(Qt.MouseFocusReason)
+                                            coverMenu.show(cover.modelData, cover, point.position.x, point.position.y)
+                                        }
                                     }
                                     onActiveFocusChanged: {
                                         if (!activeFocus || !modelData)
@@ -4204,6 +4340,20 @@ C.ApplicationWindow {
                             text:record?.title ?? ""
                             icon.name:win.themedIcon("document-open")
                             onClicked:win.openBook(win.bookById(record.parent_id),record)
+                            // The note's actions open as on a sidebar row; Delete moves it to the Trash.
+                            Keys.onPressed: event => {
+                                if (win.isMenuKey(event))
+                                    event.accepted = noteMenu.show(record, shelfNote, shelfNote.width/2, shelfNote.height/2)
+                                else if (win.isTrashKey(event))
+                                    event.accepted = win.trashNoteFromKey(record)
+                            }
+                            TapHandler {
+                                acceptedButtons:Qt.RightButton
+                                onTapped: point => {
+                                    shelfNote.forceActiveFocus(Qt.MouseFocusReason)
+                                    noteMenu.show(shelfNote.record, shelfNote, point.position.x, point.position.y)
+                                }
+                            }
                             Keys.onTabPressed: event => {
                                 event.accepted = win.focusShelfEntry(position+1) || win.leaveShelf(shelfNote, true)
                             }
@@ -4235,7 +4385,16 @@ C.ApplicationWindow {
                     id:readerScroll;objectName:"readerScroll";anchors.fill:parent;visible:!win.editing
                     Accessible.name:qsTr("Note")
                     ColumnLayout {
+                        id:readerContent
                         width:readerScroll.availableWidth;spacing:0
+                        // A right click on the note opens its actions. It takes only the right
+                        // button, so a left drag still selects the note's text.
+                        TapHandler {
+                            objectName:"readerMenuHandler"
+                            acceptedButtons:Qt.RightButton
+                            enabled:!!win.current && !win.editing
+                            onTapped: point => noteMenu.show(win.current, readerContent, point.position.x, point.position.y)
+                        }
                         ColumnLayout {
                             objectName:"readerColumn"
                             Layout.fillWidth:true;Layout.maximumWidth:page.measure;Layout.margins:page.margin
@@ -5086,7 +5245,7 @@ C.ApplicationWindow {
             }
         }
     }
-    C.Menu {
+    DeferredMenu {
         id:coverMenu
         objectName:"coverMenu"
         property var book:null
@@ -5107,6 +5266,55 @@ C.ApplicationWindow {
             icon.name:win.themedIcon("edit-reset")
             enabled:!win.pending && win.hasCoverOverride(coverMenu.book)
             onTriggered:win.resetCover(coverMenu.book)
+        }
+        // Move to Trash is the last group, apart from the cover actions (issue #18).
+        C.MenuSeparator {visible:win.canTrash}
+        ReasonMenuItem {
+            objectName:"trashNotebookCover"
+            text:qsTr("Move Notebook to Trash…")
+            icon.name:win.themedIcon("user-trash")
+            visible:win.canTrash
+            enabled:!win.pending && !win.editing && !reason
+            reason:win.notebookTrashReason
+            onTriggered: {
+                const notebook = coverMenu.book
+                coverMenu.afterClose(() => win.trashNotebook(notebook))
+            }
+        }
+    }
+    // The actions of one note: the sidebar and shelf note rows and the reader's note share it
+    // (issue #18). Right click, the Menu key and Shift+F10 open it.
+    DeferredMenu {
+        id:noteMenu
+        objectName:"noteMenu"
+        property var note:null
+        // Opens the menu for `note` at (x, y) in `item`, when it has an action to show.
+        function show(target, item, x, y) {
+            if (!target?.id || !(win.canOpenInJoplin || win.canTrash))
+                return false
+            note = target
+            popup(item, x, y)
+            return true
+        }
+        C.MenuItem {
+            objectName:"noteMenuOpenInJoplin"
+            text:qsTr("Open in Joplin")
+            icon.name:win.themedIcon("document-open")
+            visible:win.canOpenInJoplin
+            onTriggered:win.openInJoplin(noteMenu.note.id)
+        }
+        C.MenuSeparator {visible:win.canOpenInJoplin && win.canTrash}
+        ReasonMenuItem {
+            objectName:"noteMenuTrash"
+            text:qsTr("Move to Trash")
+            icon.name:win.themedIcon("user-trash")
+            visible:win.canTrash
+            reason:win.noteTrashReason(noteMenu.note)
+            enabled:!win.pending && !reason
+            onTriggered: {
+                const target = noteMenu.note
+                noteMenu.afterClose(() => win.trashNote(target))
+            }
         }
     }
     C.Dialog {
