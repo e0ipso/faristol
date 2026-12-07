@@ -467,10 +467,17 @@ public:
     // of `item`, as dragFiles does. Each value is sent as UTF-8 text.
     Q_INVOKABLE bool dragMimeData(QQuickItem *item, qreal x, qreal y, const QVariantMap &data, bool release)
     {
-        dragData = std::make_unique<QMimeData>();
-        for (auto it = data.cbegin(); it != data.cend(); ++it)
-            dragData->setData(it.key(), it.value().toString().toUtf8());
+        setDragMimeData(data);
         return sendDrag(item, x, y, release);
+    }
+
+    // Drops data by MIME type at the point (x, y) of `item`, as dragMimeData does with `release`,
+    // and returns the action that the item took, such as Qt.MoveAction, or Qt.IgnoreAction when it
+    // refuses the drop.
+    Q_INVOKABLE int dropMimeData(QQuickItem *item, qreal x, qreal y, const QVariantMap &data)
+    {
+        setDragMimeData(data);
+        return sendDrop(item, x, y);
     }
 
     // Ends a drag that dragFiles or dragMimeData left over a window, as when the pointer leaves it.
@@ -996,22 +1003,42 @@ Q_SIGNALS:
     void guiTick(qint64 elapsed);
 
 private:
-    // Sends the drag enter and move events of dragData and, when `release` is true, the drop.
-    bool sendDrag(QQuickItem *item, qreal x, qreal y, bool release)
+    static constexpr Qt::DropActions dragActions = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+
+    void setDragMimeData(const QVariantMap &data)
+    {
+        dragData = std::make_unique<QMimeData>();
+        for (auto it = data.cbegin(); it != data.cend(); ++it)
+            dragData->setData(it.key(), it.value().toString().toUtf8());
+    }
+
+    // Sends the drag enter and move events of dragData and returns whether the item takes the drag.
+    bool sendDragOver(QQuickItem *item, qreal x, qreal y)
     {
         if (!item || !item->window())
             qFatal("A drag needs an item in a window");
-        const auto point = item->mapToScene({x, y});
-        const auto actions = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
-        QDragEnterEvent enter(point.toPoint(), actions, dragData.get(), Qt::NoButton, Qt::NoModifier);
+        const auto point = item->mapToScene({x, y}).toPoint();
+        QDragEnterEvent enter(point, dragActions, dragData.get(), Qt::NoButton, Qt::NoModifier);
         QCoreApplication::sendEvent(item->window(), &enter);
-        QDragMoveEvent move(point.toPoint(), actions, dragData.get(), Qt::NoButton, Qt::NoModifier);
+        QDragMoveEvent move(point, dragActions, dragData.get(), Qt::NoButton, Qt::NoModifier);
         QCoreApplication::sendEvent(item->window(), &move);
-        if (!release)
-            return move.isAccepted();
-        QDropEvent drop(point, actions, dragData.get(), Qt::NoButton, Qt::NoModifier);
+        return move.isAccepted();
+    }
+
+    // Sends the drag events of dragData and the drop, and returns the action that the item took.
+    Qt::DropAction sendDrop(QQuickItem *item, qreal x, qreal y)
+    {
+        sendDragOver(item, x, y);
+        QDropEvent drop(item->mapToScene({x, y}), dragActions, dragData.get(), Qt::NoButton, Qt::NoModifier);
         QCoreApplication::sendEvent(item->window(), &drop);
-        return drop.isAccepted() && drop.dropAction() == Qt::CopyAction;
+        return drop.isAccepted() ? drop.dropAction() : Qt::IgnoreAction;
+    }
+
+    // Sends the drag enter and move events of dragData and, when `release` is true, the drop.
+    // After a release, it returns whether the item took the drop as a copy.
+    bool sendDrag(QQuickItem *item, qreal x, qreal y, bool release)
+    {
+        return release ? sendDrop(item, x, y) == Qt::CopyAction : sendDragOver(item, x, y);
     }
 
     struct DetailReply {

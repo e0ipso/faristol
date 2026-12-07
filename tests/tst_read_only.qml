@@ -144,12 +144,14 @@ TestCase {
     function syncItem(title, props) {
         return [title, ""].concat(Object.keys(props).map(key => key + ": " + props[key])).join("\n")
     }
-    // Checks that no trash item shows for the open note and notebook.
+    // Checks that no trash or Move… item shows for the open note and notebook.
     function verifyTrashHidden() {
         verify(!win.canTrash)
         verify(!control("toolbarOverflow").visible, "The toolbar has no Move to Trash")
         verify(!win.trashNoteFromKey(win.current), "Delete does not trash a note")
         verify(!win.trashNotebookFromKey(win.book), "Delete does not trash a notebook")
+        win.chooseNoteMove(win.current)
+        verify(!windowObject("moveNoteDialog").visible, "A note cannot move")
         // A menu item reads as visible only while its menu is open.
         const covers = windowObject("coverMenu")
         covers.show(win.book, control("readerScroll"), 0, 0)
@@ -165,6 +167,7 @@ TestCase {
             tryCompare(notes, "opened", true)
             verify(menuItem(notes, "noteMenuOpenInJoplin").visible)
             verify(!menuItem(notes, "noteMenuTrash").visible)
+            verify(!menuItem(notes, "noteMenuMove").visible, "Move… hides with Move to Trash")
             notes.close()
             tryCompare(notes, "visible", false)
         }
@@ -228,6 +231,13 @@ TestCase {
         verify(!trash.enabled)
         compare(trash.Accessible.description, reason)
         compare(trash.Controls.ToolTip.text, reason)
+        // Move… shows and is disabled with Move to Trash, with its own reason.
+        const move = menuItem(notes, "noteMenuMove")
+        const moveReason = "Faristol moves only Markdown notes. Move this note in Joplin."
+        verify(move.visible)
+        verify(!move.enabled)
+        compare(move.Accessible.description, moveReason)
+        compare(move.Controls.ToolTip.text, moveReason)
         notes.close()
         verify(control("toolbarOverflow").visible)
         verify(!win.trashNoteFromKey(win.current))
