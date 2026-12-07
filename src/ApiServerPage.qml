@@ -223,12 +223,12 @@ C.Page {
                         readonly property string url: String(page.host?.mcpUrl ?? "")
                         // The approval prompt is served only on loopback, so other addresses take registered clients only.
                         readonly property string access: (page.host?.listeningOnLoopback ?? true) ? ""
-                            : qsTr("Only registered clients with a notebook grant can connect here. Approval prompts work only on a loopback address.")
+                            : qsTr("Only registered clients with a notebook grant can connect here. They get the MCP tools that their grants allow. Approval prompts work only on a loopback address.")
                         text: url ? qsTr("MCP endpoint available")
                             : page.host?.mcpEnabled ? qsTr("MCP endpoint unavailable") : qsTr("MCP is off")
                         description: url ? [url, access].filter(line => line).join("\n")
                             : page.host?.mcpEnabled ? qsTr("Start the API server with a library selected.")
-                            : qsTr("Lets approved local clients and registered clients read the selected library over MCP.")
+                            : qsTr("Lets approved local clients read the selected library over MCP. Registered clients can also make the changes that their grants allow.")
                         Accessible.role: Accessible.StatusBar
                         Accessible.name: qsTr("%1. %2").arg(text).arg(description)
                         background: Rectangle {
@@ -478,7 +478,7 @@ C.Page {
             C.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Clients can read within their notebook scope.")
+                text: qsTr("Clients can read within their notebook scope. Write grants apply to the REST API and to MCP.")
             }
             C.CheckBox {
                 id: notesWrite

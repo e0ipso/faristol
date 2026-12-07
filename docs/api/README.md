@@ -31,8 +31,12 @@ Faristol implements Streamable HTTP revision `2026-07-28`. Each POST contains on
 Faristol answers an unauthenticated MCP request with HTTP 401 and a Bearer challenge
 containing `resource_metadata` and the `library:read` scope. The protected
 resource metadata at `/.well-known/oauth-protected-resource/mcp` names the
-canonical HTTPS `/mcp` resource. A client gets an MCP token in one of two ways:
-the Approve flow on a loopback address, or a registered client on any address.
+canonical HTTPS `/mcp` resource. Its `scopes_supported` is
+`["library:read","notes:write","notebooks:write"]`. The challenge asks only for
+`library:read`, because every MCP token needs it, and a registered client that
+asks for a scope it was not granted gets `invalid_scope`. A client gets an MCP token in one of two ways: the Approve
+flow on a loopback address, which gives read access only, or a registered
+client on any address, which gets the write tools that its grants allow.
 [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)
 
 #### Approve flow on loopback
@@ -43,6 +47,12 @@ with ID `faristol-local-client` and exact redirect URI
 `http://127.0.0.1:49152/callback`. Use authorization code flow,
 `token_endpoint_auth_method=none` and the `library:read` scope. Use the exact
 advertised resource in both OAuth requests.
+
+The Approve flow is read-only. Faristol also accepts no `scope`, or a `scope`
+that contains `library:read` and other scopes from `scopes_supported`, but it
+issues `library:read` only. The token response's `scope` is `library:read`, and
+`tools/list` shows only the read tools. A `scope` without `library:read`, or
+with an unknown scope, returns `invalid_scope`.
 
 The Approve flow works only on loopback addresses. The built-in client has no
 secret, so the Approve prompt in Faristol is the only check. On a network
@@ -70,11 +80,19 @@ Turn on **Enable MCP Server**. It is off on a fresh setup, and while it is off
    `https://192.0.2.10:8443`. Use the `resource` value exactly as shown: the listener's
    `/mcp` URL. Faristol parses it and compares it with that URL. Any other URL
    returns `400` with `{"error":"invalid_target"}`.
+   Omit `scope` to get every scope the registration grants. If you send
+   `scope`, include `library:read` and only scopes that the registration grants.
+   A scope that the registration does not grant returns `400` with
+   `{"error":"invalid_scope"}`. Some MCP SDKs request every value in
+   `scopes_supported`. Configure such a client to omit `scope` or to send only
+   the granted scopes.
 2. Send the returned token as `Authorization: Bearer <token>` on each `/mcp` request.
 
 Faristol shows no Approve prompt for a registered client. The MCP tools use the
-notebook grant stored with the registration. The token works only on `/mcp`, and
-REST returns 401 for it. A plain REST token, requested without `resource`, gets
+notebook grant stored with the registration. `tools/list` shows the read tools,
+the note write tools when the token has `notes:write`, and the notebook write
+tools when the token has `notebooks:write`. See [MCP write tools](#mcp-write-tools).
+The token works only on `/mcp`, and REST returns 401 for it. A plain REST token, requested without `resource`, gets
 401 on `/mcp`. Token lifetime, throttling, secret rotation and revocation follow
 the [REST rules](#authentication-and-library-access).
 See [Connect with client credentials](connect-mcp.md#connect-with-client-credentials) for an example.
@@ -84,7 +102,8 @@ On a non-loopback address, OAuth discovery at
 `token_endpoint` is `<origin>/oauth/token`, `grant_types_supported` is
 `["client_credentials"]` and `token_endpoint_auth_methods_supported` is
 `["client_secret_basic"]`. On a loopback address, discovery advertises the
-Approve flow, and the registered-client path also works.
+Approve flow, and the registered-client path also works. On both, its
+`scopes_supported` is `["library:read","notes:write","notebooks:write"]`.
 
 ### MCP read tools
 
@@ -97,7 +116,8 @@ Faristol's REST reads. [MCP tools](https://modelcontextprotocol.io/specification
 | --- | --- | --- |
 | `list_notebooks` | Optional `limit` and `cursor` | Page of notebooks at the root of the grant |
 | `list_notebook_contents` | `notebookId`, optional `limit` and `cursor` | Page of immediate child notebooks and notes |
-| `read_note` | `noteId` | Note metadata, scoped notebook path and body |
+| `read_note` | `noteId` | Note metadata, scoped notebook path, body and `revision` |
+| `read_notebook` | `notebookId` | Notebook metadata, scoped path and `revision` |
 | `search_library` | `query`, optional `field`, `limit` and `cursor` | Page of hits with matched fields and readable body excerpts |
 
 Pages default to 50 items and accept limits from 1 to 100. If `nextCursor` is a
@@ -108,13 +128,64 @@ notebook. For search, use `all`, `notebookTitle`, `noteTitle` or `noteBody` as `
 A valid tool call that cannot read the requested item returns a tool error with
 `isError` set to true.
 
+### MCP write tools
+
+Only registered clients get write tools. `tools/list` shows a write tool only
+when the token has its scope. A call to a write tool without that scope returns
+the tool error `insufficient_scope: The token does not grant this tool.` Each
+write tool runs the same checks as its REST operation: the notebook grant, the
+write queue, conditional writes and idempotency.
+
+| Tool | Scope | Arguments | REST operation |
+| --- | --- | --- | --- |
+| `create_note` | `notes:write` | `title`, `notebookId`, `body` | `POST /v1/notes` |
+| `update_note` | `notes:write` | `noteId`, `revision`, at least one of `title` and `body` | `PATCH /v1/notes/{noteId}` |
+| `move_note` | `notes:write` | `noteId`, `revision`, `notebookId` | `PATCH /v1/notes/{noteId}` with `notebookId` |
+| `trash_note` | `notes:write` | `noteId`, `revision` | `POST /v1/notes/{noteId}/trash` |
+| `create_notebook` | `notebooks:write` | `title`, `parentId` (an ID, or `null` for the library root) | `POST /v1/notebooks` |
+| `rename_notebook` | `notebooks:write` | `notebookId`, `revision`, `title` | `PATCH /v1/notebooks/{notebookId}` with `title` |
+| `move_notebook` | `notebooks:write` | `notebookId`, `revision`, `parentId` (an ID, or `null` for the library root) | `PATCH /v1/notebooks/{notebookId}` with `parentId` |
+| `trash_notebook` | `notebooks:write` | `notebookId`, `revision` | `POST /v1/notebooks/{notebookId}/trash` |
+
+Every write tool also accepts an optional `idempotencyKey`. The tools for
+restore and attachments are not available over MCP. Use the REST API for them.
+
+The update, move, rename and trash tools require `revision`. Get it from
+`read_note` or `read_notebook`. It is the REST `ETag` string with its double
+quotes included. Send it unchanged. A stale revision returns a tool error that
+starts with `stale_revision:`. Read the item again before you retry. Each
+write tool returns the new `revision`. The note tools return the note with its
+body. The notebook tools return the notebook. The trash tools return `kind`,
+`id`, `state`, `parentId` and `changedCount`.
+
+`idempotencyKey` uses the same format as the REST `Idempotency-Key`. When you
+send no key, Faristol makes a new key for each call, and a retry is a new write.
+To retry safely after `write_unconfirmed` or `operation_in_progress`, send the
+same call with the same `idempotencyKey`. The [REST retry rules](#conditional-writes-and-retries)
+apply.
+
+A failed write returns a tool error with `isError` set to true. Its text is
+`<code>: <message>`, with the codes from [Error codes](#error-codes), for example
+`permission_denied: The client cannot write to this item.` The Web Clipper
+backend refuses `trash_notebook` with `permission_denied`, as it refuses REST
+notebook trash. See [Trash and restore](#trash-and-restore).
+
+Faristol admits up to 8 write tool calls per second, with at most 2 running at
+the same time. Read tool calls have a separate budget of 32 per second, with at
+most 8 running at the same time. A call over the budget returns the tool error
+`The library is busy. Retry shortly.`
+
+`/mcp` refuses a request body larger than 65,536 bytes (64 KB) with HTTP 413,
+before any tool runs. The limit applies to the full JSON-RPC request, so a note
+`body` must be smaller after JSON encoding. Use the REST API for larger notes.
+
 ## Authentication and library access
 
 Send the registered client ID and secret using HTTP Basic to `POST /oauth/token` with the form field `grant_type=client_credentials`. Send the returned opaque token as `Authorization: Bearer <token>` on v1 requests. Tokens expire after 900 seconds. Obtain a fresh token with the client credentials. Secret rotation invalidates the old secret and that client's tokens. Revocation applies on the next request. Restarting Faristol clears access tokens and preserves client registrations. The token endpoint rate-limits attempts and returns `429 rate_limited` with `Retry-After` when throttled. [OAuth 2.0 client authentication and client credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)
 
 The token form accepts only `grant_type`, `scope` and `resource`. Any other field returns `400 invalid_request`. Omit `resource` to get a REST token. Set `resource` to the listener's `/mcp` URL, such as `https://192.0.2.10:8443/mcp`, to get an [MCP token](#registered-clients-on-any-address). Faristol parses the value, compares it with that URL and returns `400` with `{"error":"invalid_target"}` for any other URL. An MCP token gets `401 invalid_token` on v1 requests, and a REST token gets 401 on `/mcp`. [OAuth 2.0 resource indicators](https://www.rfc-editor.org/rfc/rfc8707.html)
 
-Every v1 operation requires `library:read`. New registrations grant read access in a selected subtree. `notes:write` adds note and attachment mutations. `notebooks:write` adds notebook mutations, including changing the trash state of a notebook and its contents. A notebook trash or restore does not grant separate edits to descendant notes. Scopes supplement the registration's library, subtree and content permissions. Faristol resolves the active registration and authorization on every request. Serving a different library requires the owner's explicit selection and grants for that library.
+Every v1 operation requires `library:read`. New registrations grant read access in a selected subtree. `notes:write` adds note and attachment mutations. `notebooks:write` adds notebook mutations, including changing the trash state of a notebook and its contents. A notebook trash or restore does not grant separate edits to descendant notes. The same scopes control the [MCP write tools](#mcp-write-tools) of a registered client. The MCP Approve flow issues `library:read` only. Omit `scope` in the token request to get every scope the registration grants. A requested scope that the registration does not grant returns `400` with `{"error":"invalid_scope"}`. Scopes supplement the registration's library, subtree and content permissions. Faristol resolves the active registration and authorization on every request. Serving a different library requires the owner's explicit selection and grants for that library.
 
 Faristol checks the source, destination and all affected descendants before a tree mutation. Creating or moving a notebook at the library root requires a library-wide grant. A scoped client can create or move items under a writable notebook in its grant. Faristol refuses changes to locked, encrypted, shared or unsupported items when the library's rules prevent the change. Every attachment lookup checks for a link in the specified readable note. Wrong-library, out-of-scope and absent item IDs get the same `404 not_found` on direct lookup. A known, visible item with insufficient write permission gets `403 permission_denied`. An invisible descendant can block a requested tree mutation with a generic denial that gives away neither its identity nor its fields.
 

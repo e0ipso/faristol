@@ -71,9 +71,9 @@ Save the client ID and one-time secret in your runner’s credential store. The 
 
 **[Set up an assistant connection](docs/api/connection-setup.md)** · [Faristol API skill for your runner](skills/faristol-api/SKILL.md)
 
-### Connect a read-only MCP client
+### Connect an MCP client
 
-MCP is off by default. Open settings (**Ctrl+Shift+,**), choose **API Server**, select **Enable MCP Server**, copy the MCP URL, and approve a notebook when the client requests access. Turning MCP off revokes its access while HTTPS API clients stay connected. [Connect a local MCP client](docs/api/connect-mcp.md)
+MCP is off by default. Open settings (**Ctrl+Shift+,**), choose **API Server**, select **Enable MCP Server**, copy the MCP URL, and approve a notebook when the client requests access. A client you approve this way can only read. A registered client also gets the MCP write tools that its grants allow. Turning MCP off revokes its access while HTTPS API clients stay connected. [Connect a local MCP client](docs/api/connect-mcp.md)
 
 | MCP switched off | MCP listening on loopback |
 | --- | --- |
