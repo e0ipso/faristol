@@ -9,6 +9,11 @@ target_link_libraries(faristol-cover-tests PRIVATE Qt6::Gui Qt6::Test faristol-d
 add_test(NAME faristol.headless-covers COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-cover-tests>")
 
+qt_add_executable(faristol-desktop-trash-tests librarytrashtest.cpp)
+target_link_libraries(faristol-desktop-trash-tests PRIVATE Qt6::HttpServer Qt6::Test faristol-desktop-library)
+add_test(NAME faristol.headless-desktop-trash COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-desktop-trash-tests>")
+
 qt_add_executable(faristol-api-server-tests faristolapiservertest.cpp)
 target_link_libraries(faristol-api-server-tests PRIVATE Qt6::Test Qt6::HttpServer faristol-desktop-library)
 add_test(NAME faristol.headless-api-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY

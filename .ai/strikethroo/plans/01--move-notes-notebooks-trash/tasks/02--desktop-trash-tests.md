@@ -2,7 +2,7 @@
 id: 2
 group: "desktop-trash-backend"
 dependencies: [1]
-status: "pending"
+status: "completed"
 created: 2026-12-07
 skills:
   - qt-testing
@@ -17,14 +17,14 @@ Prove the `Library` trash wrapper on the sync-folder and Clipper backends with a
 QtTest with the project's backend fixtures.
 
 ## Acceptance Criteria
-- [ ] A new QtTest executable (for example `faristol-desktop-trash-tests` from `tests/librarytrashtest.cpp`) links `faristol-desktop-library` and is registered with `add_test` in `tests/CMakeLists.txt`.
-- [ ] Sync folder: trash a note → `trashFinished` ok, the note's `.md` file still exists with non-zero `deleted_time`; restore with the returned etag → `deleted_time` is `0`.
-- [ ] Sync folder: trash a nested notebook (notebook → child notebook → notes) → every member has non-zero `deleted_time`; an item trashed earlier stays trashed after restore; restore brings back only the batch.
-- [ ] `inspectTrash` returns the right `notebooks`/`notes` counts for the nested notebook, and a `blockedReason` when the subtree has an unwritable note (for example encrypted or a conflict copy, whatever `FaristolTrashTree::writable` refuses).
-- [ ] Clipper fixture: note trash and restore succeed; notebook trash fails with a non-empty reason; `inspectTrash` of a notebook returns a non-empty `blockedReason`.
-- [ ] A read-only sync folder and the fixture source report `canTrash == false`; a writable sync folder reports true.
-- [ ] Same retry key replays: calling `moveToTrash` twice with the same key gives the same outcome and does not trash twice.
-- [ ] `ctest --preset dev -R <new test name> --output-on-failure` passes.
+- [x] A new QtTest executable (for example `faristol-desktop-trash-tests` from `tests/librarytrashtest.cpp`) links `faristol-desktop-library` and is registered with `add_test` in `tests/CMakeLists.txt`.
+- [x] Sync folder: trash a note → `trashFinished` ok, the note's `.md` file still exists with non-zero `deleted_time`; restore with the returned etag → `deleted_time` is `0`.
+- [x] Sync folder: trash a nested notebook (notebook → child notebook → notes) → every member has non-zero `deleted_time`; an item trashed earlier stays trashed after restore; restore brings back only the batch.
+- [x] `inspectTrash` returns the right `notebooks`/`notes` counts for the nested notebook, and a `blockedReason` when the subtree has an unwritable note (for example encrypted or a conflict copy, whatever `FaristolTrashTree::writable` refuses).
+- [x] Clipper fixture: note trash and restore succeed; notebook trash fails with a non-empty reason; `inspectTrash` of a notebook returns a non-empty `blockedReason`.
+- [x] A read-only sync folder and the fixture source report `canTrash == false`; a writable sync folder reports true.
+- [x] Same retry key replays: calling `moveToTrash` twice with the same key gives the same outcome and does not trash twice.
+- [x] `ctest --preset dev -R <new test name> --output-on-failure` passes.
 
 Use your internal Todo tool to track these and keep on track.
 

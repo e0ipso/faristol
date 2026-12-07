@@ -288,9 +288,9 @@ Task 03 depends on task 02 because both build in the same `build/dev` directory,
 **Parallel Tasks:**
 - ✔️ Task 01: Desktop trash wrapper on Library
 
-### Phase 2: Backend tests
+### ✅ Phase 2: Backend tests
 **Parallel Tasks:**
-- Task 02: C++ tests for the desktop trash wrapper (depends on: 01)
+- ✔️ Task 02: C++ tests for the desktop trash wrapper (depends on: 01)
 
 ### Phase 3: QML trash flow
 **Parallel Tasks:**
