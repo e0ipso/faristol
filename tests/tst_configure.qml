@@ -251,9 +251,12 @@ TestCase {
         name.text = "Fixture agent"
         const scopes = apiControl(grant, "apiNotebookScope")
         compare(scopes.Accessible.name, "Notebook scope")
-        compare(scopes.count, 1)
+        compare(scopes.count, 2)
+        verify(scopes.shown[0].all)
+        compare(scopes.currentIndex, -1)
+        verify(!grant.standardButton(C.Dialog.Ok).enabled)
         scopes.forceActiveFocus(Qt.TabFocusReason)
-        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_End)
         tryCompare(scopes, "currentValue", notebookId)
         compare(apiControl(scopes, "notebookScopePath").text, "First notebook")
         const noteWrite = apiControl(grant, "apiGrantNotesWrite")
@@ -388,7 +391,7 @@ TestCase {
     }
 
     // The notebook scope of a grant is a tree: it starts collapsed, expands with the keys and the
-    // mouse, highlights the subtree, shows the path, and offers "All notebooks" only when editing.
+    // mouse, highlights the subtree, shows the path, and pins "All notebooks" first.
     function test_apiNotebookScopeTree() {
         const ids = {
             work: "11111111111111111111111111111111", home: "22222222222222222222222222222222",
@@ -414,7 +417,8 @@ TestCase {
         const list = apiControl(picker, "notebookScopeList")
         const path = apiControl(picker, "notebookScopePath")
         const labels = () => picker.shown.map(row => row.label).join(", ")
-        compare(labels(), "Home, Lost %1, Work", "Only the sorted top level shows, with no All row")
+        compare(labels(), "All notebooks, Home, Lost %1, Work", "The All row and the sorted top level show")
+        verify(picker.shown[0].all)
         compare(picker.currentIndex, -1)
         compare(path.text, "")
         verify(!grant.standardButton(C.Dialog.Ok).enabled)
@@ -422,11 +426,13 @@ TestCase {
         picker.forceActiveFocus(Qt.TabFocusReason)
         tryCompare(list, "activeFocus", true)
         keyClick(Qt.Key_Down)
+        tryCompare(picker, "currentValue", "")
+        keyClick(Qt.Key_Down)
         tryCompare(picker, "currentValue", ids.home)
         keyClick(Qt.Key_End)
         tryCompare(picker, "currentValue", ids.work)
         keyClick(Qt.Key_Right)
-        tryVerify(() => labels() === "Home, Lost %1, Work, Projects", 5000, "Right expands Work")
+        tryVerify(() => labels() === "All notebooks, Home, Lost %1, Work, Projects", 5000, "Right expands Work")
         compare(picker.currentValue, ids.work)
         keyClick(Qt.Key_Right)
         tryCompare(picker, "currentValue", ids.workProjects)
@@ -448,7 +454,7 @@ TestCase {
 
         keyClick(Qt.Key_Left)
         tryVerify(() => !picker.expandedIds.has(ids.workProjects), 5000, "Left collapses an expanded row")
-        compare(labels(), "Home, Lost %1, Work, Projects")
+        compare(labels(), "All notebooks, Home, Lost %1, Work, Projects")
         compare(picker.currentValue, ids.workProjects)
         keyClick(Qt.Key_Right)
         keyClick(Qt.Key_Right)
@@ -459,16 +465,17 @@ TestCase {
         tryVerify(() => scopeRow(picker, ids.work))
         mouseClick(findChild(scopeRow(picker, ids.work), "notebookScopeExpander"))
         tryCompare(picker, "currentValue", ids.work)
-        tryVerify(() => labels() === "Home, Lost %1, Work", 5000, "The click collapses Work")
+        tryVerify(() => labels() === "All notebooks, Home, Lost %1, Work", 5000, "The click collapses Work")
         verify(waitForPolish(win))
         tryVerify(() => scopeRow(picker, ids.home))
         mouseClick(findChild(scopeRow(picker, ids.home), "notebookScopeExpander"))
-        tryVerify(() => labels() === "Home, Projects, Lost %1, Work", 5000, "The click expands Home")
+        tryVerify(() => labels() === "All notebooks, Home, Projects, Lost %1, Work", 5000, "The click expands Home")
         compare(picker.currentValue, ids.work)
 
         // Duplicate titles differ by path.
         tryCompare(list, "activeFocus", true)
         keyClick(Qt.Key_Home)
+        keyClick(Qt.Key_Down)
         keyClick(Qt.Key_Down)
         tryCompare(picker, "currentValue", ids.homeProjects)
         compare(path.text, "Home  \u203a  Projects")
@@ -528,6 +535,44 @@ TestCase {
         compare(page.clients[0].grant, {root: ids.lost, notesWrite: false, notebooksWrite: false})
         // A "%1" in the title stays as it is in the summary.
         compare(summary.description, "Notebook subtree Lost %1\nRead")
+    }
+
+    // GitHub issue #20: a new client can get a library-wide grant in one step. The Create dialog
+    // pins "All notebooks" first, as the Edit dialog does, and chooses nothing until the user does.
+    function test_apiCreateClientWithAllNotebooks() {
+        const notebookId = "77777777777777777777777777777777"
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const page = openApiServerPage(host, apiNotebooks([{id: notebookId, title: "Inbox"}]))
+
+        pressApiButton(page, "apiCreateClient")
+        const grant = apiControl(page, "apiGrantDialog")
+        tryCompare(grant, "opened", true)
+        apiControl(grant, "apiClientName").text = "Library agent"
+        const picker = apiControl(grant, "apiNotebookScope")
+        compare(picker.shown.map(row => row.label).join(", "), "All notebooks, Inbox")
+        compare(picker.currentIndex, -1)
+        verify(!grant.standardButton(C.Dialog.Ok).enabled)
+
+        picker.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(apiControl(picker, "notebookScopeList"), "activeFocus", true)
+        keyClick(Qt.Key_Home)
+        tryCompare(picker, "currentValue", "")
+        compare(apiControl(picker, "notebookScopePath").text, "All notebooks")
+        const notebookWrite = apiControl(grant, "apiGrantNotebooksWrite")
+        notebookWrite.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        verify(notebookWrite.checked)
+        verify(grant.standardButton(C.Dialog.Ok).enabled)
+        grant.accept()
+
+        const credentials = apiControl(page, "apiSecretDialog")
+        tryCompare(credentials, "opened", true)
+        credentials.close()
+        tryCompare(credentials, "opened", false)
+        compare(page.clients.length, 1)
+        compare(page.clients[0].grant, {root: "", notesWrite: false, notebooksWrite: true})
+        verify(apiControl(page, "apiClientGrant").description.startsWith("All notebooks"))
     }
 
     function test_portEditIsStored() {

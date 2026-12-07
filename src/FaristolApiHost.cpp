@@ -496,9 +496,7 @@ std::optional<FaristolClientCredentials::Grant> FaristolApiHost::makeGrant(const
 QVariantMap FaristolApiHost::createClient(const QString &name, const QString &notebookId, bool notesWrite, bool notebooksWrite)
 {
     QVariantMap client;
-    if (notebookId.isEmpty())
-        m_error = tr("Select an available notebook for the client.");
-    else if (const auto grant = makeGrant(notebookId, notesWrite, notebooksWrite))
+    if (const auto grant = makeGrant(notebookId, notesWrite, notebooksWrite))
         client = m_server.clientCredentials().createClient(name, *grant, m_error);
     Q_EMIT statusChanged();
     if (!client.isEmpty())
