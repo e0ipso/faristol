@@ -817,6 +817,25 @@ TestCase {
         compare(tokenColours("Intro"), [])
     }
 
+    // #33: each fence starts afresh. A comment left open in a fence does not go on in the next fence,
+    // though the two fences show as adjacent code blocks of one language. A line that Return splits
+    // off stays in its fence, so the comment goes on in it.
+    function test_codeFencesStartAfresh() {
+        editor.text = "```css\n/* open\n```\n\n```css\na { color: red; }\n```"
+        tryVerify(() => tokenColours("/* open").length > 0, 5000, "the first fence is coloured")
+        verify(new Set(tokenColours("a { color: red; }")).size >= 2, "the second fence starts outside the comment")
+
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = positionOf("/* open") + "/* open".length
+        keyClick(Qt.Key_Return)
+        typeText("inside")
+        compare(editor.text, "```css\n/* open\ninside\n```\n\n```css\na { color: red; }\n```")
+        tryVerify(() => tokenColours("inside").length > 0, 5000, "the new line is coloured")
+        compare(new Set(tokenColours("inside")).size, 1, "the comment goes on in the new line")
+        compare(tokenColours("inside")[0], tokenColours("/* open")[0])
+        verify(new Set(tokenColours("a { color: red; }")).size >= 2, "and stops at the fence")
+    }
+
     // #33: the colours are not edits. Loading a note with code adds no undo step and writes no
     // Markdown, Undo after typing in the code takes back only the typing, and the note saves byte
     // for byte.

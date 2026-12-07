@@ -1,5 +1,6 @@
 #include "MarkdownCodeHighlighter.h"
 #include "CodeHighlighting.h"
+#include "MarkdownWriter.h"
 #include <KSyntaxHighlighting/Format>
 #include <QHashFunctions>
 #include <QTextBlock>
@@ -12,14 +13,17 @@ bool isCode(const QTextBlockFormat &format)
     return format.hasProperty(QTextFormat::BlockCodeFence) || format.hasProperty(QTextFormat::BlockCodeLanguage);
 }
 
-// Whether the block is a code line in the language at the quote level. The line after it then
-// belongs to the same code block, as the Markdown writer puts them in one fence.
-bool isCodeOf(const QTextBlock &block, const QString &language, int quote)
+// Whether the block is a code line in the language at the quote level and in the source segment.
+// The line after it then belongs to the same code block, as the Markdown writer puts them in one
+// fence. Each fence loads as a segment of its own; a line that the user adds keeps the segment of
+// the line it splits from, and the lines of a new note have none.
+bool isCodeOf(const QTextBlock &block, const QString &language, int quote, int segment)
 {
     if (!block.isValid())
         return false;
     const QTextBlockFormat format = block.blockFormat();
-    return isCode(format) && format.stringProperty(QTextFormat::BlockCodeLanguage) == language && format.intProperty(QTextFormat::BlockQuoteLevel) == quote;
+    return isCode(format) && format.stringProperty(QTextFormat::BlockCodeLanguage) == language && format.intProperty(QTextFormat::BlockQuoteLevel) == quote
+        && MarkdownWriter::segment({block}) == segment;
 }
 }
 
@@ -44,14 +48,15 @@ void MarkdownCodeHighlighter::highlightBlock(const QString &text)
     }
     const QString language = format.stringProperty(QTextFormat::BlockCodeLanguage);
     const int quote = format.intProperty(QTextFormat::BlockQuoteLevel);
+    const int segment = MarkdownWriter::segment({block});
     KSyntaxHighlighting::State state;
-    if (isCodeOf(block.previous(), language, quote))
+    if (isCodeOf(block.previous(), language, quote, segment))
         state = CodeHighlightingState::of(block.previous());
     selectLanguage(language);
     if (definition().isValid())
         state = highlightLine(text, state);
     CodeHighlightingState::keep(block, state);
-    setCurrentBlockState(static_cast<int>(qHashMulti(0, language, quote, state)));
+    setCurrentBlockState(static_cast<int>(qHashMulti(0, language, quote, segment, state)));
 }
 
 // Normal text keeps the editor's text colour.
