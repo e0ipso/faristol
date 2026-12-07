@@ -70,10 +70,15 @@ void Library::changeParent(quint64 libraryId, const QString &requestId, MoveRequ
             return Status::LibraryChanged;
         if (self->syncFolderReadOnly())
             return Status::ReadOnly;
-        // An empty root is the whole library.
-        if (const auto note = self->pendingTrash({}, noteId, TrashIntersection::Note); note != Status::Confirmed)
+        // An empty root is the whole library. pendingTrash answers WriteUnconfirmed while a trash batch
+        // that touches the note or the destination is unsettled. The move itself has not started, so
+        // report a change that is still running instead of a move that may have landed.
+        const auto pending = [](Status status) {
+            return status == Status::WriteUnconfirmed ? Status::OperationInProgress : status;
+        };
+        if (const auto note = pending(self->pendingTrash({}, noteId, TrashIntersection::Note)); note != Status::Confirmed)
             return note;
-        return self->pendingTrash({}, notebookId, TrashIntersection::Notebook);
+        return pending(self->pendingTrash({}, notebookId, TrashIntersection::Notebook));
     };
     // The pipeline verifies the note's notebook and the destination together, so a missing path is
     // reported as a refusal of the destination.
