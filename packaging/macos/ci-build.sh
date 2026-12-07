@@ -81,7 +81,7 @@ main() {
     end
 
     step 'Build'
-    cmake --build "$build" --parallel "$jobs"
+    cmake --build "$build" --parallel "$jobs" -- -k
     end
 
     step 'Test'
