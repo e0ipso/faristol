@@ -1,3 +1,13 @@
+## [0.8.0](https://github.com/e0ipso/faristol/compare/v0.7.0...v0.8.0) (2026-12-07)
+
+### Features
+
+* **ui:** show API server and MCP state in the status bar ([be059e6](https://github.com/e0ipso/faristol/commit/be059e6521965387fee1ccafa1a73253c30ba664)), closes [#22](https://github.com/e0ipso/faristol/issues/22)
+
+### Bug Fixes
+
+* **flatpak:** give KWin a palette path it can read on the host ([9971cd8](https://github.com/e0ipso/faristol/commit/9971cd8d0520e97345c013e633862a8811bfa16e)), closes [#24](https://github.com/e0ipso/faristol/issues/24)
+
 ## [0.7.0](https://github.com/e0ipso/faristol/compare/v0.6.0...v0.7.0) (2026-12-07)
 
 ### Features
