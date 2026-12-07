@@ -345,6 +345,9 @@ TestCase {
         tryCompare(dialog, "visible", false)
         configureDialog().close()
         tryCompare(configureDialog(), "visible", false)
+        // Closing Configure Faristol gives the focus back to the shelf in a deferred call. Wait
+        // for it, or it can take the focus from the indicator between the key press and release.
+        tryVerify(() => win.contains(findChild(win.contentItem, "shelfList"), win.activeFocusItem))
         const api = apiControl(win.contentItem, "apiServerIndicator")
         const mcp = apiControl(win.contentItem, "mcpServerIndicator")
         verify(api.visible)
