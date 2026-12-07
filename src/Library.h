@@ -25,6 +25,9 @@ class Library : public LibraryOperations
     Q_PROPERTY(QString source READ source NOTIFY sourceChanged)
     // The open sync folder uses end-to-end encryption, so Faristol must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
+    // Faristol can move items of the open library to the trash: a writable sync folder or the
+    // service. False for the fixture, Scratchpad, a read-only sync folder and no library.
+    Q_PROPERTY(bool canTrash READ canTrash NOTIFY canTrashChanged)
     // A source is reading its library in the background (the sync folder, JOPL-0155). It stays
     // true until that library is ready or another library replaces it.
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
@@ -59,6 +62,7 @@ public:
 
     QString source() const;
     bool syncFolderReadOnly() const;
+    bool canTrash() const;
     LibraryRows *noteRows();
     LibraryRows *notebookRows();
     LibraryRows *shelfRows();
@@ -94,6 +98,26 @@ public:
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0) override;
     Q_INVOKABLE QString createChildNotebook(const QString &parentId, const QString &title, const QString &retryId);
 
+    // Move to trash: moves the note or notebook `id` of the open library to the trash, with the
+    // live contents of a notebook, through the shared trash pipeline. Restore from trash moves it
+    // back to its original parent; `etag` is the etag of the trash result. A retry passes the
+    // `retryKey` of the interrupted request; an empty key starts a new request. Each returns the
+    // request ID (the key, or a new one) and emits trashFinished once with it, never before
+    // control returns to the event loop. The result has `ok`, `restore`, `notebook`, `id`, `etag`
+    // (the item's revision after the change), `title`, `changedCount` (when known), `status` (the
+    // WriteStatus key), `reason` (empty on success) and `unconfirmed` (retry with the same key).
+    // Before it sends a trash, moveToTrash emits trashRevisionRead with the item's revision. A retry
+    // after a restart passes that `revision` back, because the journal ties the key to it.
+    Q_INVOKABLE QString moveToTrash(bool notebook, const QString &id, const QString &retryKey, const QString &revision = QString());
+    Q_INVOKABLE QString restoreFromTrash(bool notebook, const QString &id, const QString &etag, const QString &retryKey);
+    // Inspect trash: reads what a trash of the note or notebook `id` would move. Returns a request
+    // ID and emits trashInspected with it, never before control returns to the event loop. The
+    // result has `notebooks` (the notebooks inside it), `notes`, and `blockedReason`: why Faristol
+    // cannot move it, or empty.
+    Q_INVOKABLE QString inspectTrash(bool notebook, const QString &id);
+    // The text that tells the person why a trash or restore ended with `status`; empty for Confirmed.
+    static QString trashReason(LibrarySource::WriteStatus status);
+
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
     // image's source is a data URL. A video or another file is copied, read-only, into a private
@@ -127,6 +151,10 @@ public:
 
 Q_SIGNALS:
     void syncFolderChanged();
+    void canTrashChanged();
+    void trashRevisionRead(QString requestId, QString revision);
+    void trashFinished(QString requestId, QVariantMap result);
+    void trashInspected(QString requestId, QVariantMap result);
     void notebookCreateFinished(QString id, QString reason, bool unconfirmed);
     void resourceChanged(QString id);
     void resourceCreated(int requestId, QVariantMap resource);
@@ -179,6 +207,16 @@ private:
     void finishResourceCreate(LibrarySource *source, int requestId, const QVariantMap &resource, const QString &reason);
     // The resources that attachFile stored, by resourceKey. Only these may be deleted.
     QSet<QString> storedResources;
+    // The revision that each moveToTrash request was sent with, by request ID, for this session.
+    // The journal ties a key to its revision, and the trash changes the item, so a retry with the
+    // same key sends the first revision again.
+    QHash<QString, QByteArray> trashRevisions;
+    // Why Faristol refuses a trash of `id` before it reads anything, or Confirmed.
+    LibrarySource::WriteStatus trashRefusal(const QString &id) const;
+    LibrarySource::StillCurrent stillCurrent(quint64 libraryId) const;
+    void changeTrash(quint64 libraryId, const QString &requestId, TrashRequest request, const QString &title);
+    void finishTrash(const QString &requestId, const TrashRequest &request, const QString &title, const ApiWriteResult &result);
+    static QVariantMap trashInspection(LibrarySource::WriteStatus status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id);
 
     void connectPresentation();
     void attach(LibrarySource *source, RemoteSearch *remote = nullptr);
