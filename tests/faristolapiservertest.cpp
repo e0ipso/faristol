@@ -278,6 +278,7 @@ private Q_SLOTS:
     void mcpOAuthAuthorization();
     void desktopMcpLifecycle();
     void nonLoopbackMcpListener();
+    void registeredMcpAuthorizationCode();
     void ipv6LoopbackMcpResource();
     void guardedMcpReadTools_data();
     void guardedMcpReadTools();
@@ -962,7 +963,7 @@ void FaristolApiServerTest::mcpOAuthAuthorization()
     FaristolHttpsListener listener({},
                                    FaristolMcpOAuth::Configuration{
                                        {oauth.clientId, u"Faristol OAuth fixture"_s, QUrl(oauth.redirectUri)},
-                                       [&](const FaristolMcpOAuth::Registration &) {
+                                       [&](const FaristolMcpOAuth::ConsentRequest &) {
                                            ++decisions;
                                            auto promise = std::make_shared<QPromise<std::optional<FaristolMcpOAuth::Grant>>>();
                                            promise->start();
@@ -1255,7 +1256,7 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
     FaristolHttpsListener listener({},
                                    FaristolMcpOAuth::Configuration{
                                        {oauth.clientId, u"Faristol network fixture"_s, QUrl(oauth.redirectUri)},
-                                       [&](const FaristolMcpOAuth::Registration &) {
+                                       [&](const FaristolMcpOAuth::ConsentRequest &) {
                                            ++decisions;
                                            return QtFuture::makeReadyValueFuture(std::optional<FaristolMcpOAuth::Grant>());
                                        },
@@ -1266,23 +1267,32 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
     FaristolServer server(library, listener, {}, statePaths(root));
     const auto error = server.start();
     QVERIFY2(error.isEmpty(), qPrintable(error));
-    QVERIFY(!listener.mcpOAuth);
+    // Registered clients sign in here. The public client is refused before any consent is opened.
+    QVERIFY(listener.mcpOAuth);
     const auto connection = listener.connectionSettings();
     const auto origin = listener.listeningUrl().toString(QUrl::FullyEncoded);
     const auto resource = origin + u"/mcp"_s;
     QCOMPARE(listener.mcpUrl(), QUrl(resource));
 
-    QCOMPARE(oauth.authorize(connection, resource).status, 404);
-    QCOMPARE(oauth.exchange(connection, QString(64, u'0'), resource, oauth.verifier).status, 404);
+    const auto publicAuthorize = oauth.authorize(connection, resource);
+    QCOMPARE(publicAuthorize.status, 400);
+    QCOMPARE(publicAuthorize.body.value(u"error"_s).toString(), u"invalid_request"_s);
+    const auto publicExchange = oauth.exchange(connection, QString(64, u'0'), resource, oauth.verifier);
+    QCOMPARE(publicExchange.status, 400);
+    QCOMPARE(publicExchange.body.value(u"error"_s).toString(), u"invalid_client"_s);
     QCOMPARE(decisions, 0);
 
     const auto metadata = requestHttps(connection, u"/.well-known/oauth-authorization-server"_s, {});
     QCOMPARE(metadata.status, 200);
     const QJsonObject expected{{u"issuer"_s, origin},
-                               {u"token_endpoint"_s, QString(origin + u"/oauth/token"_s)},
-                               {u"grant_types_supported"_s, QJsonArray{u"client_credentials"_s}},
+                               {u"authorization_endpoint"_s, QString(origin + u"/mcp/oauth/authorize"_s)},
+                               {u"token_endpoint"_s, QString(origin + u"/mcp/oauth/token"_s)},
+                               {u"scopes_supported"_s, QJsonArray{u"library:read"_s, u"notes:write"_s, u"notebooks:write"_s}},
+                               {u"response_types_supported"_s, QJsonArray{u"code"_s}},
+                               {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s}},
                                {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
-                               {u"scopes_supported"_s, QJsonArray{u"library:read"_s, u"notes:write"_s, u"notebooks:write"_s}}};
+                               {u"code_challenge_methods_supported"_s, QJsonArray{u"S256"_s}},
+                               {u"authorization_response_iss_parameter_supported"_s, true}};
     QCOMPARE(metadata.body, expected);
     const auto prm = requestHttps(connection, u"/.well-known/oauth-protected-resource/mcp"_s, {});
     QCOMPARE(prm.status, 200);
@@ -1358,6 +1368,162 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
     QCOMPARE(requestHttps(connection, u"/v1/notebooks"_s, bearer(plain)).status, 200);
 }
 
+// A registered client signs in with the authorization code flow on a non-loopback listener.
+void FaristolApiServerTest::registeredMcpAuthorizationCode()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    QVERIFY(root.mkpath(u"library"_s));
+    QVERIFY(writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s),
+                             u"Registered fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto identity = library.activeSource()->mutationIdentity();
+    const auto paths = statePaths(root);
+    credentialTime = {};
+    FaristolClientCredentials credentials(paths.credentials, [] {
+        return credentialTime;
+    });
+    QString error;
+    const auto writer = credentials.createClient(u"Registered writer"_s, {identity, notebookId, true, true}, error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto other = credentials.createClient(u"Other client"_s, {identity, notebookId}, error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto writerId = writer.value(u"id"_s).toString();
+    auto writerSecret = writer.value(u"secret"_s).toByteArray();
+
+    const McpOAuthFixture publicClient{u"faristol-network-fixture"_s};
+    std::optional<FaristolMcpOAuth::ConsentRequest> asked;
+    bool allow = true;
+    FaristolHttpsListener listener({},
+                                   FaristolMcpOAuth::Configuration{
+                                       {publicClient.clientId, u"Faristol network fixture"_s, QUrl(publicClient.redirectUri)},
+                                       [&](const FaristolMcpOAuth::ConsentRequest &request) {
+                                           asked = request;
+                                           // Any approval counts. The stored grant wins over the returned one.
+                                           return QtFuture::makeReadyValueFuture(allow ? std::optional(FaristolMcpOAuth::Grant{"other", {}, false, false})
+                                                                                       : std::optional<FaristolMcpOAuth::Grant>());
+                                       },
+                                   });
+    listener.isLoopback = [](const QHostAddress &) {
+        return false;
+    };
+    error = listener.start(library, credentials, {}, paths);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto connection = listener.connectionSettings();
+    const auto origin = listener.listeningUrl().toString(QUrl::FullyEncoded);
+    const auto resource = origin + u"/mcp"_s;
+
+    const auto metadata = requestHttps(connection, u"/.well-known/oauth-authorization-server"_s, {});
+    QCOMPARE(metadata.status, 200);
+    const QJsonObject expected{{u"issuer"_s, origin},
+                               {u"authorization_endpoint"_s, QString(origin + u"/mcp/oauth/authorize"_s)},
+                               {u"token_endpoint"_s, QString(origin + u"/mcp/oauth/token"_s)},
+                               {u"scopes_supported"_s, QJsonArray{u"library:read"_s, u"notes:write"_s, u"notebooks:write"_s}},
+                               {u"response_types_supported"_s, QJsonArray{u"code"_s}},
+                               {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s}},
+                               {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
+                               {u"code_challenge_methods_supported"_s, QJsonArray{u"S256"_s}},
+                               {u"authorization_response_iss_parameter_supported"_s, true}};
+    QCOMPARE(metadata.body, expected);
+
+    // The public client stays loopback-only.
+    const auto publicAuthorize = publicClient.authorize(connection, resource);
+    QCOMPARE(publicAuthorize.status, 400);
+    QVERIFY(publicAuthorize.location.isEmpty());
+    QCOMPARE(publicClient.exchange(connection, QString(64, u'0'), resource, publicClient.verifier).body.value(u"error"_s).toString(), u"invalid_client"_s);
+    QVERIFY(!asked);
+
+    const auto basic = [](const QString &id, const QByteArray &secret) {
+        return QByteArray("Basic ") + QByteArray(id.toLatin1() + ':' + secret).toBase64();
+    };
+    const auto exchange = [&](const McpOAuthFixture &client, const QString &code, const QByteArray &authorization) {
+        const QUrlQuery form{
+            {u"grant_type"_s, u"authorization_code"_s},
+            {u"code"_s, code},
+            {u"redirect_uri"_s, client.redirectUri},
+            {u"code_verifier"_s, QString::fromLatin1(client.verifier)},
+            {u"resource"_s, resource},
+        };
+        QHttpHeaders headers;
+        headers.append(Header::ContentType, "application/x-www-form-urlencoded");
+        headers.append(Header::Authorization, authorization);
+        return requestHttps(connection, u"/mcp/oauth/token"_s, headers, form.query(QUrl::FullyEncoded).toLatin1());
+    };
+    const auto codeOf = [](const HttpsResponse &response) {
+        return QUrlQuery(QUrl::fromEncoded(response.location)).queryItemValue(u"code"_s);
+    };
+
+    McpOAuthFixture client{writerId, u"http://localhost:53682/callback"_s};
+    for (const auto &redirect : {u"http://192.0.2.1:53682/callback"_s, u"http://127.0.0.1:53682/callback?x=1"_s, u"http://127.0.0.1/callback"_s}) {
+        McpOAuthFixture unsafe{writerId, redirect};
+        const auto refused = unsafe.authorize(connection, resource);
+        QCOMPARE(refused.status, 400);
+        QVERIFY(refused.location.isEmpty());
+    }
+    QCOMPARE(McpOAuthFixture{QString(32, u'c')}.authorize(connection, resource).status, 400);
+    QVERIFY(!asked);
+
+    const auto approved = client.authorize(connection, resource, u"library:read"_s);
+    QCOMPARE(approved.status, 303);
+    QVERIFY(approved.location.startsWith("http://localhost:53682/callback?code="));
+    QCOMPARE(QUrlQuery(QUrl::fromEncoded(approved.location)).queryItemValue(u"state"_s), u"fixture-state"_s);
+    QVERIFY(asked && asked->registered && asked->clientId == writerId && asked->name == u"Registered writer"_s && asked->grant);
+    QCOMPARE(asked->grant->library, identity);
+    QVERIFY(asked->peer.isLoopback());
+    const auto code = codeOf(approved);
+
+    const auto wrongSecret = exchange(client, code, basic(writerId, QByteArray(64, 'f')));
+    QCOMPARE(wrongSecret.status, 401);
+    QCOMPARE(wrongSecret.wwwAuthenticate, QByteArray("Basic realm=\"Faristol\""));
+    const auto crossClient = exchange(client, code, basic(other.value(u"id"_s).toString(), other.value(u"secret"_s).toByteArray()));
+    QCOMPARE(crossClient.body.value(u"error"_s).toString(), u"invalid_grant"_s);
+    McpOAuthFixture moved{writerId, u"http://localhost:53683/callback"_s};
+    QCOMPARE(exchange(moved, code, basic(writerId, writerSecret)).body.value(u"error"_s).toString(), u"invalid_grant"_s);
+    const auto token = exchange(client, code, basic(writerId, writerSecret));
+    QCOMPARE(token.status, 200);
+    QCOMPARE(token.body.value(u"scope"_s).toString(), u"library:read notes:write notebooks:write"_s);
+    QCOMPARE(token.cacheControl, QByteArray("no-store"));
+    const auto list = requestMcp(connection, u"tools/list"_s, bearer(token).value(Header::Authorization).toByteArray());
+    QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 13);
+    QCOMPARE(exchange(client, code, basic(writerId, writerSecret)).body.value(u"error"_s).toString(), u"invalid_grant"_s);
+
+    credentialTime += std::chrono::seconds(60);
+    McpOAuthFixture narrowed{writerId, u"http://[::1]:49153/cb"_s};
+    const auto narrowedToken =
+        exchange(narrowed, codeOf(narrowed.authorize(connection, resource, u"library:read notes:write"_s)), basic(writerId, writerSecret));
+    QCOMPARE(narrowedToken.body.value(u"scope"_s).toString(), u"library:read notes:write"_s);
+    allow = false;
+    QCOMPARE(QUrlQuery(QUrl::fromEncoded(client.authorize(connection, resource).location)).queryItemValue(u"error"_s), u"access_denied"_s);
+    allow = true;
+    const auto beforeRotation = codeOf(client.authorize(connection, resource));
+    writerSecret = credentials.rotateClient(writerId, error).value(u"secret"_s).toByteArray();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(exchange(client, beforeRotation, basic(writerId, writerSecret)).body.value(u"error"_s).toString(), u"invalid_grant"_s);
+    QCOMPARE(requestMcp(connection, u"tools/list"_s, bearer(token).value(Header::Authorization).toByteArray()).status, 401);
+
+    QHttpHeaders form;
+    form.append(Header::ContentType, "application/x-www-form-urlencoded");
+    form.append(Header::Authorization, basic(writerId, writerSecret));
+    const auto clientCredentials =
+        requestHttps(connection, u"/mcp/oauth/token"_s, form, "grant_type=client_credentials&resource=" + resource.toUtf8().toPercentEncoding());
+    QCOMPARE(clientCredentials.status, 200);
+    QCOMPARE(clientCredentials.body.value(u"scope"_s).toString(), u"library:read notes:write notebooks:write"_s);
+
+    // Authorize and token requests from registered clients share the client_credentials limiter.
+    HttpsResponse limited;
+    for (int i = 0; i < 11 && limited.status != 429; ++i)
+        limited = McpOAuthFixture{QString(32, u'c')}.authorize(connection, resource);
+    QCOMPARE(limited.status, 429);
+    QVERIFY(!limited.retryAfter.isEmpty());
+    QCOMPARE(exchange(client, QString(64, u'0'), basic(writerId, writerSecret)).status, 429);
+    listener.stop();
+}
+
 // The canonical /mcp URL keeps the IPv6 brackets in the token audience and the metadata.
 void FaristolApiServerTest::ipv6LoopbackMcpResource()
 {
@@ -1381,7 +1547,7 @@ void FaristolApiServerTest::ipv6LoopbackMcpResource()
     FaristolHttpsListener listener({},
                                    FaristolMcpOAuth::Configuration{
                                        {oauth.clientId, u"Faristol IPv6 fixture"_s, QUrl(oauth.redirectUri)},
-                                       [](const FaristolMcpOAuth::Registration &) {
+                                       [](const FaristolMcpOAuth::ConsentRequest &) {
                                            return QtFuture::makeReadyValueFuture(std::optional<FaristolMcpOAuth::Grant>());
                                        },
                                    });

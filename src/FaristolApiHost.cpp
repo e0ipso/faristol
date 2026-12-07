@@ -172,7 +172,10 @@ FaristolApiHost::FaristolApiHost(LibraryOperations &library, FaristolServerPaths
           },
           FaristolMcpOAuth::Configuration{
               {u"faristol-local-client"_s, tr("Local MCP client"), QUrl(u"http://127.0.0.1:49152/callback"_s)},
-              [this](const FaristolMcpOAuth::Registration &) {
+              [this](const FaristolMcpOAuth::ConsentRequest &request) {
+                  // The notebook prompt is for the public client only. Deny registered clients until they have their own prompt.
+                  if (request.registered)
+                      return QtFuture::makeReadyValueFuture(std::optional<FaristolMcpOAuth::Grant>());
                   return requestMcpConsent();
               },
           })
