@@ -73,7 +73,7 @@ Save the client ID and one-time secret in your runner’s credential store. The 
 
 ### Connect an MCP client
 
-MCP is off by default. Open settings (**Ctrl+Shift+,**), choose **API Server**, select **Enable MCP Server**, copy the MCP URL, and approve a notebook when the client requests access. A client you approve this way can only read. A registered client also gets the MCP write tools that its grants allow. Turning MCP off revokes its access while HTTPS API clients stay connected. [Connect a local MCP client](docs/api/connect-mcp.md)
+MCP is off by default. Open settings (**Ctrl+Shift+,**), choose **API Server**, select **Enable MCP Server**, copy the MCP URL, and approve a notebook when the client requests access. A client you approve this way can only read, and it must run on this computer. A registered client can also connect from another computer. It signs in after you approve it in Faristol's window, or it uses client credentials. It gets the MCP write tools that its grants allow. Turning MCP off revokes its access while HTTPS API clients stay connected. [Connect an MCP client](docs/api/connect-mcp.md)
 
 | MCP switched off | MCP listening on loopback |
 | --- | --- |

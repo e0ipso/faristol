@@ -469,7 +469,7 @@ TestCase {
         compare(mcpStatus.description, "https://192.0.2.1:8443/mcp\n"
             + "Only registered clients with a notebook grant can connect here. "
             + "They get the MCP tools that their grants allow. "
-            + "Approval prompts work only on a loopback address.")
+            + "They sign in with approval in this window, or with client credentials.")
         compare(mcpStatus.Accessible.role, Accessible.StatusBar)
         verify(mcpStatus.Accessible.name.includes("Only registered clients"))
         verify(apiControl(page, "apiCopyMcpUrl").enabled)

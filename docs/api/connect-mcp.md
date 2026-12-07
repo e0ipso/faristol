@@ -1,4 +1,11 @@
-# Connect with the MCP Python SDK
+# Connect an MCP client
+
+This page has three examples. The MCP Python SDK example uses the read-only
+Approve flow on a loopback address. The Claude Code example signs in as a
+registered client with approval in the Faristol window. The `curl` example uses
+a registered client with client credentials.
+
+## Connect with the MCP Python SDK
 
 This example uses the official MCP Python SDK 2.3.0 and negotiates Streamable
 HTTP revision `2026-07-28`. Follow [Connect a local MCP client](README.md#connect-a-local-mcp-client)
@@ -9,7 +16,9 @@ Install `mcp==2.3.0` in a Python environment, save the example as
 Replace `meeting` with text from a note in the notebook you intend to approve.
 The script searches the approved notebook subtree and prints the first matching note.
 This example uses the Approve flow, which works only on a loopback address. To
-connect from another computer, use [client credentials](#connect-with-client-credentials).
+connect from another computer, use a registered client. It can
+[sign in with approval](#connect-claude-code-or-another-authorization-code-client)
+or use [client credentials](#connect-with-client-credentials).
 The Approve flow is read-only. Faristol issues `library:read` even when a
 client asks for the write scopes, so the example requests `library:read`. To
 use the MCP write tools, use a registered client with write grants.
@@ -118,9 +127,9 @@ of its registration. It gets the read tools, plus the note write tools with
 management**. [Registered clients on any address](README.md#registered-clients-on-any-address)
 describes the rules, and [MCP write tools](README.md#mcp-write-tools) lists the tools.
 
-Many desktop MCP clients support only the authorization code flow, so they
-cannot use this path. Whether the MCP specification defines the
-`client_credentials` grant was not checked.
+MCP clients that support only the authorization code flow can use the same
+registered client. See
+[Connect Claude Code or another authorization code client](#connect-claude-code-or-another-authorization-code-client).
 
 Turn on **Enable MCP Server** in Faristol first. It is off on a fresh setup,
 and while it is off `/mcp` returns 404.
@@ -165,3 +174,87 @@ To see the tools that the token allows, send the same request with
 
 The token is valid for 900 seconds and only on `/mcp`. Request a new one after
 it expires. A token requested without `resource` works only on the REST API.
+
+## Connect Claude Code or another authorization code client
+
+A registered client can sign in with the OAuth authorization code flow on any
+listen address, including a LAN or tailnet address. The owner approves each
+sign-in in the Faristol window. The token gets the notebook grant and the write
+scopes of the registration. [Sign in as a registered client](README.md#sign-in-as-a-registered-client)
+describes the rules.
+
+1. In Faristol, create a registered client with a notebook grant, as described
+   in [Register the agent and choose its access](connection-setup.md#register-the-agent-and-choose-its-access).
+   Turn on **Allow note writes** or **Allow notebook management** if the client
+   needs the write tools. Save the client ID and the client secret.
+2. Turn on **Enable MCP Server**, start the listener, and use **Copy MCP URL**
+   and **Export connection settings…**.
+3. Make the browser and the MCP client trust the exported certificate. See
+   [Trust the certificate](#trust-the-certificate).
+4. Add the server to the MCP client with the MCP URL, the client ID and the
+   client secret. The client must authenticate at the token endpoint with HTTP
+   Basic (`client_secret_basic`). Faristol does not accept `client_secret_post`.
+5. Start the sign-in in the client. The client opens the authorization page in
+   the browser, and Faristol shows an approval prompt.
+6. In the Faristol window, check the prompt. It shows the client name, the
+   client ID, the stored notebook grant and write access, and the address of the
+   computer that runs the browser. Choose **Approve** only for a sign-in that you
+   or a person you trust started. Choose **Deny** for any other request.
+
+The prompt waits 90 seconds. If nobody answers, the sign-in fails with
+`access_denied`. Faristol shows one prompt at a time. A second sign-in while a
+prompt is open fails with `temporarily_unavailable`.
+
+The client can omit `scope` or request only `library:read`. Both get every
+scope that the registration grants. If the client requests write scopes that the
+registration does not grant, Faristol removes them and issues the other scopes.
+This rule differs from client credentials, which return `invalid_scope` for an
+ungranted scope.
+
+The token is valid for 900 seconds. Faristol issues no refresh token, so the
+client must sign in again, with a new approval, after the token expires.
+
+With Claude Code, add the server with the client ID. `--client-secret` makes
+Claude Code prompt for the secret. It also reads the secret from the
+`MCP_CLIENT_SECRET` environment variable. Replace the URL with the one from
+**Copy MCP URL**.
+
+```sh
+claude mcp add --transport http --client-id "$FARISTOL_CLIENT_ID" --client-secret \
+  faristol https://192.0.2.10:8443/mcp
+```
+
+Start Claude Code with the certificate in `NODE_EXTRA_CA_CERTS`, then run `/mcp`
+and choose the `faristol` server to sign in.
+
+```sh
+NODE_EXTRA_CA_CERTS="$PWD/faristol.pem" claude
+```
+
+Faristol accepts any callback port, so `--callback-port` is not necessary.
+
+### Trust the certificate
+
+Faristol uses a self-signed certificate. Two programs connect to Faristol over
+HTTPS during the sign-in, and both must trust that certificate:
+
+- The browser that opens the authorization page. Import `faristol.pem` into the
+  browser's certificate settings, or into the system store that the browser
+  uses. If the browser does not trust the certificate, it shows a certificate
+  warning instead of the authorization page.
+- The MCP client, for discovery, the token request and `/mcp`. Node.js-based
+  clients, such as Claude Code, read extra trusted certificates from the file
+  in `NODE_EXTRA_CA_CERTS`. Set it before the client starts.
+
+Save the certificate from the connection export with
+`jq -r .certificate connection.json > faristol.pem`. Use the exact host from the
+exported `url`. The certificate covers only the selected IP address.
+
+### Known limitation: legacy MCP initialization
+
+Faristol supports only the MCP revision `2026-07-28` and its `server/discover`
+request. After a successful sign-in, a client that starts the session with a
+legacy `initialize` request gets the JSON-RPC error `-32020`
+(`Faristol supports MCP 2026-07-28 and server/discover`). The sign-in and the
+token are valid, but that client cannot use the tools. This can happen with
+Claude Code. A fix needs a separate issue.
