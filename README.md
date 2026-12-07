@@ -16,6 +16,8 @@ Give a notebook a cover you’ll recognise. Right-click its card on the shelf, c
 
 Done with a note or a notebook? Move it to Joplin’s Trash. Right-click a note in a list or in the reader and choose **Move to Trash**, or use the **More actions** menu at the end of the toolbar. For a notebook, choose **Move Notebook to Trash…** from its cover or header menu, or **Move to Trash…** in the notebook tree. You can also select a note, notebook, or cover and press Delete. A note moves at once: click **Undo** or press **Ctrl+Z** to bring it back. A notebook asks first and tells you how many notebooks and notes go with it. Joplin keeps them in its Trash, so you can restore them there later. Read-only libraries and the Scratchpad don’t offer this, and with Joplin’s Web Clipper service you can move notes but not notebooks.
 
+To put a note in another notebook, choose **Move…** next to **Move to Trash**, pick the notebook, and click **Move**. You can also drag the note from the Notes list onto a notebook in the notebook tree. An open note stays open in its new notebook. Save or cancel your draft first. Shared, encrypted, and locked notebooks don’t take notes.
+
 | Choose artwork for Motion lab | Find it again by its cover |
 | --- | --- |
 | ![Cover picker with patterned covers and the Import image button](docs/screenshots/notebook-cover-picker.png) | ![Motion lab on the shelf with the imported iridescent knot as its cover](docs/screenshots/notebook-custom-cover.png) |
