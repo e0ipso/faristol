@@ -46,7 +46,8 @@ qt_add_executable(faristol-connected-tests connectedtest.cpp)
 faristol_add_sample_attachments(faristol-connected-tests)
 target_compile_definitions(faristol-connected-tests PRIVATE FARISTOL_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments"
     FARISTOL_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word")
-target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Widgets Qt6::DBus Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Widgets Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+faristol_link_dbus(faristol-connected-tests)
 # The runners link the Markdown editor's static QML module. Distribution Qt builds find their
 # shared QML plugins at run time, as the app does.
 get_target_property(qt_library_type Qt6::Core TYPE)
@@ -98,11 +99,13 @@ endif()
 
 # Live colour scheme switching needs the KDE platform theme, a private session bus and a
 # disposable kdeglobals, which color-scheme-session.sh provides.
-add_test(NAME faristol.color-scheme COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/color-scheme-session.sh"
-    "$<TARGET_FILE:faristol-connected-tests>" -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_color_scheme.qml")
-set_tests_properties(faristol.color-scheme PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
-    FAIL_REGULAR_EXPRESSION "Binding loop detected")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME faristol.color-scheme COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/color-scheme-session.sh"
+        "$<TARGET_FILE:faristol-connected-tests>" -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_color_scheme.qml")
+    set_tests_properties(faristol.color-scheme PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
+        FAIL_REGULAR_EXPRESSION "Binding loop detected")
+endif()
 
 # The installed AppStream file, with the release entry the configure step adds (JOPL-0222).
 find_program(APPSTREAMCLI appstreamcli)
@@ -126,7 +129,8 @@ endif()
 # `FARISTOL_BENCH_SCALE=0.2 ctest --test-dir build/dev -L benchmark`.
 qt_add_executable(faristol-large-library-bench bench/largelibrarybench.cpp)
 target_link_libraries(faristol-large-library-bench PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Widgets
-    Qt6::DBus Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+    Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+faristol_link_dbus(faristol-large-library-bench)
 if(qt_library_type STREQUAL "SHARED_LIBRARY")
     set_target_properties(faristol-large-library-bench PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 endif()

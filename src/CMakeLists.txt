@@ -91,8 +91,9 @@ function(faristol_add_sample_attachments target)
 endfunction()
 
 target_link_libraries(faristol PRIVATE
-    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 Qt6::DBus KF6::Kirigami faristol-desktop-library faristol-markdownplugin
+    Qt6::Widgets Qt6::Quick Qt6::QuickControls2 KF6::Kirigami faristol-desktop-library faristol-markdownplugin
 )
+faristol_link_dbus(faristol)
 option(FARISTOL_FLATPAK_THEME "Use the KDE Settings portal for live theme updates in Flatpak" OFF)
 if(FARISTOL_FLATPAK_THEME)
     find_package(KF6ColorScheme REQUIRED)

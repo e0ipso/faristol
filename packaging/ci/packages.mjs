@@ -7,12 +7,14 @@
  *     the commit, the run ID and its SHA-256. A package leg stores it as <format>.json next to
  *     the package. The Flatpak bundle has no formats.tsv row: its fixed identity is format
  *     flatpak, the release version as native version, faristol-<version>-x86_64.flatpak and
- *     architecture x86_64 (see flatpakIdentity).
+ *     architecture x86_64 (see flatpakIdentity). The macOS disk image has no row either: its fixed
+ *     identity is format dmg, the release version as native version, faristol-<version>-arm64.dmg
+ *     and architecture arm64 (see dmgIdentity).
  *
  *   node packaging/ci/packages.mjs verify --dir <dir> --version <semver> --revision <commit>
  *       --run-id <id>
  *     Checks that DIR holds exactly one package and one record per format, the Flatpak bundle
- *     included, and that each record names this version, commit and run and the package's real
+ *     and the macOS disk image included, and that each record names this version, commit and run and the package's real
  *     SHA-256. Then writes DIR/SHA256SUMS. The release job runs this check before starting
  *     semantic-release.
  *
@@ -55,8 +57,21 @@ export function flatpakIdentity(version) {
 }
 
 /**
+ * The identity of the macOS disk image of VERSION, built for Apple silicon. A .dmg has no native
+ * version scheme, so the native version is the release version.
+ * @param {string} version
+ * @returns {Identity}
+ */
+export function dmgIdentity(version) {
+  return {
+    format: 'dmg', version, nativeVersion: version, filename: `faristol-${version}-arm64.dmg`,
+    architecture: 'arm64', label: 'Faristol disk image for macOS (Apple silicon, arm64)',
+  };
+}
+
+/**
  * The identity of every format's package of VERSION: the formats.tsv packages, then the
- * Flatpak bundle. formats.sh rejects a version it cannot package.
+ * Flatpak bundle, then the macOS disk image. formats.sh rejects a version it cannot package.
  * @param {string} version
  * @param {string} cwd the checkout root
  * @returns {Identity[]}
@@ -64,7 +79,7 @@ export function flatpakIdentity(version) {
 export function identities(version, cwd) {
   const run = args => execFileSync(join(cwd, FORMATS), args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const native = run(['ids']).split('\n').filter(Boolean).map(format => JSON.parse(run(['info', format, version])));
-  return [...native, flatpakIdentity(version)];
+  return [...native, flatpakIdentity(version), dmgIdentity(version)];
 }
 
 /** @param {string} file */
@@ -78,7 +93,7 @@ export function sha256(file) {
  */
 export function record({ format, version, file, revision, runId, cwd }) {
   const info = identities(version, cwd).find(item => item.format === format);
-  if (!info) throw new Error(`${format} is not a format of packaging/formats.tsv or the Flatpak bundle`);
+  if (!info) throw new Error(`${format} is not a format of packaging/formats.tsv, the Flatpak bundle or the macOS disk image`);
   if (!file.endsWith(`/${info.filename}`) && file !== info.filename) throw new Error(`${file} is not ${info.filename}`);
   if (!HEX40.test(revision)) throw new Error(`${revision} is not a full commit hash`);
   if (!runId) throw new Error('The run ID is required');

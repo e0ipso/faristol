@@ -9,8 +9,10 @@
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QCursor>
+#ifdef FARISTOL_DBUS
 #include <QDBusConnection>
 #include <QDBusMessage>
+#endif
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -885,6 +887,7 @@ public:
         globals.write(colors.readAll());
         globals.write(u"\n[General]\nColorScheme=%1\n"_s.arg(scheme).toUtf8());
         globals.close();
+#ifdef FARISTOL_DBUS
         auto bus = QDBusConnection::sessionBus();
         if (!bus.isConnected())
             return u"No session bus; run through tests/color-scheme-session.sh"_s;
@@ -892,6 +895,9 @@ public:
         auto changed = QDBusMessage::createSignal(u"/KGlobalSettings"_s, u"org.kde.KGlobalSettings"_s, u"notifyChange"_s);
         changed << 0 << 0;
         return bus.send(changed) ? QString() : u"Could not send the palette notification"_s;
+#else
+        return u"Built without D-Bus; the palette notification needs a session bus"_s;
+#endif
     }
 
     // The resource metadata from tests/data/attachments/attachments.json, with each file's size.

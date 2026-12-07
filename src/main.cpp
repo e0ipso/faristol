@@ -6,7 +6,9 @@
 #include "FlatpakTheme.h"
 #endif
 #include <QApplication>
+#ifdef FARISTOL_DBUS
 #include <QDBusConnection>
+#endif
 #include <QDir>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -45,7 +47,9 @@ public:
         connect(&m_refresh, &QTimer::timeout, window, [window] {
             QMetaObject::invokeMethod(window, "refreshIcons");
         });
+#ifdef FARISTOL_DBUS
         QDBusConnection::sessionBus().connect({}, u"/KIconLoader"_s, u"org.kde.KIconLoader"_s, u"iconChanged"_s, this, SLOT(scheduleRefresh()));
+#endif
     }
 
 public Q_SLOTS:
