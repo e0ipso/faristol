@@ -12,3 +12,4 @@ __pycache__/
 *.user
 # ECM creates the KDE formatting configuration at configure time.
 /.clang-format
+/.claude
