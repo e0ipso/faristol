@@ -503,6 +503,16 @@ C.ApplicationWindow {
         coverPrefs.setValue(book.id, undefined)
         ++coverRevision
     }
+    // After an imported cover is removed, the shown library's notebooks that used it get the
+    // default cover again, as Reset cover gives. Settings cannot list its keys, so an override in
+    // another library stays, and it reads as no override because the image is gone.
+    function forgetCoverImage(id) {
+        for (const book of byId.rows()) {
+            if (coverPrefs.value(book.id) === id)
+                coverPrefs.setValue(book.id, undefined)
+        }
+        ++coverRevision
+    }
     // Focus outside the shelf ends the shelf's focus tracking (keepShelfFocus).
     onActiveFocusItemChanged: {
         const focused = activeFocusItem
@@ -4622,6 +4632,20 @@ C.ApplicationWindow {
             importError = ""
             open()
         }
+        // Removes the imported cover at `index` and keeps keyboard focus in the picker.
+        function removeImage(index) {
+            const id = imported[index]
+            const error = library.removeCoverImage(id)
+            imported = library.importedCovers()
+            importError = error
+            if (win.coverImageUrl(id).toString() === "")
+                win.forgetCoverImage(id)
+            const next = imageCoverRepeater.itemAt(Math.min(index, imported.length - 1))
+            if (next)
+                next.forceActiveFocus(Qt.TabFocusReason)
+            else
+                importCoverButton.forceActiveFocus(Qt.TabFocusReason)
+        }
         function importImage(file) {
             const result = library.importCoverImage(file)
             importError = result.error ?? ""
@@ -4707,7 +4731,9 @@ C.ApplicationWindow {
                                 imageSource:win.coverImageUrl(modelData)
                                 checked:modelData === coverPicker.currentImage
                                 Accessible.name:qsTr("Imported cover %1").arg(index + 1)
+                                removeName:qsTr("Remove imported cover %1").arg(index + 1)
                                 onClicked:coverPicker.applyCover(modelData)
+                                onRemoveRequested:coverPicker.removeImage(index)
                             }
                         }
                     }
@@ -4726,13 +4752,22 @@ C.ApplicationWindow {
         required property var artwork
         required property Flickable viewport
         property url imageSource
+        // The accessible name of the remove button. An empty name means the cover has none.
+        property string removeName
+        signal removeRequested()
         Layout.fillWidth:true
         Layout.preferredHeight:3*win.u
         focusPolicy:Qt.StrongFocus
+        hoverEnabled:true
         checkable:true
         Accessible.role:Accessible.RadioButton
         Keys.onReturnPressed:clicked()
         Keys.onEnterPressed:clicked()
+        Keys.onDeletePressed: event => {
+            event.accepted = !!removeName
+            if (removeName)
+                removeRequested()
+        }
         onActiveFocusChanged: {
             if (!activeFocus)
                 return
@@ -4748,6 +4783,23 @@ C.ApplicationWindow {
             spot:coverChoice.artwork.spot
             imageSource:coverChoice.imageSource
             imageWidthLimit:320
+        }
+        // Shown on hover and on keyboard focus. The Delete key on the cover does the same.
+        Action {
+            objectName:"removeCover"
+            anchors.top:parent.top;anchors.right:parent.right
+            anchors.margins:K.Units.smallSpacing
+            display:C.AbstractButton.IconOnly
+            flat:false
+            hoverEnabled:true
+            text:coverChoice.removeName
+            Accessible.name:text
+            icon.name:win.themedIcon("edit-delete")
+            C.ToolTip.text:text
+            C.ToolTip.visible:hovered || visualFocus
+            visible:!!coverChoice.removeName
+                && (coverChoice.hovered || coverChoice.activeFocus || hovered || activeFocus)
+            onClicked:coverChoice.removeRequested()
         }
         background:Rectangle {
             color:"transparent"
@@ -4831,7 +4883,7 @@ C.ApplicationWindow {
         target: win.faristolApiHost
         function onMcpConsentChanged() {
             if (win.faristolApiHost.mcpConsentPending) {
-                mcpConsent.notebookId = ""
+                mcpNotebook.reset("-")
                 mcpConsent.open()
             } else {
                 mcpConsent.close()
@@ -4849,7 +4901,6 @@ C.ApplicationWindow {
         title: qsTr("Allow local MCP access?")
         closePolicy: C.Popup.CloseOnEscape
         standardButtons: C.Dialog.Ok | C.Dialog.Cancel
-        property string notebookId: ""
 
         onOpened: {
             const allow = standardButton(C.Dialog.Ok)
@@ -4872,20 +4923,12 @@ C.ApplicationWindow {
             C.Label {
                 text: qsTr("Notebook scope")
             }
-            C.ComboBox {
+            NotebookScopePicker {
                 id: mcpNotebook
                 objectName: "mcpNotebookScope"
                 Layout.fillWidth: true
-                model: win.faristolApiHost?.notebooks ?? []
-                textRole: "text"
-                valueRole: "value"
-                currentIndex: model.findIndex(entry => entry.value === mcpConsent.notebookId)
-                Accessible.name: qsTr("Notebook scope")
+                notebooks: win.faristolApiHost?.notebooks ?? []
                 Accessible.description: mcpConsentMessage.text
-                onActivated: {
-                    mcpConsent.notebookId = currentValue
-                    currentIndex = Qt.binding(() => model.findIndex(entry => entry.value === mcpConsent.notebookId))
-                }
             }
         }
     }

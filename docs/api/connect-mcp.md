@@ -8,6 +8,8 @@ Install `mcp==2.3.0` in a Python environment, save the example as
 `faristol_mcp.py`, and run `python faristol_mcp.py connection.json "meeting"`.
 Replace `meeting` with text from a note in the notebook you intend to approve.
 The script searches the approved notebook subtree and prints the first matching note.
+This example uses the Approve flow, which works only on a loopback address. To
+connect from another computer, use [client credentials](#connect-with-client-credentials).
 
 The SDK discovers Faristol's OAuth endpoints, sends a PKCE authorization request,
 validates the callback and exchanges the code. This example reads the redirect
@@ -103,3 +105,52 @@ if __name__ == "__main__":
 ```
 
 [Official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
+
+## Connect with client credentials
+
+A scripted client with a registered client ID and secret can use MCP on any
+listen address, with no Approve prompt. Faristol scopes it to the notebook grant
+of its registration. [Registered clients on any address](README.md#registered-clients-on-any-address)
+describes the rules.
+
+Many desktop MCP clients support only the authorization code flow, so they
+cannot use this path. Whether the MCP specification defines the
+`client_credentials` grant was not checked.
+
+Turn on **Enable MCP Server** in Faristol first. It is off on a fresh setup,
+and while it is off `/mcp` returns 404.
+
+This example uses `curl` and `jq`. Save the connection export as
+`connection.json`. Set `FARISTOL_CLIENT_ID` and `FARISTOL_CLIENT_SECRET` from
+your credential store. `printf` is a shell builtin, so the secret and the token
+go to `curl` through `--config -` and stay out of the process list.
+
+First, request a token bound to the `/mcp` resource:
+
+```sh
+origin=$(jq -r .url connection.json)
+jq -r .certificate connection.json > faristol.pem
+
+token=$(printf 'user = "%s:%s"\n' "$FARISTOL_CLIENT_ID" "$FARISTOL_CLIENT_SECRET" |
+  curl --fail-with-body --silent --show-error --config - --cacert faristol.pem \
+    --data-urlencode grant_type=client_credentials \
+    --data-urlencode "resource=$origin/mcp" \
+    "$origin/oauth/token" | jq -er '.access_token // empty') ||
+  echo 'The token request failed. Check the error above.' >&2
+```
+
+Then send `server/discover` to `/mcp` with that token:
+
+```sh
+printf 'header = "Authorization: Bearer %s"\n' "$token" |
+  curl --fail-with-body --silent --show-error --config - --cacert faristol.pem \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'Mcp-Protocol-Version: 2026-07-28' \
+    -H 'Mcp-Method: server/discover' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' \
+    "$origin/mcp"
+```
+
+The token is valid for 900 seconds and only on `/mcp`. Request a new one after
+it expires. A token requested without `resource` works only on the REST API.

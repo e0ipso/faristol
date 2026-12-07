@@ -106,6 +106,8 @@ C.Page {
         Flickable {
             id: viewport
             contentHeight: form.implicitHeight
+            // A Flickable does not clip, so scrolled cards would draw over the dialog title.
+            clip: true
             ColumnLayout {
                 id: form
                 width: viewport.width
@@ -219,11 +221,14 @@ C.Page {
                         objectName: "apiMcpStatus"
                         focusPolicy: Qt.TabFocus
                         readonly property string url: String(page.host?.mcpUrl ?? "")
+                        // The approval prompt is served only on loopback, so other addresses take registered clients only.
+                        readonly property string access: (page.host?.listeningOnLoopback ?? true) ? ""
+                            : qsTr("Only registered clients with a notebook grant can connect here. Approval prompts work only on a loopback address.")
                         text: url ? qsTr("MCP endpoint available")
                             : page.host?.mcpEnabled ? qsTr("MCP endpoint unavailable") : qsTr("MCP is off")
-                        description: url || (page.host?.mcpEnabled
-                            ? qsTr("Start the API server on a loopback address with a library selected.")
-                            : qsTr("MCP gives approved local clients read access to a notebook. Keep Faristol running to stay connected."))
+                        description: url ? [url, access].filter(line => line).join("\n")
+                            : page.host?.mcpEnabled ? qsTr("Start the API server with a library selected.")
+                            : qsTr("Lets approved local clients and registered clients read the selected library over MCP.")
                         Accessible.role: Accessible.StatusBar
                         Accessible.name: qsTr("%1. %2").arg(text).arg(description)
                         background: Rectangle {
@@ -285,13 +290,15 @@ C.Page {
                             const grant = page.client?.grant
                             if (!grant)
                                 return qsTr("No access to the selected library")
-                            const scope = grant.root ? qsTr("Notebook subtree %1").arg(grant.root) : qsTr("All notebooks")
+                            const row = (page.host?.notebooks ?? []).find(entry => entry.value === grant.root)
+                            const scope = grant.root ? qsTr("Notebook subtree %1").arg(row ? row.path : grant.root) : qsTr("All notebooks")
                             const permissions = [qsTr("Read")]
                             if (grant.notesWrite)
                                 permissions.push(qsTr("Write notes"))
                             if (grant.notebooksWrite)
                                 permissions.push(qsTr("Manage notebooks"))
-                            return qsTr("%1\n%2").arg(scope).arg(permissions.join(qsTr(", ")))
+                            // The path can hold "%1", so no arg() call runs after the path is in.
+                            return [scope, permissions.join(qsTr(", "))].join("\n")
                         }
                     }
                     Controls {
@@ -404,11 +411,10 @@ C.Page {
         anchors.centerIn: parent
         width: Math.min(page.width, 30 * K.Units.gridUnit)
         property string clientId: ""
-        property string notebookId: ""
         readonly property bool creating: clientId === ""
         property var choices: []
         readonly property bool valid: !!page.host?.selectedLibrary
-            && (!creating || clientName.text.trim() !== "") && notebookBox.currentIndex >= 0
+            && (!creating || clientName.text.trim() !== "") && notebookPicker.currentIndex >= 0
         title: creating ? qsTr("Create client") : qsTr("Edit client grants")
         standardButtons: C.Dialog.Ok | C.Dialog.Cancel
 
@@ -418,9 +424,8 @@ C.Page {
             clientName.text = client?.name ?? ""
             notesWrite.checked = client?.grant?.notesWrite ?? false
             notebooksWrite.checked = client?.grant?.notebooksWrite ?? false
-            choices = creating ? page.host.notebooks
-                : [{value: "", text: qsTr("All notebooks")}].concat(page.host.notebooks)
-            notebookId = client?.grant?.root ?? "-"
+            choices = page.host.notebooks
+            notebookPicker.reset(client?.grant?.root ?? "-")
             open()
         }
 
@@ -429,12 +434,12 @@ C.Page {
             if (creating)
                 clientName.forceActiveFocus(Qt.TabFocusReason)
             else
-                notebookBox.forceActiveFocus(Qt.TabFocusReason)
+                notebookPicker.forceActiveFocus(Qt.TabFocusReason)
         }
         onAccepted: {
             if (!valid)
                 return
-            const id = notebookBox.currentValue
+            const id = notebookPicker.currentValue
             if (creating) {
                 const registration = page.host.createClient(clientName.text, id, notesWrite.checked, notebooksWrite.checked)
                 if (registration.secret)
@@ -461,21 +466,14 @@ C.Page {
             C.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: grantDialog.choices.length === 0 ? qsTr("Create a notebook in the selected library first.") : qsTr("Notebook scope")
+                text: notebookPicker.count === 0 ? qsTr("Create a notebook in the selected library first.") : qsTr("Notebook scope")
             }
-            C.ComboBox {
-                id: notebookBox
+            NotebookScopePicker {
+                id: notebookPicker
                 objectName: "apiNotebookScope"
                 Layout.fillWidth: true
-                model: grantDialog.choices
-                textRole: "text"
-                valueRole: "value"
-                currentIndex: grantDialog.choices.findIndex(entry => entry.value === grantDialog.notebookId)
-                Accessible.name: qsTr("Notebook scope")
-                onActivated: {
-                    grantDialog.notebookId = currentValue
-                    currentIndex = Qt.binding(() => grantDialog.choices.findIndex(entry => entry.value === grantDialog.notebookId))
-                }
+                notebooks: grantDialog.choices
+                allowAll: !grantDialog.creating
             }
             C.Label {
                 Layout.fillWidth: true

@@ -81,7 +81,8 @@ QVariantMap notebookWritePath(const LibrarySource::NotebookTree &tree, const QSt
 
 FaristolApiAccess::FaristolApiAccess(LibraryOperations &library, FaristolClientCredentials &credentials, const QHttpHeaders &headers)
     : FaristolApiAccess(library, [credentials = QPointer(&credentials), headers] {
-        return credentials ? credentials->authenticatedClient(headers) : std::nullopt;
+        // REST accepts only tokens issued without an audience.
+        return credentials ? credentials->authenticatedClient(headers, {}) : std::nullopt;
     })
 {
 }

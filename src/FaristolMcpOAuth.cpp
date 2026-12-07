@@ -21,6 +21,8 @@ constexpr auto resourceMetadataPath = "/.well-known/oauth-protected-resource/mcp
 constexpr auto serverMetadataPath = "/.well-known/oauth-authorization-server";
 constexpr auto authorizePath = "/mcp/oauth/authorize";
 constexpr auto tokenPath = "/mcp/oauth/token";
+// The REST client_credentials endpoint that FaristolHttpsListener registers on every address.
+constexpr auto clientCredentialsTokenPath = "/oauth/token";
 constexpr auto scope = "library:read";
 constexpr auto codeLifetime = 2min;
 constexpr auto tokenLifetime = 15min;
@@ -79,7 +81,7 @@ bool validAudience(const QByteArray &value, const QUrl &resource)
 
 FaristolMcpOAuth::FaristolMcpOAuth(const QUrl &origin, Configuration configuration)
     : origin(origin)
-    , resource(atPath(origin, "/mcp"))
+    , resource(resourceUrl(origin))
     , configuration(std::move(configuration))
 {
 }
@@ -93,38 +95,54 @@ bool FaristolMcpOAuth::valid(const Configuration &configuration)
         && !redirect.authority().contains(u'@') && !redirect.hasQuery() && !redirect.hasFragment();
 }
 
+QUrl FaristolMcpOAuth::resourceUrl(const QUrl &origin)
+{
+    return atPath(origin, "/mcp");
+}
+
+bool FaristolMcpOAuth::registerMetadataRoutes(QHttpServer &http, const QUrl &origin, bool publicFlow, const std::shared_ptr<const bool> &enabled)
+{
+    using Method = QHttpServerRequest::Method;
+    const auto serve = [&http, origin, enabled](const char *path, QJsonObject metadata) {
+        return http.route(QString::fromLatin1(path), Method::Get, &http, [origin, enabled, metadata](const QHttpServerRequest &request) {
+            if (!*enabled)
+                return Response(Status::NotFound);
+            if (const auto status = faristolMcpHostStatus(request.headers(), origin); status != Status::Ok)
+                return Response(status);
+            return Response(metadata);
+        });
+    };
+    return serve(resourceMetadataPath, resourceMetadata(origin)) && serve(serverMetadataPath, serverMetadata(origin, publicFlow));
+}
+
 bool FaristolMcpOAuth::registerRoutes(QHttpServer &http, const std::shared_ptr<FaristolMcpOAuth> &self)
 {
     using Method = QHttpServerRequest::Method;
-    return http.route(QString::fromLatin1(resourceMetadataPath), Method::Get, &http, [self](const QHttpServerRequest &request) {
-        if (!self->enabled())
-            return Response(Status::NotFound);
-        if (const auto status = faristolMcpHostStatus(request.headers(), self->origin); status != Status::Ok)
-            return Response(status);
-        return Response(self->resourceMetadata());
-    }) && http.route(QString::fromLatin1(serverMetadataPath), Method::Get, &http, [self](const QHttpServerRequest &request) {
-        if (!self->enabled())
-            return Response(Status::NotFound);
-        if (const auto status = faristolMcpHostStatus(request.headers(), self->origin); status != Status::Ok)
-            return Response(status);
-        return Response(self->serverMetadata());
-    }) && http.route(QString::fromLatin1(authorizePath), Method::Get, &http, [self, context = &http](const QHttpServerRequest &request) {
+    return http.route(QString::fromLatin1(authorizePath), Method::Get, &http, [self, context = &http](const QHttpServerRequest &request) {
         return self->authorize(request, context);
     }) && http.route(QString::fromLatin1(tokenPath), Method::Post, &http, [self](const QHttpServerRequest &request) {
         return self->exchange(request);
     });
 }
 
-QJsonObject FaristolMcpOAuth::resourceMetadata() const
+QJsonObject FaristolMcpOAuth::resourceMetadata(const QUrl &origin)
 {
-    return {{u"resource"_s, resource.toString(QUrl::FullyEncoded)},
+    return {{u"resource"_s, resourceUrl(origin).toString(QUrl::FullyEncoded)},
             {u"authorization_servers"_s, QJsonArray{origin.toString(QUrl::FullyEncoded)}},
             {u"scopes_supported"_s, QJsonArray{QString::fromLatin1(scope)}},
             {u"bearer_methods_supported"_s, QJsonArray{u"header"_s}}};
 }
 
-QJsonObject FaristolMcpOAuth::serverMetadata() const
+QJsonObject FaristolMcpOAuth::serverMetadata(const QUrl &origin, bool publicFlow)
 {
+    if (!publicFlow) {
+        // Registered clients only. The authorization code flow is not served on this listener.
+        return {{u"issuer"_s, origin.toString(QUrl::FullyEncoded)},
+                {u"token_endpoint"_s, atPath(origin, clientCredentialsTokenPath).toString(QUrl::FullyEncoded)},
+                {u"grant_types_supported"_s, QJsonArray{u"client_credentials"_s}},
+                {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
+                {u"scopes_supported"_s, QJsonArray{QString::fromLatin1(scope)}}};
+    }
     return {{u"issuer"_s, origin.toString(QUrl::FullyEncoded)},
             {u"authorization_endpoint"_s, atPath(origin, authorizePath).toString(QUrl::FullyEncoded)},
             {u"token_endpoint"_s, atPath(origin, tokenPath).toString(QUrl::FullyEncoded)},
@@ -136,7 +154,7 @@ QJsonObject FaristolMcpOAuth::serverMetadata() const
             {u"authorization_response_iss_parameter_supported"_s, true}};
 }
 
-QByteArray FaristolMcpOAuth::challenge(bool invalidToken) const
+QByteArray FaristolMcpOAuth::challenge(const QUrl &origin, bool invalidToken)
 {
     return QByteArray("Bearer ") + (invalidToken ? "error=\"invalid_token\", " : "") + "resource_metadata=\"" + atPath(origin, resourceMetadataPath).toEncoded()
         + "\", scope=\"" + scope + '"';

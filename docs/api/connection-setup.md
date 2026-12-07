@@ -13,13 +13,15 @@ Faristol serves its automation API over HTTPS while the desktop app is running a
    | On the same LAN | Select the Faristol computer's IP address on that LAN. The existing network and host firewall settings must permit the agent to reach the HTTPS port. |
    | On a shared Tailscale tailnet | Join both computers to the same tailnet and select the Faristol computer's Tailscale IP. The tailnet policy and host firewall must permit the agent to reach the HTTPS port. Faristol handles HTTPS directly on that address. |
 
+   An MCP client on the LAN or a tailnet cannot use the Approve flow, because that flow works only on loopback addresses. It connects as a registered client with a token bound to `/mcp`. See [Registered clients on any address](README.md#registered-clients-on-any-address).
+
 3. Click **Start** and check that the status shows **API server running** and an HTTPS URL. Click **Export connection settings…** and save the JSON file. It contains the `url` of the running listener and its public PEM `certificate`. Give the export to the agent operator through a channel they can authenticate.
 
 In the Flatpak, use KDE's save dialog to export to a host file. Faristol keeps library consent, the TLS certificate and client registrations in app-private storage.
 
 ## Register the agent and choose its access
 
-1. Under **Registered clients**, click **Create client…**. Enter a recognizable **Client name** and select a **Notebook scope**. The client can read that notebook and its descendants. If the list is empty, create a notebook in the selected library first.
+1. Under **Registered clients**, click **Create client…**. Enter a recognizable **Client name** and choose a **Notebook scope** from the tree of the library's notebooks. Expand a notebook to show its subnotebooks. The client can read the chosen notebook and its subnotebooks, which the tree highlights as included. The full path of the choice shows below the tree. If the tree is empty, create a notebook in the selected library first. When you edit grants, choose **All notebooks** at the top of the tree to give access to the whole library.
 2. Leave both write options off for a read-only agent. Enable **Allow note writes** if it needs to change notes or attachments. Enable **Allow notebook management** if it needs to change notebooks. Faristol still applies the client's library and notebook scope to each request. To change its access later, select the client and click **Edit grants…**.
 3. Click **OK**. In **Client credentials**, copy the **Client ID** and **Client secret** into the agent's credential store, separate from the connection export. Faristol shows the secret only once. Use a separate registration for each agent you want to manage independently.
 
@@ -29,7 +31,7 @@ For an agent runner, load the [Faristol API skill](../../skills/faristol-api/SKI
 
 Import the export into the agent's Faristol connection settings. Configure its HTTPS client to trust the export's `certificate` for this connection and verify the host in the exported `url`. Use that URL as written for loopback, LAN and tailnet connections. Faristol's certificate covers the selected IP address, so using a hostname or another IP can fail verification.
 
-Retrieve the client ID and secret from the credential store. Send them with HTTP Basic to `POST /oauth/token` over verified HTTPS, with `Content-Type: application/x-www-form-urlencoded` and `grant_type=client_credentials`. By default, the token carries the scopes you granted to that client. An optional `scope` can narrow them and must include `library:read`.
+Retrieve the client ID and secret from the credential store. Send them with HTTP Basic to `POST /oauth/token` over verified HTTPS, with `Content-Type: application/x-www-form-urlencoded` and `grant_type=client_credentials`. By default, the token carries the scopes you granted to that client. An optional `scope` can narrow them and must include `library:read`. This token works on the REST API. For an MCP token, also send `resource` set to the exported `url` followed by `/mcp`, as shown in [Connect with client credentials](connect-mcp.md#connect-with-client-credentials).
 
 To check the connection manually with Python 3, save the export as `faristol-connection.json` in the current directory and run the following in a terminal. The prompts read the client ID and secret, and the script uses the returned token to check access to `GET /v1/notebooks`.
 

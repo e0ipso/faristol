@@ -72,6 +72,9 @@ public:
     Q_INVOKABLE QStringList importedCovers() const;
     Q_INVOKABLE QUrl coverImageUrl(const QString &id) const;
     Q_INVOKABLE QVariantMap importCoverImage(const QUrl &file);
+    // Deletes the imported cover `id` ("image:<uuid>") from the cover folder. Only an ID that
+    // coverImageUrl accepts names a file, so no other path is touched. Returns why it failed, or "".
+    Q_INVOKABLE QString removeCoverImage(const QString &id);
 
     // Closes the shown library: no source is active and no rows show. A window that opens calls
     // it, so it never shows the rows of a library that an earlier window opened.
@@ -132,6 +135,9 @@ Q_SIGNALS:
 
 private:
     explicit Library(const QString &scratchDirectory, QObject *parent);
+    // The absolute path of the imported cover `id`: an "image:" prefix, a canonical UUID, and a
+    // regular file in the cover folder that is not a symlink. Empty for any other ID.
+    QString coverImagePath(const QString &id) const;
 
     Api *service = nullptr;
     LibraryRows allNotes{notes(), LibraryRows::Filter::None, this};

@@ -113,13 +113,47 @@ TestCase {
         keyClick(Qt.Key_Space)
     }
 
-    function apiLibrary(title, notebookId) {
+    // Writes a sync folder with the notebooks {id, title, parent}, in the given file order.
+    function apiNotebooks(notebooks) {
         const folder = fixture.makeSyncFolder(JSON.stringify({
             version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"
         }))
-        fixture.writeSyncFile(folder, notebookId + ".md",
-            `${title}\n\nid: ${notebookId}\nparent_id: \ntype_: 2`)
+        for (const notebook of notebooks) {
+            fixture.writeSyncFile(folder, notebook.id + ".md",
+                `${notebook.title}\n\nid: ${notebook.id}\nparent_id: ${notebook.parent ?? ""}\ntype_: 2`)
+        }
         return folder
+    }
+
+    function apiLibrary(title, notebookId) {
+        return apiNotebooks([{id: notebookId, title}])
+    }
+
+    // Opens the API Server dialog on `folder` as the selected library and returns its page.
+    function openApiServerPage(host, folder) {
+        fixture.setSetting("Connection/syncFolder", folder)
+        openWindow({faristolApiHost: host})
+        tryCompare(host, "currentLibrary", folder)
+        const configure = openWithShortcut()
+        pressApiButton(configure.contentItem, "apiServerSettings")
+        const dialog = windowObject("apiServerDialog")
+        tryCompare(dialog, "opened", true)
+        const page = dialog.contentItem
+        page.port = 0
+        pressApiButton(page, "apiUseCurrentLibrary")
+        compare(host.selectedLibrary, folder)
+        return page
+    }
+
+    // The delegate that shows the notebook `id` in a notebook scope picker, or null.
+    function scopeRow(picker, id) {
+        const index = picker.rows.findIndex(row => row.id === id)
+        for (const item of apiControl(picker, "notebookScopeList").contentItem.children) {
+            if (item.objectName === "notebookScopeRow" && item.visible && item.index === index
+                    && item.modelData?.id === id)
+                return item
+        }
+        return null
     }
 
     function test_apiServerControlsAndLibraryConfirmation() {
@@ -153,11 +187,14 @@ TestCase {
         const mcpCopy = apiControl(page, "apiCopyMcpUrl")
         verify(!mcpToggle.checked)
         compare(mcpStatus.text, "MCP is off")
+        compare(mcpStatus.description, "Lets approved local clients and registered clients read the selected library over MCP.")
         verify(!mcpCopy.enabled)
+        verify(host.listeningOnLoopback)
         pressApiButton(page, "apiMcpEnabled")
         verify(mcpToggle.checked)
         verify(host.mcpEnabled)
         compare(mcpStatus.text, "MCP endpoint unavailable")
+        compare(mcpStatus.description, "Start the API server with a library selected.")
         verify(!mcpCopy.enabled)
 
         fixture.recordAnnouncements(true)
@@ -172,7 +209,9 @@ TestCase {
         tryVerify(() => fixture.announcements().some(entry => entry.message.includes("API server running at " + url)))
 
         const mcpUrl = url + "/mcp"
+        verify(host.listeningOnLoopback)
         compare(mcpStatus.text, "MCP endpoint available")
+        compare(mcpStatus.description, mcpUrl)
         compare(mcpStatus.Accessible.role, Accessible.StatusBar)
         verify(mcpStatus.Accessible.name.includes(mcpUrl))
         tryVerify(() => fixture.announcements().some(entry => entry.message.includes("MCP endpoint available")))
@@ -216,6 +255,7 @@ TestCase {
         scopes.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Down)
         tryCompare(scopes, "currentValue", notebookId)
+        compare(apiControl(scopes, "notebookScopePath").text, "First notebook")
         const noteWrite = apiControl(grant, "apiGrantNotesWrite")
         const notebookWrite = apiControl(grant, "apiGrantNotebooksWrite")
         verify(!noteWrite.checked)
@@ -234,6 +274,9 @@ TestCase {
         compare(page.clients.length, 1)
         compare(page.clients[0].grant, {root: notebookId, notesWrite: false, notebooksWrite: false})
         verify(!JSON.stringify(page.clients).includes(originalSecret))
+        const summary = apiControl(page, "apiClientGrant").description
+        verify(summary.includes("Notebook subtree First notebook"), summary)
+        verify(!summary.includes(notebookId), summary)
 
         pressApiButton(page, "apiEditGrant")
         tryCompare(grant, "opened", true)
@@ -285,6 +328,206 @@ TestCase {
         tryCompare(clientAction, "opened", true)
         clientAction.accept()
         compare(page.clients.length, 0)
+    }
+
+    // A configured address that is not loopback clears listeningOnLoopback. 192.0.2.1 is a
+    // documentation address (RFC 5737), so the listener cannot bind it and nothing is exposed.
+    function test_apiNonLoopbackAddressIsNotLoopback() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const page = openApiServerPage(host, apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        host.mcpEnabled = true
+        verify(host.listeningOnLoopback)
+        verify(!host.start("192.0.2.1", 0))
+        verify(!host.listeningOnLoopback)
+        const mcpStatus = apiControl(page, "apiMcpStatus")
+        compare(mcpStatus.text, "MCP endpoint unavailable")
+        compare(mcpStatus.description, "Start the API server with a library selected.")
+        verify(host.start("127.0.0.1", 0))
+        verify(host.listeningOnLoopback)
+        host.stop()
+    }
+
+    // The page with a stand-in host that serves MCP on a network address. A real listener on a
+    // network address would need a LAN interface, so the stand-in carries the host properties the
+    // MCP card reads.
+    Component {
+        id: networkApiHost
+        QtObject {
+            property bool running: true
+            property url listeningUrl: "https://192.0.2.1:8443"
+            property bool mcpEnabled: true
+            property url mcpUrl: "https://192.0.2.1:8443/mcp"
+            property bool listeningOnLoopback: false
+            property string selectedLibrary: "/library"
+            property string currentLibrary: "/library"
+            property var notebooks: []
+            property var activity: []
+            property string errorString: ""
+            property string refreshMessage: ""
+            signal clientsChanged()
+            function registeredClients() { return [] }
+        }
+    }
+    Component { id: apiServerPage; Faristol.ApiServerPage {} }
+
+    function test_apiMcpStatusOnNetworkAddress() {
+        const host = createTemporaryObject(networkApiHost, test)
+        const page = createTemporaryObject(apiServerPage, test, {host})
+        verify(page)
+        const mcpStatus = apiControl(page, "apiMcpStatus")
+        compare(mcpStatus.text, "MCP endpoint available")
+        compare(mcpStatus.description, "https://192.0.2.1:8443/mcp\n"
+            + "Only registered clients with a notebook grant can connect here. "
+            + "Approval prompts work only on a loopback address.")
+        compare(mcpStatus.Accessible.role, Accessible.StatusBar)
+        verify(mcpStatus.Accessible.name.includes("Only registered clients"))
+        verify(apiControl(page, "apiCopyMcpUrl").enabled)
+        host.listeningOnLoopback = true
+        compare(mcpStatus.description, "https://192.0.2.1:8443/mcp")
+    }
+
+    // The notebook scope of a grant is a tree: it starts collapsed, expands with the keys and the
+    // mouse, highlights the subtree, shows the path, and offers "All notebooks" only when editing.
+    function test_apiNotebookScopeTree() {
+        const ids = {
+            work: "11111111111111111111111111111111", home: "22222222222222222222222222222222",
+            workProjects: "33333333333333333333333333333333", homeProjects: "44444444444444444444444444444444",
+            faristol: "55555555555555555555555555555555", lost: "66666666666666666666666666666666"
+        }
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const page = openApiServerPage(host, apiNotebooks([
+            {id: ids.work, title: "Work"},
+            {id: ids.faristol, title: "Faristol", parent: ids.workProjects},
+            {id: ids.home, title: "Home"},
+            {id: ids.lost, title: "Lost %1", parent: "ffffffffffffffffffffffffffffffff"},
+            {id: ids.workProjects, title: "Projects", parent: ids.work},
+            {id: ids.homeProjects, title: "Projects", parent: ids.home}
+        ]))
+
+        pressApiButton(page, "apiCreateClient")
+        const grant = apiControl(page, "apiGrantDialog")
+        tryCompare(grant, "opened", true)
+        apiControl(grant, "apiClientName").text = "Tree agent"
+        const picker = apiControl(grant, "apiNotebookScope")
+        const list = apiControl(picker, "notebookScopeList")
+        const path = apiControl(picker, "notebookScopePath")
+        const labels = () => picker.shown.map(row => row.label).join(", ")
+        compare(labels(), "Home, Lost %1, Work", "Only the sorted top level shows, with no All row")
+        compare(picker.currentIndex, -1)
+        compare(path.text, "")
+        verify(!grant.standardButton(C.Dialog.Ok).enabled)
+
+        picker.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Down)
+        tryCompare(picker, "currentValue", ids.home)
+        keyClick(Qt.Key_End)
+        tryCompare(picker, "currentValue", ids.work)
+        keyClick(Qt.Key_Right)
+        tryVerify(() => labels() === "Home, Lost %1, Work, Projects", 5000, "Right expands Work")
+        compare(picker.currentValue, ids.work)
+        keyClick(Qt.Key_Right)
+        tryCompare(picker, "currentValue", ids.workProjects)
+        const workProjectsPath = path.text
+        compare(workProjectsPath, "Work  \u203a  Projects")
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Right)
+        tryCompare(picker, "currentValue", ids.faristol)
+        compare(path.text, "Work  \u203a  Projects  \u203a  Faristol")
+        keyClick(Qt.Key_Left)
+        tryCompare(picker, "currentValue", ids.workProjects, 5000, "Left on a child goes to its parent")
+
+        tryVerify(() => picker.coveredIds.has(ids.faristol) && picker.coveredIds.size === 1,
+                  5000, "Only the descendants of the selection are covered")
+        verify(picker.isCovered(ids.faristol) && !picker.isCovered(ids.workProjects))
+        tryVerify(() => scopeRow(picker, ids.faristol)?.covered === true)
+        verify(scopeRow(picker, ids.workProjects).selected)
+        verify(!scopeRow(picker, ids.workProjects).covered)
+
+        keyClick(Qt.Key_Left)
+        tryVerify(() => !picker.expandedIds.has(ids.workProjects), 5000, "Left collapses an expanded row")
+        compare(labels(), "Home, Lost %1, Work, Projects")
+        compare(picker.currentValue, ids.workProjects)
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Right)
+        tryCompare(picker, "currentValue", ids.faristol)
+
+        // Collapsing an ancestor of the selection selects the ancestor.
+        verify(waitForPolish(win))
+        tryVerify(() => scopeRow(picker, ids.work))
+        mouseClick(findChild(scopeRow(picker, ids.work), "notebookScopeExpander"))
+        tryCompare(picker, "currentValue", ids.work)
+        tryVerify(() => labels() === "Home, Lost %1, Work", 5000, "The click collapses Work")
+        verify(waitForPolish(win))
+        tryVerify(() => scopeRow(picker, ids.home))
+        mouseClick(findChild(scopeRow(picker, ids.home), "notebookScopeExpander"))
+        tryVerify(() => labels() === "Home, Projects, Lost %1, Work", 5000, "The click expands Home")
+        compare(picker.currentValue, ids.work)
+
+        // Duplicate titles differ by path.
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Home)
+        keyClick(Qt.Key_Down)
+        tryCompare(picker, "currentValue", ids.homeProjects)
+        compare(path.text, "Home  \u203a  Projects")
+        verify(path.text !== workProjectsPath)
+
+        // Work › Projects stays expanded below a collapsed Work, so End reaches Faristol.
+        keyClick(Qt.Key_End)
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_End)
+        tryCompare(picker, "currentValue", ids.faristol)
+        verify(grant.standardButton(C.Dialog.Ok).enabled)
+        grant.accept()
+        const credentials = apiControl(page, "apiSecretDialog")
+        tryCompare(credentials, "opened", true)
+        credentials.close()
+        tryCompare(credentials, "opened", false)
+        compare(page.clients[0].grant, {root: ids.faristol, notesWrite: false, notebooksWrite: false})
+        const summary = apiControl(page, "apiClientGrant")
+        verify(summary.description.includes("Notebook subtree Work  \u203a  Projects  \u203a  Faristol"),
+               summary.description)
+
+        // Editing reveals the stored notebook and pins "All notebooks" first.
+        pressApiButton(page, "apiEditGrant")
+        tryCompare(grant, "opened", true)
+        compare(labels(), "All notebooks, Home, Lost %1, Work, Projects, Faristol")
+        verify(picker.shown[0].all)
+        compare(picker.currentValue, ids.faristol)
+        verify(picker.expandedIds.has(ids.work) && picker.expandedIds.has(ids.workProjects))
+        compare(picker.expandedIds.size, 2)
+        // "All notebooks" stays at the top of the tree while the list shows Faristol.
+        const pinned = list.headerItem
+        verify(pinned && pinned.visible)
+        compare(pinned.mapToItem(list, 0, 0).y, 0)
+        tryVerify(() => scopeRow(picker, ids.faristol)?.mapToItem(list, 0, 0).y >= pinned.height)
+        compare(path.text, "Work  \u203a  Projects  \u203a  Faristol")
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Home)
+        tryCompare(picker, "currentValue", "")
+        compare(picker.currentIndex, 0)
+        compare(path.text, "All notebooks")
+        tryVerify(() => Object.values(ids).every(id => picker.isCovered(id)), 5000, "All covers every notebook")
+        grant.accept()
+        compare(page.clients[0].grant, {root: "", notesWrite: false, notebooksWrite: false})
+        verify(summary.description.startsWith("All notebooks"), summary.description)
+
+        // The orphan sits at the top level and can be stored.
+        pressApiButton(page, "apiEditGrant")
+        tryCompare(grant, "opened", true)
+        compare(picker.currentIndex, 0)
+        compare(labels(), "All notebooks, Home, Lost %1, Work")
+        tryCompare(list, "activeFocus", true)
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        tryCompare(picker, "currentValue", ids.lost)
+        compare(path.text, "Lost %1")
+        grant.accept()
+        compare(page.clients[0].grant, {root: ids.lost, notesWrite: false, notebooksWrite: false})
+        // A "%1" in the title stays as it is in the summary.
+        compare(summary.description, "Notebook subtree Lost %1\nRead")
     }
 
     function test_portEditIsStored() {
@@ -578,6 +821,38 @@ TestCase {
             verify(bottomRight.x <= dialog.contentItem.width + 0.5 && bottomRight.y <= dialog.contentItem.height + 0.5,
                    win.cardSize + " sample is inside the dialog")
         }
+    }
+
+    function scrollingAncestor(item) {
+        for (let ancestor = item.parent; ancestor; ancestor = ancestor.parent) {
+            if (ancestor.flicking !== undefined)
+                return ancestor
+        }
+        return null
+    }
+
+    // Scrolled API Server content stays inside the scroll viewport, not over the title (issue #7).
+    function test_apiServerDialogClipsScrolledContent() {
+        fixture.setSetting("Window/width", 720)
+        fixture.setSetting("Window/height", 400)
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        openWindow({faristolApiHost: host})
+        const configure = openWithShortcut()
+        pressApiButton(configure.contentItem, "apiServerSettings")
+        const dialog = windowObject("apiServerDialog")
+        tryCompare(dialog, "opened", true)
+        verify(waitForPolish(win))
+
+        const status = findChild(dialog.contentItem, "apiListenerStatus")
+        const viewport = scrollingAncestor(status)
+        verify(viewport)
+        verify(viewport.contentHeight > viewport.height,
+               viewport.contentHeight + " needs to scroll in " + viewport.height)
+        viewport.contentY = viewport.contentHeight - viewport.height
+        verify(waitForPolish(win))
+        verify(status.mapToItem(viewport, 0, 0).y + status.height < 0, "the listener status scrolled above the viewport")
+        verify(viewport.clip, "the viewport clips content scrolled past its edges")
     }
 
     function visibleText(item, text) {

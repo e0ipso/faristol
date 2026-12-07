@@ -16,6 +16,7 @@
 #include <QMap>
 #include <QMessageAuthenticationCode>
 #include <QNetworkProxy>
+#include <QPointer>
 #include <QPromise>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -1240,11 +1241,6 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
     auto socket = std::make_unique<FaristolAttachmentIngress>();
     auto *const ingress = socket.get();
     auto *const context = http.get();
-    if (!http->route(QStringLiteral("/oauth/token"), QHttpServerRequest::Method::Post, context, [&credentials](const QHttpServerRequest &request) {
-            return credentials.exchange(request);
-        })) {
-        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS token endpoint.");
-    }
     const auto read = [context, &library, &credentials, cursorKey = newCursorKey()](ReadRoute route, const QHttpServerRequest &request, QString id = {}) {
         FaristolApiAccess access(library, credentials, request.headers());
         const auto url = request.url();
@@ -1377,26 +1373,45 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                                            "available on this device. %2")
             .arg(url, socket->errorString());
     }
+    const bool servesMcp = oauthConfiguration || fixtureMcpClient;
+    const auto origin = httpsUrl(socket->serverAddress(), socket->serverPort());
+    // Registered clients can request a /mcp-bound token only from a listener that serves MCP.
+    const auto resource = servesMcp ? FaristolMcpOAuth::resourceUrl(origin) : QUrl();
+    if (!http->route(QStringLiteral("/oauth/token"), QHttpServerRequest::Method::Post, context, [&credentials, resource](const QHttpServerRequest &request) {
+            return credentials.exchange(request, resource);
+        })) {
+        return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS token endpoint.");
+    }
     std::shared_ptr<FaristolMcpOAuth> oauth;
-    if (address.isLoopback() && (oauthConfiguration || fixtureMcpClient)) {
-        const auto origin = httpsUrl(socket->serverAddress(), socket->serverPort());
-        if (oauthConfiguration) {
+    if (servesMcp) {
+        // The Approve flow returns the code to whoever sent the request, so it stays on loopback.
+        if (oauthConfiguration && isLoopback(address)) {
             if (!FaristolMcpOAuth::valid(*oauthConfiguration))
                 return QCoreApplication::translate("FaristolServer", "The local MCP client registration is incomplete.");
             oauth = std::make_shared<FaristolMcpOAuth>(origin, *oauthConfiguration);
-            oauth->setEnabled(mcpEnabled);
+            oauth->setEnabled(*mcpEnabled);
             if (!FaristolMcpOAuth::registerRoutes(*http, oauth))
                 return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP authorization endpoints.");
         }
-        const McpClientResolver resolveClient = oauth ? McpClientResolver([oauth](const QHttpHeaders &headers) {
+        const std::shared_ptr<const bool> enabled = mcpEnabled;
+        if (!FaristolMcpOAuth::registerMetadataRoutes(*http, origin, oauth != nullptr, enabled))
+            return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP metadata endpoints.");
+        const McpClientResolver approved = oauth ? McpClientResolver([oauth](const QHttpHeaders &headers) {
             return oauth->authenticatedClient(headers);
         })
-                                                      : fixtureMcpClient;
+                                                 : fixtureMcpClient;
+        // Approve-flow (or fixture) callers first, then registered clients with a /mcp-bound token.
+        const McpClientResolver resolveClient =
+            [approved, credentials = QPointer(&credentials), resource](const QHttpHeaders &headers) -> std::optional<FaristolClientCredentials::Client> {
+            if (auto client = approved ? approved(headers) : std::nullopt)
+                return client;
+            return credentials ? credentials->authenticatedClient(headers, resource) : std::nullopt;
+        };
         const auto budget = std::make_shared<McpReadBudget>();
         if (!http->route(u"/mcp"_s,
                          context,
-                         [origin, oauth, resolveClient, &library, context, cursorKey = newCursorKey(), budget](const QHttpServerRequest &request) {
-                             if (oauth && !oauth->enabled())
+                         [origin, enabled, resolveClient, &library, context, cursorKey = newCursorKey(), budget](const QHttpServerRequest &request) {
+                             if (!*enabled)
                                  return QtFuture::makeReadyValueFuture(Response(HttpStatus::NotFound));
                              const auto headers = request.headers();
                              if (const auto status = faristolMcpHostStatus(headers, origin); status != HttpStatus::Ok)
@@ -1406,7 +1421,7 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                                  return resolveClient(headers);
                              });
                              const auto admission = mcpAdmission(access.status());
-                             const auto challenge = oauth ? oauth->challenge(headers.contains(Header::Authorization)) : QByteArray("Bearer");
+                             const auto challenge = FaristolMcpOAuth::challenge(origin, headers.contains(Header::Authorization));
                              const auto readTool = [&](FaristolMcpReadRequest call) {
                                  if (!budget->admit())
                                      return QtFuture::makeReadyValueFuture(
@@ -1448,6 +1463,7 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
     // QHttpServer takes ownership of the bound QSslServer and its connections.
     socket.release();
     mcpOAuth = std::move(oauth);
+    mcpResource = resource;
     httpServer = std::move(http);
     return {};
 }
@@ -1458,6 +1474,7 @@ void FaristolHttpsListener::stop()
         mcpOAuth->revoke();
     httpServer.reset();
     mcpOAuth.reset();
+    mcpResource.clear();
 }
 
 QUrl FaristolHttpsListener::listeningUrl() const
@@ -1470,16 +1487,12 @@ QUrl FaristolHttpsListener::listeningUrl() const
 
 QUrl FaristolHttpsListener::mcpUrl() const
 {
-    if (!mcpOAuth || !mcpOAuth->enabled())
-        return {};
-    auto url = listeningUrl();
-    url.setPath(u"/mcp"_s);
-    return url;
+    return *mcpEnabled ? mcpResource : QUrl();
 }
 
 void FaristolHttpsListener::setMcpEnabled(bool enabled)
 {
-    mcpEnabled = enabled;
+    *mcpEnabled = enabled;
     if (mcpOAuth)
         mcpOAuth->setEnabled(enabled);
 }

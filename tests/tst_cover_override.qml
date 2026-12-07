@@ -379,6 +379,101 @@ TestCase {
         compare(personalJacket.imageSource.toString(), imported)
     }
 
+    // Imports a copy of the fixture image as the cover of `title` and returns its "image:" ID.
+    function importCover(title, id) {
+        cardAction(title, "changeCover")
+        const picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        picker.importImage(fixture.attachmentFileUrl("whiteboard.png"))
+        compare(picker.importError, "")
+        tryCompare(picker, "visible", false)
+        const cover = win.coverOverride(id)
+        verify(win.coverImageUrl(cover).toString() !== "", title)
+        return cover
+    }
+
+    function importedChoice(picker, cover) {
+        let found
+        tryVerify(() => !!(found = findVisibleItem(picker.contentItem, item => item.modelData === cover)), 5000, cover)
+        return found
+    }
+
+    function test_removeImportedCover() {
+        openFixtureLibrary()
+        const workCover = importCover("🦐 Work", "work")
+        const personalCover = importCover("Personal", "personal")
+        verify(workCover !== personalCover)
+
+        cardAction("Personal", "changeCover")
+        const picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        verify(picker.imported.includes(workCover) && picker.imported.includes(personalCover))
+
+        // Built-in covers have no remove control, even with keyboard focus.
+        const motif = findVisibleItem(picker.contentItem, item => item.Accessible.name === "Cover 1")
+        verify(motif)
+        motif.forceActiveFocus(Qt.TabFocusReason)
+        verify(!findChild(motif, "removeCover").visible)
+        const imports = picker.imported.length
+        keyClick(Qt.Key_Delete)
+        verify(picker.opened)
+        compare(picker.imported.length, imports)
+
+        // The control shows on hover and on keyboard focus, and has an accessible name.
+        let choice = importedChoice(picker, workCover)
+        let remove = findChild(choice, "removeCover")
+        verify(!remove.visible)
+        verify(waitForPolish(win))
+        mouseMove(choice)
+        tryVerify(() => remove.visible, 5000, "shown on hover")
+        mouseMove(remove)
+        tryVerify(() => remove.hovered && remove.visible, 5000, "stays shown while the pointer is on it")
+        mouseMove(motif)
+        tryVerify(() => !remove.visible, 5000, "hidden without hover")
+        choice.forceActiveFocus(Qt.TabFocusReason)
+        verify(remove.visible)
+        const position = picker.imported.indexOf(workCover)
+        compare(remove.Accessible.name, "Remove imported cover " + (position + 1))
+
+        // The Delete key removes the focused cover. The notebook that used it gets its default cover.
+        const count = picker.imported.length
+        keyClick(Qt.Key_Delete)
+        verify(picker.opened, "The picker stays open")
+        compare(picker.importError, "")
+        compare(picker.imported.length, count - 1)
+        verify(!picker.imported.includes(workCover))
+        compare(win.coverImageUrl(workCover).toString(), "")
+        verify(!win.coverOverride("work"))
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
+        verify(win.activeFocusItem?.modelData !== undefined, "Focus moves to a nearby imported cover")
+        compare(win.activeFocusItem.modelData, picker.imported[Math.min(position, picker.imported.length - 1)])
+
+        // A mouse click removes the cover the current notebook uses.
+        choice = importedChoice(picker, personalCover)
+        remove = findChild(choice, "removeCover")
+        choice.forceActiveFocus(Qt.TabFocusReason)
+        verify(remove.visible)
+        verify(waitForPolish(win))
+        mouseClick(remove)
+        tryVerify(() => !picker.imported.includes(personalCover))
+        verify(picker.opened)
+        compare(win.coverImageUrl(personalCover).toString(), "")
+        verify(!win.hasCoverOverride(win.byId.get("personal")))
+        compare(picker.currentImage, "")
+
+        // Removing every imported cover leaves focus on Import image.
+        for (let left = picker.imported.length; left > 0; --left) {
+            verify(win.activeFocusItem?.modelData !== undefined)
+            keyClick(Qt.Key_Delete)
+            compare(picker.imported.length, left - 1)
+        }
+        compare(win.activeFocusItem, findChild(picker, "importCoverImage"))
+        const caption = findVisibleItem(picker.contentItem, item => item.text === "Imported covers")
+        verify(!caption)
+        picker.close()
+        tryCompare(picker, "visible", false)
+    }
+
     function test_sidebarGearChangesAndResetsCurrentCover() {
         fixture.setSetting("Shelf/cardSize", "none")
         openFixtureLibrary()
