@@ -1169,10 +1169,16 @@ void FaristolApiServerTest::desktopMcpLifecycle()
         };
         QSignalSpy consent(&host, &FaristolApiHost::mcpConsentChanged);
         HttpsResponse concurrent;
+        QVariantMap publicRequest;
         const auto denied = withOwner([&] {
+            publicRequest = host.mcpConsentRequest();
             concurrent = authorize();
             host.resolveMcpConsent({});
         });
+        QCOMPARE(publicRequest.value(u"registered"_s), QVariant(false));
+        QCOMPARE(publicRequest.value(u"clientId"_s).toString(), u"faristol-local-client"_s);
+        QCOMPARE(publicRequest.value(u"peer"_s).toString(), u"127.0.0.1"_s);
+        QVERIFY(host.mcpConsentRequest().isEmpty());
         QCOMPARE(concurrent.status, 303);
         QCOMPARE(QUrlQuery(QUrl::fromEncoded(concurrent.location)).queryItemValue(u"error"_s), u"temporarily_unavailable"_s);
         QCOMPARE(denied.status, 303);
@@ -1199,6 +1205,42 @@ void FaristolApiServerTest::desktopMcpLifecycle()
         const auto items = notebooks.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject().value(u"items"_s).toArray();
         QCOMPARE(items.size(), 1);
         QCOMPARE(items.first().toObject().value(u"id"_s).toString(), notebookId);
+
+        // A registered client's prompt shows the stored grant and is decided without a notebook choice.
+        const McpOAuthFixture registeredClient{rest.value(u"id"_s).toString()};
+        QVariantMap registeredRequest;
+        const auto registeredDecision = [&](bool approve) {
+            const auto decision = connect(
+                &host,
+                &FaristolApiHost::mcpConsentChanged,
+                &host,
+                [&host, &registeredRequest, approve] {
+                    if (!host.mcpConsentPending())
+                        return;
+                    registeredRequest = host.mcpConsentRequest();
+                    host.resolveRegisteredMcpConsent(approve);
+                },
+                Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+            const auto response = registeredClient.authorize(connection, resource);
+            disconnect(decision);
+            return response;
+        };
+        const auto registeredDenied = registeredDecision(false);
+        QCOMPARE(registeredDenied.status, 303);
+        QCOMPARE(QUrlQuery(QUrl::fromEncoded(registeredDenied.location)).queryItemValue(u"error"_s), u"access_denied"_s);
+        QCOMPARE(registeredRequest,
+                 (QVariantMap{{u"registered"_s, true},
+                              {u"name"_s, u"Desktop REST fixture"_s},
+                              {u"clientId"_s, registeredClient.clientId},
+                              {u"root"_s, notebookId},
+                              {u"notebook"_s, u"First library notebook"_s},
+                              {u"notesWrite"_s, false},
+                              {u"notebooksWrite"_s, false},
+                              {u"peer"_s, u"127.0.0.1"_s}}));
+        QVERIFY(host.mcpConsentRequest().isEmpty());
+        const auto registeredApproved = registeredDecision(true);
+        QCOMPARE(registeredApproved.status, 303);
+        QVERIFY(!QUrlQuery(QUrl::fromEncoded(registeredApproved.location)).queryItemValue(u"code"_s).isEmpty());
 
         host.setMcpEnabled(false);
         QCOMPARE(settings.value(u"ApiServer/mcpEnabled"_s), QVariant(false));
