@@ -46,14 +46,8 @@ void CodeBlockHighlighter::highlightBlock(const QString &text)
 {
     if (!definition().isValid())
         return;
-    KSyntaxHighlighting::State state;
-    if (const auto *previous = dynamic_cast<CodeHighlightingState *>(currentBlock().previous().userData()))
-        state = previous->state;
-    state = highlightLine(text, state);
-    if (auto *current = dynamic_cast<CodeHighlightingState *>(currentBlockUserData()))
-        current->state = state;
-    else
-        setCurrentBlockUserData(new CodeHighlightingState(state));
+    const KSyntaxHighlighting::State state = highlightLine(text, CodeHighlightingState::of(currentBlock().previous()));
+    CodeHighlightingState::keep(currentBlock(), state);
     setCurrentBlockState(static_cast<int>(qHash(state)));
 }
 

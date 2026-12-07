@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 
+class MarkdownCodeHighlighter;
 class QTextDocument;
 
 // The saved text of the first run of each segment of a loaded body, so a save writes again only
@@ -253,6 +254,8 @@ private:
 
     QPointer<QQuickTextDocument> m_textDocument;
     QPointer<MarkdownStyle> m_style;
+    // Colours the code blocks of the document (#33). A child, created with each document.
+    MarkdownCodeHighlighter *m_codeHighlighter = nullptr;
     QVariantList m_codeBlocks;
     QStringList m_resourceImageIds;
     bool m_restylePending = false;

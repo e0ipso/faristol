@@ -4,8 +4,8 @@
 #include <QEvent>
 #include <QFont>
 #include <QGuiApplication>
-#include <QPalette>
 #include <QJSEngine>
+#include <QPalette>
 #include <QPointer>
 #include <QQuickTextDocument>
 #include <QTextBlock>
@@ -102,6 +102,21 @@ QVariantList CodeHighlighting::layoutFormats(QQuickTextDocument *document, int b
     if (!document || !document->textDocument())
         return {};
     return layoutFormats(document->textDocument()->findBlockByNumber(blockNumber));
+}
+
+KSyntaxHighlighting::State CodeHighlightingState::of(const QTextBlock &block)
+{
+    if (const auto *kept = dynamic_cast<CodeHighlightingState *>(block.userData()))
+        return kept->state;
+    return {};
+}
+
+void CodeHighlightingState::keep(QTextBlock block, const KSyntaxHighlighting::State &state)
+{
+    if (auto *kept = dynamic_cast<CodeHighlightingState *>(block.userData()))
+        kept->state = state;
+    else
+        block.setUserData(new CodeHighlightingState(state));
 }
 
 bool CodeHighlighting::eventFilter(QObject *watched, QEvent *event)

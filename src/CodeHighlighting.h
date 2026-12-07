@@ -85,5 +85,10 @@ public:
     {
     }
 
+    // The state that the block ended in, or the start state when it keeps none.
+    static KSyntaxHighlighting::State of(const QTextBlock &block);
+    // Keeps the state that the block ends in.
+    static void keep(QTextBlock block, const KSyntaxHighlighting::State &state);
+
     KSyntaxHighlighting::State state;
 };

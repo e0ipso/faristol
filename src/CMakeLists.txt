@@ -61,6 +61,7 @@ qt_add_qml_module(faristol-markdown
     SOURCES
         CodeBlockHighlighter.cpp CodeBlockHighlighter.h
         CodeHighlighting.cpp CodeHighlighting.h
+        MarkdownCodeHighlighter.cpp MarkdownCodeHighlighter.h
         MarkdownDocument.cpp MarkdownDocument.h
         MarkdownFile.cpp MarkdownFile.h
         MarkdownImport.h
