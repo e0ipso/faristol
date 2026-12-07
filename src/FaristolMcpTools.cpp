@@ -2,20 +2,70 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace Qt::StringLiterals;
 
 namespace
 {
+using Operation = FaristolMcpOperation;
+using Grant = FaristolMcpGrant;
+
 constexpr int maxPageSize = 100;
 constexpr int maxQueryLength = 256;
 constexpr int cursorLength = 87;
 constexpr FaristolMcpTool tools[] = {
-    {FaristolMcpRead::Notebooks, "list_notebooks", "List the top-level notebooks visible within the library grant.", nullptr},
-    {FaristolMcpRead::Contents, "list_notebook_contents", "List the immediate child notebooks and notes in a notebook.", "notebookId"},
-    {FaristolMcpRead::Note, "read_note", "Read a note's body and scoped notebook path by stable ID.", "noteId"},
-    {FaristolMcpRead::Search, "search_library", "Search visible titles and readable note bodies for a literal phrase.", nullptr},
+    {Operation::Notebooks, "list_notebooks", "List the top-level notebooks visible within the library grant.", nullptr, Grant::None, false, true},
+    {Operation::Contents, "list_notebook_contents", "List the immediate child notebooks and notes in a notebook.", "notebookId", Grant::None, false, true},
+    {Operation::Note, "read_note", "Read a note's body, revision and scoped notebook path by stable ID.", "noteId", Grant::None, false, true},
+    {Operation::Notebook, "read_notebook", "Read a notebook, its revision and its scoped path by stable ID.", "notebookId", Grant::None, false, true},
+    {Operation::Search, "search_library", "Search visible titles and readable note bodies for a literal phrase.", nullptr, Grant::None, false, true},
+    {Operation::CreateNote, "create_note", "Create a note in a notebook within the library grant.", nullptr, Grant::Notes, false, false},
+    {Operation::UpdateNote,
+     "update_note",
+     "Change the title, the body or both of a note. Send at least one of title and body. Get the revision from read_note.",
+     "noteId",
+     Grant::Notes,
+     false,
+     true},
+    {Operation::MoveNote,
+     "move_note",
+     "Move a note to a different notebook within the library grant. Get the revision from read_note.",
+     "noteId",
+     Grant::Notes,
+     false,
+     true},
+    {Operation::TrashNote, "trash_note", "Move a note to the trash. Get the revision from read_note.", "noteId", Grant::Notes, true, true},
+    {Operation::CreateNotebook,
+     "create_notebook",
+     "Create a notebook in a parent notebook within the library grant. A null parentId creates a top-level notebook.",
+     nullptr,
+     Grant::Notebooks,
+     false,
+     false},
+    {Operation::RenameNotebook,
+     "rename_notebook",
+     "Change the title of a notebook. Get the revision from read_notebook.",
+     "notebookId",
+     Grant::Notebooks,
+     false,
+     true},
+    {Operation::MoveNotebook,
+     "move_notebook",
+     "Move a notebook into a different parent notebook within the library grant. A null parentId moves it to the top level. Get the revision from "
+     "read_notebook.",
+     "notebookId",
+     Grant::Notebooks,
+     false,
+     true},
+    {Operation::TrashNotebook,
+     "trash_notebook",
+     "Move a notebook and all of its contents to the trash. Get the revision from read_notebook.",
+     "notebookId",
+     Grant::Notebooks,
+     true,
+     true},
 };
 
 const auto idKey = u"id"_s;
@@ -36,10 +86,58 @@ const auto notebookPathKey = u"notebookPath"_s;
 const auto updatedKey = u"updatedAt"_s;
 const auto matchedFieldsKey = u"matchedFields"_s;
 const auto excerptKey = u"excerpt"_s;
+const auto revisionKey = u"revision"_s;
+const auto idempotencyKeyKey = u"idempotencyKey"_s;
+const auto descriptionKey = u"description"_s;
+const auto patternKey = u"pattern"_s;
 
 const auto idPattern = u"^[a-f0-9]{32}$"_s;
+const auto revisionPattern = uR"(^"[A-Za-z0-9_-]+"$)"_s;
+const auto keyPattern = u"^[A-Za-z0-9._~-]{1,128}$"_s;
 const QRegularExpression stableId(u"\\A[a-f0-9]{32}\\z"_s);
+const QRegularExpression revisionValue(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
+const QRegularExpression keyValue(u"\\A[A-Za-z0-9._~-]{1,128}\\z"_s);
 const QJsonArray searchFields{u"all"_s, u"notebookTitle"_s, u"noteTitle"_s, u"noteBody"_s};
+
+// A write argument that goes into the REST request body under the same name.
+enum class FieldKind {
+    NoteTitle,
+    NotebookTitle,
+    Body,
+    Destination, // A notebook ID.
+    Parent, // A notebook ID, or null for the top level.
+};
+
+struct FieldArgument {
+    QString key;
+    FieldKind kind;
+    bool required;
+};
+
+QList<FieldArgument> fieldArguments(Operation operation)
+{
+    switch (operation) {
+    case Operation::CreateNote:
+        return {{titleKey, FieldKind::NoteTitle, true}, {notebookIdKey, FieldKind::Destination, true}, {bodyKey, FieldKind::Body, true}};
+    case Operation::UpdateNote:
+        return {{titleKey, FieldKind::NoteTitle, false}, {bodyKey, FieldKind::Body, false}};
+    case Operation::MoveNote:
+        return {{notebookIdKey, FieldKind::Destination, true}};
+    case Operation::CreateNotebook:
+        return {{titleKey, FieldKind::NotebookTitle, true}, {parentIdKey, FieldKind::Parent, true}};
+    case Operation::RenameNotebook:
+        return {{titleKey, FieldKind::NotebookTitle, true}};
+    case Operation::MoveNotebook:
+        return {{parentIdKey, FieldKind::Parent, true}};
+    default:
+        return {};
+    }
+}
+
+bool conditional(const FaristolMcpTool &tool)
+{
+    return tool.writes() && tool.idArgument;
+}
 
 QJsonObject objectSchema(const QJsonObject &properties, const QJsonArray &required = {})
 {
@@ -53,12 +151,53 @@ QJsonObject arraySchema(const QJsonObject &items)
 
 QJsonObject idSchema()
 {
-    return {{typeKey, u"string"_s}, {u"pattern"_s, idPattern}};
+    return {{typeKey, u"string"_s}, {patternKey, idPattern}};
+}
+
+QJsonObject nullableIdSchema()
+{
+    return {{u"anyOf"_s, QJsonArray{idSchema(), QJsonObject{{typeKey, u"null"_s}}}}};
 }
 
 QJsonObject cursorSchema()
 {
     return {{typeKey, u"string"_s}, {u"minLength"_s, cursorLength}, {u"maxLength"_s, cursorLength}};
+}
+
+QJsonObject fieldSchema(FieldKind kind)
+{
+    const QJsonObject title{{typeKey, u"string"_s}, {patternKey, u"^[^\\r\\n]*$"_s}};
+    switch (kind) {
+    case FieldKind::NoteTitle:
+        return title;
+    case FieldKind::NotebookTitle: {
+        auto notebookTitle = title;
+        notebookTitle.insert(u"minLength"_s, 1);
+        return notebookTitle;
+    }
+    case FieldKind::Body:
+        return {{typeKey, u"string"_s}};
+    case FieldKind::Destination:
+        return idSchema();
+    case FieldKind::Parent:
+        return nullableIdSchema();
+    }
+    Q_UNREACHABLE();
+}
+
+bool validField(FieldKind kind, const QJsonValue &value)
+{
+    switch (kind) {
+    case FieldKind::NoteTitle:
+    case FieldKind::NotebookTitle:
+    case FieldKind::Body:
+        return value.isString();
+    case FieldKind::Destination:
+        return value.isString() && stableId.match(value.toString()).hasMatch();
+    case FieldKind::Parent:
+        return value.isNull() || (value.isString() && stableId.match(value.toString()).hasMatch());
+    }
+    Q_UNREACHABLE();
 }
 
 QJsonObject inputSchema(const FaristolMcpTool &tool)
@@ -70,11 +209,31 @@ QJsonObject inputSchema(const FaristolMcpTool &tool)
         properties.insert(key, idSchema());
         required.append(key);
     }
+    if (conditional(tool)) {
+        properties.insert(revisionKey,
+                          QJsonObject{{typeKey, u"string"_s},
+                                      {patternKey, revisionPattern},
+                                      {descriptionKey, u"The current revision from read_note or read_notebook, quotes included."_s}});
+        required.append(revisionKey);
+    }
+    for (const auto &field : fieldArguments(tool.operation)) {
+        properties.insert(field.key, fieldSchema(field.kind));
+        if (field.required)
+            required.append(field.key);
+    }
+    if (tool.writes()) {
+        properties.insert(
+            idempotencyKeyKey,
+            QJsonObject{
+                {typeKey, u"string"_s},
+                {patternKey, keyPattern},
+                {descriptionKey, u"Send the same key again to retry this write safely. When there is no key, Faristol makes a new key for each call."_s}});
+    }
     if (tool.paginated()) {
         properties.insert(limitKey, QJsonObject{{typeKey, u"integer"_s}, {u"minimum"_s, 1}, {u"maximum"_s, maxPageSize}, {u"default"_s, 50}});
         properties.insert(cursorKey, cursorSchema());
     }
-    if (tool.operation == FaristolMcpRead::Search) {
+    if (tool.operation == Operation::Search) {
         properties.insert(queryKey, QJsonObject{{typeKey, u"string"_s}, {u"minLength"_s, 1}, {u"maxLength"_s, maxQueryLength}});
         properties.insert(fieldKey, QJsonObject{{u"enum"_s, searchFields}});
         required.append(queryKey);
@@ -82,32 +241,64 @@ QJsonObject inputSchema(const FaristolMcpTool &tool)
     return objectSchema(properties, required);
 }
 
-QJsonObject outputSchema(FaristolMcpRead operation)
+QJsonObject withRevision(QJsonObject properties, QJsonArray required)
+{
+    properties.insert(revisionKey, QJsonObject{{typeKey, u"string"_s}});
+    required.append(revisionKey);
+    return objectSchema(properties, required);
+}
+
+QJsonObject outputSchema(Operation operation)
 {
     const QJsonObject text{{typeKey, u"string"_s}};
-    const QJsonObject null{{typeKey, u"null"_s}};
     const auto path = objectSchema({{u"entries"_s, arraySchema(objectSchema({{idKey, idSchema()}, {titleKey, text}}, {idKey, titleKey}))},
                                     {u"complete"_s, QJsonObject{{typeKey, u"boolean"_s}}}},
                                    {u"entries"_s, u"complete"_s});
-    QJsonObject noteFields{{kindKey, QJsonObject{{u"const"_s, u"note"_s}}},
-                           {idKey, idSchema()},
-                           {titleKey, text},
-                           {notebookIdKey, idSchema()},
-                           {notebookPathKey, path},
-                           {updatedKey, text}};
-    QJsonArray noteRequired{kindKey, idKey, titleKey, notebookIdKey, notebookPathKey, updatedKey};
-    if (operation == FaristolMcpRead::Note) {
-        noteFields.insert(bodyKey, text);
-        noteRequired.append(bodyKey);
-        return objectSchema(noteFields, noteRequired);
+    const QJsonObject noteFields{{kindKey, QJsonObject{{u"const"_s, u"note"_s}}},
+                                 {idKey, idSchema()},
+                                 {titleKey, text},
+                                 {notebookIdKey, idSchema()},
+                                 {notebookPathKey, path},
+                                 {updatedKey, text}};
+    const QJsonArray noteRequired{kindKey, idKey, titleKey, notebookIdKey, notebookPathKey, updatedKey};
+    const QJsonObject notebookFields{{kindKey, QJsonObject{{u"const"_s, u"notebook"_s}}},
+                                     {idKey, idSchema()},
+                                     {titleKey, text},
+                                     {parentIdKey, nullableIdSchema()},
+                                     {pathKey, path}};
+    const QJsonArray notebookRequired{kindKey, idKey, titleKey, parentIdKey, pathKey};
+
+    switch (operation) {
+    case Operation::Note:
+    case Operation::CreateNote:
+    case Operation::UpdateNote:
+    case Operation::MoveNote: {
+        auto fields = noteFields;
+        fields.insert(bodyKey, text);
+        auto required = noteRequired;
+        required.append(bodyKey);
+        return withRevision(fields, required);
+    }
+    case Operation::Notebook:
+    case Operation::CreateNotebook:
+    case Operation::RenameNotebook:
+    case Operation::MoveNotebook:
+        return withRevision(notebookFields, notebookRequired);
+    case Operation::TrashNote:
+    case Operation::TrashNotebook:
+        return withRevision({{kindKey, QJsonObject{{u"enum"_s, QJsonArray{u"note"_s, u"notebook"_s}}}},
+                             {idKey, idSchema()},
+                             {u"state"_s, QJsonObject{{u"enum"_s, QJsonArray{u"live"_s, u"trashed"_s}}}},
+                             {parentIdKey, nullableIdSchema()},
+                             {u"changedCount"_s, QJsonObject{{typeKey, u"integer"_s}, {u"minimum"_s, 0}}}},
+                            {kindKey, idKey, u"state"_s, parentIdKey, u"changedCount"_s});
+    case Operation::Notebooks:
+    case Operation::Contents:
+    case Operation::Search:
+        break;
     }
 
-    const auto notebook = objectSchema({{kindKey, QJsonObject{{u"const"_s, u"notebook"_s}}},
-                                        {idKey, idSchema()},
-                                        {titleKey, text},
-                                        {parentIdKey, QJsonObject{{u"anyOf"_s, QJsonArray{idSchema(), null}}}},
-                                        {pathKey, path}},
-                                       {kindKey, idKey, titleKey, parentIdKey, pathKey});
+    const auto notebook = objectSchema(notebookFields, notebookRequired);
     const auto note = objectSchema(noteFields, noteRequired);
     const QJsonObject item{{u"oneOf"_s, QJsonArray{notebook, note}}};
     const auto searchHit =
@@ -115,33 +306,60 @@ QJsonObject outputSchema(FaristolMcpRead operation)
                       {matchedFieldsKey, arraySchema(QJsonObject{{u"enum"_s, QJsonArray{u"notebookTitle"_s, u"noteTitle"_s, u"noteBody"_s}}})},
                       {excerptKey, text}},
                      {itemKey, matchedFieldsKey});
-    const auto resultItem = operation == FaristolMcpRead::Notebooks ? notebook : operation == FaristolMcpRead::Contents ? item : searchHit;
+    const auto resultItem = operation == Operation::Notebooks ? notebook : operation == Operation::Contents ? item : searchHit;
     auto items = arraySchema(resultItem);
     items.insert(u"maxItems"_s, maxPageSize);
     const auto next = u"nextCursor"_s;
-    return objectSchema({{itemsKey, items}, {next, QJsonObject{{u"anyOf"_s, QJsonArray{cursorSchema(), null}}}}}, {itemsKey, next});
+    return objectSchema({{itemsKey, items}, {next, QJsonObject{{u"anyOf"_s, QJsonArray{cursorSchema(), QJsonObject{{typeKey, u"null"_s}}}}}}},
+                        {itemsKey, next});
 }
+
+QJsonObject annotations(const FaristolMcpTool &tool)
+{
+    if (!tool.writes())
+        return {{u"readOnlyHint"_s, true}, {u"openWorldHint"_s, false}};
+    return {{u"readOnlyHint"_s, false}, {u"destructiveHint"_s, tool.destructive}, {u"idempotentHint"_s, tool.idempotent}, {u"openWorldHint"_s, false}};
 }
+
+QJsonObject definition(const FaristolMcpTool &tool)
+{
+    return {{u"name"_s, QString::fromLatin1(tool.name)},
+            {u"description"_s, QString::fromLatin1(tool.description)},
+            {u"inputSchema"_s, inputSchema(tool)},
+            {u"outputSchema"_s, outputSchema(tool.operation)},
+            {u"annotations"_s, annotations(tool)}};
+}
+} // namespace
 
 bool FaristolMcpTool::paginated() const
 {
-    return operation != FaristolMcpRead::Note;
+    return operation == Operation::Notebooks || operation == Operation::Contents || operation == Operation::Search;
 }
 
-QJsonArray faristolMcpTools()
+bool FaristolMcpTool::writes() const
 {
+    return grant != Grant::None;
+}
+
+bool FaristolMcpTool::allowed(bool notesWrite, bool notebooksWrite) const
+{
+    return grant == Grant::None || (grant == Grant::Notes && notesWrite) || (grant == Grant::Notebooks && notebooksWrite);
+}
+
+QJsonArray faristolMcpTools(bool notesWrite, bool notebooksWrite)
+{
+    // One cached catalog for each combination of the two grant flags.
     static const auto definitions = [] {
-        QJsonArray result;
-        for (const auto &tool : tools) {
-            result.append(QJsonObject{{u"name"_s, QString::fromLatin1(tool.name)},
-                                      {u"description"_s, QString::fromLatin1(tool.description)},
-                                      {u"inputSchema"_s, inputSchema(tool)},
-                                      {u"outputSchema"_s, outputSchema(tool.operation)},
-                                      {u"annotations"_s, QJsonObject{{u"readOnlyHint"_s, true}, {u"openWorldHint"_s, false}}}});
+        std::array<QJsonArray, 4> result;
+        for (std::size_t variant = 0; variant < result.size(); ++variant) {
+            for (const auto &tool : tools) {
+                if (tool.allowed(variant & 1, variant & 2))
+                    result[variant].append(definition(tool));
+            }
         }
         return result;
     }();
-    return definitions;
+    return definitions[(notesWrite ? 1 : 0) | (notebooksWrite ? 2 : 0)];
 }
 
 const FaristolMcpTool *faristolMcpTool(const QString &name)
@@ -152,16 +370,42 @@ const FaristolMcpTool *faristolMcpTool(const QString &name)
     return it == std::end(tools) ? nullptr : it;
 }
 
-std::optional<FaristolMcpReadRequest> faristolMcpToolRequest(const FaristolMcpTool &tool, const QJsonObject &arguments)
+std::optional<FaristolMcpRequest> faristolMcpToolRequest(const FaristolMcpTool &tool, const QJsonObject &arguments)
 {
-    FaristolMcpReadRequest request{tool.operation, {}, {}};
+    FaristolMcpRequest request{tool.operation, {}, {}, {}, {}, {}};
     const auto idArgument = tool.idArgument ? QString::fromLatin1(tool.idArgument) : QString();
     if (tool.idArgument) {
         request.id = arguments.value(idArgument).toString();
         if (!stableId.match(request.id).hasMatch())
             return std::nullopt;
     }
-    if (tool.operation == FaristolMcpRead::Search) {
+    if (conditional(tool)) {
+        const auto revision = arguments.value(revisionKey);
+        if (!revision.isString() || !revisionValue.match(revision.toString()).hasMatch())
+            return std::nullopt;
+        request.revision = revision.toString().toLatin1();
+    }
+    const auto fields = fieldArguments(tool.operation);
+    for (const auto &field : fields) {
+        const auto value = arguments.value(field.key);
+        if (value.isUndefined()) {
+            if (field.required)
+                return std::nullopt;
+            continue;
+        }
+        if (!validField(field.kind, value))
+            return std::nullopt;
+        request.fields.insert(field.key, value);
+    }
+    if (tool.operation == Operation::UpdateNote && request.fields.isEmpty())
+        return std::nullopt;
+    if (tool.writes() && arguments.contains(idempotencyKeyKey)) {
+        const auto key = arguments.value(idempotencyKeyKey);
+        if (!key.isString() || !keyValue.match(key.toString()).hasMatch())
+            return std::nullopt;
+        request.idempotencyKey = key.toString().toLatin1();
+    }
+    if (tool.operation == Operation::Search) {
         const auto query = arguments.value(queryKey).toString();
         if (query.trimmed().isEmpty() || query.toUcs4().size() > maxQueryLength)
             return std::nullopt;
@@ -170,9 +414,14 @@ std::optional<FaristolMcpReadRequest> faristolMcpToolRequest(const FaristolMcpTo
     for (auto it = arguments.constBegin(); it != arguments.constEnd(); ++it) {
         const auto key = it.key();
         const auto value = it.value();
-        if (key == idArgument && tool.idArgument)
+        const auto isField = std::ranges::any_of(fields, [&key](const FieldArgument &field) {
+            return field.key == key;
+        });
+        if ((key == idArgument && tool.idArgument) || isField)
             continue;
-        if (key == queryKey && tool.operation == FaristolMcpRead::Search)
+        if ((key == revisionKey && conditional(tool)) || (key == idempotencyKeyKey && tool.writes()))
+            continue;
+        if (key == queryKey && tool.operation == Operation::Search)
             continue;
         if (key == limitKey && tool.paginated()) {
             const auto limit = value.toDouble();
@@ -183,7 +432,7 @@ std::optional<FaristolMcpReadRequest> faristolMcpToolRequest(const FaristolMcpTo
             if (value.toString().size() != cursorLength)
                 return std::nullopt;
             request.parameters.append({key, value.toString()});
-        } else if (key == fieldKey && tool.operation == FaristolMcpRead::Search) {
+        } else if (key == fieldKey && tool.operation == Operation::Search) {
             if (!searchFields.contains(value))
                 return std::nullopt;
             request.parameters.append({key, value.toString()});

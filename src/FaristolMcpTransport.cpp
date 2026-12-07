@@ -135,7 +135,21 @@ bool matchesName(const QHttpHeaders &headers, const QJsonValue &name)
     return value == name.toString().toUtf8();
 }
 
-QFuture<Response> rpcResponse(const QHttpHeaders &headers, const QByteArray &body, const QByteArray &challenge, const FaristolMcpReadTool &readTool)
+// Keep the error code in the text so that clients can detect stale_revision and similar failures.
+QString toolErrorText(const QJsonObject &body)
+{
+    const auto code = body.value(u"code"_s).toString();
+    const auto message = body.value(u"message"_s).toString();
+    return code.isEmpty() ? message : code + u": "_s + message;
+}
+
+bool succeeded(Status status)
+{
+    return int(status) >= 200 && int(status) < 300;
+}
+
+QFuture<Response>
+rpcResponse(const QHttpHeaders &headers, const QByteArray &body, const QByteArray &challenge, FaristolMcpGrants grants, const FaristolMcpToolCall &callTool)
 {
     QJsonParseError parseError;
     const auto value = QJsonValue::fromJson(body, &parseError);
@@ -197,7 +211,7 @@ QFuture<Response> rpcResponse(const QHttpHeaders &headers, const QByteArray &bod
     if (method == u"tools/list"_s) {
         if (params.contains(u"cursor"_s))
             return rpcError(Status::Ok, -32602, u"The tool list has a single page."_s, id);
-        return ready(privateDiscoveryResult(id, {{u"tools"_s, faristolMcpTools()}}));
+        return ready(privateDiscoveryResult(id, {{u"tools"_s, faristolMcpTools(grants.notesWrite, grants.notebooksWrite)}}));
     }
     if (method == u"tools/call"_s) {
         const auto *tool = faristolMcpTool(params.value(u"name"_s).toString());
@@ -206,15 +220,18 @@ QFuture<Response> rpcResponse(const QHttpHeaders &headers, const QByteArray &bod
         const auto arguments = params.value(u"arguments"_s);
         if (!arguments.isUndefined() && !arguments.isObject())
             return rpcError(Status::Ok, -32602, u"The tool arguments must be an object."_s, id);
-        auto read = faristolMcpToolRequest(*tool, arguments.toObject());
-        if (!read)
+        // An early refusal. The access layer checks the grant again before each write.
+        if (!tool->allowed(grants.notesWrite, grants.notebooksWrite))
+            return ready(toolError(id, u"insufficient_scope: The token does not grant this tool."_s));
+        auto call = faristolMcpToolRequest(*tool, arguments.toObject());
+        if (!call)
             return ready(toolError(id, u"The tool arguments are invalid."_s));
 
-        return readTool(std::move(*read)).then([id, challenge](FaristolMcpReadResult reply) {
+        return callTool(std::move(*call)).then([id, challenge](FaristolMcpResult reply) {
             if (reply.status == Status::Unauthorized)
                 return authResponse(reply.status, challenge);
-            if (reply.status != Status::Ok)
-                return toolError(id, reply.body.value(u"message"_s).toString());
+            if (!succeeded(reply.status))
+                return toolError(id, toolErrorText(reply.body));
             auto result = toolResult(QString::fromUtf8(QJsonDocument(reply.body).toJson(QJsonDocument::Compact)));
             result.insert(u"structuredContent"_s, std::move(reply.body));
             return rpcSuccess(id, std::move(result));
@@ -251,8 +268,11 @@ FaristolMcpStatus faristolMcpHostStatus(const QHttpHeaders &headers, const QUrl 
     return Status::Ok;
 }
 
-QFuture<QHttpServerResponse>
-handleFaristolMcp(const QHttpServerRequest &request, FaristolMcpStatus authorization, const QByteArray &challenge, const FaristolMcpReadTool &readTool)
+QFuture<QHttpServerResponse> handleFaristolMcp(const QHttpServerRequest &request,
+                                               FaristolMcpStatus authorization,
+                                               const QByteArray &challenge,
+                                               FaristolMcpGrants grants,
+                                               const FaristolMcpToolCall &callTool)
 {
     if (authorization != Status::Ok)
         return ready(authResponse(authorization, challenge));
@@ -275,5 +295,5 @@ handleFaristolMcp(const QHttpServerRequest &request, FaristolMcpStatus authoriza
     const auto body = request.body();
     if (body.size() > 64 * 1024)
         return ready(Response(Status::PayloadTooLarge));
-    return rpcResponse(headers, body, challenge, readTool);
+    return rpcResponse(headers, body, challenge, grants, callTool);
 }

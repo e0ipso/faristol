@@ -15,6 +15,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QPromise>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSettings>
 #include <QSignalSpy>
@@ -898,7 +899,7 @@ void FaristolApiServerTest::mcpStreamableHttp()
         const auto list = post(modified, mcpRequestBody(u"tools/list"_s, mcpProtocol, 4));
         QCOMPARE(list.status, 200);
         QCOMPARE(list.body.value(u"id"_s).toInt(), 4);
-        QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 4);
+        QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 5);
         const auto name = u"Résumé"_s;
         const auto call = mcpRequestBody(u"tools/call"_s, mcpProtocol, 5, true, {{u"name"_s, name}});
         modified.replaceOrAppend("Mcp-Method", "tools/call");
@@ -1501,13 +1502,13 @@ void FaristolApiServerTest::guardedMcpReadTools()
     QCOMPARE(list.status, 200);
     QSet<QString> toolNames;
     const auto catalog = list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray();
-    QCOMPARE(catalog.size(), 4);
+    QCOMPARE(catalog.size(), 5);
     for (const auto &value : catalog) {
         const auto tool = value.toObject();
         toolNames.insert(tool.value(u"name"_s).toString());
         QVERIFY(tool.value(u"annotations"_s).toObject().value(u"readOnlyHint"_s).toBool());
     }
-    QCOMPARE(toolNames, (QSet<QString>{u"list_notebooks"_s, u"list_notebook_contents"_s, u"read_note"_s, u"search_library"_s}));
+    QCOMPARE(toolNames, (QSet<QString>{u"list_notebooks"_s, u"list_notebook_contents"_s, u"read_note"_s, u"read_notebook"_s, u"search_library"_s}));
 
     const auto roots = call(u"list_notebooks"_s);
     QCOMPARE(roots.status, 200);
@@ -1545,6 +1546,13 @@ void FaristolApiServerTest::guardedMcpReadTools()
     const auto read = call(readTool, {{u"noteId"_s, firstNote}});
     QCOMPARE(structuredResult(read).value(itemKey).toString(), firstNote);
     QCOMPARE(structuredResult(read).value(bodyKey).toString(), matchBody);
+    const QRegularExpression revisionPattern(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
+    QVERIFY(revisionPattern.match(structuredResult(read).value(u"revision"_s).toString()).hasMatch());
+    const auto notebookRead = structuredResult(call(u"read_notebook"_s, {{u"notebookId"_s, grantRoot}}));
+    QCOMPARE(notebookRead.value(itemKey).toString(), grantRoot);
+    QVERIFY(revisionPattern.match(notebookRead.value(u"revision"_s).toString()).hasMatch());
+    QVERIFY(toolError(call(u"read_notebook"_s, {{u"notebookId"_s, outside}})));
+    QVERIFY(toolError(call(u"create_note"_s, {{u"title"_s, u"Refused"_s}, {u"notebookId"_s, grantRoot}, {u"body"_s, QString()}})));
     QVERIFY(noLeak(read));
     const auto hidden = call(readTool, {{u"noteId"_s, hiddenNote}});
     const auto missing = call(readTool, {{u"noteId"_s, u"55555555555555555555555555555555"_s}});

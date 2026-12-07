@@ -236,11 +236,11 @@ Response writeResponse(const WriteOutcome &outcome)
 // Transport-neutral input for creating, updating or moving a note or notebook.
 struct ItemWriteInput {
     bool notebook = false;
-    std::optional<QString> id; // Absent for a create.
-    QJsonObject fields;
-    QList<QByteArray> keys; // Idempotency keys; exactly one valid key is accepted.
-    QList<QByteArray> conditions; // Revision conditions; exactly one is required for an update.
-    std::optional<WriteFailure> transportFailure; // HTTP-only refusal checked after the item ID.
+    std::optional<QString> id = std::nullopt; // Absent for a create.
+    QJsonObject fields = {};
+    QList<QByteArray> keys = {}; // Idempotency keys; exactly one valid key is accepted.
+    QList<QByteArray> conditions = {}; // Revision conditions; exactly one is required for an update.
+    std::optional<WriteFailure> transportFailure = std::nullopt; // HTTP-only refusal checked after the item ID.
     bool malformed = false; // HTTP-only: the request has a query string.
 };
 
@@ -592,11 +592,11 @@ QByteArray newCursorKey()
 struct TrashWriteInput {
     bool notebook = false;
     bool restore = false;
-    QString id;
-    std::optional<QJsonObject> fields; // Absent when there is no body; only a restore accepts one.
-    QList<QByteArray> keys; // Idempotency keys; exactly one valid key is accepted.
-    QList<QByteArray> conditions; // Revision conditions; exactly one is required.
-    std::optional<WriteFailure> transportFailure; // HTTP-only refusal of a present body.
+    QString id = {};
+    std::optional<QJsonObject> fields = std::nullopt; // Absent when there is no body; only a restore accepts one.
+    QList<QByteArray> keys = {}; // Idempotency keys; exactly one valid key is accepted.
+    QList<QByteArray> conditions = {}; // Revision conditions; exactly one is required.
+    std::optional<WriteFailure> transportFailure = std::nullopt; // HTTP-only refusal of a present body.
     bool invalidBody = false; // HTTP-only: the body is not a JSON object.
     bool malformed = false; // HTTP-only: the request has a query string.
 };
@@ -676,8 +676,12 @@ QFuture<Response> mutateTrash(const FaristolApiAccess &access,
                               bool restore)
 {
     const auto headers = request.headers();
-    TrashWriteInput input{notebook, restore, id, std::nullopt, headers.values("Idempotency-Key"), headers.values(QHttpHeaders::WellKnownHeader::IfMatch)};
-    input.malformed = request.url().hasQuery();
+    TrashWriteInput input{.notebook = notebook,
+                          .restore = restore,
+                          .id = id,
+                          .keys = headers.values("Idempotency-Key"),
+                          .conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch),
+                          .malformed = request.url().hasQuery()};
     if (!request.body().isEmpty()) {
         const auto json = QJsonDocument::fromJson(request.body());
         input.fields = json.object();
@@ -698,19 +702,23 @@ enum class ReadRoute {
     Trash,
 };
 
-ReadRoute readRoute(FaristolMcpRead operation)
+// The REST read route behind an MCP read tool, or nothing for a write tool.
+std::optional<ReadRoute> readRoute(FaristolMcpOperation operation)
 {
     switch (operation) {
-    case FaristolMcpRead::Notebooks:
+    case FaristolMcpOperation::Notebooks:
         return ReadRoute::Roots;
-    case FaristolMcpRead::Contents:
+    case FaristolMcpOperation::Contents:
         return ReadRoute::Contents;
-    case FaristolMcpRead::Note:
+    case FaristolMcpOperation::Note:
         return ReadRoute::Note;
-    case FaristolMcpRead::Search:
+    case FaristolMcpOperation::Notebook:
+        return ReadRoute::Notebook;
+    case FaristolMcpOperation::Search:
         return ReadRoute::Search;
+    default:
+        return std::nullopt;
     }
-    Q_UNREACHABLE();
 }
 
 using ReadParameters = QList<std::pair<QString, QString>>;
@@ -722,24 +730,105 @@ struct LibraryReadResult {
     QByteArray etag;
 };
 
-struct McpReadBudget {
-    bool admit()
-    {
-        if (window.hasExpired()) {
-            window = QDeadlineTimer(1000);
-            admitted = 0;
-        }
-        if (admitted >= 32 || running >= 8)
-            return false;
-        ++admitted;
-        ++running;
-        return true;
-    }
-
-    QDeadlineTimer window;
+// Admits MCP tool calls in one-second windows and limits the calls that run at the same time.
+struct McpBudget {
+    int perSecond;
+    int concurrent;
+    QDeadlineTimer window = {};
     int admitted = 0;
     int running = 0;
 };
+
+// Writes get a stricter budget than reads. All API writes share one write queue.
+McpBudget mcpReadBudget()
+{
+    return {32, 8};
+}
+
+McpBudget mcpWriteBudget()
+{
+    return {8, 2};
+}
+
+// Holds one running place in a budget until the last owner releases it, on every completion path.
+class McpBudgetSlot
+{
+public:
+    explicit McpBudgetSlot(std::shared_ptr<McpBudget> budget)
+        : budget(std::move(budget))
+    {
+    }
+    ~McpBudgetSlot()
+    {
+        --budget->running;
+    }
+    Q_DISABLE_COPY_MOVE(McpBudgetSlot)
+
+private:
+    std::shared_ptr<McpBudget> budget;
+};
+
+// Returns null when the budget refuses the call.
+std::shared_ptr<McpBudgetSlot> admitMcpCall(const std::shared_ptr<McpBudget> &budget)
+{
+    if (budget->window.hasExpired()) {
+        budget->window = QDeadlineTimer(1000);
+        budget->admitted = 0;
+    }
+    if (budget->admitted >= budget->perSecond || budget->running >= budget->concurrent)
+        return nullptr;
+    ++budget->admitted;
+    ++budget->running;
+    return std::make_shared<McpBudgetSlot>(budget);
+}
+
+QFuture<FaristolMcpResult> mcpBusy()
+{
+    return QtFuture::makeReadyValueFuture(FaristolMcpResult{{{u"message"_s, u"The library is busy. Retry shortly."_s}}, HttpStatus::TooManyRequests});
+}
+
+bool mcpNotebookWrite(FaristolMcpOperation operation)
+{
+    return operation == FaristolMcpOperation::CreateNotebook || operation == FaristolMcpOperation::RenameNotebook
+        || operation == FaristolMcpOperation::MoveNotebook || operation == FaristolMcpOperation::TrashNotebook;
+}
+
+// Runs an MCP write tool through the same write core as REST.
+QFuture<WriteOutcome> writeMcpTool(LibraryOperations &library,
+                                   const FaristolApiAccess &access,
+                                   const QString &clientId,
+                                   const FaristolHttpsListener::MutationSink &sink,
+                                   FaristolMcpRequest call)
+{
+    const bool notebook = mcpNotebookWrite(call.operation);
+    // A generated key makes each call a new write. Clients send their own key to retry safely.
+    const auto key = call.idempotencyKey.isEmpty() ? QUuid::createUuid().toByteArray(QUuid::WithoutBraces) : call.idempotencyKey;
+    QList<QByteArray> conditions;
+    if (!call.revision.isEmpty())
+        conditions.append(call.revision);
+    if (call.operation == FaristolMcpOperation::TrashNote || call.operation == FaristolMcpOperation::TrashNotebook)
+        return writeTrash(access,
+                          clientId,
+                          sink,
+                          {notebook, false, std::move(call.id), std::nullopt, {key}, std::move(conditions), std::nullopt, false, false});
+    std::optional<QString> id;
+    if (!call.id.isEmpty())
+        id = std::move(call.id);
+    return writeItem(library, access, clientId, sink, {notebook, std::move(id), std::move(call.fields), {key}, std::move(conditions), std::nullopt, false});
+}
+
+bool succeeded(HttpStatus status)
+{
+    return status == HttpStatus::Ok || status == HttpStatus::Created;
+}
+
+// The tool result carries the ETag as revision, quotes included, so that a later write can send it back.
+FaristolMcpResult mcpResult(QJsonObject body, HttpStatus status, const QByteArray &etag, bool withRevision)
+{
+    if (withRevision && succeeded(status))
+        body.insert(u"revision"_s, QString::fromLatin1(etag));
+    return {std::move(body), status};
+}
 
 HttpStatus mcpAdmission(Status status)
 {
@@ -1484,10 +1573,12 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                 return client;
             return credentials ? credentials->authenticatedClient(headers, resource) : std::nullopt;
         };
-        const auto budget = std::make_shared<McpReadBudget>();
+        const auto readBudget = std::make_shared<McpBudget>(mcpReadBudget());
+        const auto writeBudget = std::make_shared<McpBudget>(mcpWriteBudget());
         if (!http->route(u"/mcp"_s,
                          context,
-                         [origin, enabled, resolveClient, &library, context, cursorKey = newCursorKey(), budget](const QHttpServerRequest &request) {
+                         [origin, enabled, resolveClient, &library, context, cursorKey = newCursorKey(), readBudget, writeBudget, sink = mutationSink](
+                             const QHttpServerRequest &request) {
                              if (!*enabled)
                                  return QtFuture::makeReadyValueFuture(Response(HttpStatus::NotFound));
                              const auto headers = request.headers();
@@ -1499,29 +1590,44 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                              });
                              const auto admission = mcpAdmission(access.status());
                              const auto challenge = FaristolMcpOAuth::challenge(origin, headers.contains(Header::Authorization));
-                             const auto readTool = [&](FaristolMcpReadRequest call) {
-                                 if (!budget->admit())
-                                     return QtFuture::makeReadyValueFuture(
-                                         FaristolMcpReadResult{{{u"message"_s, u"The library is busy. Retry shortly."_s}}, HttpStatus::TooManyRequests});
+                             // The resolvers already narrow the grant to the token scope. An absent client gets no write tools.
+                             const auto client = access.authenticatedClient();
+                             const auto grant = client ? client->grant : std::nullopt;
+                             const FaristolMcpGrants grants{grant && grant->notesWrite, grant && grant->notebooksWrite};
+                             // handleFaristolMcp calls this at most once, before it returns.
+                             const auto callTool = [&](FaristolMcpRequest call) -> QFuture<FaristolMcpResult> {
                                  const auto route = readRoute(call.operation);
+                                 if (!route) {
+                                     auto slot = admitMcpCall(writeBudget);
+                                     if (!slot)
+                                         return mcpBusy();
+                                     return writeMcpTool(library, access, access.clientId, sink, std::move(call)).then([slot](WriteOutcome outcome) mutable {
+                                         slot.reset();
+                                         return mcpResult(std::move(outcome.body), outcome.status, outcome.etag, true);
+                                     });
+                                 }
+                                 auto slot = admitMcpCall(readBudget);
+                                 if (!slot)
+                                     return mcpBusy();
+                                 const bool withRevision = *route == ReadRoute::Note || *route == ReadRoute::Notebook;
                                  // Scope the cursor to both the operation and its target notebook.
                                  const QString path = QString::number(int(call.operation)) + u'/' + call.id;
                                  return std::make_shared<LibraryRead>(context,
                                                                       library,
                                                                       std::move(access),
-                                                                      route,
+                                                                      *route,
                                                                       std::move(call.id),
                                                                       path,
                                                                       std::move(call.parameters),
                                                                       cursorKey,
                                                                       QDeadlineTimer(30'000))
                                      ->start()
-                                     .then([budget](LibraryReadResult result) {
-                                         --budget->running;
-                                         return FaristolMcpReadResult{std::move(result.body), result.status};
+                                     .then([slot, withRevision](LibraryReadResult result) mutable {
+                                         slot.reset();
+                                         return mcpResult(std::move(result.body), result.status, result.etag, withRevision);
                                      });
                              };
-                             return handleFaristolMcp(request, admission, challenge, readTool);
+                             return handleFaristolMcp(request, admission, challenge, grants, callTool);
                          })) {
             return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP endpoint.");
         }
