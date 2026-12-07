@@ -25,6 +25,8 @@ The style sets presentation only. It never changes the text or the properties th
 
 Code block parts that cannot be text formats (fill, accent rule, language label, Copy) are in `src/NoteCodeFrame.qml`. The reader puts code inside the frame; the editor draws a frame behind each code block. Both read their measures from the note style.
 
+Fenced code token colours do not come from `NoteStyle`. `src/CodeHighlighting.cpp` picks the light or dark KSyntaxHighlighting theme from the application palette, and the reader and editor highlighters apply its colours as layout formats with no background, so the tokens sit on the code fill.
+
 Every `MarkdownStyle` property shares one change signal. A binding from a style property back into the style (for example a `FontMetrics` on `style.codeLabelFont` that feeds `codeHeaderHeight`) makes a binding loop; keep such inputs on a separate object, as `labelMetrics` does.
 
 <!-- kk:related:start -->

@@ -92,6 +92,7 @@ QVariantList CodeHighlighting::layoutFormats(const QTextBlock &block)
             {u"start"_s, range.start},
             {u"length"_s, range.length},
             {u"foreground"_s, range.format.foreground().color()},
+            {u"hasBackground"_s, range.format.hasProperty(QTextFormat::BackgroundBrush)},
         });
     }
     return formats;

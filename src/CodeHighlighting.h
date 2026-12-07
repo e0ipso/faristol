@@ -53,8 +53,9 @@ public:
     // It never sets a background, so the token sits on the code block's own fill.
     static QTextCharFormat charFormatFor(const KSyntaxHighlighting::Format &format, const KSyntaxHighlighting::Theme &theme);
 
-    // The highlighter formats of a block as {start, length, foreground} maps, with start in the
-    // block. They live in the block's layout, not in its text, so the char formats do not show them.
+    // The highlighter formats of a block as {start, length, foreground, hasBackground} maps, with
+    // start in the block. They live in the block's layout, not in its text, so the char formats do
+    // not show them.
     static QVariantList layoutFormats(const QTextBlock &block);
     // The same for block blockNumber of a QML text item's document. For tests.
     Q_INVOKABLE QVariantList layoutFormats(QQuickTextDocument *document, int blockNumber) const;
