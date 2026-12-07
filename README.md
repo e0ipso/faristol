@@ -97,7 +97,7 @@ flatpak install --user --bundle "faristol-$version-x86_64.flatpak"
 flatpak run --user com.canpicasoft.faristol
 ```
 
-The install pulls the KDE runtime from the Flathub remote. To build the bundle yourself, see the [Flatpak build guide](packaging/flatpak/README.md).
+The bundle does not include the KDE runtime, so the install pulls it from the Flathub remote. Faristol itself is not on Flathub. To build the bundle yourself, see the [Flatpak build guide](packaging/flatpak/README.md).
 
 ## Use
 
