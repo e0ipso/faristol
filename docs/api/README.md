@@ -205,9 +205,11 @@ scopes that the token got.
 
 An authorization code is valid for one exchange within two minutes. It is
 bound to the client ID, the redirect URI, the PKCE challenge and the client's
-current secret. If someone rotates the secret, revokes the client, or moves its
-grant to another library between approval and exchange, the exchange returns
-`400` with `{"error":"invalid_grant"}`.
+current secret. If someone rotates the secret, removes the grant, or moves the
+grant to another library between approval and exchange, an exchange with the
+new secret returns `400` with `{"error":"invalid_grant"}`. An exchange with the
+old secret, or for a revoked client, fails client authentication with `401`
+and `{"error":"invalid_client"}`.
 
 The token is the same kind of token that client credentials issue with
 `resource=<origin>/mcp`. It is valid for 900 seconds (15 minutes) and works
@@ -243,10 +245,10 @@ redirect URI, it reports the result of the prompt through a redirect to
 | Authorize | Redirect with `error=temporarily_unavailable` | Another prompt is open, or too many approvals are outstanding. |
 | Token | `400 invalid_request` | Bad form or content type, or a `client_secret` form field. |
 | Token | `400 unsupported_grant_type` | A grant other than `authorization_code` or `client_credentials`. |
-| Token | `401 invalid_client` | Wrong secret, unknown client, malformed Basic credentials, or a `client_id` form field that differs from the Basic client ID. The response has `WWW-Authenticate: Basic realm="Faristol"`. |
+| Token | `401 invalid_client` | Wrong or rotated secret, unknown or revoked client, malformed Basic credentials, or a `client_id` form field that differs from the Basic client ID. The response has `WWW-Authenticate: Basic realm="Faristol"`. |
 | Token | `400 invalid_client` | No client authentication, and the client is not the built-in client on a loopback address. |
 | Token | `400 invalid_target` | `resource` is not the listener's `/mcp` URL. |
-| Token | `400 invalid_grant` | The code is unknown, expired or already used, belongs to another client, or does not match `redirect_uri` or `code_verifier`. Also returned when someone rotated the secret, revoked the client, or removed its grant or moved it to another library since approval. |
+| Token | `400 invalid_grant` | The code is unknown, expired or already used, belongs to another client, or does not match `redirect_uri` or `code_verifier`. Also returned when someone rotated the secret, or removed the grant or moved it to another library, since approval. |
 | Token | `429 rate_limited` | Too many Basic-authenticated requests from this peer or in total. Wait for `Retry-After`. |
 | Token | `503 temporarily_unavailable` | Faristol cannot read the client registry. Retry after `Retry-After`. |
 
