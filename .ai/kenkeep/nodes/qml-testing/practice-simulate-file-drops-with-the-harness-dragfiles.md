@@ -21,6 +21,8 @@ To test a drop from another program, such as the file manager, call `fixture.dra
 
 For an in-app drag with MIME data, such as a note link from `NoteDragSource`, call `fixture.dragMimeData(item, x, y, data, release)` with the source's `Drag.mimeData` map. Do not use the QML `Drag` attached property for this: it does not reach a `DropArea` under QuickTest, and on the offscreen platform a `Drag.Automatic` drag starts but drops nowhere. Examples are in `tests/tst_sync_folder.qml` and `tests/tst_connected.qml`.
 
+A released `dragFiles` or `dragMimeData` returns true only when the target takes a copy. A target that takes the drop as a move, such as a notebook tree row taking a note, makes it return false. To check such a drop, call `fixture.dropMimeData(item, x, y, data)`, which returns the action the target took (`Qt.MoveAction`, or `Qt.IgnoreAction` for a refused drop). Examples are in `tests/tst_move.qml`.
+
 <!-- kk:related:start -->
 # Related
 

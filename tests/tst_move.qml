@@ -1,0 +1,498 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtTest
+import "../src" as Faristol
+
+// Move a note to another notebook (issue #19): the Move… menu items, the Move dialog, drops on the
+// notebook tree, and failures. Each library is a disposable sync folder that the harness creates in
+// a temporary directory, never a Joplin profile.
+TestCase {
+    id: test
+    name: "Move"
+    when: windowShown
+
+    // qmllint disable unqualified
+    readonly property var fixture: harnessFixture
+    // qmllint enable unqualified
+
+    property var win
+    Component { id: faristol; Faristol.Main {} }
+
+    readonly property string travel: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    readonly property string archive: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    readonly property string shared: "cccccccccccccccccccccccccccccccc"
+    readonly property string packing: "0123456789abcdef0123456789abcdef"
+    readonly property string route: "1123456789abcdef0123456789abcdef"
+    readonly property string tickets: "2123456789abcdef0123456789abcdef"
+    readonly property string visa: "3123456789abcdef0123456789abcdef"
+
+    function cleanup() {
+        fixture.recordAnnouncements(false)
+        if (win)
+            win.destroy()
+        win = null
+        wait(0)
+        fixture.clearSettings()
+    }
+
+    function item(title, body, props) {
+        const lines = [title, ""]
+        if (body)
+            lines.push(body, "")
+        for (const key of Object.keys(props))
+            lines.push(key + ": " + props[key])
+        return lines.join("\n")
+    }
+    function notebook(id, title, props) {
+        return item(title, "", Object.assign({
+            id: id, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            user_created_time: "", user_updated_time: "", encryption_cipher_text: "", encryption_applied: 0,
+            parent_id: "", is_shared: 0, share_id: "", master_key_id: "", icon: "", deleted_time: 0, type_: 2
+        }, props))
+    }
+    function note(id, parent, title, body, updated) {
+        return item(title, body, {
+            id: id, parent_id: parent, created_time: "2026-11-01T09:00:00.000Z", updated_time: updated,
+            is_conflict: 0, latitude: "0.00000000", author: "", source_url: "", is_todo: 0, todo_due: 0,
+            todo_completed: 0, source: "joplin-desktop", markup_language: 1, encryption_cipher_text: "",
+            encryption_applied: 0, is_shared: 0, share_id: "", conflict_original_id: "", deleted_time: 0, type_: 1
+        })
+    }
+    // Travel holds Archive and three notes, Archive holds one note, and Shared is a shared notebook
+    // that refuses notes.
+    function folder() {
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, travel + ".md", notebook(travel, "Travel", {}))
+        fixture.writeSyncFile(path, archive + ".md", notebook(archive, "Archive", {parent_id: travel}))
+        fixture.writeSyncFile(path, shared + ".md", notebook(shared, "Shared", {share_id: "abc", is_shared: 1}))
+        fixture.writeSyncFile(path, packing + ".md", note(packing, travel, "Packing list", "Passport", "2026-11-02T09:00:00.000Z"))
+        fixture.writeSyncFile(path, route + ".md", note(route, archive, "Route", "Coastal road", "2026-11-02T09:00:00.000Z"))
+        fixture.writeSyncFile(path, tickets + ".md", note(tickets, travel, "Tickets", "Train", "2026-11-03T09:00:00.000Z"))
+        fixture.writeSyncFile(path, visa + ".md", note(visa, travel, "Visa", "Embassy", "2026-11-04T09:00:00.000Z"))
+        return path
+    }
+    function parentOf(path, id) {
+        const line = fixture.readSyncFile(path, id + ".md").split("\n").find(entry => entry.startsWith("parent_id:"))
+        return line.slice("parent_id:".length).trim()
+    }
+    function openWindow(path) {
+        fixture.clearSettings()
+        fixture.setSetting("Connection/syncFolder", path)
+        win = faristol.createObject(test)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        tryVerify(() => win.books.count > 0 && win.notes.has(packing), 20000)
+        compare(win.librarySource, "folder")
+    }
+    function openTravel(path) {
+        openWindow(path)
+        win.openBook(win.bookById(travel))
+        tryVerify(() => win.book?.id === travel && !win.pending && !win.notebookSidebarDeferred)
+        // The opened notebook moves the focus to its view after the event; let it land first.
+        wait(50)
+    }
+    // Opens the note `id` in its notebook and waits until the reader shows it.
+    function openNote(id) {
+        win.openNoteInNotebook(win.notes.get(id))
+        tryVerify(() => win.current?.id === id && !win.pending && win.current.body !== undefined, 10000)
+    }
+    function control(name) {
+        const found = findChild(win.contentItem, name)
+        verify(found, "Missing control: " + name)
+        return found
+    }
+    function windowObject(name) {
+        const found = Array.from(win.contentData).find(entry => entry?.objectName === name)
+        verify(found, "Missing window object: " + name)
+        return found
+    }
+    function overlayOf(content: Item): Item {
+        return content.Controls.Overlay.overlay
+    }
+    function spoken(text) {
+        return fixture.announcements().some(entry => entry.message.includes(text))
+    }
+    function findItem(root, matches) {
+        for (const child of root.children) {
+            if (matches(child))
+                return child
+            const found = findItem(child, matches)
+            if (found)
+                return found
+        }
+        return null
+    }
+
+    // Menus.
+
+    function menuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+    function menuIndex(menu, entry) {
+        return Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).indexOf(entry)
+    }
+    // Checks that the menu shows Move… directly before Move to Trash, and returns Move….
+    function moveBeforeTrash(menu, moveName, trashName) {
+        const move = menuItem(menu, moveName)
+        compare(move.text, "Move…")
+        compare(move.icon.name, "edit-move")
+        verify(move.visible && move.enabled, moveName)
+        compare(menuIndex(menu, move) + 1, menuIndex(menu, menuItem(menu, trashName)), "Move… is directly before Move to Trash")
+        return move
+    }
+    // Moves the menu's keyboard highlight to `item` with the arrow keys and triggers it.
+    function chooseWithKeys(menu, item) {
+        for (let step = 0; step <= menu.count && menu.itemAt(menu.currentIndex) !== item; ++step)
+            keyClick(Qt.Key_Down)
+        compare(menu.itemAt(menu.currentIndex), item, item.objectName + " is reachable with the arrow keys")
+        keyClick(Qt.Key_Return)
+        tryCompare(menu, "visible", false)
+    }
+    function clickMenuItem(menu, item) {
+        verify(waitForPolish(win))
+        mouseClick(item)
+        tryCompare(menu, "visible", false)
+    }
+    // The sidebar row of the note `id`, focused.
+    function focusSidebarNote(id) {
+        const index = win.sidebarIndex(id)
+        verify(index >= 0, id)
+        tryVerify(() => win.focusSidebarRow(index))
+        const row = control("sidebarList").itemAtIndex(index).item
+        tryCompare(row, "activeFocus", true)
+        return row
+    }
+
+    // The Move dialog.
+
+    function moveDialog() {
+        return windowObject("moveNoteDialog")
+    }
+    function picker(d) {
+        const found = findChild(d.contentItem, "moveNotePicker")
+        verify(found)
+        return found
+    }
+    // Waits until the Move dialog is open for the note `id`, with its notebook preselected.
+    function openedDialog(id) {
+        const d = moveDialog()
+        tryCompare(d, "opened", true)
+        compare(d.note.id, id)
+        compare(picker(d).selectedId, win.notes.get(id).parent_id)
+        tryVerify(() => picker(d).activeFocus)
+        return d
+    }
+
+    // The notebook tree.
+
+    function dragSource(id) {
+        let source
+        tryVerify(() => !!(source = findItem(win.contentItem, entry =>
+            entry.objectName === "sidebarNoteDrag" && entry.noteId === id && entry.visible)), 5000, "The sidebar lists note " + id)
+        return source
+    }
+    function treeRow(id) {
+        const tree = control("notebookTree")
+        const list = control("notebookTreeList")
+        tree.setBranchExpanded(travel, true)
+        let row
+        tryVerify(() => {
+            const index = tree.visibleRows.findIndex(entry => entry.id === id)
+            row = index >= 0 ? list.itemAtIndex(index) : null
+            return !!row
+        }, 5000, "Tree row " + id)
+        verify(waitForPolish(win))
+        return row
+    }
+    function highlighted(row) {
+        return findChild(row, "notebookTreeDropHighlight").visible
+    }
+    function hover(row, source) {
+        return fixture.dragMimeData(row, row.width / 2, row.height / 2, source.mimeData, false)
+    }
+    function drop(row, source) {
+        return fixture.dropMimeData(row, row.width / 2, row.height / 2, source.mimeData)
+    }
+
+    // The sidebar note menu opens the dialog. Move stays disabled with a reason on the current
+    // notebook and on a shared one, and moves the note to another notebook. The open note stays.
+    function test_dialogMovesNote() {
+        const path = folder()
+        openTravel(path)
+        openNote(packing)
+        focusSidebarNote(tickets)
+        keyClick(Qt.Key_Menu)
+        const menu = windowObject("noteMenu")
+        tryVerify(() => menu.opened && menu.activeFocus)
+        compare(menu.note.id, tickets)
+        chooseWithKeys(menu, moveBeforeTrash(menu, "noteMenuMove", "noteMenuTrash"))
+        const d = openedDialog(tickets)
+        const p = picker(d)
+        compare(d.title, "Move “Tickets”")
+        compare(p.Accessible.name, "Destination notebook")
+        verify(!p.allowAll)
+        const ok = findChild(d.footer, "moveNoteConfirm")
+        const blocked = findChild(d.contentItem, "moveNoteBlocked")
+        verify(!ok.enabled)
+        verify(blocked.visible)
+        compare(blocked.text, "The note is already in this notebook.")
+        compare(ok.Accessible.description, blocked.text)
+        p.choose(shared)
+        verify(!ok.enabled)
+        compare(blocked.text, "Faristol cannot move notes into a shared, encrypted or locked notebook.")
+        p.choose(archive)
+        tryVerify(() => ok.enabled)
+        verify(!blocked.visible)
+
+        fixture.recordAnnouncements(true)
+        verify(waitForPolish(win))
+        mouseClick(ok)
+        tryVerify(() => parentOf(path, tickets) === archive && !win.pending, 10000, win.trashProblem)
+        tryVerify(() => win.notes.get(tickets).parent_id === archive && win.sidebarIndex(tickets) < 0)
+        const notice = control("trashUndo")
+        tryVerify(() => notice.visible)
+        compare(notice.text, "Moved “Tickets” to “Archive”")
+        tryVerify(() => spoken("Moved “Tickets” to “Archive”"), 5000, JSON.stringify(fixture.announcements()))
+        compare(win.current.id, packing)
+        compare(win.book.id, travel)
+        verify(!win.saveConflicted)
+        // The moved row left the sidebar, so the focus goes to another of its rows.
+        tryVerify(() => win.contains(control("sidebarList"), win.activeFocusItem), 5000, String(win.activeFocusItem))
+    }
+
+    // The shelf and reader note menus open the dialog for their note. Cancel and Escape close it
+    // and nothing moves.
+    function test_otherNoteMenusAndCancel() {
+        const path = folder()
+        const before = fixture.readSyncFile(path, packing + ".md")
+        openTravel(path)
+        tryVerify(() => win.onShelf && win.contents.count === 3)
+        const position = win.shelfRows.count
+        tryVerify(() => win.focusShelfEntry(position))
+        const row = win.shelfEntry(position)
+        const shelfNote = row.record.id
+        tryCompare(row, "activeFocus", true)
+        keyClick(Qt.Key_F10, Qt.ShiftModifier)
+        const menu = windowObject("noteMenu")
+        tryVerify(() => menu.opened && menu.activeFocus)
+        compare(menu.note.id, shelfNote)
+        chooseWithKeys(menu, moveBeforeTrash(menu, "noteMenuMove", "noteMenuTrash"))
+        let d = openedDialog(shelfNote)
+        picker(d).choose(archive)
+        keyClick(Qt.Key_Escape)
+        tryCompare(d, "visible", false)
+        compare(parentOf(path, shelfNote), travel)
+
+        openNote(packing)
+        const body = findChild(control("readerScroll"), "noteBody")
+        tryVerify(() => body.visible && body.length > 0)
+        verify(waitForPolish(win))
+        mouseClick(body, body.width / 4, body.height / 2, Qt.RightButton)
+        tryCompare(menu, "opened", true)
+        compare(menu.note.id, packing)
+        clickMenuItem(menu, moveBeforeTrash(menu, "noteMenuMove", "noteMenuTrash"))
+        d = openedDialog(packing)
+        picker(d).choose(archive)
+        verify(waitForPolish(win))
+        mouseClick(findChild(d.footer, "moveNoteCancel"))
+        tryCompare(d, "visible", false)
+        wait(200)
+        verify(!win.pending)
+        compare(fixture.readSyncFile(path, packing + ".md"), before)
+        compare(win.book.id, travel)
+        compare(win.current.id, packing)
+    }
+
+    // The toolbar menu moves the open note, chosen with the keyboard, and the note stays open in its
+    // new notebook.
+    function test_toolbarMovesOpenNote() {
+        const path = folder()
+        openTravel(path)
+        openNote(tickets)
+        const overflow = control("toolbarOverflow")
+        tryVerify(() => overflow.visible && overflow.enabled)
+        overflow.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Space)
+        let move
+        tryVerify(() => !!(move = findChild(overlayOf(win.contentItem), "toolbarMoveNote")))
+        const menu = move.menu
+        tryCompare(menu, "opened", true)
+        chooseWithKeys(menu, moveBeforeTrash(menu, "toolbarMoveNote", "toolbarTrashNote"))
+        const d = openedDialog(tickets)
+        // Right expands Travel, and Right again goes to its first child, Archive.
+        keyClick(Qt.Key_Right)
+        keyClick(Qt.Key_Right)
+        tryCompare(picker(d), "selectedId", archive)
+        keyClick(Qt.Key_Return)
+        tryCompare(d, "visible", false)
+        tryVerify(() => parentOf(path, tickets) === archive && !win.pending, 10000, win.trashProblem)
+        tryVerify(() => win.book?.id === archive && win.current?.id === tickets, 5000)
+        verify(win.sidebarIndex(tickets) >= 0)
+        verify(!win.saveConflicted)
+        compare(win.problem, "")
+    }
+
+    // A moved open note keeps the focus on its sidebar row in the new notebook.
+    function test_movedOpenNoteKeepsSidebarFocus() {
+        const path = folder()
+        openTravel(path)
+        openNote(tickets)
+        focusSidebarNote(tickets)
+        win.chooseNoteMove(win.current)
+        const d = openedDialog(tickets)
+        picker(d).choose(archive)
+        d.confirm()
+        tryVerify(() => win.book?.id === archive && win.current?.id === tickets && !win.pending, 10000, win.trashProblem)
+        const list = control("sidebarList")
+        tryVerify(() => list.currentIndex === win.sidebarIndex(tickets) && win.contains(list, win.activeFocusItem), 5000,
+                  String(win.activeFocusItem))
+    }
+
+    // A sidebar note dropped on another notebook row moves there. The row highlights only while the
+    // drag is over it.
+    function test_treeDropMovesNote() {
+        const path = folder()
+        openTravel(path)
+        openNote(packing)
+        const source = dragSource(tickets)
+        // The editor and other programs take the proposed copy.
+        compare(source.Drag.proposedAction, Qt.CopyAction)
+        const row = treeRow(archive)
+        compare(win.noteCount(win.bookById(archive)), 1)
+        verify(!highlighted(row))
+        verify(hover(row, source), "The row takes the drag")
+        verify(highlighted(row))
+        fixture.leaveDrag(row)
+        verify(!highlighted(row), "Leaving the row clears the highlight")
+        compare(parentOf(path, tickets), travel)
+
+        compare(drop(row, source), Qt.MoveAction)
+        verify(!highlighted(row), "The drop clears the highlight")
+        tryVerify(() => parentOf(path, tickets) === archive && !win.pending, 10000, win.trashProblem)
+        tryVerify(() => win.sidebarIndex(tickets) < 0 && win.noteCount(win.bookById(archive)) === 2)
+        compare(win.current.id, packing)
+        verify(!win.saveConflicted)
+    }
+
+    // The note's own notebook and a shared notebook refuse the drop and show no highlight.
+    function test_treeDropRefusesCurrentAndSharedNotebook() {
+        const path = folder()
+        openTravel(path)
+        const source = dragSource(tickets)
+        for (const id of [travel, shared]) {
+            const row = treeRow(id)
+            verify(!hover(row, source), "Row " + id + " refuses the drag")
+            verify(!highlighted(row))
+            fixture.leaveDrag(row)
+            compare(drop(row, source), Qt.IgnoreAction)
+            verify(!highlighted(row))
+        }
+        wait(200)
+        verify(!win.pending)
+        compare(parentOf(path, tickets), travel)
+    }
+
+    // While a draft is open, the menu item says why it is disabled, and moves and drops are refused.
+    function test_editingRefusesMove() {
+        const path = folder()
+        openTravel(path)
+        openNote(packing)
+        win.edit(false)
+        tryVerify(() => win.editing)
+        const reason = "Save or cancel the draft before you move a note."
+        compare(win.noteMoveReason(win.current), reason)
+        const menu = windowObject("noteMenu")
+        verify(menu.show(win.current, control("readerScroll"), 0, 0))
+        tryCompare(menu, "opened", true)
+        const move = menuItem(menu, "noteMenuMove")
+        verify(move.visible)
+        verify(!move.enabled)
+        compare(move.Accessible.description, reason)
+        menu.close()
+        tryCompare(menu, "visible", false)
+        verify(!win.moveNote(win.current, archive))
+
+        const source = dragSource(tickets)
+        const row = treeRow(archive)
+        verify(!hover(row, source), "The row refuses the drag while editing")
+        verify(!highlighted(row))
+        fixture.leaveDrag(row)
+        compare(drop(row, source), Qt.IgnoreAction)
+        wait(200)
+        compare(parentOf(path, tickets), travel)
+        compare(parentOf(path, packing), travel)
+        verify(win.editing)
+        win.cancelEdit()
+        tryVerify(() => !win.editing)
+        compare(win.noteMoveReason(win.current), "")
+    }
+
+    // Scrolling pools tree rows and reuses them for other notebooks. A reused row does not keep the
+    // highlight of the drag that its last notebook showed.
+    function test_reusedTreeRowDropsHighlight() {
+        const path = folder()
+        for (let i = 0; i < 40; ++i) {
+            const id = ("d" + String(i).padStart(2, "0")).padEnd(32, "0")
+            fixture.writeSyncFile(path, id + ".md", notebook(id, "Extra " + String(i).padStart(2, "0"), {}))
+        }
+        openTravel(path)
+        const source = dragSource(tickets)
+        const tree = control("notebookTree")
+        const list = control("notebookTreeList")
+        tryVerify(() => tree.visibleRows.length > 40)
+        verify(waitForPolish(win))
+        verify(list.reuseItems)
+        const first = tree.visibleRows.findIndex(row => row.label === "Extra 00")
+        verify(first >= 0)
+        list.positionViewAtBeginning()
+        let row
+        tryVerify(() => !!(row = list.itemAtIndex(first)))
+        verify(list.height < list.contentHeight, "The tree scrolls: " + list.height + " < " + list.contentHeight)
+        verify(hover(row, source))
+        verify(highlighted(row))
+        const rowId = row.modelData.id
+        let reused = false, shown = 0
+        const end = list.originY + list.contentHeight - list.height
+        for (let step = 0; step < 200 && list.contentY < end; ++step) {
+            list.contentY = Math.min(list.contentY + row.height / 2, end)
+            wait(0)
+            if (row.visible && row.modelData?.id !== rowId)
+                reused = true
+            for (let i = 0; i < list.count; ++i) {
+                const entry = list.itemAtIndex(i)
+                // The row under the pointer keeps its own highlight until the drag moves or leaves.
+                if (entry && entry.modelData.id !== rowId && highlighted(entry))
+                    ++shown
+            }
+        }
+        fixture.leaveDrag(list)
+        verify(reused, "The highlighted row was reused for another notebook")
+        compare(shown, 0, "No other row shows the highlight")
+    }
+
+    // A failed write shows the error, which the Announcer speaks, and the note stays.
+    function test_failureShowsErrorAndKeepsNote() {
+        const path = folder()
+        openTravel(path)
+        openNote(packing)
+        fixture.recordAnnouncements(true)
+        fixture.setSyncFolderWritable(path, false)
+        try {
+            verify(win.moveNote(win.current, archive))
+            tryVerify(() => !win.pending, 10000)
+        } finally {
+            fixture.setSyncFolderWritable(path, true)
+        }
+        const error = control("trashError")
+        tryVerify(() => error.visible, 5000, win.trashProblem)
+        verify(error.text.startsWith("Faristol could not move “Packing list”."), error.text)
+        tryVerify(() => spoken("Faristol could not move “Packing list”."), 5000, JSON.stringify(fixture.announcements()))
+        compare(parentOf(path, packing), travel)
+        compare(win.notes.get(packing).parent_id, travel)
+        compare(win.current.id, packing)
+        compare(win.book.id, travel)
+    }
+}

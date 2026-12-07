@@ -121,6 +121,16 @@ public:
     // The text that tells the person why a trash or restore ended with `status`; empty for Confirmed.
     static QString trashReason(LibrarySource::WriteStatus status);
 
+    // Move note: moves the note `noteId` of the open library to the notebook `notebookId` through
+    // the journaled patch pipeline. Faristol moves notes where it can trash them (canTrash). A retry
+    // passes the `retryKey` of an unconfirmed request; an empty key starts a new request. Returns
+    // the request ID (the key, or a new one) and emits noteMoveFinished once with it, never before
+    // control returns to the event loop. The result has `ok`, `id`, `title`, `notebookId`, `status`
+    // (the WriteStatus key), `reason` (empty on success) and `unconfirmed` (retry with the same key).
+    Q_INVOKABLE QString moveNote(const QString &noteId, const QString &notebookId, const QString &retryKey);
+    // The text that tells the person why a move ended with `status`; empty for Confirmed.
+    static QString moveReason(LibrarySource::WriteStatus status);
+
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
     // image's source is a data URL. A video or another file is copied, read-only, into a private
@@ -158,6 +168,7 @@ Q_SIGNALS:
     void trashRevisionRead(QString requestId, QString revision);
     void trashFinished(QString requestId, QVariantMap result);
     void trashInspected(QString requestId, QVariantMap result);
+    void noteMoveFinished(QString requestId, QVariantMap entry);
     void notebookCreateFinished(QString id, QString reason, bool unconfirmed);
     void resourceChanged(QString id);
     void resourceCreated(int requestId, QVariantMap resource);
@@ -220,6 +231,21 @@ private:
     void changeTrash(quint64 libraryId, const QString &requestId, TrashRequest request, const QString &title);
     void finishTrash(const QString &requestId, const TrashRequest &request, const QString &title, const ApiWriteResult &result);
     static QString incompleteInventoryRefusal();
+    struct MoveRequest {
+        QString id;
+        QString notebookId;
+        QString title;
+    };
+    // The note revision that each moveNote request was sent with, by request ID, for this session,
+    // as in trashRevisions: the move changes the note's revision.
+    QHash<QString, QByteArray> moveRevisions;
+    // Why Faristol refuses a move before it reads anything, or Confirmed.
+    LibrarySource::WriteStatus moveRefusal(const QString &noteId, const QString &notebookId) const;
+    void changeParent(quint64 libraryId, const QString &requestId, MoveRequest request, const QByteArray &ifMatch);
+    // Checks that each notebook in `notebookIds` and its ancestors are in the source as the rows show
+    // them. Empty IDs are the root. Answers Confirmed or ItemNotFound, or LibraryChanged.
+    void verifyNotebookPaths(quint64 libraryId, const QStringList &notebookIds, const std::function<void(LibrarySource::WriteStatus)> &done);
+    void finishMove(const QString &requestId, const MoveRequest &request, LibrarySource::WriteStatus status, const QString &reason);
     static QVariantMap trashInspection(LibrarySource::WriteStatus status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id);
 
     void connectPresentation();
