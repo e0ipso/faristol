@@ -172,8 +172,8 @@ FaristolApiHost::FaristolApiHost(LibraryOperations &library, FaristolServerPaths
           },
           FaristolMcpOAuth::Configuration{
               {u"faristol-local-client"_s, tr("Local MCP client"), QUrl(u"http://127.0.0.1:49152/callback"_s)},
-              [this](const FaristolMcpOAuth::Registration &) {
-                  return requestMcpConsent();
+              [this](const FaristolMcpOAuth::ConsentRequest &request) {
+                  return requestMcpConsent(request);
               },
           })
     , m_server(library, m_listener, {}, std::move(paths))
@@ -246,11 +246,19 @@ bool FaristolApiHost::mcpConsentPending() const
     return m_mcpConsent.has_value();
 }
 
-QFuture<std::optional<FaristolApiHost::Grant>> FaristolApiHost::requestMcpConsent()
+QVariantMap FaristolApiHost::mcpConsentRequest() const
 {
-    if (mcpUrl().isEmpty() || !librarySelected() || !m_library.apiMetadataReady() || mcpConsentPending())
+    return m_mcpConsentRequest;
+}
+
+QFuture<std::optional<FaristolApiHost::Grant>> FaristolApiHost::requestMcpConsent(const FaristolMcpOAuth::ConsentRequest &request)
+{
+    // The prompt shows a registered client's stored grant, so that grant must be for the selected library.
+    const auto otherLibrary = request.registered && (!request.grant || request.grant->library != m_selectedIdentity);
+    if (mcpUrl().isEmpty() || !librarySelected() || !m_library.apiMetadataReady() || mcpConsentPending() || otherLibrary)
         return QtFuture::makeReadyValueFuture(std::optional<Grant>());
 
+    m_mcpConsentRequest = describeMcpConsent(request);
     m_mcpConsent.emplace();
     m_mcpConsent->start();
     auto future = m_mcpConsent->future();
@@ -259,11 +267,55 @@ QFuture<std::optional<FaristolApiHost::Grant>> FaristolApiHost::requestMcpConsen
     return future;
 }
 
+QVariantMap FaristolApiHost::describeMcpConsent(const FaristolMcpOAuth::ConsentRequest &request) const
+{
+    // A dual-stack socket reports an IPv4 peer as an IPv4-mapped IPv6 address. Show it as IPv4.
+    bool ipv4 = false;
+    const auto address = request.peer.toIPv4Address(&ipv4);
+    QVariantMap description{{u"registered"_s, request.registered},
+                            {u"name"_s, request.name},
+                            {u"clientId"_s, request.clientId},
+                            {u"peer"_s, ipv4 ? QHostAddress(address).toString() : request.peer.toString()}};
+    if (const auto &grant = request.grant) {
+        auto notebook = tr("All notebooks");
+        if (!grant->root.isEmpty()) {
+            const auto rows = notebooks();
+            const auto row = std::ranges::find_if(rows, [&grant](const QVariant &entry) {
+                return entry.toMap().value(u"value"_s).toString() == grant->root;
+            });
+            notebook = row == rows.cend() ? grant->root : row->toMap().value(u"path"_s).toString();
+        }
+        description.insert(u"root"_s, grant->root);
+        description.insert(u"notebook"_s, notebook);
+        description.insert(u"notesWrite"_s, grant->notesWrite);
+        description.insert(u"notebooksWrite"_s, grant->notebooksWrite);
+    }
+    return description;
+}
+
 void FaristolApiHost::resolveMcpConsent(const QString &notebookId)
 {
     if (!mcpConsentPending())
         return;
+    // A notebook choice never approves a registered client. Its access is the stored grant.
+    if (m_mcpConsentRequest.value(u"registered"_s).toBool()) {
+        finishMcpConsent();
+        return;
+    }
     finishMcpConsent(notebookId.isEmpty() || mcpUrl().isEmpty() ? std::nullopt : makeGrant(notebookId, false, false));
+}
+
+void FaristolApiHost::resolveRegisteredMcpConsent(bool approve)
+{
+    if (!mcpConsentPending() || !m_mcpConsentRequest.value(u"registered"_s).toBool())
+        return;
+    if (!approve || mcpUrl().isEmpty() || !librarySelected()) {
+        finishMcpConsent();
+        return;
+    }
+    // Read the registry again, so a grant edit, rotation or revocation made while the prompt was open applies.
+    const auto current = m_server.clientCredentials().registration(m_mcpConsentRequest.value(u"clientId"_s).toString());
+    finishMcpConsent(current && current->grant && current->grant->library == m_selectedIdentity ? current->grant : std::nullopt);
 }
 
 void FaristolApiHost::finishMcpConsent(std::optional<Grant> grant)
@@ -273,6 +325,7 @@ void FaristolApiHost::finishMcpConsent(std::optional<Grant> grant)
     m_mcpConsentTimer.stop();
     auto promise = std::move(*m_mcpConsent);
     m_mcpConsent.reset();
+    m_mcpConsentRequest.clear();
     promise.addResult(std::move(grant));
     promise.finish();
     Q_EMIT mcpConsentChanged();

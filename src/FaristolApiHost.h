@@ -18,6 +18,10 @@ class FaristolApiHost final : public QObject
     Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY statusChanged)
     Q_PROPERTY(QUrl mcpUrl READ mcpUrl NOTIFY statusChanged)
     Q_PROPERTY(bool mcpConsentPending READ mcpConsentPending NOTIFY mcpConsentChanged)
+    // The pending consent request, or an empty map: registered, name, clientId, root, notebook,
+    // notesWrite, notebooksWrite and peer. root, notebook and the write flags hold the stored
+    // grant of a registered client. notebook is the path of the root notebook, or "All notebooks".
+    Q_PROPERTY(QVariantMap mcpConsentRequest READ mcpConsentRequest NOTIFY mcpConsentChanged)
     Q_PROPERTY(QString errorString READ errorString NOTIFY statusChanged)
     Q_PROPERTY(QString refreshMessage READ refreshMessage NOTIFY statusChanged)
     Q_PROPERTY(QString currentLibrary READ currentLibrary NOTIFY libraryChanged)
@@ -37,6 +41,7 @@ public:
     void setMcpEnabled(bool enabled);
     QUrl mcpUrl() const;
     bool mcpConsentPending() const;
+    QVariantMap mcpConsentRequest() const;
     QString errorString() const;
     QString refreshMessage() const;
     QString currentLibrary() const;
@@ -49,7 +54,11 @@ public:
     Q_INVOKABLE bool start(const QString &address = QString(), int port = 8443);
     Q_INVOKABLE void stop();
     Q_INVOKABLE bool copyMcpUrl() const;
+    // Decides a public-client consent with the chosen notebook. An empty ID denies. A registered
+    // client's consent is only denied here.
     Q_INVOKABLE void resolveMcpConsent(const QString &notebookId);
+    // Approves a registered client's consent with the grant stored at this moment, or denies it.
+    Q_INVOKABLE void resolveRegisteredMcpConsent(bool approve);
     Q_INVOKABLE QString exportConnectionSettings();
     Q_INVOKABLE bool saveConnectionSettings(const QUrl &destination);
     Q_INVOKABLE QVariantList registeredClients();
@@ -76,7 +85,8 @@ private:
     bool librarySelected() const;
     void checkLibrary();
     std::optional<Grant> makeGrant(const QString &notebookId, bool notesWrite, bool notebooksWrite);
-    QFuture<std::optional<Grant>> requestMcpConsent();
+    QFuture<std::optional<Grant>> requestMcpConsent(const FaristolMcpOAuth::ConsentRequest &request);
+    QVariantMap describeMcpConsent(const FaristolMcpOAuth::ConsentRequest &request) const;
     void finishMcpConsent(std::optional<Grant> grant = std::nullopt);
     void rememberConnectionExport(const QJsonObject &connection);
 
@@ -87,6 +97,7 @@ private:
     bool m_mcpEnabled;
     QTimer m_mcpConsentTimer;
     std::optional<QPromise<std::optional<Grant>>> m_mcpConsent;
+    QVariantMap m_mcpConsentRequest;
     QByteArray m_selectedIdentity;
     QHostAddress m_requestedAddress;
     quint16 m_requestedPort = 0;

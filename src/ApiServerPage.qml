@@ -221,9 +221,9 @@ C.Page {
                         objectName: "apiMcpStatus"
                         focusPolicy: Qt.TabFocus
                         readonly property string url: String(page.host?.mcpUrl ?? "")
-                        // The approval prompt is served only on loopback, so other addresses take registered clients only.
+                        // Other addresses serve registered clients only: they sign in with approval in this window, or use client_credentials.
                         readonly property string access: (page.host?.listeningOnLoopback ?? true) ? ""
-                            : qsTr("Only registered clients with a notebook grant can connect here. They get the MCP tools that their grants allow. Approval prompts work only on a loopback address.")
+                            : qsTr("Only registered clients with a notebook grant can connect here. They get the MCP tools that their grants allow. They sign in with approval in this window, or with client credentials.")
                         text: url ? qsTr("MCP endpoint available")
                             : page.host?.mcpEnabled ? qsTr("MCP endpoint unavailable") : qsTr("MCP is off")
                         description: url ? [url, access].filter(line => line).join("\n")

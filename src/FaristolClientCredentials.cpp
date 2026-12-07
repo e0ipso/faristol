@@ -86,6 +86,11 @@ std::optional<Grant> readGrant(const QJsonValue &value)
     return validGrant(result) ? std::optional(result) : std::nullopt;
 }
 
+FaristolClientCredentials::Registration registrationFrom(const QString &id, const QJsonObject &record)
+{
+    return {id, record.value(u"name"_s).toString(), readGrant(record.value(u"grant"_s)), record.value(u"salt"_s).toString()};
+}
+
 class ClientRegistry
 {
 public:
@@ -354,27 +359,13 @@ QHttpServerResponse FaristolClientCredentials::exchange(const QHttpServerRequest
     if (form->value("grant_type") != "client_credentials")
         return tokenError(Status::BadRequest, u"unsupported_grant_type"_s);
 
-    const auto basic = QByteArray::fromBase64Encoding(FaristolOAuth::credential(request.headers(), "Basic ", 512), QByteArray::AbortOnBase64DecodingErrors);
-    const auto sep = basic.decoded.indexOf(':');
-    if (!basic || sep < 1)
-        return tokenError(Status::Unauthorized, u"invalid_client"_s);
-    const auto id = FaristolOAuth::decodeFormValue(basic.decoded.first(sep));
-    const auto secret = FaristolOAuth::decodeFormValue(basic.decoded.sliced(sep + 1));
-    if (!id || id->size() != clientIdBytes * 2 || !secret || secret->size() != secretBytes * 2)
-        return tokenError(Status::Unauthorized, u"invalid_client"_s);
-
-    ClientRegistry registry(registryPath);
-    if (!registry.read())
+    const auto basic = verifyBasic(request.headers());
+    if (basic.status == BasicStatus::Unavailable)
         return tokenError(Status::ServiceUnavailable, u"temporarily_unavailable"_s, 1);
-    const auto clientId = QString::fromLatin1(*id);
-    const auto client = registry.clients.value(clientId).toObject();
-    const auto salt = client.value(u"salt"_s).toString();
-    const auto stored = client.value(u"verifier"_s).toString().toLatin1();
-    const auto supplied = secretVerifier(*secret, salt.toLatin1());
-    if (stored.isEmpty() || supplied.size() != stored.size() || CRYPTO_memcmp(stored.constData(), supplied.constData(), stored.size()) != 0)
+    if (basic.status != BasicStatus::Ok)
         return tokenError(Status::Unauthorized, u"invalid_client"_s);
 
-    const auto grant = readGrant(client.value(u"grant"_s));
+    const auto &grant = basic.client.grant;
     const auto requestedScope = form->value("scope");
     const auto scopes = requestedScope.split(' ');
     const bool notes = grant && grant->notesWrite && (requestedScope.isEmpty() || scopes.contains(notesScope));
@@ -393,22 +384,79 @@ QHttpServerResponse FaristolClientCredentials::exchange(const QHttpServerRequest
         audience = mcpResource;
     }
 
+    // A client without a grant still gets a library:read token that resolves to no library.
+    const auto issued = issue(basic.client, grant ? grant->library : QByteArray(), notes, notebooks, audience);
+    if (!issued)
+        return tokenError(Status::ServiceUnavailable, u"temporarily_unavailable"_s, 1);
+    return tokenResponse(Status::Ok,
+                         {{u"access_token"_s, QString::fromLatin1(issued->accessToken)},
+                          {u"token_type"_s, u"Bearer"_s},
+                          {u"expires_in"_s, issued->expiresIn},
+                          {u"scope"_s, issued->scope}});
+}
+
+std::optional<FaristolClientCredentials::Registration> FaristolClientCredentials::registration(const QString &id) const
+{
+    if (!isHex(id, clientIdBytes))
+        return std::nullopt;
+    ClientRegistry registry(registryPath);
+    if (!registry.read() || !registry.clients.contains(id))
+        return std::nullopt;
+    return registrationFrom(id, registry.clients.value(id).toObject());
+}
+
+FaristolClientCredentials::BasicCredentials FaristolClientCredentials::verifyBasic(const QHttpHeaders &headers) const
+{
+    if (!headers.contains(QHttpHeaders::WellKnownHeader::Authorization))
+        return {BasicStatus::Missing, {}};
+    const auto basic = QByteArray::fromBase64Encoding(FaristolOAuth::credential(headers, "Basic ", 512), QByteArray::AbortOnBase64DecodingErrors);
+    const auto sep = basic.decoded.indexOf(':');
+    if (!basic || sep < 1)
+        return {BasicStatus::Invalid, {}};
+    const auto id = FaristolOAuth::decodeFormValue(basic.decoded.first(sep));
+    const auto secret = FaristolOAuth::decodeFormValue(basic.decoded.sliced(sep + 1));
+    if (!id || id->size() != clientIdBytes * 2 || !secret || secret->size() != secretBytes * 2)
+        return {BasicStatus::Invalid, {}};
+
+    ClientRegistry registry(registryPath);
+    if (!registry.read())
+        return {BasicStatus::Unavailable, {}};
+    const auto clientId = QString::fromLatin1(*id);
+    const auto client = registry.clients.value(clientId).toObject();
+    // Unknown clients still compute a verifier so both failures take similar time.
+    const auto stored = client.value(u"verifier"_s).toString().toLatin1();
+    const auto supplied = secretVerifier(*secret, client.value(u"salt"_s).toString().toLatin1());
+    if (stored.isEmpty() || supplied.size() != stored.size() || CRYPTO_memcmp(stored.constData(), supplied.constData(), stored.size()) != 0)
+        return {BasicStatus::Invalid, {}};
+    return {BasicStatus::Ok, registrationFrom(clientId, client)};
+}
+
+std::optional<FaristolClientCredentials::IssuedToken>
+FaristolClientCredentials::issueToken(const Registration &client, bool notesWrite, bool notebooksWrite, const QUrl &audience)
+{
+    if (!client.grant)
+        return std::nullopt;
+    return issue(client, client.grant->library, notesWrite && client.grant->notesWrite, notebooksWrite && client.grant->notebooksWrite, audience);
+}
+
+std::optional<FaristolClientCredentials::IssuedToken>
+FaristolClientCredentials::issue(const Registration &client, const QByteArray &library, bool notesWrite, bool notebooksWrite, const QUrl &audience)
+{
+    const auto time = now();
     tokens.removeIf([time](auto it) {
         return it.value().expires <= time;
     });
     const auto token = FaristolOAuth::randomHex(secretBytes);
     const auto digest = FaristolOAuth::digest(token);
     if (token.isEmpty() || tokens.contains(digest))
-        return tokenError(Status::ServiceUnavailable, u"temporarily_unavailable"_s, 1);
-    tokens.insert(digest, {clientId, salt, now() + tokenLifetime, grant ? grant->library : QByteArray(), notes, notebooks, audience});
+        return std::nullopt;
+    tokens.insert(digest, {client.id, client.secretVersion, time + tokenLifetime, library, notesWrite, notebooksWrite, audience});
     QString scope = QString::fromLatin1(readScope);
-    if (notes)
-        scope += u" notes:write"_s;
-    if (notebooks)
-        scope += u" notebooks:write"_s;
-    return tokenResponse(
-        Status::Ok,
-        {{u"access_token"_s, QString::fromLatin1(token)}, {u"token_type"_s, u"Bearer"_s}, {u"expires_in"_s, int(tokenLifetime.count())}, {u"scope"_s, scope}});
+    if (notesWrite)
+        scope += u" "_s + QString::fromLatin1(notesScope);
+    if (notebooksWrite)
+        scope += u" "_s + QString::fromLatin1(notebooksScope);
+    return IssuedToken{token, scope, int(tokenLifetime.count())};
 }
 
 QString FaristolClientCredentials::authenticateBearer(const QHttpHeaders &headers, const QUrl &audience) const
@@ -451,6 +499,11 @@ void FaristolClientCredentials::clearClientTokens(const QString &id)
     tokens.removeIf([&id](auto it) {
         return it.value().clientId == id;
     });
+}
+
+int FaristolClientCredentials::retryAfter(const QHostAddress &peer)
+{
+    return retryAfter(peer, now());
 }
 
 int FaristolClientCredentials::retryAfter(QHostAddress peer, Clock::time_point time)

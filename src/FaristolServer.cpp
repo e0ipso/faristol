@@ -1550,23 +1550,26 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
     }
     std::shared_ptr<FaristolMcpOAuth> oauth;
     if (servesMcp) {
-        // The Approve flow returns the code to whoever sent the request, so it stays on loopback.
-        if (oauthConfiguration && isLoopback(address)) {
+        if (oauthConfiguration) {
             if (!FaristolMcpOAuth::valid(*oauthConfiguration))
                 return QCoreApplication::translate("FaristolServer", "The local MCP client registration is incomplete.");
-            oauth = std::make_shared<FaristolMcpOAuth>(origin, *oauthConfiguration);
+            // Registered clients sign in on every address. The public client has no secret and its code
+            // goes to whoever sent the request, so FaristolMcpOAuth serves it only on loopback.
+            oauth = std::make_shared<FaristolMcpOAuth>(origin, *oauthConfiguration, credentials, isLoopback(address));
             oauth->setEnabled(*mcpEnabled);
             if (!FaristolMcpOAuth::registerRoutes(*http, oauth))
                 return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP authorization endpoints.");
         }
         const std::shared_ptr<const bool> enabled = mcpEnabled;
-        if (!FaristolMcpOAuth::registerMetadataRoutes(*http, origin, oauth != nullptr, enabled))
+        const auto flow = oauth ? oauth->flow() : FaristolMcpOAuth::Flow::ClientCredentials;
+        if (!FaristolMcpOAuth::registerMetadataRoutes(*http, origin, flow, enabled))
             return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP metadata endpoints.");
         const McpClientResolver approved = oauth ? McpClientResolver([oauth](const QHttpHeaders &headers) {
             return oauth->authenticatedClient(headers);
         })
                                                  : fixtureMcpClient;
-        // Approve-flow (or fixture) callers first, then registered clients with a /mcp-bound token.
+        // Public-client (or fixture) callers first, then registered clients with a /mcp-bound token from
+        // client_credentials or the authorization code flow.
         const McpClientResolver resolveClient =
             [approved, credentials = QPointer(&credentials), resource](const QHttpHeaders &headers) -> std::optional<FaristolClientCredentials::Client> {
             if (auto client = approved ? approved(headers) : std::nullopt)

@@ -2815,6 +2815,29 @@ C.ApplicationWindow {
         }
     }
     component Rule: K.Separator {Layout.fillWidth:true}
+    // A read-only value in the MCP consent prompt. It takes keyboard focus, so keyboard and screen
+    // reader users can read it; `label` names the value for assistive technology.
+    component ConsentDetail: C.Label {
+        id:consentDetail
+        property string label
+        Layout.fillWidth:true
+        textFormat:Text.PlainText
+        wrapMode:Text.WrapAtWordBoundaryOrAnywhere
+        activeFocusOnTab:true
+        Accessible.role:Accessible.StaticText
+        Accessible.name:text
+        Accessible.description:label
+        Accessible.focusable:true
+        Rectangle {
+            anchors.fill:parent
+            anchors.margins:-K.Units.smallSpacing
+            visible:consentDetail.activeFocus
+            color:"transparent"
+            radius:K.Units.cornerRadius
+            border.width:1
+            border.color:K.Theme.focusColor
+        }
+    }
     component Txt: C.Label {
         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
         textFormat:Text.PlainText
@@ -5831,6 +5854,7 @@ C.ApplicationWindow {
         target: win.faristolApiHost
         function onMcpConsentChanged() {
             if (win.faristolApiHost.mcpConsentPending) {
+                mcpConsent.shown = win.faristolApiHost.mcpConsentRequest
                 mcpNotebook.reset("-")
                 mcpConsent.open()
             } else {
@@ -5842,38 +5866,136 @@ C.ApplicationWindow {
     C.Dialog {
         id: mcpConsent
         objectName: "mcpConsentDialog"
+        // FaristolApiHost.mcpConsentRequest when the prompt opened. It stays set while the dialog
+        // closes, so the prompt does not change mode during its exit transition.
+        property var shown: ({})
+        // A registered client asks for its stored grant: the owner approves or denies it. The
+        // public client asks the owner to choose a notebook for read access.
+        readonly property bool registeredClient: shown.registered === true
+        // The style's Cancel text, restored for the public client after a registered prompt.
+        property string cancelText
         modal: true
         focus: true
         anchors.centerIn: parent
         width: Math.min(30 * K.Units.gridUnit, win.width - 2 * K.Units.largeSpacing)
-        title: qsTr("Allow local MCP access?")
+        title: registeredClient ? qsTr("Allow MCP client access?") : qsTr("Allow local MCP access?")
         closePolicy: C.Popup.CloseOnEscape
         standardButtons: C.Dialog.Ok | C.Dialog.Cancel
 
         onOpened: {
             const allow = standardButton(C.Dialog.Ok)
-            allow.text = qsTr("Allow read access")
-            allow.enabled = Qt.binding(() => mcpNotebook.currentIndex >= 0)
-            mcpNotebook.forceActiveFocus(Qt.TabFocusReason)
+            const deny = standardButton(C.Dialog.Cancel)
+            if (!cancelText)
+                cancelText = deny.text
+            allow.text = Qt.binding(() => mcpConsent.registeredClient ? qsTr("Approve") : qsTr("Allow read access"))
+            allow.enabled = Qt.binding(() => mcpConsent.registeredClient || mcpNotebook.currentIndex >= 0)
+            deny.text = Qt.binding(() => mcpConsent.registeredClient ? qsTr("Deny") : mcpConsent.cancelText)
+            // Approve is never the first focus. The message reads the client and its address first.
+            if (registeredClient)
+                mcpClientMessage.forceActiveFocus(Qt.TabFocusReason)
+            else
+                mcpNotebook.forceActiveFocus(Qt.TabFocusReason)
         }
-        onAccepted: win.faristolApiHost.resolveMcpConsent(mcpNotebook.currentValue ?? "")
-        onRejected: win.faristolApiHost.resolveMcpConsent("")
+        onAccepted: {
+            if (registeredClient)
+                win.faristolApiHost.resolveRegisteredMcpConsent(true)
+            else
+                win.faristolApiHost.resolveMcpConsent(mcpNotebook.currentValue ?? "")
+        }
+        onRejected: {
+            if (registeredClient)
+                win.faristolApiHost.resolveRegisteredMcpConsent(false)
+            else
+                win.faristolApiHost.resolveMcpConsent("")
+        }
 
         contentItem: ColumnLayout {
             spacing: K.Units.smallSpacing
+            ConsentDetail {
+                id: mcpClientMessage
+                objectName: "mcpClientMessage"
+                visible: mcpConsent.registeredClient
+                text: qsTr("A registered MCP client is requesting access to %1. Approve only if you started this sign-in. The client gets the access shown below.").arg(win.faristolApiHost?.selectedLibrary ?? "")
+                // Each part takes one value, so text in a value is never read as a placeholder.
+                label: [qsTr("Client: %1").arg(mcpConsent.shown.name ?? ""), qsTr("Requesting address: %1").arg(mcpConsent.shown.peer ?? "")].join(qsTr(", "))
+            }
+            GridLayout {
+                objectName: "mcpClientDetails"
+                visible: mcpConsent.registeredClient
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: K.Units.largeSpacing
+                rowSpacing: K.Units.smallSpacing
+                C.Label {
+                    text: qsTr("Client")
+                    Layout.alignment: Qt.AlignTop
+                }
+                ConsentDetail {
+                    objectName: "mcpClientName"
+                    label: qsTr("Client")
+                    text: mcpConsent.shown.name ?? ""
+                }
+                C.Label {
+                    text: qsTr("Client ID")
+                    Layout.alignment: Qt.AlignTop
+                }
+                ConsentDetail {
+                    objectName: "mcpClientId"
+                    label: qsTr("Client ID")
+                    text: mcpConsent.shown.clientId ?? ""
+                    font: K.Theme.fixedWidthFont
+                }
+                C.Label {
+                    text: qsTr("Notebook scope")
+                    Layout.alignment: Qt.AlignTop
+                }
+                ConsentDetail {
+                    objectName: "mcpClientScope"
+                    label: qsTr("Notebook scope")
+                    text: mcpConsent.shown.notebook ?? ""
+                }
+                C.Label {
+                    text: qsTr("Access")
+                    Layout.alignment: Qt.AlignTop
+                }
+                ConsentDetail {
+                    objectName: "mcpClientAccess"
+                    label: qsTr("Access")
+                    text: {
+                        const permissions = [qsTr("Read")]
+                        if (mcpConsent.shown.notesWrite)
+                            permissions.push(qsTr("Write notes"))
+                        if (mcpConsent.shown.notebooksWrite)
+                            permissions.push(qsTr("Manage notebooks"))
+                        return permissions.join(qsTr(", "))
+                    }
+                }
+                C.Label {
+                    text: qsTr("Requesting address")
+                    Layout.alignment: Qt.AlignTop
+                }
+                ConsentDetail {
+                    objectName: "mcpClientPeer"
+                    label: qsTr("Requesting address")
+                    text: mcpConsent.shown.peer ?? ""
+                }
+            }
             C.Label {
                 id: mcpConsentMessage
+                visible: !mcpConsent.registeredClient
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 text: qsTr("A local MCP client is requesting access to %1. If you started the connection, choose a notebook to let the client search and read notes in it and its subnotebooks.").arg(win.faristolApiHost?.selectedLibrary ?? "")
             }
             C.Label {
+                visible: !mcpConsent.registeredClient
                 text: qsTr("Notebook scope")
             }
             NotebookScopePicker {
                 id: mcpNotebook
                 objectName: "mcpNotebookScope"
+                visible: !mcpConsent.registeredClient
                 Layout.fillWidth: true
                 notebooks: win.faristolApiHost?.notebooks ?? []
                 Accessible.description: mcpConsentMessage.text

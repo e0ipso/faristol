@@ -26,8 +26,10 @@ constexpr auto tokenPath = "/mcp/oauth/token";
 constexpr auto clientCredentialsTokenPath = "/oauth/token";
 // The scope in the challenge and in every token from the authorization code flow.
 constexpr auto readScope = "library:read";
-// Every scope the server knows. Registered clients receive write scopes through client_credentials.
-constexpr std::array supportedScopes{"library:read", "notes:write", "notebooks:write"};
+constexpr auto notesScope = "notes:write";
+constexpr auto notebooksScope = "notebooks:write";
+// Every scope the server knows. Only registered clients receive the write scopes.
+constexpr std::array supportedScopes{readScope, notesScope, notebooksScope};
 constexpr auto codeLifetime = 2min;
 constexpr auto tokenLifetime = 15min;
 constexpr int tokenLifetimeSeconds = std::chrono::duration_cast<std::chrono::seconds>(tokenLifetime).count();
@@ -51,9 +53,23 @@ Response noStore(Response response)
     return response;
 }
 
-Response error(const QString &name, Status status = Status::BadRequest)
+// A 401 asks for client_secret_basic, like the REST token endpoint. retry adds Retry-After.
+Response error(const QString &name, Status status = Status::BadRequest, int retry = 0)
 {
-    return noStore(Response(QJsonObject{{u"error"_s, name}}, status));
+    Response response(QJsonObject{{u"error"_s, name}}, status);
+    auto headers = response.headers();
+    if (status == Status::Unauthorized)
+        headers.append(Header::WWWAuthenticate, "Basic realm=\"Faristol\"");
+    if (retry > 0)
+        headers.append(Header::RetryAfter, QByteArray::number(retry));
+    response.setHeaders(std::move(headers));
+    return noStore(std::move(response));
+}
+
+Response tokenResponse(const QByteArray &token, int expiresIn, const QString &scope)
+{
+    return noStore(Response(
+        QJsonObject{{u"access_token"_s, QString::fromLatin1(token)}, {u"token_type"_s, u"Bearer"_s}, {u"expires_in"_s, expiresIn}, {u"scope"_s, scope}}));
 }
 
 Response redirect(QUrl target, const QByteArray &state, const QUrl &issuer, const QByteArray &field, const QByteArray &value)
@@ -103,12 +119,44 @@ bool validRequestedScope(const QByteArray &requested)
     }
     return hasRead;
 }
+
+// Registered clients: an empty request, or library:read alone, gets every granted scope.
+// Otherwise the granted write scopes are limited to the requested ones. Call it with a valid request.
+FaristolMcpOAuth::Grant effectiveGrant(FaristolMcpOAuth::Grant grant, const QByteArray &requested)
+{
+    const auto names = requested.split(' ');
+    const bool everything = std::all_of(names.cbegin(), names.cend(), [](const QByteArray &name) {
+        return name.isEmpty() || name == readScope;
+    });
+    if (!everything) {
+        grant.notesWrite = grant.notesWrite && names.contains(notesScope);
+        grant.notebooksWrite = grant.notebooksWrite && names.contains(notebooksScope);
+    }
+    return grant;
 }
 
-FaristolMcpOAuth::FaristolMcpOAuth(const QUrl &origin, Configuration configuration)
+// RFC 8252 section 7.3: an http callback on a loopback host and any port, with a path and nothing else.
+std::optional<QUrl> loopbackRedirect(const QByteArray &value)
+{
+    const QUrl url(QString::fromUtf8(value), QUrl::StrictMode);
+    const auto host = url.host().toLower();
+    const auto authority = value.indexOf("://");
+    const auto path = authority < 0 ? -1 : value.indexOf('/', authority + 3);
+    if (!url.isValid() || url.scheme() != u"http"_s || (host != u"127.0.0.1"_s && host != u"::1"_s && host != u"localhost"_s) || url.port() <= 0
+        || url.path().isEmpty() || !url.userInfo().isEmpty() || path < 0 || value.sliced(authority + 3, path - authority - 3).contains('@') || url.hasQuery()
+        || url.hasFragment()) {
+        return std::nullopt;
+    }
+    return url;
+}
+}
+
+FaristolMcpOAuth::FaristolMcpOAuth(const QUrl &origin, Configuration configuration, FaristolClientCredentials &credentials, bool loopback)
     : origin(origin)
     , resource(resourceUrl(origin))
     , configuration(std::move(configuration))
+    , credentials(&credentials)
+    , loopback(loopback)
 {
 }
 
@@ -126,7 +174,7 @@ QUrl FaristolMcpOAuth::resourceUrl(const QUrl &origin)
     return atPath(origin, "/mcp");
 }
 
-bool FaristolMcpOAuth::registerMetadataRoutes(QHttpServer &http, const QUrl &origin, bool publicFlow, const std::shared_ptr<const bool> &enabled)
+bool FaristolMcpOAuth::registerMetadataRoutes(QHttpServer &http, const QUrl &origin, Flow flow, const std::shared_ptr<const bool> &enabled)
 {
     using Method = QHttpServerRequest::Method;
     const auto serve = [&http, origin, enabled](const char *path, QJsonObject metadata) {
@@ -138,7 +186,7 @@ bool FaristolMcpOAuth::registerMetadataRoutes(QHttpServer &http, const QUrl &ori
             return Response(metadata);
         });
     };
-    return serve(resourceMetadataPath, resourceMetadata(origin)) && serve(serverMetadataPath, serverMetadata(origin, publicFlow));
+    return serve(resourceMetadataPath, resourceMetadata(origin)) && serve(serverMetadataPath, serverMetadata(origin, flow));
 }
 
 bool FaristolMcpOAuth::registerRoutes(QHttpServer &http, const std::shared_ptr<FaristolMcpOAuth> &self)
@@ -159,23 +207,25 @@ QJsonObject FaristolMcpOAuth::resourceMetadata(const QUrl &origin)
             {u"bearer_methods_supported"_s, QJsonArray{u"header"_s}}};
 }
 
-QJsonObject FaristolMcpOAuth::serverMetadata(const QUrl &origin, bool publicFlow)
+QJsonObject FaristolMcpOAuth::serverMetadata(const QUrl &origin, Flow flow)
 {
-    if (!publicFlow) {
-        // Registered clients only. The authorization code flow is not served on this listener.
+    if (flow == Flow::ClientCredentials) {
+        // The authorization code flow is not served on this listener.
         return {{u"issuer"_s, origin.toString(QUrl::FullyEncoded)},
                 {u"token_endpoint"_s, atPath(origin, clientCredentialsTokenPath).toString(QUrl::FullyEncoded)},
                 {u"grant_types_supported"_s, QJsonArray{u"client_credentials"_s}},
                 {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
                 {u"scopes_supported"_s, supportedScopeArray()}};
     }
+    // One token endpoint serves every advertised grant and authentication method.
+    const auto authMethods = flow == Flow::RegisteredAndPublic ? QJsonArray{u"none"_s, u"client_secret_basic"_s} : QJsonArray{u"client_secret_basic"_s};
     return {{u"issuer"_s, origin.toString(QUrl::FullyEncoded)},
             {u"authorization_endpoint"_s, atPath(origin, authorizePath).toString(QUrl::FullyEncoded)},
             {u"token_endpoint"_s, atPath(origin, tokenPath).toString(QUrl::FullyEncoded)},
             {u"scopes_supported"_s, supportedScopeArray()},
             {u"response_types_supported"_s, QJsonArray{u"code"_s}},
-            {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s}},
-            {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"none"_s}},
+            {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s}},
+            {u"token_endpoint_auth_methods_supported"_s, authMethods},
             {u"code_challenge_methods_supported"_s, QJsonArray{u"S256"_s}},
             {u"authorization_response_iss_parameter_supported"_s, true}};
 }
@@ -186,6 +236,22 @@ QByteArray FaristolMcpOAuth::challenge(const QUrl &origin, bool invalidToken)
         + "\", scope=\"" + readScope + '"';
 }
 
+std::optional<FaristolMcpOAuth::Client> FaristolMcpOAuth::client(const QByteArray &id, const QByteArray &redirect) const
+{
+    const auto &builtIn = configuration.client;
+    if (id == builtIn.clientId.toUtf8()) {
+        // The public client has no secret, so its code goes only to the configured loopback redirect.
+        if (!loopback || redirect != builtIn.redirect.toEncoded())
+            return std::nullopt;
+        return Client{builtIn.clientId, builtIn.name, builtIn.redirect, redirect, std::nullopt};
+    }
+    auto registration = credentials ? credentials->registration(QString::fromUtf8(id)) : std::nullopt;
+    const auto target = loopbackRedirect(redirect);
+    if (!registration || !registration->grant || !target)
+        return std::nullopt;
+    return Client{registration->id, registration->name, *target, redirect, std::move(registration)};
+}
+
 QFuture<Response> FaristolMcpOAuth::authorize(const QHttpServerRequest &request, QObject *context)
 {
     if (!enabled())
@@ -194,8 +260,19 @@ QFuture<Response> FaristolMcpOAuth::authorize(const QHttpServerRequest &request,
         return QtFuture::makeReadyValueFuture(Response(status));
     const auto query = request.url().query(QUrl::FullyEncoded).toLatin1();
     const auto params = query.size() <= maxParametersSize ? FaristolOAuth::formParameters(query) : std::nullopt;
-    const auto &client = configuration.client;
-    if (!params || params->value("client_id") != client.clientId.toUtf8() || params->value("redirect_uri") != client.redirect.toEncoded())
+    if (!params)
+        return QtFuture::makeReadyValueFuture(error(u"invalid_request"_s));
+    const auto clientId = params->value("client_id");
+    if (clientId != configuration.client.clientId.toUtf8()) {
+        // Any peer can reach a registered client's prompt. Limit requests before the registry is read.
+        if (!credentials)
+            return QtFuture::makeReadyValueFuture(error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1));
+        if (const auto retry = credentials->retryAfter(request.remoteAddress()); retry > 0)
+            return QtFuture::makeReadyValueFuture(error(u"rate_limited"_s, Status::TooManyRequests, retry));
+    }
+    // An unknown client or an unsafe redirect gets an error page, never a redirect.
+    const auto client = this->client(clientId, params->value("redirect_uri"));
+    if (!client)
         return QtFuture::makeReadyValueFuture(error(u"invalid_request"_s));
 
     const auto state = params->value("state");
@@ -212,35 +289,65 @@ QFuture<Response> FaristolMcpOAuth::authorize(const QHttpServerRequest &request,
 
     prune();
     if (consentPending || codes.size() + tokens.size() >= maxApprovals)
-        return QtFuture::makeReadyValueFuture(redirect(client.redirect, state, origin, "error", "temporarily_unavailable"));
+        return QtFuture::makeReadyValueFuture(redirect(client->redirect, state, origin, "error", "temporarily_unavailable"));
 
     consentPending = true;
     const auto generation = consentGeneration;
-    return configuration.requestConsent(client)
+    const auto registration = client->registration;
+    const ConsentRequest consent{client->id,
+                                 client->name,
+                                 registration.has_value(),
+                                 registration ? registration->grant : std::nullopt,
+                                 request.remoteAddress()};
+    return configuration.requestConsent(consent)
         .onCanceled(context,
                     [] {
                         return std::optional<Grant>();
                     })
-        .then(context, [this, state, challenge, generation](std::optional<Grant> grant) {
-            const auto &client = configuration.client;
+        .then(context, [this, client = *client, requestedScope, state, challenge, generation](std::optional<Grant> grant) {
             if (generation != consentGeneration)
                 return redirect(client.redirect, state, origin, "error", "access_denied");
             consentPending = false;
-            if (!grant || grant->library.isEmpty() || (!grant->root.isEmpty() && !LibrarySource::validResourceId(grant->root)))
-                return redirect(client.redirect, state, origin, "error", "access_denied");
-            grant->notesWrite = false;
-            grant->notebooksWrite = false;
-            const auto code = FaristolOAuth::randomHex(secretLength / 2);
-            const auto key = FaristolOAuth::digest(code);
-            if (code.isEmpty() || codes.contains(key))
-                return redirect(client.redirect, state, origin, "error", "server_error");
-            // Give each approval a separate principal for scoped pagination.
-            const auto id = FaristolOAuth::randomHex(secretLength / 2);
-            if (id.isEmpty())
-                return redirect(client.redirect, state, origin, "error", "server_error");
-            codes.insert(key, {{{QString::fromLatin1(id), std::move(grant)}, resource, configuration.now() + codeLifetime}, challenge});
-            return redirect(client.redirect, state, origin, "code", code);
+            return approve(client, std::move(grant), requestedScope, state, challenge);
         });
+}
+
+Response
+FaristolMcpOAuth::approve(const Client &client, std::optional<Grant> grant, const QByteArray &scope, const QByteArray &state, const QByteArray &challenge)
+{
+    const auto fail = [&](const QByteArray &reason) {
+        return redirect(client.redirect, state, origin, "error", reason);
+    };
+    if (!grant)
+        return fail("access_denied");
+    Code code{{}, challenge, client.id, client.redirectValue, client.registration.has_value(), {}};
+    if (const auto &approved = client.registration) {
+        // The stored grant is authoritative. Deny when the client was rotated, revoked or moved to
+        // another library while the owner decided.
+        const auto current = credentials ? credentials->registration(client.id) : std::nullopt;
+        if (!current || !current->grant || current->secretVersion != approved->secretVersion || current->grant->library != approved->grant->library)
+            return fail("access_denied");
+        code.approval.client = {client.id, effectiveGrant(*current->grant, scope)};
+        code.secretVersion = current->secretVersion;
+    } else {
+        if (grant->library.isEmpty() || (!grant->root.isEmpty() && !LibrarySource::validResourceId(grant->root)))
+            return fail("access_denied");
+        grant->notesWrite = false;
+        grant->notebooksWrite = false;
+        // Give each approval a separate principal for scoped pagination.
+        const auto id = FaristolOAuth::randomHex(secretLength / 2);
+        if (id.isEmpty())
+            return fail("server_error");
+        code.approval.client = {QString::fromLatin1(id), std::move(grant)};
+    }
+    const auto value = FaristolOAuth::randomHex(secretLength / 2);
+    const auto key = FaristolOAuth::digest(value);
+    if (value.isEmpty() || codes.contains(key))
+        return fail("server_error");
+    code.approval.audience = resource;
+    code.approval.expires = configuration.now() + codeLifetime;
+    codes.insert(key, std::move(code));
+    return redirect(client.redirect, state, origin, "code", value);
 }
 
 QHttpServerResponse FaristolMcpOAuth::exchange(const QHttpServerRequest &request)
@@ -251,44 +358,94 @@ QHttpServerResponse FaristolMcpOAuth::exchange(const QHttpServerRequest &request
         return Response(status);
     const auto headers = request.headers();
     const auto types = headers.values(Header::ContentType);
-    if (request.url().hasQuery() || request.body().size() > maxParametersSize || headers.contains(Header::Authorization) || types.size() != 1
+    if (request.url().hasQuery() || request.body().size() > maxParametersSize || types.size() != 1
         || types.constFirst().split(';').constFirst().trimmed().toLower() != "application/x-www-form-urlencoded") {
         return error(u"invalid_request"_s);
     }
     const auto params = FaristolOAuth::formParameters(request.body());
+    // No client_secret_post: a confidential client authenticates with client_secret_basic only.
     if (!params || params->contains("client_secret"))
         return error(u"invalid_request"_s);
-    if (params->value("grant_type") != "authorization_code")
+    const auto grantType = params->value("grant_type");
+    if (grantType == "client_credentials") {
+        // The advertised token endpoint serves every advertised grant. exchange() applies its own rate limit.
+        return credentials ? credentials->exchange(request, resource) : error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
+    }
+    if (grantType != "authorization_code")
         return error(u"unsupported_grant_type"_s);
-    if (params->value("client_id") != configuration.client.clientId.toUtf8())
-        return error(u"invalid_client"_s);
-    if (!validAudience(params->value("resource"), resource))
-        return error(u"invalid_target"_s);
+    return headers.contains(Header::Authorization) ? exchangeRegistered(request, *params) : exchangePublic(*params);
+}
 
-    const auto code = params->value("code");
-    const auto verifier = params->value("code_verifier");
-    if (code.size() != secretLength || !validPkce(verifier, 43, 128) || params->value("redirect_uri") != configuration.client.redirect.toEncoded())
-        return error(u"invalid_grant"_s);
-    prune();
-    const auto found = codes.find(FaristolOAuth::digest(code));
-    if (found == codes.end())
-        return error(u"invalid_grant"_s);
-    const auto actual = FaristolOAuth::digest(verifier).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-    if (found->approval.audience != resource || CRYPTO_memcmp(actual.constData(), found->challenge.constData(), actual.size()) != 0)
+QHttpServerResponse FaristolMcpOAuth::exchangePublic(const Parameters &params)
+{
+    const auto &clientId = configuration.client.clientId;
+    if (!loopback || params.value("client_id") != clientId.toUtf8())
+        return error(u"invalid_client"_s);
+    if (!validAudience(params.value("resource"), resource))
+        return error(u"invalid_target"_s);
+    const auto found = redeemable(params, clientId);
+    if (!found || (*found)->confidential)
         return error(u"invalid_grant"_s);
 
     const auto token = FaristolOAuth::randomHex(secretLength / 2);
     const auto key = FaristolOAuth::digest(token);
     if (token.isEmpty() || tokens.contains(key))
         return error(u"server_error"_s, Status::ServiceUnavailable);
-    auto approval = std::move(found->approval);
-    codes.erase(found);
+    auto approval = std::move((*found)->approval);
+    codes.erase(*found);
     approval.expires = configuration.now() + tokenLifetime;
     tokens.insert(key, std::move(approval));
-    return noStore(Response(QJsonObject{{u"access_token"_s, QString::fromLatin1(token)},
-                                        {u"token_type"_s, u"Bearer"_s},
-                                        {u"expires_in"_s, tokenLifetimeSeconds},
-                                        {u"scope"_s, QString::fromLatin1(readScope)}}));
+    return tokenResponse(token, tokenLifetimeSeconds, QString::fromLatin1(readScope));
+}
+
+QHttpServerResponse FaristolMcpOAuth::exchangeRegistered(const QHttpServerRequest &request, const Parameters &params)
+{
+    if (!credentials)
+        return error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
+    if (const auto retry = credentials->retryAfter(request.remoteAddress()); retry > 0)
+        return error(u"rate_limited"_s, Status::TooManyRequests, retry);
+    const auto basic = credentials->verifyBasic(request.headers());
+    if (basic.status == FaristolClientCredentials::BasicStatus::Unavailable)
+        return error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
+    if (basic.status != FaristolClientCredentials::BasicStatus::Ok)
+        return error(u"invalid_client"_s, Status::Unauthorized);
+    const auto &client = basic.client;
+    if (params.contains("client_id") && params.value("client_id") != client.id.toUtf8())
+        return error(u"invalid_client"_s, Status::Unauthorized);
+    if (!validAudience(params.value("resource"), resource))
+        return error(u"invalid_target"_s);
+    const auto found = redeemable(params, client.id);
+    if (!found || !(*found)->confidential)
+        return error(u"invalid_grant"_s);
+
+    // verifyBasic read the registry just now. Rotation, revocation or a library change since approval invalidates the code.
+    const auto approved = (*found)->approval.client.grant;
+    if ((*found)->secretVersion != client.secretVersion || !client.grant || !approved || client.grant->library != approved->library) {
+        codes.erase(*found);
+        return error(u"invalid_grant"_s);
+    }
+    const auto issued = credentials->issueToken(client, approved->notesWrite, approved->notebooksWrite, resource);
+    if (!issued)
+        return error(u"server_error"_s, Status::ServiceUnavailable);
+    codes.erase(*found);
+    return tokenResponse(issued->accessToken, issued->expiresIn, issued->scope);
+}
+
+std::optional<QHash<QByteArray, FaristolMcpOAuth::Code>::iterator> FaristolMcpOAuth::redeemable(const Parameters &params, const QString &clientId)
+{
+    const auto code = params.value("code");
+    const auto verifier = params.value("code_verifier");
+    if (code.size() != secretLength || !validPkce(verifier, 43, 128))
+        return std::nullopt;
+    prune();
+    const auto found = codes.find(FaristolOAuth::digest(code));
+    if (found == codes.end() || found->clientId != clientId || found->redirect != params.value("redirect_uri"))
+        return std::nullopt;
+    const auto actual = FaristolOAuth::digest(verifier).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+    if (found->approval.audience != resource || actual.size() != found->challenge.size()
+        || CRYPTO_memcmp(actual.constData(), found->challenge.constData(), actual.size()) != 0)
+        return std::nullopt;
+    return found;
 }
 
 std::optional<FaristolClientCredentials::Client> FaristolMcpOAuth::authenticatedClient(const QHttpHeaders &headers) const
@@ -319,6 +476,11 @@ void FaristolMcpOAuth::revoke()
     consentPending = false;
     codes.clear();
     tokens.clear();
+}
+
+FaristolMcpOAuth::Flow FaristolMcpOAuth::flow() const
+{
+    return loopback ? Flow::RegisteredAndPublic : Flow::Registered;
 }
 
 bool FaristolMcpOAuth::enabled() const
