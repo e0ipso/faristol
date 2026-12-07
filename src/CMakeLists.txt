@@ -70,7 +70,7 @@ qt_add_qml_module(faristol-markdown
         NoteChunks.cpp NoteChunks.h
         WordFile.cpp WordFile.h
 )
-target_link_libraries(faristol-markdown PRIVATE Qt6::Gui Qt6::Quick)
+target_link_libraries(faristol-markdown PRIVATE Qt6::Gui Qt6::Quick KF6::SyntaxHighlighting)
 
 # The fixture library's attachments (JOPL-0126), which FixtureSource reads from :/faristol/attachments.
 # Only the connected tests compile them in; the app never opens the fixture library (JOPL-0105).
