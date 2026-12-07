@@ -1,7 +1,94 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <title>Faristol</title>
-  <rect x="7" y="4" width="50" height="56" rx="6" fill="#723746"/>
-  <path d="M17 4h34a6 6 0 0 1 6 6v31H17z" fill="#e9a58f"/>
-  <path d="M17 35 33 4h9L23 41h-6zm16 6L52 4q5 1 5 7L42 41z" fill="#723746"/>
-  <path d="M19 48h23m-23 5h16" fill="none" stroke="#f8e4d7" stroke-width="2.5" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="board" x1="32" y1="7" x2="32" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#96494c"/>
+      <stop offset="55%" stop-color="#753341"/>
+      <stop offset="100%" stop-color="#582332"/>
+    </linearGradient>
+    <linearGradient id="ledge" x1="32" y1="40" x2="32" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ebb098"/>
+      <stop offset="28%" stop-color="#b96154"/>
+      <stop offset="100%" stop-color="#612736"/>
+    </linearGradient>
+    <linearGradient id="post" x1="26" y1="45" x2="38" y2="45" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#763442"/>
+      <stop offset="38%" stop-color="#96494f"/>
+      <stop offset="100%" stop-color="#4e1f2d"/>
+    </linearGradient>
+    <linearGradient id="base" x1="32" y1="53" x2="32" y2="59.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#96484e"/>
+      <stop offset="32%" stop-color="#6c2d3c"/>
+      <stop offset="100%" stop-color="#461a27"/>
+    </linearGradient>
+    <linearGradient id="pageLeft" x1="12" y1="11" x2="32" y2="39" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fffbf4"/>
+      <stop offset="80%" stop-color="#f5e9d7"/>
+      <stop offset="100%" stop-color="#e0ccb0"/>
+    </linearGradient>
+    <linearGradient id="pageRight" x1="32" y1="11" x2="52" y2="39" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e4d1b5"/>
+      <stop offset="20%" stop-color="#f7ecdb"/>
+      <stop offset="100%" stop-color="#ebdabf"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="32" y1="38" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e66247"/>
+      <stop offset="55%" stop-color="#cf4d36"/>
+      <stop offset="100%" stop-color="#ad3320"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Ground shadow -->
+  <ellipse cx="32" cy="59.4" rx="18.5" ry="2.2" fill="#200b12" opacity="0.22"/>
+
+  <!-- Lectern pedestal & plinth base -->
+  <path d="M27.8 45h8.4l1.8 9.2h-12z" fill="url(#post)"/>
+  <path d="M27.8 45h8.4l0.5 2.4h-9.4z" fill="#260c14" opacity="0.36"/>
+  <path d="M20.5 53.6h23a2 2 0 0 1 1.8 1.2l1.4 3a1.2 1.2 0 0 1-1.1 1.7H18.4a1.2 1.2 0 0 1-1.1-1.7l1.4-3a2 2 0 0 1 1.8-1.2z" fill="url(#base)"/>
+  <path d="M20.6 54.3h22.8" stroke="#f4baa4" stroke-opacity="0.45" stroke-width="0.9" stroke-linecap="round"/>
+
+  <!-- Angled wooden lectern desk board framing the book -->
+  <path d="M12.8 7.5h38.4a3 3 0 0 1 3 2.5l4.4 30.2a2 2 0 0 1-2 2.3H7.4a2 2 0 0 1-2-2.3L9.8 10a3 3 0 0 1 3-2.5z" fill="url(#board)"/>
+  <path d="M13 8.3h38a2.3 2.3 0 0 1 2.3 1.9l4.2 29" fill="none" stroke="#f5c0ab" stroke-opacity="0.34" stroke-width="0.95" stroke-linecap="round"/>
+
+  <!-- Subtle cast shadow of the book on the lectern board -->
+  <path d="M13.5 13.5h37l3.2 25.5H10.3z" fill="#2a0d16" opacity="0.32"/>
+
+  <!-- Book hardcover backing -->
+  <path d="M13.2 12.6c5.8-2.3 12.9-2 18.8 1.3 5.9-3.3 13-3.6 18.8-1.3a1.8 1.8 0 0 1 1.1 1.5l3 24.4a1.5 1.5 0 0 1-1.5 1.7H10.6a1.5 1.5 0 0 1-1.5-1.7l3-24.4a1.8 1.8 0 0 1 1.1-1.5z" fill="#411725"/>
+
+  <!-- Page stack thickness at bottom edge -->
+  <path d="M11.6 38.4c6.2-1.8 13.5-1.3 20.4 1.2 6.9-2.5 14.2-3 20.4-1.2l-0.3 1.9H11.9z" fill="#d3bc9c"/>
+
+  <!-- Left open page -->
+  <path d="M32 14.2C26.7 10.7 20.1 10 14.5 11.7a1.4 1.4 0 0 0-1 1.1L11 37.4a0.95 0.95 0 0 0 1.2 1c6.2-1.5 13.4-0.9 19.8 1.6z" fill="url(#pageLeft)"/>
+
+  <!-- Right open page -->
+  <path d="M32 14.2c5.3-3.5 11.9-4.2 17.5-2.5a1.4 1.4 0 0 1 1 1.1L53 37.4a0.95 0.95 0 0 1-1.2 1c-6.2-1.5-13.4-0.9-19.8 1.6z" fill="url(#pageRight)"/>
+
+  <!-- Central spine crease -->
+  <path d="M32 14.2v25.8" stroke="#7a5b4a" stroke-opacity="0.30" stroke-width="1"/>
+
+  <!-- Editorial note marks on left page -->
+  <path d="M16.6 17.2c3.3-0.7 6.8-0.4 9.9 0.8" fill="none" stroke="#cf4d36" stroke-width="2" stroke-linecap="round"/>
+  <path d="M16 22.3c3.6-0.7 7.6-0.3 11.3 1" fill="none" stroke="#6c3946" stroke-opacity="0.48" stroke-width="1.45" stroke-linecap="round"/>
+  <path d="M15.5 26.7c3.6-0.7 7.7-0.3 11.5 1" fill="none" stroke="#6c3946" stroke-opacity="0.42" stroke-width="1.45" stroke-linecap="round"/>
+  <path d="M15.1 31.1c3-0.6 6.4-0.3 9.5 0.8" fill="none" stroke="#6c3946" stroke-opacity="0.36" stroke-width="1.45" stroke-linecap="round"/>
+
+  <!-- Editorial note marks on right page -->
+  <path d="M36.6 18.3c3.6-1.1 7.6-1.5 11-0.9" fill="none" stroke="#6c3946" stroke-opacity="0.48" stroke-width="1.45" stroke-linecap="round"/>
+  <path d="M36.8 22.7c3.7-1.1 7.8-1.5 11.3-0.9" fill="none" stroke="#6c3946" stroke-opacity="0.44" stroke-width="1.45" stroke-linecap="round"/>
+  <path d="M37 27.1c3.7-1.1 7.9-1.5 11.5-0.9" fill="none" stroke="#6c3946" stroke-opacity="0.40" stroke-width="1.45" stroke-linecap="round"/>
+  <path d="M37.2 31.5c2.9-0.9 6.2-1.2 9.1-0.7" fill="none" stroke="#6c3946" stroke-opacity="0.34" stroke-width="1.45" stroke-linecap="round"/>
+
+  <!-- Lectern front book-rest lip / ledge -->
+  <rect x="4.5" y="40" width="55" height="5.4" rx="2.4" fill="url(#ledge)"/>
+  <path d="M7 40.8h50" stroke="#fde0d4" stroke-opacity="0.58" stroke-width="0.9" stroke-linecap="round"/>
+
+  <!-- Ribbon drop shadow on ledge -->
+  <path d="M30.5 40h4.6v5.4h-4.6z" fill="#2b0c14" opacity="0.28"/>
+
+  <!-- Terracotta bookmark ribbon draping over the lectern ledge -->
+  <path d="M29.9 39.2h4.2v11.6a0.55 0.55 0 0 1-0.88 0.44L32 50.2l-1.22 1.04a0.55 0.55 0 0 1-0.88-0.44z" fill="url(#ribbon)"/>
+  <path d="M29.9 39.8h4.2" stroke="#f8a794" stroke-opacity="0.55" stroke-width="0.7"/>
 </svg>
