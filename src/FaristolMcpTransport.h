@@ -11,12 +11,21 @@ class QHttpServerRequest;
 class QUrl;
 
 using FaristolMcpStatus = QHttpServerResponse::StatusCode;
-struct FaristolMcpReadResult {
+// A 2xx status carries the structured tool result. Any other status carries an error body {code, message}.
+struct FaristolMcpResult {
     QJsonObject body;
     FaristolMcpStatus status;
 };
-using FaristolMcpReadTool = std::function<QFuture<FaristolMcpReadResult>(FaristolMcpReadRequest)>;
+using FaristolMcpToolCall = std::function<QFuture<FaristolMcpResult>(FaristolMcpRequest)>;
+// The authenticated client's write grant flags, already narrowed by the token scope.
+struct FaristolMcpGrants {
+    bool notesWrite = false;
+    bool notebooksWrite = false;
+};
 
 FaristolMcpStatus faristolMcpHostStatus(const QHttpHeaders &headers, const QUrl &listenerUrl);
-QFuture<QHttpServerResponse>
-handleFaristolMcp(const QHttpServerRequest &request, FaristolMcpStatus authorization, const QByteArray &challenge, const FaristolMcpReadTool &readTool);
+QFuture<QHttpServerResponse> handleFaristolMcp(const QHttpServerRequest &request,
+                                               FaristolMcpStatus authorization,
+                                               const QByteArray &challenge,
+                                               FaristolMcpGrants grants,
+                                               const FaristolMcpToolCall &callTool);

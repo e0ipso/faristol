@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <algorithm>
+#include <array>
 #include <openssl/crypto.h>
 
 using namespace Qt::StringLiterals;
@@ -23,7 +24,10 @@ constexpr auto authorizePath = "/mcp/oauth/authorize";
 constexpr auto tokenPath = "/mcp/oauth/token";
 // The REST client_credentials endpoint that FaristolHttpsListener registers on every address.
 constexpr auto clientCredentialsTokenPath = "/oauth/token";
-constexpr auto scope = "library:read";
+// The scope in the challenge and in every token from the authorization code flow.
+constexpr auto readScope = "library:read";
+// Every scope the server knows. Registered clients receive write scopes through client_credentials.
+constexpr std::array supportedScopes{"library:read", "notes:write", "notebooks:write"};
 constexpr auto codeLifetime = 2min;
 constexpr auto tokenLifetime = 15min;
 constexpr int tokenLifetimeSeconds = std::chrono::duration_cast<std::chrono::seconds>(tokenLifetime).count();
@@ -77,6 +81,28 @@ bool validAudience(const QByteArray &value, const QUrl &resource)
     const auto requested = QUrl::fromEncoded(value, QUrl::StrictMode);
     return requested.isValid() && requested == resource;
 }
+
+QJsonArray supportedScopeArray()
+{
+    QJsonArray scopes;
+    for (const auto *name : supportedScopes)
+        scopes.append(QString::fromLatin1(name));
+    return scopes;
+}
+
+// RFC 6749 section 3.3: a space-delimited list. An empty list means the default scope.
+bool validRequestedScope(const QByteArray &requested)
+{
+    if (requested.isEmpty())
+        return true;
+    bool hasRead = false;
+    for (const auto &name : requested.split(' ')) {
+        if (std::find(supportedScopes.begin(), supportedScopes.end(), name) == supportedScopes.end())
+            return false;
+        hasRead = hasRead || name == readScope;
+    }
+    return hasRead;
+}
 }
 
 FaristolMcpOAuth::FaristolMcpOAuth(const QUrl &origin, Configuration configuration)
@@ -129,7 +155,7 @@ QJsonObject FaristolMcpOAuth::resourceMetadata(const QUrl &origin)
 {
     return {{u"resource"_s, resourceUrl(origin).toString(QUrl::FullyEncoded)},
             {u"authorization_servers"_s, QJsonArray{origin.toString(QUrl::FullyEncoded)}},
-            {u"scopes_supported"_s, QJsonArray{QString::fromLatin1(scope)}},
+            {u"scopes_supported"_s, supportedScopeArray()},
             {u"bearer_methods_supported"_s, QJsonArray{u"header"_s}}};
 }
 
@@ -141,12 +167,12 @@ QJsonObject FaristolMcpOAuth::serverMetadata(const QUrl &origin, bool publicFlow
                 {u"token_endpoint"_s, atPath(origin, clientCredentialsTokenPath).toString(QUrl::FullyEncoded)},
                 {u"grant_types_supported"_s, QJsonArray{u"client_credentials"_s}},
                 {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
-                {u"scopes_supported"_s, QJsonArray{QString::fromLatin1(scope)}}};
+                {u"scopes_supported"_s, supportedScopeArray()}};
     }
     return {{u"issuer"_s, origin.toString(QUrl::FullyEncoded)},
             {u"authorization_endpoint"_s, atPath(origin, authorizePath).toString(QUrl::FullyEncoded)},
             {u"token_endpoint"_s, atPath(origin, tokenPath).toString(QUrl::FullyEncoded)},
-            {u"scopes_supported"_s, QJsonArray{QString::fromLatin1(scope)}},
+            {u"scopes_supported"_s, supportedScopeArray()},
             {u"response_types_supported"_s, QJsonArray{u"code"_s}},
             {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s}},
             {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"none"_s}},
@@ -157,7 +183,7 @@ QJsonObject FaristolMcpOAuth::serverMetadata(const QUrl &origin, bool publicFlow
 QByteArray FaristolMcpOAuth::challenge(const QUrl &origin, bool invalidToken)
 {
     return QByteArray("Bearer ") + (invalidToken ? "error=\"invalid_token\", " : "") + "resource_metadata=\"" + atPath(origin, resourceMetadataPath).toEncoded()
-        + "\", scope=\"" + scope + '"';
+        + "\", scope=\"" + readScope + '"';
 }
 
 QFuture<Response> FaristolMcpOAuth::authorize(const QHttpServerRequest &request, QObject *context)
@@ -181,7 +207,7 @@ QFuture<Response> FaristolMcpOAuth::authorize(const QHttpServerRequest &request,
     if (!validAudience(params->value("resource"), resource))
         return QtFuture::makeReadyValueFuture(error(u"invalid_target"_s));
     const auto requestedScope = params->value("scope");
-    if (!requestedScope.isEmpty() && requestedScope != scope)
+    if (!validRequestedScope(requestedScope))
         return QtFuture::makeReadyValueFuture(error(u"invalid_scope"_s));
 
     prune();
@@ -262,7 +288,7 @@ QHttpServerResponse FaristolMcpOAuth::exchange(const QHttpServerRequest &request
     return noStore(Response(QJsonObject{{u"access_token"_s, QString::fromLatin1(token)},
                                         {u"token_type"_s, u"Bearer"_s},
                                         {u"expires_in"_s, tokenLifetimeSeconds},
-                                        {u"scope"_s, QString::fromLatin1(scope)}}));
+                                        {u"scope"_s, QString::fromLatin1(readScope)}}));
 }
 
 std::optional<FaristolClientCredentials::Client> FaristolMcpOAuth::authenticatedClient(const QHttpHeaders &headers) const

@@ -187,7 +187,8 @@ TestCase {
         const mcpCopy = apiControl(page, "apiCopyMcpUrl")
         verify(!mcpToggle.checked)
         compare(mcpStatus.text, "MCP is off")
-        compare(mcpStatus.description, "Lets approved local clients and registered clients read the selected library over MCP.")
+        compare(mcpStatus.description, "Lets approved local clients read the selected library over MCP. "
+            + "Registered clients can also make the changes that their grants allow.")
         verify(!mcpCopy.enabled)
         verify(host.listeningOnLoopback)
         pressApiButton(page, "apiMcpEnabled")
@@ -382,6 +383,7 @@ TestCase {
         compare(mcpStatus.text, "MCP endpoint available")
         compare(mcpStatus.description, "https://192.0.2.1:8443/mcp\n"
             + "Only registered clients with a notebook grant can connect here. "
+            + "They get the MCP tools that their grants allow. "
             + "Approval prompts work only on a loopback address.")
         compare(mcpStatus.Accessible.role, Accessible.StatusBar)
         verify(mcpStatus.Accessible.name.includes("Only registered clients"))
