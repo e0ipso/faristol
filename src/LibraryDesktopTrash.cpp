@@ -1,31 +1,17 @@
 #include "Api.h"
 #include "FaristolTrashTree.h"
 #include "Library.h"
+#include "LibraryDesktopRequests.h"
 #include <QMetaEnum>
 #include <QPointer>
-#include <QUuid>
 
 using namespace Qt::StringLiterals;
 
 namespace
 {
 using Status = LibrarySource::WriteStatus;
-
-// The local desktop has its own journal namespace, as in createChildNotebook.
-const auto desktopClient = u"00000000000000000000000000000000"_s;
-
-QString newRequestId(const QString &retryKey)
-{
-    return retryKey.isEmpty() ? QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex()) : retryKey;
-}
-
-// A retry with the same key replays a confirmed result or continues an unsettled one. Any other
-// result is final, and a new attempt reads the item again.
-bool retryable(Status status)
-{
-    return status == Status::Confirmed || status == Status::WriteUnconfirmed || status == Status::OperationInProgress || status == Status::RecoveryRequired
-        || status == Status::LibraryChanged || status == Status::BackendUnavailable;
-}
+using LibraryDesktopRequests::newRequestId;
+using LibraryDesktopRequests::retryable;
 }
 
 bool Library::canTrash() const
@@ -100,7 +86,7 @@ void Library::changeTrash(quint64 libraryId, const QString &requestId, TrashRequ
             trashRevisions.remove(requestId);
         finishTrash(requestId, request, title, result);
     };
-    changeTrashFromApi(libraryId, desktopClient, requestId.toLatin1(), std::move(request), authorize, done);
+    changeTrashFromApi(libraryId, LibraryDesktopRequests::desktopClient(), requestId.toLatin1(), std::move(request), authorize, done);
 }
 
 void Library::finishTrash(const QString &requestId, const TrashRequest &request, const QString &title, const ApiWriteResult &result)

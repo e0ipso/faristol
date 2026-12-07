@@ -39,6 +39,8 @@ qt_add_library(faristol-desktop-library STATIC
     FaristolApiHost.cpp FaristolApiHost.h
     FaristolApiMutation.h
     Library.cpp Library.h
+    LibraryDesktopMove.cpp
+    LibraryDesktopRequests.h
     LibraryDesktopTrash.cpp
     LibraryRows.cpp LibraryRows.h
     ScratchpadSource.cpp ScratchpadSource.h
