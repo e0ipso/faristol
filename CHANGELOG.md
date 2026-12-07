@@ -1,3 +1,11 @@
+## [0.4.0](https://github.com/e0ipso/faristol/compare/v0.3.0...v0.4.0) (2026-12-07)
+
+### Features
+
+* **api:** bind registered-client tokens to the /mcp resource ([e47db8b](https://github.com/e0ipso/faristol/commit/e47db8bd65de356580262504f2063a6b8fdff89b))
+* **api:** serve MCP to registered clients on every listener address ([5805af1](https://github.com/e0ipso/faristol/commit/5805af1cb29f3e5b91b9cc8ef45f36e116857269))
+* **ui:** explain which MCP clients can connect on the listener address ([7912750](https://github.com/e0ipso/faristol/commit/791275071c2fe0f67320ff9b46b70f76dcaab809))
+
 ## [0.3.0](https://github.com/e0ipso/faristol/compare/v0.2.1...v0.3.0) (2026-12-06)
 
 ### Features
