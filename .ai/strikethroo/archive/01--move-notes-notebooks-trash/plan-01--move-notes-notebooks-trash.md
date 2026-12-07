@@ -315,3 +315,30 @@ Task 03 depends on task 02 because both build in the same `build/dev` directory,
 ### Execution Summary
 - Total Phases: 6
 - Total Tasks: 7
+
+## Execution Summary
+
+**Status**: ✅ Completed Successfully
+**Completed Date**: 2026-12-07
+
+### Results
+- `Library` exposes the shared trash pipeline to QML: `moveToTrash`, `restoreFromTrash`, `inspectTrash`, `canTrash`, `notebookTrashRefusal`, and the `trashRevisionRead`, `trashFinished` and `trashInspected` signals (`src/LibraryDesktopTrash.cpp`). It is not a second implementation.
+- The window has `trashNote` and `trashNotebook`, the notebook confirmation dialog with counts, the Undo message (button and Ctrl+Z), error messages, Announcer output, a same-key retry, and pending requests that persist per library and resume after a restart.
+- After a trash, the window opens the next note, the previous note, the overview, the nearest live parent or the shelf. It clears Resume and search results and returns focus to the row.
+- Entry points: the cover and notebook header menu, the notebook tree menu, a note menu (sidebar rows, shelf Notes rows, reader), a toolbar **More actions** menu, and the Delete key on note rows, tree notebooks and shelf covers. The items are hidden where Faristol cannot write and are disabled with a reason where an item cannot move.
+- Tests: `faristol.headless-desktop-trash` (C++, sync folder and Clipper), `faristol.trash` (QML, 30 test functions) and new cases in `faristol.read-only`. The README documents the feature.
+- Evidence: the build passes. `all_qmllint` reports 0 warnings, `qmllint tests/*.qml` exits 0, and `clang-format --dry-run --Werror` over every C++ file is clean. The targeted suites pass after each phase (last run: trash, read-only, headless-desktop-trash and cover-override, 4/4). The baseline before the change was 34/34. The user asked not to run the full suite during development, so CI runs it.
+
+### Noteworthy Events
+- The host has no Qt6HttpServer, and the rootless `faristol-ci` Docker image cannot write to the checkout. The build used the local Qt6HttpServer/WebSockets SDK and OpenSSL headers through extra CMake cache arguments.
+- A same-key retry after a trash re-reads the item and sends another `ifMatch`. The journal then answers `IdempotencyKeyReused`. Fix: `Library` keeps the first revision per request, emits it as `trashRevisionRead`, and accepts it back in `moveToTrash`. The UI stores it with the pending key. A C++ test proves the replay after a restart.
+- The work order asks both to focus the Undo action and to return focus to the row. Focus returns to the row, and Undo is on Ctrl+Z and Tab (see Notes).
+- Task 6 added no code: tasks 4 and 5 had already put every listed scenario in `tests/tst_trash.qml`. Its task file maps each criterion to a test.
+- The Clipper notebook refusal text was duplicated in QML. It now comes from `Library::notebookTrashRefusal`.
+- Self Validation screenshots were taken through the offscreen QML test harness. The headless sway session has no input-injection tool to open menus. The file-level checks (`deleted_time`, batch-only restore, Delete in the editor and search) are test assertions.
+- Code review gate result: {"kind":"skipped","reason":"review-disabled","detail":"Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in.","action":"continue","codeReview":"Skipped; Code review is disabled. Set code_review.enabled to true in config/config.yaml or select Enable code review in Customize to opt in."}. No findings to act on.
+
+### Necessary follow-ups
+- The reader's note menu opens only over the note content, not over the empty space below a short note.
+- A note's trash reason is computed in QML from row fields, with the same rules as `FaristolTrashTree::writable`. The backend still refuses on its own, and the error message shows its reason.
+- `Library::trashRevisions` keeps one entry per confirmed request for the session.
