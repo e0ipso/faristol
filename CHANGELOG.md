@@ -10,6 +10,22 @@
 * **ui:** move a note to another notebook from a Move dialog ([6338d53](https://github.com/e0ipso/faristol/commit/6338d533023e5d63df29010b83c1224a507d877e))
 * **ui:** move notes and notebooks to the Trash with Undo ([5b6c832](https://github.com/e0ipso/faristol/commit/5b6c8323fd0169d734bf4c45f9925e19a69190ff))
 
+### Bug Fixes
+
+* **api:** offer "All notebooks" when creating a client ([552c09a](https://github.com/e0ipso/faristol/commit/552c09a1c08354fd98b91a7435e6108362176e05)), closes [#20](https://github.com/e0ipso/faristol/issues/20)
+
+## [0.6.0](https://github.com/e0ipso/faristol/compare/v0.5.0...v0.6.0) (2026-12-07)
+
+### Features
+
+* **library:** add desktop trash, restore and inspection to Library ([978ef63](https://github.com/e0ipso/faristol/commit/978ef63ffa0c2f72a368fcbe2cddde05c82b8e4d))
+* **library:** move a note to another notebook through the journaled patch pipeline ([4e0d37b](https://github.com/e0ipso/faristol/commit/4e0d37b2cc562adf812320167e64b4a67de61ad8))
+* **ui:** add Move to Trash to menus, the toolbar and the Delete key ([8320335](https://github.com/e0ipso/faristol/commit/83203350d1f88efe2f01981f235b4fbe0c5f70cd))
+* **ui:** leave trashed notes and notebooks after a trash ([0037061](https://github.com/e0ipso/faristol/commit/0037061605cdcfb7e438e429d371c5b6c9cf2a7f))
+* **ui:** move a note by dropping it on a notebook in the tree ([2e3c4a9](https://github.com/e0ipso/faristol/commit/2e3c4a9be655bcb204272a1b210e66dbb350c5fa))
+* **ui:** move a note to another notebook from a Move dialog ([6338d53](https://github.com/e0ipso/faristol/commit/6338d533023e5d63df29010b83c1224a507d877e))
+* **ui:** move notes and notebooks to the Trash with Undo ([5b6c832](https://github.com/e0ipso/faristol/commit/5b6c8323fd0169d734bf4c45f9925e19a69190ff))
+
 ## [0.5.0](https://github.com/e0ipso/faristol/compare/v0.4.0...v0.5.0) (2026-12-07)
 
 ### Features
