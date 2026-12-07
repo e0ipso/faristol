@@ -129,4 +129,107 @@ TestCase {
         compare(notice.text, "This is an HTML note. Faristol edits Markdown notes only.")
         verify(!notice.actions[0].visible, "The sample library has no Joplin handoff")
     }
+
+    // Move to Trash (issue #18): a library that cannot trash hides every trash item.
+    function windowObject(name) {
+        const found = Array.from(win.contentData).find(entry => entry?.objectName === name)
+        verify(found, "Missing window object: " + name)
+        return found
+    }
+    function menuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+    function syncItem(title, props) {
+        return [title, ""].concat(Object.keys(props).map(key => key + ": " + props[key])).join("\n")
+    }
+    // Checks that no trash item shows for the open note and notebook.
+    function verifyTrashHidden() {
+        verify(!win.canTrash)
+        verify(!control("toolbarOverflow").visible, "The toolbar has no Move to Trash")
+        verify(!win.trashNoteFromKey(win.current), "Delete does not trash a note")
+        verify(!win.trashNotebookFromKey(win.book), "Delete does not trash a notebook")
+        // A menu item reads as visible only while its menu is open.
+        const covers = windowObject("coverMenu")
+        covers.show(win.book, control("readerScroll"), 0, 0)
+        tryCompare(covers, "opened", true)
+        verify(menuItem(covers, "changeCover").visible)
+        verify(!menuItem(covers, "trashNotebookCover").visible)
+        covers.close()
+        tryCompare(covers, "visible", false)
+        const tree = control("notebookTree")
+        verify(!tree.canTrash)
+        const notes = windowObject("noteMenu")
+        if (notes.show(win.current, control("readerScroll"), 0, 0)) {
+            tryCompare(notes, "opened", true)
+            verify(menuItem(notes, "noteMenuOpenInJoplin").visible)
+            verify(!menuItem(notes, "noteMenuTrash").visible)
+            notes.close()
+            tryCompare(notes, "visible", false)
+        }
+    }
+
+    function test_readOnlySyncFolderHidesTrash() {
+        const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: true, updatedTime: 1}, appMinVersion: "3.7.0"}))
+        fixture.writeSyncFile(path, folderId + ".md", syncItem("Travel", {
+            id: folderId, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-01T09:00:00.000Z",
+            encryption_applied: 0, parent_id: "", is_shared: 0, share_id: "", deleted_time: 0, type_: 2}))
+        fixture.writeSyncFile(path, noteId + ".md", syncItem("Packing list", {
+            id: noteId, parent_id: folderId, created_time: "2026-11-01T09:00:00.000Z", updated_time: "2026-11-02T09:00:00.000Z",
+            is_conflict: 0, markup_language: 1, encryption_applied: 0, is_shared: 0, share_id: "", deleted_time: 0, type_: 1}))
+        fixture.setSetting("Connection/syncFolder", path)
+        win = faristol.createObject(test)
+        verify(win)
+        tryVerify(() => win.librarySource === "folder" && win.books.count > 0, 20000)
+        verify(win.viewLibrary.syncFolderReadOnly)
+        win.openNoteInNotebook(win.notes.get(noteId))
+        tryVerify(() => win.current?.id === noteId && !win.pending, 10000)
+        verifyTrashHidden()
+        // The note menu still offers Open in Joplin.
+        verify(windowObject("noteMenu").show(win.current, control("readerScroll"), 0, 0))
+    }
+
+    function test_sampleLibraryHidesTrash() {
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        verify(win)
+        const first = win.notes.rows()[0]
+        win.openNoteInNotebook(first)
+        tryVerify(() => win.current?.id === first.id && !win.pending)
+        verifyTrashHidden()
+        verify(!windowObject("noteMenu").show(win.current, control("readerScroll"), 0, 0), "No note action to show")
+    }
+
+    // The Web Clipper service moves notes to the Trash, but refuses notebooks, so the notebook
+    // item stays shown and disabled with the reason. A note that cannot move says why too.
+    function test_serviceTrashReasons() {
+        openServiceNote({markup_language: 2})
+        verify(win.canTrash)
+        const covers = windowObject("coverMenu")
+        covers.show(win.book, control("readerScroll"), 0, 0)
+        tryCompare(covers, "opened", true)
+        const cover = menuItem(covers, "trashNotebookCover")
+        verify(cover.visible)
+        verify(!cover.enabled)
+        verify(cover.Accessible.description.startsWith("Joplin's Web Clipper service"), cover.Accessible.description)
+        compare(cover.Controls.ToolTip.text, cover.Accessible.description)
+        covers.close()
+        tryCompare(covers, "visible", false)
+        const tree = control("notebookTree")
+        compare(tree.trashReason, cover.Accessible.description)
+        verify(!win.trashNotebookFromKey(win.book))
+
+        const reason = "Faristol moves only Markdown notes to the Trash. Move this note in Joplin."
+        const notes = windowObject("noteMenu")
+        const trash = menuItem(notes, "noteMenuTrash")
+        verify(notes.show(win.current, control("readerScroll"), 0, 0))
+        tryCompare(notes, "opened", true)
+        verify(trash.visible)
+        verify(!trash.enabled)
+        compare(trash.Accessible.description, reason)
+        compare(trash.Controls.ToolTip.text, reason)
+        notes.close()
+        verify(control("toolbarOverflow").visible)
+        verify(!win.trashNoteFromKey(win.current))
+    }
 }

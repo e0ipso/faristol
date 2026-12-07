@@ -15,12 +15,19 @@ C.ScrollView {
     property bool canNavigate: true
     property bool canCreateNote: false
     property bool canCreateNotebook: false
+    // Whether the library can move notebooks to the Trash. With a `trashReason`, the menu item
+    // stays shown but disabled and says why.
+    property bool canTrash: false
+    property string trashReason: ""
     property bool refreshingIcons: false
     readonly property alias navigationFocus: view.activeFocus
+    // The index of the cursor row among the visible rows, or -1.
+    readonly property alias cursorIndex: view.currentIndex
 
     signal notebookActivated(string notebookId)
     signal newNotebookRequested(string notebookId)
     signal newNoteRequested(string notebookId)
+    signal trashNotebookRequested(string notebookId)
 
     property var expandedIds: new Set()
     property string cursorId: ""
@@ -72,6 +79,16 @@ C.ScrollView {
             cursorId = visibleRows[Math.max(0, Math.min(index, visibleRows.length - 1))].id
     }
 
+    // Moves the cursor to the row at `index`, clamped to the visible rows, and gives the tree the
+    // keyboard focus.
+    function focusRow(index) {
+        if (!visibleRows.length)
+            return false
+        moveCursor(index)
+        view.forceActiveFocus(Qt.TabFocusReason)
+        return true
+    }
+
     function activate(row) {
         if (canNavigate && row && row.id !== currentId)
             notebookActivated(row.id)
@@ -104,7 +121,7 @@ C.ScrollView {
     }
 
     function openContextMenu(row, item, x, y, focusReason) {
-        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook))
+        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook || canTrash))
             return false
         const point = item.mapToItem(tree, x, y)
         cursorId = row.id
@@ -151,6 +168,24 @@ C.ScrollView {
             enabled: tree.canNavigate && tree.canCreateNote
             onTriggered: contextMenu.afterClose(tree.newNoteRequested)
         }
+        C.MenuSeparator {
+            visible: tree.canTrash && (tree.canCreateNotebook || tree.canCreateNote)
+        }
+        C.MenuItem {
+            id: trashItem
+            objectName: "treeTrashNotebook"
+            text: qsTr("Move to Trash…")
+            icon.name: tree.icon("user-trash")
+            visible: tree.canTrash
+            enabled: tree.canNavigate && tree.canTrash && !tree.trashReason
+            // A disabled item gets no hover, but its handler does, so the reason still shows.
+            HoverHandler { id: trashHover }
+            C.ToolTip.text: tree.trashReason
+            C.ToolTip.visible: !!tree.trashReason && (trashHover.hovered || trashItem.highlighted)
+            Accessible.name: text
+            Accessible.description: tree.trashReason
+            onTriggered: contextMenu.afterClose(tree.trashNotebookRequested)
+        }
     }
 
     contentItem: ListView {
@@ -183,6 +218,14 @@ C.ScrollView {
                 if (item)
                     event.accepted = tree.openContextMenu(tree.visibleRows[currentIndex], item,
                                                           item.width / 2, item.height / 2, Qt.OtherFocusReason)
+            } else if (event.key === Qt.Key_Delete && event.matches(StandardKey.Delete)) {
+                // Delete moves the cursor's notebook to the Trash, as KDE's Move to Trash. The
+                // key check leaves out the Emacs-style Ctrl+D that StandardKey.Delete can include.
+                const row = tree.visibleRows[currentIndex]
+                if (row && tree.canNavigate && tree.canTrash && !tree.trashReason) {
+                    tree.trashNotebookRequested(row.id)
+                    event.accepted = true
+                }
             }
         }
         Keys.onLeftPressed: tree.branchKey(tree.mirrored)

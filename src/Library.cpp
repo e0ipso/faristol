@@ -215,6 +215,8 @@ void Library::connectPresentation()
         return allNotes.mapToSource(allNotes.index(row, 0)).row();
     });
     connect(&allNotes, &LibraryRows::revisionChanged, searchIndex(), &SearchIndex::noteRowsChanged);
+    connect(this, &LibraryOperations::sourceChanged, this, &Library::canTrashChanged);
+    connect(this, &Library::syncFolderChanged, this, &Library::canTrashChanged);
     connect(this, &LibraryOperations::sourceChanged, this, [this]() {
         // A file stored in the previous library has no place in a note of this one.
         const auto unanswered = attaching.keys();
