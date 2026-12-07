@@ -1,3 +1,9 @@
+## [0.5.0](https://github.com/e0ipso/faristol/compare/v0.4.0...v0.5.0) (2026-12-07)
+
+### Features
+
+* **ui:** remove imported covers from the cover picker ([2bb243a](https://github.com/e0ipso/faristol/commit/2bb243aada683d30e32edfcb62f4fea1093fbcbf)), closes [#10](https://github.com/e0ipso/faristol/issues/10)
+
 ## [0.4.0](https://github.com/e0ipso/faristol/compare/v0.3.0...v0.4.0) (2026-12-07)
 
 ### Features
