@@ -3509,6 +3509,14 @@ C.ApplicationWindow {
             event.accepted = true
         }
     }
+    // Opens the API Server settings. When the dialog closes, `opener` gets the focus back, or
+    // Configure Faristol's API Server button when no opener is given.
+    function openApiServerSettings(opener: Item) {
+        if (!faristolApiHost)
+            return
+        apiSettings.returnFocus = opener
+        apiSettings.open()
+    }
     // The label with the shortcut's native text, so a changed sequence changes the tooltip.
     function withShortcut(label: string, shortcut: Shortcut): string {
         return shortcut?.nativeText ? qsTr("%1 (%2)").arg(label).arg(shortcut.nativeText) : label
@@ -3569,6 +3577,27 @@ C.ApplicationWindow {
         Keys.onReturnPressed:clicked()
         Keys.onEnterPressed:clicked()
         onClicked:win.openScratchpad()
+    }
+    // A status bar indicator for a server that Faristol hosts. The accessible name states the
+    // state, the tooltip shows the address while the server is on, and a click opens the API
+    // Server settings.
+    component ServerIndicator: Action {
+        id:indicator
+        property bool serverOn:false
+        property string onName
+        property string offName
+        property string address
+        visible:!!win.faristolApiHost
+        font:K.Theme.smallFont
+        // As tall as its content, so the status bar keeps the height of its text.
+        topPadding:0;bottomPadding:0;topInset:0;bottomInset:0
+        implicitHeight:implicitContentHeight
+        icon.name:win.themedIcon(serverOn ? "network-connect" : "network-disconnect")
+        Accessible.name:serverOn ? onName : offName
+        Accessible.description:address
+        C.ToolTip.text:address ? qsTr("%1: %2").arg(onName).arg(address) : Accessible.name
+        C.ToolTip.visible:hovered || visualFocus
+        onClicked:win.openApiServerSettings(indicator)
     }
     // Assistive technology hears a status or alert when its text changes, without a focus move.
     component StatusText: Txt {Accessible.role:Accessible.StatusBar;Accessible.name:text}
@@ -5186,6 +5215,24 @@ C.ApplicationWindow {
                     K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
                     Txt {text:win.sourceName;font:K.Theme.smallFont}
                     Item {Layout.fillWidth:true}
+                    // The API server and MCP endpoint state (issue #22). The on and off icons have
+                    // different shapes, so the state does not depend on colour alone.
+                    ServerIndicator {
+                        objectName:"apiServerIndicator"
+                        serverOn:!!win.faristolApiHost?.running
+                        text:qsTr("API")
+                        onName:qsTr("API server on")
+                        offName:qsTr("API server off")
+                        address:serverOn ? String(win.faristolApiHost.listeningUrl) : ""
+                    }
+                    ServerIndicator {
+                        objectName:"mcpServerIndicator"
+                        serverOn:!!win.faristolApiHost?.running && !!win.faristolApiHost?.mcpEnabled
+                        text:qsTr("MCP")
+                        onName:qsTr("MCP server on")
+                        offName:qsTr("MCP server off")
+                        address:serverOn ? String(win.faristolApiHost.mcpUrl) : ""
+                    }
                     Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
                 }
             }
@@ -5699,7 +5746,7 @@ C.ApplicationWindow {
             noteOrder:win.noteOrder
             syncFolder:configure.syncFolder
             apiServerAvailable:!!win.faristolApiHost
-            onOpenApiServer:apiSettings.open()
+            onOpenApiServer:win.openApiServerSettings(null)
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             lockedReason:win.editing ? qsTr("Save or discard the open note first.")
@@ -5737,9 +5784,19 @@ C.ApplicationWindow {
             id:apiSettingsPage
             host:win.faristolApiHost
         }
+        // The control that opened the dialog outside Configure Faristol, which gets the focus back.
+        property Item returnFocus:null
         onAboutToShow:apiSettingsPage.prepare()
         onOpened:apiSettingsPage.focusFirstField()
-        onClosed:configurePage.focusApiServer()
+        onClosed:{
+            if (returnFocus?.visible)
+                returnFocus.forceActiveFocus(Qt.TabFocusReason)
+            else if (configure.visible)
+                configurePage.focusApiServer()
+            else
+                win.restoreFocus("view")
+            returnFocus = null
+        }
     }
 
     Connections {
