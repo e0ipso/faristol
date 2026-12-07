@@ -292,9 +292,9 @@ Task 03 depends on task 02 because both build in the same `build/dev` directory,
 **Parallel Tasks:**
 - ✔️ Task 02: C++ tests for the desktop trash wrapper (depends on: 01)
 
-### Phase 3: QML trash flow
+### ✅ Phase 3: QML trash flow
 **Parallel Tasks:**
-- Task 03: QML trash flow: trashNote, trashNotebook, dialog, Undo, errors, recovery (depends on: 01, 02)
+- ✔️ Task 03: QML trash flow: trashNote, trashNotebook, dialog, Undo, errors, recovery (depends on: 01, 02)
 
 ### Phase 4: Navigation
 **Parallel Tasks:**

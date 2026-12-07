@@ -178,6 +178,10 @@ C.ApplicationWindow {
     // the resumePrefs key of their library, read and written explicitly like connectionPrefs
     // (JOPL-0196). Only IDs are stored, never content.
     Settings { id: pendingDeletePrefs; category: "PendingDeletes" }
+    // The desktop trash and restore requests that have not ended, as a JSON list by the resumePrefs
+    // key of their library: {notebook, id, retryKey, restore, revision, etag} (issue #18). Read and
+    // written explicitly like connectionPrefs. Only IDs, retry keys and revisions are stored.
+    Settings { id: pendingTrashPrefs; category: "PendingTrash" }
     // The resumePrefs key of a library: a sync folder by its path, the Joplin service by its port.
     // Other sources get "", so their Resume is not stored. The path is encoded because "/"
     // separates Settings groups.
@@ -1955,6 +1959,264 @@ C.ApplicationWindow {
         librarySource = win.viewLibrary.source
         home()
     }
+    // Move to Trash (issue #18). The open library moves notes and notebooks to Joplin's Trash
+    // through Library's desktop trash wrapper: a writable sync folder or the Joplin service, never
+    // the fixture, the Scratchpad or a read-only sync folder.
+    readonly property bool canTrash: !inScratchpad && library.canTrash
+    // The note that the discard dialog moves to the Trash after Discard, or null.
+    property var trashingNote: null
+    // Trash and restore requests that have not finished, by retry key. Each is an operation
+    // record: {notebook, id, title, retryKey, restore, etag, revision, count, prefsKey, retried,
+    // resumed, origin}. `etag` is the trash result's etag, which a restore sends; `revision` is
+    // the item's revision that the first trash attempt read, which a retry sends again; `count`
+    // is the number of items inside a notebook, from the confirmation dialog; `origin` is where
+    // the window was before the call (see trashOrigin), or null for a resumed request.
+    property var trashRequests: ({})
+    // The successful trash that the Undo message restores, or null.
+    property var trashOperation: null
+    // The Undo message: {text, spoken, undoable}, or null. `spoken` is what screen readers hear.
+    property var trashNotice: null
+    // Why the last trash or restore failed, shown by the trashError message.
+    property string trashProblem: ""
+    // A retry key for one trash or restore: 32 hex digits, as Library makes them. QML makes it so
+    // that the pending entry is stored before the call.
+    function newTrashKey() {
+        let key = ""
+        for (let part = 0; part < 4; ++part)
+            key += Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0")
+        return key
+    }
+    // Where the window is before a trash, so that the navigation after it (afterTrash) knows what
+    // was open: the open note, its position among the notes of the open notebook and its
+    // neighbours there, the open notebook and its ancestors (top first).
+    function trashOrigin() {
+        const noteId = current?.id ?? ""
+        const index = noteId ? contents.indexOf(noteId) : -1
+        return {
+            noteId: noteId,
+            bookId: book?.id ?? "",
+            bookTrail: lineage(book).map(entry => entry.id),
+            noteIndex: index,
+            nextNoteId: index >= 0 && index + 1 < contents.count ? contents.at(index + 1).id : "",
+            previousNoteId: index > 0 ? contents.at(index - 1).id : "",
+            searchActive: searchActive
+        }
+    }
+    // The trash and restore requests that have not ended in the library `key`, stored as JSON so
+    // that an interrupted request resumes with its retry key after a restart. Only IDs, keys and
+    // revisions are stored, never titles or content. Entries that do not match are ignored.
+    function pendingTrash(key) {
+        let entries
+        try {
+            entries = JSON.parse(String(pendingTrashPrefs.value(key, "")) || "[]")
+        } catch (error) {
+            return []
+        }
+        const hex = /^[0-9a-f]{32}$/, revision = /^[\x21-\x7e]{0,256}$/
+        return Array.isArray(entries) ? entries.filter(entry => entry && typeof entry.notebook === "boolean" && typeof entry.restore === "boolean"
+            && hex.test(entry.id) && hex.test(entry.retryKey) && revision.test(entry.revision ?? "") && revision.test(entry.etag ?? "")
+            && (!entry.restore || !!entry.etag)) : []
+    }
+    function setPendingTrash(key, entries) {
+        pendingTrashPrefs.setValue(key, entries.length ? JSON.stringify(entries) : "")
+    }
+    function storePendingTrash(operation) {
+        if (!operation.prefsKey)
+            return
+        const entry = {notebook: operation.notebook, id: operation.id, retryKey: operation.retryKey, restore: operation.restore,
+                       revision: operation.revision ?? "", etag: operation.etag ?? ""}
+        const entries = pendingTrash(operation.prefsKey).filter(other => other.retryKey !== operation.retryKey)
+        setPendingTrash(operation.prefsKey, entries.concat([entry]))
+    }
+    function forgetPendingTrash(operation) {
+        if (operation.prefsKey)
+            setPendingTrash(operation.prefsKey, pendingTrash(operation.prefsKey).filter(other => other.retryKey !== operation.retryKey))
+    }
+    // Moves `note` to the Trash with no dialog. An unsaved draft asks first through the discard
+    // dialog; a draft with no changes closes first.
+    function trashNote(note) {
+        if (!canTrash || pending || !note?.id)
+            return
+        if (editing && draftChanged) {
+            trashingNote = note
+            discard.open()
+            return
+        }
+        if (editing)
+            discardDraft()
+        startTrash({notebook: false, id: note.id, title: note.title || qsTr("Untitled note"), count: 0})
+    }
+    // Asks before it moves the notebook `book` and its contents to the Trash.
+    function trashNotebook(notebook) {
+        if (!canTrash || pending || editing || !notebook?.id)
+            return
+        trashNotebookDialog.choose(notebook)
+    }
+    // Sends a new trash or restore. Its pending entry is stored before the call.
+    function startTrash(fields) {
+        const operation = Object.assign({restore: false, etag: "", revision: "", retried: false, resumed: false,
+                                         origin: fields.restore ? null : trashOrigin()}, fields)
+        operation.retryKey = newTrashKey()
+        operation.prefsKey = resumeKey
+        hideTrashMessages()
+        storePendingTrash(operation)
+        sendTrash(operation)
+    }
+    function sendTrash(operation) {
+        const requests = Object.assign({}, trashRequests)
+        requests[operation.retryKey] = operation
+        trashRequests = requests
+        pending = true
+        if (operation.restore)
+            library.restoreFromTrash(operation.notebook, operation.id, operation.etag, operation.retryKey)
+        else
+            library.moveToTrash(operation.notebook, operation.id, operation.retryKey, operation.revision)
+    }
+    // The resumePrefs key of the library that the Undo and error messages belong to.
+    property string trashLibraryKey: ""
+    // The messages of another library no longer apply. Requests that are still running keep the
+    // window pending, and requests that an earlier session left unfinished continue.
+    function libraryReadyForTrash() {
+        if (trashLibraryKey !== resumeKey || !resumeKey) {
+            trashOperation = null
+            hideTrashMessages()
+            trashLibraryKey = resumeKey
+        }
+        if (Object.keys(trashRequests).length)
+            pending = true
+        if (resumeKey)
+            resumePendingTrash()
+    }
+    // A request that the last session left unfinished in this library continues with its stored
+    // key, so the trash journal finishes or rolls back the batch, and its outcome shows.
+    function resumePendingTrash() {
+        const key = resumeKey
+        for (const entry of pendingTrash(key)) {
+            if (entry.retryKey in trashRequests)
+                continue
+            const row = (entry.notebook ? library.notebooks : library.notes).get(entry.id)
+            sendTrash({notebook: entry.notebook, id: entry.id, title: row?.title ?? "", retryKey: entry.retryKey, restore: entry.restore,
+                       etag: entry.etag, revision: entry.revision, count: 0, prefsKey: key, retried: false, resumed: true, origin: null})
+        }
+    }
+    // The journal ties the retry key to the revision that the first attempt read, so a retry after
+    // a restart sends that revision again.
+    function recordTrashRevision(requestId, revision) {
+        const operation = trashRequests[requestId]
+        if (!operation || operation.restore)
+            return
+        operation.revision = revision
+        storePendingTrash(operation)
+    }
+    // Statuses after which the change may still be partly made; the pending entry stays, so the
+    // request resumes when the library is ready again.
+    readonly property var unsettledTrashStatuses: ["WriteUnconfirmed", "OperationInProgress", "LibraryChanged", "BackendUnavailable"]
+    function finishTrash(requestId, result) {
+        const operation = trashRequests[requestId]
+        if (!operation)
+            return
+        // An unconfirmed write is sent once more with the same key before it counts as failed.
+        if (result.unconfirmed && !operation.retried) {
+            operation.retried = true
+            sendTrash(operation)
+            return
+        }
+        const requests = Object.assign({}, trashRequests)
+        delete requests[requestId]
+        trashRequests = requests
+        if (!Object.keys(requests).length)
+            pending = false
+        if (result.ok || !unsettledTrashStatuses.includes(result.status))
+            forgetPendingTrash(operation)
+        const title = result.title || operation.title || (operation.notebook ? qsTr("Untitled notebook") : qsTr("Untitled note"))
+        if (!result.ok) {
+            const reason = result.reason || qsTr("Faristol could not change the Trash.")
+            showTrashProblem(operation.restore ? qsTr("Faristol could not restore “%1”. %2").arg(title).arg(reason)
+                             : qsTr("Faristol could not move “%1” to the Trash. %2").arg(title).arg(reason))
+            return
+        }
+        if (operation.restore) {
+            showTrashNotice({text: qsTr("Restored “%1”").arg(title), spoken: qsTr("Restored “%1”").arg(title), undoable: false})
+            return
+        }
+        const done = Object.assign({}, operation, {title: title, etag: result.etag})
+        // changedCount counts the notebook itself.
+        const items = result.changedCount !== undefined ? Math.max(0, result.changedCount - 1) : operation.count
+        afterTrash(done, result)
+        trashOperation = done
+        showTrashNotice({
+            text: qsTr("Moved “%1” to Trash").arg(title),
+            spoken: !operation.notebook || !items ? qsTr("Moved “%1” to Trash").arg(title)
+                    : items === 1 ? qsTr("Moved “%1” and 1 item to Trash").arg(title)
+                    : qsTr("Moved “%1” and %n items to Trash", "", items).arg(title),
+            undoable: true
+        })
+    }
+    // Navigation after a successful trash, not after Undo or a restore. `operation` is the
+    // operation record (see trashRequests) with the trash result's title and etag; its `origin`
+    // says where the window was before the call, and is null for a request resumed after a
+    // restart. Task 4 of plan 1 (navigation and state cleanup) fills this in.
+    function afterTrash(operation, result) {
+    }
+    // Undo restores exactly what the shown trash moved: the same kind and ID, with its etag.
+    function undoTrash() {
+        const operation = trashOperation
+        if (!operation || !canTrash || pending)
+            return
+        trashOperation = null
+        startTrash({notebook: operation.notebook, id: operation.id, title: operation.title, restore: true, etag: operation.etag, count: operation.count})
+    }
+    function showTrashNotice(notice) {
+        trashNotice = notice
+        trashUndo.visible = true
+        if (!trashUndoHeld)
+            trashUndoTimer.restart()
+        if (notice.undoable)
+            focusTrashUndo()
+    }
+    // The Undo message stays while the pointer is over it or it has the focus, and its timeout
+    // starts again when both leave.
+    readonly property bool trashUndoHeld: trashUndo.visible && (trashUndoHover.hovered || contains(trashUndo, activeFocusItem))
+    onTrashUndoHeldChanged: {
+        if (trashUndoHeld)
+            trashUndoTimer.stop()
+        else if (trashUndo.visible)
+            trashUndoTimer.restart()
+    }
+    function showTrashProblem(reason) {
+        trashProblem = reason
+        trashError.visible = true
+    }
+    function hideTrashMessages() {
+        trashUndo.visible = false
+        trashError.visible = false
+    }
+    // Moves focus to the Undo button. Its tool bar places the button when the window draws the
+    // next frame, so this waits for that frame when the button does not show yet.
+    function focusTrashUndo() {
+        const button = actionButton(trashUndo, trashUndoAction)
+        if (button) {
+            button.forceActiveFocus(Qt.TabFocusReason)
+            return
+        }
+        const retry = () => {
+            win.frameSwapped.disconnect(retry)
+            if (trashUndo.visible && win.trashNotice?.undoable)
+                actionButton(trashUndo, trashUndoAction)?.forceActiveFocus(Qt.TabFocusReason)
+        }
+        win.frameSwapped.connect(retry)
+    }
+    // The visible button under `item` that shows `action`, or null.
+    function actionButton(item: Item, action: K.Action): Item {
+        for (const child of item.children) {
+            if (child.visible && child.action === action)
+                return child
+            const found = actionButton(child, action)
+            if (found)
+                return found
+        }
+        return null
+    }
     onClosing: event=>{
         if(pending){event.accepted=false;return}
         if(editing&&draftChanged){event.accepted=false;quitting=true;discard.open();return}
@@ -1983,6 +2245,15 @@ C.ApplicationWindow {
         function onResourceDeleted(id, deleted) {
             win.finishDelete(id, deleted)
         }
+        function onTrashRevisionRead(requestId, revision) {
+            win.recordTrashRevision(requestId, revision)
+        }
+        function onTrashFinished(requestId, result) {
+            win.finishTrash(requestId, result)
+        }
+        function onTrashInspected(requestId, result) {
+            trashNotebookDialog.finishInspection(requestId, result)
+        }
     }
     Connections {
         target: win.viewLibrary
@@ -2008,6 +2279,9 @@ C.ApplicationWindow {
             }
             win.pendingSaveId = 0
             win.pending=false
+            // A trash or restore that this library left unfinished continues with its stored key
+            // (issue #18). A library that arrives in parts is ready more than once.
+            win.libraryReadyForTrash()
             if(connected)connection.close()
         }
         // A library that arrives in parts may list the last read note only after it shows
@@ -2144,21 +2418,21 @@ C.ApplicationWindow {
             else win.problem=reason
         }
     }
-    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible&&!deleteScratch.visible;onActivated:win.startSearch()}
-    Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible;onActivated:win.up()}
+    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:win.startSearch()}
+    Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:win.up()}
     Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
-    Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible;onActivated:win.edit(true)}
+    Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
-    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible&&!deleteScratch.visible;onActivated:configure.open()}
+    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:configure.open()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
-    Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible;onActivated:win.toggleSidebar()}
-    Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible;onActivated:win.edit(false)}
+    Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:win.toggleSidebar()}
+    Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible;onActivated:win.edit(false)}
     // Ctrl+F finds in the note text from anywhere in the draft; the editor handles it while it has the focus (JOPL-0048).
     Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
     Shortcut {
         sequence:"Escape"
-        enabled:!discard.visible&&!deleteScratch.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
+        enabled:!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
         onActivated: {
             if (win.sidebarOverlayOpen)
                 win.closeSidebarOverlay()
@@ -3088,6 +3362,17 @@ C.ApplicationWindow {
                     onTriggered:win.reloadNote()
                 }
             ]
+        }
+        // Why a trash or restore failed (issue #18). It stays until the person closes it or
+        // another trash starts, so the close button hides it without a binding.
+        Alert {
+            id:trashError
+            objectName:"trashError"
+            visible:false
+            showCloseButton:true
+            text:win.trashProblem
+            Layout.fillWidth:true
+            onVisibleChanged:if (!visible) win.trashProblem = ""
         }
         C.ProgressBar {id:pendingProgress;objectName:"pendingProgress";visible:win.pending;indeterminate:true;Layout.fillWidth:true
             Accessible.role:Accessible.StatusBar;Accessible.name:qsTr("Working…")
@@ -4447,7 +4732,9 @@ C.ApplicationWindow {
         text:win.confirmation
         Accessible.role:Accessible.StatusBar;Accessible.name:text
         anchors.horizontalCenter:parent.horizontalCenter
-        anchors.bottom:parent.bottom;anchors.bottomMargin:2*K.Units.gridUnit
+        // Above the Undo message while that shows.
+        anchors.bottom:trashUndo.visible ? trashUndo.top : parent.bottom
+        anchors.bottomMargin:trashUndo.visible ? K.Units.smallSpacing : 2*K.Units.gridUnit
         // InlineMessage has no implicit width. Allow for the icon, the large gap before
         // the text and a small gap on each side inside the themed padding.
         width:Math.min(Math.ceil(confirmationMetrics.advanceWidth)+K.Units.iconSizes.smallMedium
@@ -4455,6 +4742,50 @@ C.ApplicationWindow {
         TextMetrics {id:confirmationMetrics;font:confirmationMessage.font;text:confirmationMessage.text}
     }
     Timer {id:confirmationTimer;interval:2*K.Units.humanMoment;onTriggered:win.confirmation=""}
+    // The Undo message after a trash, and the result of Undo (issue #18). A new trash replaces
+    // it; it hides when the person closes it or after its timeout, which waits while the pointer
+    // is over it or it has the focus (see trashUndoHeld). The close button hides it without a
+    // binding, so showTrashNotice shows it.
+    K.InlineMessage {
+        id:trashUndo
+        objectName:"trashUndo"
+        visible:false
+        type:win.trashNotice?.undoable ? K.MessageType.Information : K.MessageType.Positive
+        text:win.trashNotice?.text ?? ""
+        showCloseButton:true
+        Accessible.role:Accessible.StatusBar;Accessible.name:win.trashNotice?.spoken ?? ""
+        anchors.horizontalCenter:parent.horizontalCenter
+        anchors.bottom:parent.bottom;anchors.bottomMargin:2*K.Units.gridUnit
+        width:Math.min(30*win.u,parent.width-2*K.Units.gridUnit)
+        actions:[
+            K.Action {
+                id:trashUndoAction
+                objectName:"trashUndoAction"
+                text:qsTr("Undo")
+                icon.name:win.themedIcon("edit-undo")
+                visible:win.trashNotice?.undoable ?? false
+                enabled:!win.pending && win.canTrash && !!win.trashOperation
+                onTriggered:win.undoTrash()
+            }
+        ]
+        onVisibleChanged:{
+            if (visible)
+                return
+            win.trashNotice = null
+            win.trashOperation = null
+            trashUndoTimer.stop()
+            // A hidden button loses the focus; give it to the view.
+            if (!win.activeFocusItem || win.activeFocusItem === win.contentItem)
+                win.restoreFocus("reader")
+        }
+        HoverHandler {id:trashUndoHover}
+        Announcer {target:trashUndo}
+    }
+    Timer {
+        id:trashUndoTimer
+        interval:(win.trashNotice?.undoable ? 8 : 2)*K.Units.humanMoment
+        onTriggered:trashUndo.visible = false
+    }
     C.Dialog {
         id:connection;objectName:"connectionDialog";modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
         property string problem: ""
@@ -4961,17 +5292,137 @@ C.ApplicationWindow {
         onAccepted:win.deleteScratchNote()
         onClosed:win.restoreFocus("reader")
     }
+    // Asks before a notebook and its contents move to the Trash (issue #18). It counts what moves
+    // first, and Move to Trash stays disabled until the count arrives or when the library refuses.
+    C.Dialog {
+        id:trashNotebookDialog
+        objectName:"trashNotebookDialog"
+        modal:true
+        anchors.centerIn:parent
+        width:Math.min(28*win.u,win.width-2*K.Units.largeSpacing)
+        title:qsTr("Move “%1” to Trash?").arg(label)
+        closePolicy:C.Popup.CloseOnEscape
+
+        property string notebookId
+        property string label
+        // The inspectTrash request that the dialog waits for, or "".
+        property string requestId
+        readonly property bool inspecting:!!requestId
+        property int notebookCount:0
+        property int noteCount:0
+        property string blockedReason
+        property Item returnFocus
+        property bool confirmed:false
+        readonly property string countText:{
+            const notebooks = notebookCount === 1 ? qsTr("1 notebook") : qsTr("%n notebooks", "", notebookCount)
+            const notes = noteCount === 1 ? qsTr("1 note") : qsTr("%n notes", "", noteCount)
+            if (notebookCount && noteCount)
+                return qsTr("Its %1 and %2 move to the Trash with it.").arg(notebooks).arg(notes)
+            const only = notebookCount ? notebooks : notes
+            return (notebookCount || noteCount) === 1 ? qsTr("Its %1 moves to the Trash with it.").arg(only)
+                                                      : qsTr("Its %1 move to the Trash with it.").arg(only)
+        }
+        readonly property string bodyText:notebookCount || noteCount
+            ? countText + " " + qsTr("You can restore them from Joplin's Trash.")
+            : qsTr("You can restore it from Joplin's Trash.")
+
+        function choose(notebook) {
+            notebookId = notebook.id
+            label = win.label(notebook)
+            notebookCount = 0
+            noteCount = 0
+            blockedReason = ""
+            confirmed = false
+            returnFocus = win.activeFocusItem
+            requestId = library.inspectTrash(true, notebook.id)
+            open()
+        }
+        function finishInspection(id, result) {
+            if (!id || id !== requestId)
+                return
+            notebookCount = result.notebooks ?? 0
+            noteCount = result.notes ?? 0
+            blockedReason = result.blockedReason ?? ""
+            requestId = ""
+        }
+        function confirm() {
+            if (!trashNotebookConfirm.enabled)
+                return
+            confirmed = true
+            close()
+            win.startTrash({notebook: true, id: notebookId, title: label, count: notebookCount + noteCount})
+        }
+        onDiscarded:confirm()
+        onOpened:trashNotebookCancel.forceActiveFocus(Qt.TabFocusReason)
+        onClosed:{
+            requestId = ""
+            // After a trash, the navigation and the Undo message place the focus.
+            if (!confirmed)
+                Qt.callLater(() => {
+                    if (returnFocus?.visible)
+                        returnFocus.forceActiveFocus(Qt.OtherFocusReason)
+                    else
+                        win.restoreFocus("view")
+                })
+        }
+
+        contentItem:ColumnLayout {
+            C.BusyIndicator {
+                objectName:"trashNotebookBusy"
+                Layout.alignment:Qt.AlignHCenter
+                visible:trashNotebookDialog.inspecting
+                running:visible
+                Accessible.name:qsTr("Counting the notebook's contents…")
+            }
+            C.Label {
+                objectName:"trashNotebookCounts"
+                Layout.fillWidth:true
+                visible:!trashNotebookDialog.inspecting && !trashNotebookDialog.blockedReason
+                text:trashNotebookDialog.bodyText
+                textFormat:Text.PlainText
+                wrapMode:Text.Wrap
+                activeFocusOnTab:true
+                Accessible.role:Accessible.StaticText
+                Accessible.name:text
+            }
+            K.InlineMessage {
+                objectName:"trashNotebookBlocked"
+                Layout.fillWidth:true
+                visible:!!trashNotebookDialog.blockedReason
+                text:trashNotebookDialog.blockedReason
+                type:K.MessageType.Warning
+            }
+        }
+        footer:C.DialogButtonBox {
+            C.Button {
+                id:trashNotebookConfirm
+                objectName:"trashNotebookConfirm"
+                text:qsTr("Move to Trash")
+                icon.name:win.themedIcon("user-trash")
+                enabled:!trashNotebookDialog.inspecting && !trashNotebookDialog.blockedReason && win.canTrash && !win.pending
+                Accessible.name:text
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.DestructiveRole
+            }
+            C.Button {
+                id:trashNotebookCancel
+                objectName:"trashNotebookCancel"
+                text:qsTr("Cancel")
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.RejectRole
+            }
+        }
+    }
     C.Dialog {
         id:discard;modal:true;anchors.centerIn:parent;title:qsTr("Discard this draft?")
         standardButtons:C.Dialog.Discard|C.Dialog.Cancel
         onDiscarded:{
-            const exitApp=win.quitting, leave=win.disconnecting
+            const exitApp=win.quitting, leave=win.disconnecting, trashed=win.trashingNote
             win.discardDraft();close()
             if(exitApp)win.close()
             else if(leave)win.disconnectLibrary()
+            else if(trashed)win.trashNote(trashed)
         }
         onClosed:{
-            win.quitting=false;win.disconnecting=false
+            win.quitting=false;win.disconnecting=false;win.trashingNote=null
             // Closing the dialog returns focus to the hidden editor, so move it again.
             if(!win.editing)win.restoreFocus("reader")
         }
