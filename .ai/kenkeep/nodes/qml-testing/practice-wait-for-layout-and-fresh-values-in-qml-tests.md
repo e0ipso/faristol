@@ -25,6 +25,8 @@ Window polish can finish while an asynchronous `Loader` is still building a virt
 
 When a dialog queues focus restoration, wait for the restored item's `activeFocus` before focusing the next control and sending a key press and release with `keyClick`. In `tests/tst_cover_override.qml`, the test waits for the sidebar to regain focus after the cover picker closes, then focuses the gear and sends Space. This keeps the queued restore from taking focus during the key activation.
 
+`keyClick` and a `tryVerify` that is already true do not run calls queued with `Qt.callLater`. When the restore has no fixed target, as after `win.home()`, queue a flag with `Qt.callLater` right after the call and wait for it: queued calls run in order, so the flag is set after the restore. See `goHome` in `tests/tst_trash.qml`. Also wait for a closing dialog's `visible` to become false, not only for the state it changes: while its exit transition runs, `focusTarget` skips the restore, and when it ends the dialog gives the focus back to the window.
+
 <!-- kk:related:start -->
 # Related
 

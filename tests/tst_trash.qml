@@ -594,6 +594,16 @@ TestCase {
         mouseClick(item)
         tryCompare(menu, "visible", false)
     }
+    // Opens the shelf and waits until home() has restored the focus. home() queues the restore
+    // with Qt.callLater (restoreFocus), and keyClick does not run queued calls, so without this the
+    // restore can run after the next key press and take the focus from the menu that it opened.
+    // Calls queued with Qt.callLater run in order, so the flag is set after the restore.
+    function goHome() {
+        let restored = false
+        win.home()
+        Qt.callLater(() => restored = true)
+        tryVerify(() => restored && win.onShelf)
+    }
     // The shelf cover of the notebook `id`, focused.
     function focusCover(id) {
         tryVerify(() => win.onShelf && win.shelfRows.indexOf(id) >= 0)
@@ -842,7 +852,7 @@ TestCase {
         tryCompare(d, "visible", false)
         tryVerify(() => tree.navigationFocus)
 
-        win.home()
+        goHome()
         focusCover(travel)
         keyClick(Qt.Key_Delete)
         tryCompare(d, "opened", true)
@@ -876,10 +886,12 @@ TestCase {
         tryCompare(discard, "visible", true)
         discard.discarded()
         tryCompare(win, "editing", false)
+        // The dialog gives the focus back to the window when its exit transition ends, so it
+        // must be closed before the next control takes the focus.
+        tryCompare(discard, "visible", false)
         compare(deletedTime(path, packing), 0)
 
-        win.home()
-        tryVerify(() => win.onShelf)
+        goHome()
         const field = control("searchField")
         tryVerify(() => field.visible && field.enabled)
         field.forceActiveFocus(Qt.TabFocusReason)
@@ -891,7 +903,7 @@ TestCase {
         tryCompare(field, "text", "a")
         win.closeSearch()
 
-        win.home()
+        goHome()
         const cover = focusCover(travel)
         keyClick(Qt.Key_Menu)
         const menu = windowObject("coverMenu")
