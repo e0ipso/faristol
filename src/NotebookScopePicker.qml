@@ -9,7 +9,8 @@ import "NotebookTreeRows.js" as NotebookTreeRows
 // Chooses the notebook scope of an API grant or an MCP consent as a tree. A scope includes the
 // subnotebooks of the chosen notebook, so the picker highlights them, and a label below the tree
 // shows the full path of the choice. Only the top level shows at first; the picker expands the
-// parents of the chosen notebook.
+// parents of the chosen notebook. The Move dialog chooses one notebook, so it turns the subtree
+// highlight off (showCovered) and gives the tree its own name (accessibleName).
 FocusScope {
     id: picker
 
@@ -23,6 +24,11 @@ FocusScope {
     property string selectedId: "-"
     // The notebooks that show their children.
     property var expandedIds: new Set()
+    // The name of the tree for assistive technology.
+    property string accessibleName: qsTr("Notebook scope")
+    // Highlights the subnotebooks of the choice as inside it. Off, the choice is one notebook and
+    // nothing is covered.
+    property bool showCovered: true
 
     // {id, label, depth, parent, path} for each notebook, in tree order.
     readonly property var treeRows: (notebooks ?? []).map(row => ({
@@ -56,7 +62,7 @@ FocusScope {
     // notebook, or every notebook when "All notebooks" is chosen.
     readonly property var coveredIds: {
         const covered = new Set()
-        if (currentIndex < 0)
+        if (!showCovered || currentIndex < 0)
             return covered
         if (selectedId === "") {
             for (const row of treeRows)
@@ -72,7 +78,7 @@ FocusScope {
     implicitWidth: layout.implicitWidth
     implicitHeight: layout.implicitHeight
     // The list carries the name for assistive technology; the scope only passes focus to it.
-    Accessible.name: qsTr("Notebook scope")
+    Accessible.name: accessibleName
     Accessible.ignored: true
 
     onSelectedIdChanged: reveal(rowsById)
