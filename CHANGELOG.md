@@ -1,3 +1,10 @@
+## [0.7.0](https://github.com/e0ipso/faristol/compare/v0.6.0...v0.7.0) (2026-12-07)
+
+### Features
+
+* **api:** advertise write scopes and share the REST write core ([f6fa941](https://github.com/e0ipso/faristol/commit/f6fa9418a3078181bf8f57e09e0964510d2fa7ea)), closes [#21](https://github.com/e0ipso/faristol/issues/21)
+* **mcp:** add scope-filtered write tools for registered clients ([8a2ed4e](https://github.com/e0ipso/faristol/commit/8a2ed4ec023f32a0dbcb1377d9621ecdbf2a79a6)), closes [#21](https://github.com/e0ipso/faristol/issues/21)
+
 ## [0.6.0](https://github.com/e0ipso/faristol/compare/v0.5.0...v0.6.0) (2026-12-07)
 
 ### Features
