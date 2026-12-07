@@ -59,6 +59,7 @@ qt_add_qml_module(faristol-markdown
     VERSION 1.0
     OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/com/canpicasoft/faristol/markdown"
     SOURCES
+        CodeHighlighting.cpp CodeHighlighting.h
         MarkdownDocument.cpp MarkdownDocument.h
         MarkdownFile.cpp MarkdownFile.h
         MarkdownImport.h
