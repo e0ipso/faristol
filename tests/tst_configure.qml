@@ -384,6 +384,32 @@ TestCase {
         compare(api.Accessible.description, "")
     }
 
+    // Closing Configure Faristol queues a focus restore. A control that takes the focus before
+    // the restore runs keeps it, so a key press right after the close reaches that control.
+    function test_queuedFocusRestoreKeepsTakenFocus() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        openApiServerPage(host, apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        const dialog = windowObject("apiServerDialog")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+        const configure = configureDialog()
+        const indicator = apiControl(win.contentItem, "mcpServerIndicator")
+        // The dialog's own closed handler runs first and queues the restore.
+        const takeFocus = () => indicator.forceActiveFocus(Qt.TabFocusReason)
+        configure.closed.connect(takeFocus)
+        configure.close()
+        tryCompare(configure, "visible", false)
+        configure.closed.disconnect(takeFocus)
+        // Calls queued with Qt.callLater run in order, so the restore has run when this flag is set.
+        let queuedCallsDone = false
+        Qt.callLater(() => queuedCallsDone = true)
+        tryVerify(() => queuedCallsDone)
+        verify(indicator.activeFocus, String(win.activeFocusItem))
+        keyClick(Qt.Key_Space)
+        tryCompare(dialog, "opened", true)
+    }
+
     function test_statusBarHidesServerStateWithoutHost() {
         openWindow()
         verify(!findChild(win.contentItem, "apiServerIndicator").visible)
