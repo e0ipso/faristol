@@ -12,7 +12,7 @@ Recognise a notebook by its cover, follow the shelves into a project, or use **R
 
 [![Six patterned notebook covers beside a full-text search for “chrome”. The result opens a preview of Studio notes.](docs/media/faristol-shelf-search.webp)](docs/media/faristol-shelf-search.webp)
 
-Give a notebook a cover you’ll recognise. Right-click its card on the shelf, choose **Change cover…**, then **Import image…**. Pick a PNG, JPEG, or WebP to use it on the shelf.
+Give a notebook a cover you’ll recognise. Right-click its card on the shelf, choose **Change cover…**, then **Import image…**. Pick a PNG, JPEG, or WebP to use it on the shelf. To remove an imported image, point at it or select it in the picker and click its remove button, or press Delete. Notebooks that used it get their default cover again.
 
 | Choose artwork for Motion lab | Find it again by its cover |
 | --- | --- |

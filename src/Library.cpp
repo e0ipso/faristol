@@ -149,7 +149,7 @@ QStringList Library::importedCovers() const
     return covers;
 }
 
-QUrl Library::coverImageUrl(const QString &id) const
+QString Library::coverImagePath(const QString &id) const
 {
     if (!id.startsWith(u"image:") || coverDirectory.isEmpty())
         return {};
@@ -158,7 +158,23 @@ QUrl Library::coverImageUrl(const QString &id) const
     if (uuid.isNull() || name != uuid.toString(QUuid::WithoutBraces))
         return {};
     const QFileInfo file(QDir(coverDirectory).filePath(name + u".png"_s));
-    return file.isFile() && !file.isSymLink() ? QUrl::fromLocalFile(file.absoluteFilePath()) : QUrl();
+    return file.isFile() && !file.isSymLink() ? file.absoluteFilePath() : QString();
+}
+
+QUrl Library::coverImageUrl(const QString &id) const
+{
+    const auto path = coverImagePath(id);
+    return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
+}
+
+QString Library::removeCoverImage(const QString &id)
+{
+    const auto path = coverImagePath(id);
+    if (path.isEmpty())
+        return tr("This cover image is not in Faristol's cover folder.");
+    if (!QFile::remove(path))
+        return tr("Faristol could not remove the cover image.");
+    return {};
 }
 
 QVariantMap Library::importCoverImage(const QUrl &file)
