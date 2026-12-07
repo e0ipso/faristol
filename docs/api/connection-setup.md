@@ -15,7 +15,7 @@ Faristol serves its automation API over HTTPS while the desktop app is running a
 
    An MCP client on the LAN or a tailnet cannot use the Approve flow, because that flow works only on loopback addresses. It connects as a registered client with a token bound to `/mcp`. See [Registered clients on any address](README.md#registered-clients-on-any-address).
 
-3. Click **Start** and check that the status shows **API server running** and an HTTPS URL. Click **Export connection settings…** and save the JSON file. It contains the `url` of the running listener and its public PEM `certificate`. Give the export to the agent operator through a channel they can authenticate.
+3. Click **Start** and check that the status shows **API server running** and an HTTPS URL. The **API** and **MCP** indicators in the main window's status bar also show whether each server is on. Hover one to see its URL, or click it to open the API Server settings. Click **Export connection settings…** and save the JSON file. It contains the `url` of the running listener and its public PEM `certificate`. Give the export to the agent operator through a channel they can authenticate.
 
 In the Flatpak, use KDE's save dialog to export to a host file. Faristol keeps library consent, the TLS certificate and client registrations in app-private storage.
 

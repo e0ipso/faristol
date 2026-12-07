@@ -334,6 +334,62 @@ TestCase {
         compare(page.clients.length, 0)
     }
 
+    // The status bar shows the API server and MCP state, and each indicator opens the API
+    // Server settings (issue #22).
+    function test_statusBarShowsServerState() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const page = openApiServerPage(host, apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        const dialog = windowObject("apiServerDialog")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+        configureDialog().close()
+        tryCompare(configureDialog(), "visible", false)
+        const api = apiControl(win.contentItem, "apiServerIndicator")
+        const mcp = apiControl(win.contentItem, "mcpServerIndicator")
+        verify(api.visible)
+        verify(mcp.visible)
+        compare(api.text, "API")
+        compare(mcp.text, "MCP")
+        compare(api.Accessible.name, "API server off")
+        compare(mcp.Accessible.name, "MCP server off")
+        compare(api.C.ToolTip.text, "API server off")
+        compare(api.icon.name, "network-disconnect")
+
+        host.mcpEnabled = true
+        compare(mcp.Accessible.name, "MCP server off", "MCP needs the API server")
+        verify(host.start("127.0.0.1", 0))
+        compare(api.Accessible.name, "API server on")
+        compare(api.icon.name, "network-connect")
+        compare(api.C.ToolTip.text, "API server on: " + String(host.listeningUrl))
+        compare(api.Accessible.description, String(host.listeningUrl))
+        compare(mcp.Accessible.name, "MCP server on")
+        compare(mcp.C.ToolTip.text, "MCP server on: " + String(host.mcpUrl))
+        verify(String(host.mcpUrl).length > 0)
+        host.mcpEnabled = false
+        compare(mcp.Accessible.name, "MCP server off")
+        compare(mcp.icon.name, "network-disconnect")
+        compare(mcp.Accessible.description, "")
+
+        pressApiButton(win.contentItem, "mcpServerIndicator")
+        tryCompare(dialog, "opened", true)
+        verify(!configureDialog().visible, "the indicator opens the API Server settings directly")
+        compare(dialog.contentItem, page)
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+        tryCompare(mcp, "activeFocus", true)
+
+        host.stop()
+        compare(api.Accessible.name, "API server off")
+        compare(api.Accessible.description, "")
+    }
+
+    function test_statusBarHidesServerStateWithoutHost() {
+        openWindow()
+        verify(!findChild(win.contentItem, "apiServerIndicator").visible)
+        verify(!findChild(win.contentItem, "mcpServerIndicator").visible)
+    }
+
     // A configured address that is not loopback clears listeningOnLoopback. 192.0.2.1 is a
     // documentation address (RFC 5737), so the listener cannot bind it and nothing is exposed.
     function test_apiNonLoopbackAddressIsNotLoopback() {
