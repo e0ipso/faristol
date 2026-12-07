@@ -1,3 +1,10 @@
+## [0.9.0](https://github.com/e0ipso/faristol/compare/v0.8.1...v0.9.0) (2026-12-07)
+
+### Features
+
+* **mcp:** serve the authorization code flow for registered clients ([5aa5ea5](https://github.com/e0ipso/faristol/commit/5aa5ea5aaf40188fff6fd95083784c51f1429160))
+* **ui:** ask the owner to approve registered MCP clients ([a61f583](https://github.com/e0ipso/faristol/commit/a61f58355c2af314feb201053af9916f3ee580b3))
+
 ## [0.8.1](https://github.com/e0ipso/faristol/compare/v0.8.0...v0.8.1) (2026-12-07)
 
 ### Bug Fixes
