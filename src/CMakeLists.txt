@@ -139,6 +139,7 @@ qt_add_qml_module(faristol
         Breadcrumbs.qml
         ConfigurePage.qml
         ApiServerPage.qml
+        AboutPage.qml
         FirstRunPage.qml
         ImportWizard.qml
         Jacket.qml
