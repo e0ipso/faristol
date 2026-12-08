@@ -22,7 +22,29 @@ namespace
 {
 const auto lastExportKey = u"ApiServer/lastConnectionExport"_s;
 const auto mcpEnabledKey = u"ApiServer/mcpEnabled"_s;
+// The listener of the last successful start and whether the next launch starts it (issue #41).
+const auto addressKey = u"ApiServer/address"_s;
+const auto portKey = u"ApiServer/port"_s;
+const auto libraryKey = u"ApiServer/library"_s;
+const auto enabledKey = u"ApiServer/enabled"_s;
+const auto defaultAddress = u"127.0.0.1"_s;
+constexpr int defaultPort = 8443;
 constexpr qsizetype maxActivityEntries = 20;
+
+struct StoredListener {
+    QString host;
+    quint16 port = 0;
+};
+
+// The stored listener, or none when its keys are missing or the port is not valid.
+std::optional<StoredListener> storedListener(const QSettings &preferences)
+{
+    bool valid = false;
+    const auto port = preferences.value(portKey).toInt(&valid);
+    if (!preferences.contains(addressKey) || !valid || port < 0 || port > std::numeric_limits<quint16>::max())
+        return std::nullopt;
+    return StoredListener{preferences.value(addressKey).toString().trimmed(), static_cast<quint16>(port)};
+}
 
 bool isItemId(const QString &value)
 {
@@ -181,6 +203,15 @@ FaristolApiHost::FaristolApiHost(LibraryOperations &library, FaristolServerPaths
     , m_mcpEnabled(preferences.value(mcpEnabledKey, false).toBool())
 {
     m_listener.setMcpEnabled(m_mcpEnabled);
+    // startWithLastSettings() and the next start at launch use the stored listener. The selection
+    // and m_requestedAddress stay empty until a library is listed and a start is requested.
+    if (const auto listener = storedListener(preferences)) {
+        m_requestedHost = listener->host;
+        m_requestedPort = listener->port;
+        m_startRequested = true;
+        if (preferences.value(enabledKey, false).toBool())
+            m_autoStartIdentity = QByteArray::fromHex(preferences.value(libraryKey).toString().toLatin1());
+    }
     m_mcpConsentTimer.setSingleShot(true);
     connect(&m_mcpConsentTimer, &QTimer::timeout, this, [this] {
         finishMcpConsent();
@@ -188,6 +219,8 @@ FaristolApiHost::FaristolApiHost(LibraryOperations &library, FaristolServerPaths
     connect(&library, &LibraryOperations::sourceChanged, this, &FaristolApiHost::checkLibrary);
     connect(&library, &LibraryOperations::libraryReady, this, &FaristolApiHost::checkLibrary);
     connect(&library, &LibraryOperations::libraryListed, this, &FaristolApiHost::checkLibrary);
+    // After checkLibrary, so the selection already matches the listed library.
+    connect(&library, &LibraryOperations::libraryListed, this, &FaristolApiHost::startStoredListener);
     connect(library.notebooks(), &LibraryModel::revisionChanged, this, &FaristolApiHost::notebooksChanged);
 }
 
@@ -204,6 +237,18 @@ QUrl FaristolApiHost::listeningUrl() const
 bool FaristolApiHost::listeningOnLoopback() const
 {
     return m_requestedAddress.isNull() || m_requestedAddress.isLoopback();
+}
+
+QString FaristolApiHost::storedAddress() const
+{
+    const auto listener = storedListener(m_preferences);
+    return listener && !listener->host.isEmpty() ? listener->host : defaultAddress;
+}
+
+int FaristolApiHost::storedPort() const
+{
+    const auto listener = storedListener(m_preferences);
+    return listener ? listener->port : defaultPort;
 }
 
 bool FaristolApiHost::mcpEnabled() const
@@ -371,7 +416,9 @@ void FaristolApiHost::checkLibrary()
 {
     if (!m_selectedIdentity.isEmpty() && !librarySelected()) {
         m_selectedIdentity.clear();
-        stop();
+        // A library switch is not the user's stop, so the next launch still starts the server.
+        stopServer();
+        Q_EMIT statusChanged();
         Q_EMIT clientsChanged();
     }
     Q_EMIT libraryChanged();
@@ -446,6 +493,7 @@ bool FaristolApiHost::start(const QString &address, int port)
     }
 
     if (running()) {
+        rememberListener();
         const auto previous = m_preferences.value(lastExportKey).toMap();
         if (!previous.isEmpty()) {
             const auto current = m_listener.connectionSettings();
@@ -477,13 +525,70 @@ bool FaristolApiHost::startWithLastSettings()
     return start(m_requestedHost, m_requestedPort);
 }
 
+// Runs once per launch, when the first library is listed. A start that the checks refuse or that
+// fails writes no settings and leaves the reason in errorString (issue #41).
+void FaristolApiHost::startStoredListener()
+{
+    if (m_autoStartIdentity.isEmpty() || !m_library.apiMetadataReady())
+        return;
+    // Api lists the Web Clipper library again after each reload. Only the first listing decides.
+    const auto identity = std::exchange(m_autoStartIdentity, {});
+    if (activeLibraryIdentity() != identity) {
+        m_error =
+            tr("The API server did not start because the library that it served is not open. "
+               "To serve this library, select it and start the server.");
+    } else {
+        selectCurrentLibrary();
+        // Bind only an address that the user chose and that this computer still has.
+        if (m_requestedHost.isEmpty() || localAddresses().contains(m_requestedHost)) {
+            start(m_requestedHost, m_requestedPort);
+            return;
+        }
+        m_error = tr("The API server did not start because %1 is not an address of this computer now. "
+                     "Select a listen address and start the server.")
+                      .arg(m_requestedHost);
+    }
+    Q_EMIT statusChanged();
+}
+
+// Called only after a successful start. The next launch starts the same listener for the same library.
+void FaristolApiHost::rememberListener()
+{
+    m_preferences.setValue(addressKey, m_requestedHost);
+    m_preferences.setValue(portKey, static_cast<int>(m_requestedPort));
+    m_preferences.setValue(libraryKey, QString::fromLatin1(m_selectedIdentity.toHex()));
+    m_preferences.setValue(enabledKey, true);
+    saveListenerSettings();
+}
+
+void FaristolApiHost::saveListenerSettings()
+{
+    m_preferences.sync();
+    if (m_preferences.status() != QSettings::NoError)
+        m_error = tr("Could not save the API server settings. Check that Faristol's settings are writable.");
+}
+
 void FaristolApiHost::stop()
+{
+    stopServer();
+    m_preferences.setValue(enabledKey, false);
+    saveListenerSettings();
+    Q_EMIT statusChanged();
+}
+
+void FaristolApiHost::stopForQuit()
+{
+    stopServer();
+    Q_EMIT statusChanged();
+}
+
+// Stops the server and writes no settings.
+void FaristolApiHost::stopServer()
 {
     m_server.stop();
     finishMcpConsent();
     m_error.clear();
     m_refresh.clear();
-    Q_EMIT statusChanged();
 }
 
 QString FaristolApiHost::exportConnectionSettings()

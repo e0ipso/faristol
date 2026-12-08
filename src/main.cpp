@@ -102,7 +102,8 @@ int main(int argc, char **argv)
     Library library(&service);
     QSettings preferences;
     FaristolApiHost apiServer(library, apiServerPaths(), preferences);
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &apiServer, &FaristolApiHost::stop);
+    // Quitting is not the user's stop. The next launch starts a server that was running (issue #41).
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &apiServer, &FaristolApiHost::stopForQuit);
     AboutInfo aboutInfo;
     // Background mode and the status icon (issue #40). Main reads it when it closes.
     DesktopShell desktopShell(preferences, &apiServer);

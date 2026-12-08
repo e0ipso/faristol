@@ -41,15 +41,20 @@ FaristolServerPaths statePaths(const QDir &fixture)
     return {fixture.filePath(u"api/clients.json"_s), fixture.filePath(u"api/certificate.pem"_s), fixture.filePath(u"api/private-key.pem"_s)};
 }
 
+// Opens the fixture folder `directory` and waits until it is listed. Nothing selects it.
+bool openFixtureLibrary(const QDir &fixture, const QString &directory, SyncFolderSource &source, LibraryOperations &library)
+{
+    if (!fixture.mkpath(directory))
+        return false;
+    source.open(fixture.filePath(directory), false);
+    return QTest::qWaitFor([&library] {
+        return library.apiMetadataReady();
+    });
+}
+
 bool selectFixtureLibrary(const QDir &fixture, SyncFolderSource &source, LibraryOperations &library, FaristolApiHost &host)
 {
-    if (!fixture.mkpath(u"library"_s))
-        return false;
-    source.open(fixture.filePath(u"library"_s), false);
-    return QTest::qWaitFor([&library] {
-               return library.apiMetadataReady();
-           })
-        && host.selectCurrentLibrary();
+    return openFixtureLibrary(fixture, u"library"_s, source, library) && host.selectCurrentLibrary();
 }
 
 QJsonObject connectionSettings(FaristolApiHost &host)
@@ -76,6 +81,24 @@ QByteArray readFile(const QString &path)
 {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// The trimmed lines of a settings file as QSettings wrote it to disk.
+QByteArrayList fileLines(const QString &path)
+{
+    QByteArrayList lines;
+    for (const auto &line : readFile(path).split('\n'))
+        lines.append(line.trimmed());
+    return lines;
+}
+
+// A loopback port that is free now.
+int freeLoopbackPort()
+{
+    QTcpServer spare;
+    if (!spare.listen(QHostAddress::LocalHost))
+        return 0;
+    return spare.serverPort();
 }
 
 void verifyHttps(const QJsonObject &connection, const QSslCertificate &trust, bool accepted = true)
@@ -311,6 +334,9 @@ private Q_SLOTS:
     void startWithLastSettings_data();
     void startWithLastSettings();
     void startWithLastSettingsRetriesAnInvalidAddress();
+    void relaunchRestoresTheServer();
+    void relaunchRefusals_data();
+    void relaunchRefusals();
     void scopedCredentialLifecycle();
     void grantsStayWithSelectedLibrary();
     void notebookRowsShowTheTree();
@@ -618,6 +644,166 @@ void FaristolApiServerTest::startWithLastSettingsRetriesAnInvalidAddress()
         QVERIFY(!server.running());
         QCOMPARE(server.errorString(), error);
         QVERIFY(server.listeningOnLoopback());
+    }
+    QVERIFY(fixture.remove());
+}
+
+// A server that the user started runs again after a relaunch on the same library. Quitting and a
+// library switch keep that setting, and only the user's stop turns it off (issue #41).
+void FaristolApiServerTest::relaunchRestoresTheServer()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto settingsFile = root.filePath(u"settings.ini"_s);
+    const auto port = freeLoopbackPort();
+    QVERIFY(port > 0);
+    QVERIFY(port != 8443);
+    QByteArray stored;
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QCOMPARE(server.storedAddress(), u"127.0.0.1"_s);
+        QCOMPARE(server.storedPort(), 8443);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+        QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
+        QCOMPARE(server.storedAddress(), u"127.0.0.1"_s);
+        QCOMPARE(server.storedPort(), port);
+        const auto lines = fileLines(settingsFile);
+        QVERIFY(lines.contains("[ApiServer]"));
+        QVERIFY(lines.contains("address=127.0.0.1"));
+        QVERIFY(lines.contains("port=" + QByteArray::number(port)));
+        QVERIFY(lines.contains("library=" + source.mutationIdentity().toHex()));
+        QVERIFY(lines.contains("enabled=true"));
+
+        // A start that fails writes nothing, so the next launch still uses the stored listener.
+        stored = readFile(settingsFile);
+        QVERIFY(!server.start(u"invalid-address"_s, 0));
+        QVERIFY(!server.running());
+        QCOMPARE(readFile(settingsFile), stored);
+        server.stopForQuit();
+        QCOMPARE(readFile(settingsFile), stored);
+    }
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QVERIFY(!server.running());
+        QVERIFY(server.listeningOnLoopback());
+        QVERIFY(openFixtureLibrary(root, u"library"_s, source, library));
+        QVERIFY2(server.running(), qPrintable(server.errorString()));
+        QCOMPARE(server.listeningUrl().host(), u"127.0.0.1"_s);
+        QCOMPARE(server.listeningUrl().port(), port);
+        QCOMPARE(server.selectedLibrary(), server.currentLibrary());
+        QCOMPARE(readFile(settingsFile), stored);
+
+        // A library switch stops the server and writes nothing. Only the first listing starts the
+        // server, so the stored library listed again leaves it stopped.
+        QVERIFY(openFixtureLibrary(root, u"other-library"_s, source, library));
+        QVERIFY(!server.running());
+        QVERIFY(openFixtureLibrary(root, u"library"_s, source, library));
+        QVERIFY(!server.running());
+        QCOMPARE(readFile(settingsFile), stored);
+
+        QVERIFY(server.selectCurrentLibrary());
+        QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
+        server.stop();
+        QVERIFY(!server.running());
+        QVERIFY(fileLines(settingsFile).contains("enabled=false"));
+    }
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QVERIFY(openFixtureLibrary(root, u"library"_s, source, library));
+        QVERIFY(!server.running());
+        QVERIFY(server.errorString().isEmpty());
+        QVERIFY(server.selectedLibrary().isEmpty());
+        // The status icon's Start uses the stored listener.
+        QCOMPARE(server.storedPort(), port);
+        QVERIFY(server.selectCurrentLibrary());
+        QVERIFY2(server.startWithLastSettings(), qPrintable(server.errorString()));
+        QCOMPARE(server.listeningUrl().host(), u"127.0.0.1"_s);
+        QCOMPARE(server.listeningUrl().port(), port);
+        server.stopForQuit();
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::relaunchRefusals_data()
+{
+    QTest::addColumn<QString>("library");
+    QTest::addColumn<QString>("address");
+    QTest::addColumn<bool>("portInUse");
+    QTest::addColumn<QString>("reason");
+    QTest::newRow("other library") << u"other-library"_s << QString() << false << u"library that it served is not open"_s;
+    QTest::newRow("address not local") << u"library"_s << u"192.0.2.1"_s << false << u"192.0.2.1 is not an address of this computer"_s;
+    QTest::newRow("port in use") << u"library"_s << QString() << true << u"Choose a different port"_s;
+}
+
+// A relaunch on another library, with a stored address that this computer no longer has, or with
+// the stored port in use leaves the server stopped. errorString gives the reason, the settings
+// file does not change, and a later listing does not try again (issue #41).
+void FaristolApiServerTest::relaunchRefusals()
+{
+    QFETCH(QString, library);
+    QFETCH(QString, address);
+    QFETCH(bool, portInUse);
+    QFETCH(QString, reason);
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto settingsFile = root.filePath(u"settings.ini"_s);
+    const auto port = freeLoopbackPort();
+    QVERIFY(port > 0);
+    {
+        SyncFolderSource source;
+        LibraryOperations operations(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(operations, statePaths(root), settings);
+        QVERIFY(selectFixtureLibrary(root, source, operations, server));
+        QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
+        server.stopForQuit();
+        // The stored address belonged to a network that this computer has left.
+        if (!address.isEmpty()) {
+            QVERIFY(!server.localAddresses().contains(address));
+            settings.setValue(u"ApiServer/address"_s, address);
+            settings.sync();
+            QCOMPARE(settings.status(), QSettings::NoError);
+        }
+    }
+    const auto stored = readFile(settingsFile);
+    QVERIFY(fileLines(settingsFile).contains("enabled=true"));
+
+    QTcpServer occupant;
+    if (portInUse)
+        QVERIFY(occupant.listen(QHostAddress::LocalHost, port));
+    {
+        SyncFolderSource source;
+        LibraryOperations operations(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(operations, statePaths(root), settings);
+        QVERIFY(openFixtureLibrary(root, library, source, operations));
+        QVERIFY(!server.running());
+        QVERIFY2(server.errorString().contains(reason), qPrintable(server.errorString()));
+        // On the stored library, only Start is left for the user to do.
+        QCOMPARE(server.selectedLibrary().isEmpty(), library != u"library"_s);
+        QCOMPARE(readFile(settingsFile), stored);
+
+        // The port is free and the stored library is listed again. The server still stays stopped.
+        occupant.close();
+        if (library == u"library"_s)
+            QVERIFY(openFixtureLibrary(root, u"other-library"_s, source, operations));
+        QVERIFY(openFixtureLibrary(root, u"library"_s, source, operations));
+        QVERIFY(!server.running());
+        QCOMPARE(readFile(settingsFile), stored);
     }
     QVERIFY(fixture.remove());
 }
