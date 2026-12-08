@@ -109,7 +109,7 @@ C.Page {
                                 }
                                 C.Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("© Can Picasoft")
+                                    text: qsTr("© Can Picasoft S.L.")
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
                                 }
