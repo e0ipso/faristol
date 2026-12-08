@@ -8,6 +8,9 @@
 #include "FlatpakTheme.h"
 #endif
 #include <QApplication>
+#ifdef FARISTOL_SINGLE_INSTANCE
+#include <KDBusService>
+#endif
 #ifdef FARISTOL_DBUS
 #include <QDBusConnection>
 #endif
@@ -89,6 +92,12 @@ int main(int argc, char **argv)
     if (QQuickStyle::name().isEmpty())
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
 #endif
+#ifdef FARISTOL_SINGLE_INSTANCE
+    // One Faristol per session (issue #40). A second launch asks the running one to show its
+    // window and exits here, before it opens the library or the API port. Without a session bus,
+    // the app keeps running with no single-instance check.
+    KDBusService singleInstance(KDBusService::Unique | KDBusService::NoExitOnFailure);
+#endif
     Api service;
     Library library(&service);
     QSettings preferences;
@@ -97,6 +106,9 @@ int main(int argc, char **argv)
     AboutInfo aboutInfo;
     // Background mode and the status icon (issue #40). Main reads it when it closes.
     DesktopShell desktopShell(preferences, &apiServer);
+#ifdef FARISTOL_SINGLE_INSTANCE
+    QObject::connect(&singleInstance, &KDBusService::activateRequested, &desktopShell, &DesktopShell::showWindow);
+#endif
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"library"_s, &library);
     engine.rootContext()->setContextProperty(u"apiServer"_s, &apiServer);

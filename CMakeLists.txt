@@ -44,6 +44,11 @@ function(faristol_link_dbus target)
     endif()
 endfunction()
 find_package(KF6Kirigami 6.0 REQUIRED)
+# KDBusService keeps one Faristol per session on Linux: a relaunch raises the running app (issue #40).
+# macOS gets single instance from Launch Services.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(KF6DBusAddons 6.0 REQUIRED)
+endif()
 find_package(KF6SyntaxHighlighting 6.0 REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 # The settings and form dialogs use the kirigami-addons FormCard QML module. Only its run-time

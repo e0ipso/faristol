@@ -120,6 +120,11 @@ target_link_libraries(faristol PRIVATE
     Qt6::Widgets Qt6::Quick Qt6::QuickControls2 KF6::Kirigami faristol-desktop-library faristol-markdownplugin
 )
 faristol_link_dbus(faristol)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # A relaunch raises the running app instead of starting another one (issue #40).
+    target_link_libraries(faristol PRIVATE KF6::DBusAddons)
+    target_compile_definitions(faristol PRIVATE FARISTOL_SINGLE_INSTANCE)
+endif()
 option(FARISTOL_FLATPAK_THEME "Use the KDE Settings portal for live theme updates in Flatpak" OFF)
 if(FARISTOL_FLATPAK_THEME)
     find_package(KF6ColorScheme REQUIRED)
