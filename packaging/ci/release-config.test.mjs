@@ -99,7 +99,8 @@ describe('CI release jobs', () => {
     assert.match(restore.with.key, /^craft-macos-arm64-\$\{\{ hashFiles\('packaging\/macos\/CraftSettings\.ini', 'packaging\/macos\/craft-packages\.txt'/);
     assert.equal(save.with.key, `\${{ steps.${restore.id}.outputs.cache-primary-key }}`);
     assert.equal(save.with.path, restore.with.path);
-    assert.equal(save.if, `steps.${restore.id}.outputs.cache-hit != 'true'`);
+    // Only main pushes save it; pull requests read main's copy instead of each storing one.
+    assert.equal(save.if, `steps.${restore.id}.outputs.cache-hit != 'true' && github.event_name == 'push'`);
     // The Craft root is saved right after Craft is set up, so a failed build still keeps a cold setup.
     const index = step => macos.steps.indexOf(step);
     assert.equal(index(save), index(macos.steps.find(step => /packaging\/macos\/craft\.sh/.test(step.run ?? ''))) + 1);
