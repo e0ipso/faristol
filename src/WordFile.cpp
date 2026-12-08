@@ -159,7 +159,9 @@ void WordFile::convert(const QUrl &url)
         return;
     }
     // pandoc writes the images into a folder that only this user can read, named in the links.
-    media = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/faristol-word-XXXXXX"_s);
+    // The folder is under the canonical temporary folder, as the image URLs are canonical paths
+    // (collectImages): on macOS $TMPDIR is under /var, a symbolic link to /private/var.
+    media = std::make_unique<QTemporaryDir>(QDir(QDir::tempPath()).canonicalPath() + u"/faristol-word-XXXXXX"_s);
     if (!media->isValid()) {
         media.reset();
         finish(refused(fileName, tr("Faristol could not make a temporary folder for this document's images.")));

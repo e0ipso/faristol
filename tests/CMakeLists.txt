@@ -46,7 +46,8 @@ qt_add_executable(faristol-connected-tests connectedtest.cpp)
 faristol_add_sample_attachments(faristol-connected-tests)
 target_compile_definitions(faristol-connected-tests PRIVATE FARISTOL_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments"
     FARISTOL_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word")
-target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Widgets Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Sql
+    faristol-desktop-library faristol-markdownplugin)
 faristol_link_dbus(faristol-connected-tests)
 # On macOS, watchSyncCreations reads file events from FSEvents, part of CoreServices.
 if(APPLE)

@@ -56,12 +56,13 @@ TestCase {
                 updated_time: 1716897780000 - 1000 * ++sampleNoteCount, markup_language: 1}
     }
 
-    function openSample() {
+    // `properties` adds window properties, such as a font.
+    function openSample(properties = {}) {
         const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
         const extraNotes = [sampleNote("publishing", "Publishing checklist", publishingBody)]
         for (let index = 0; index < titleMatchCount; ++index)
             extraNotes.push(sampleNote("run-sheet-" + index, "Premiere run sheet " + (index + 1), "Check the run sheet."))
-        openWindow({fixtureBooks: books, fixtureNotes: extraNotes.concat(Sample.notes())})
+        openWindow(Object.assign({fixtureBooks: books, fixtureNotes: extraNotes.concat(Sample.notes())}, properties))
     }
 
     function openWindow(properties) {
@@ -673,7 +674,9 @@ TestCase {
         tryCompare(win, "searchActive", false)
         tryVerify(() => win.current?.id === "fenced")
         const reader = sectionStyle(control("readerScroll"))
-        verify(visibleItems(control("readerScroll"), item => item.text === "Copy code").length === 1,
+        // Fusion's tool button has a label item with the button's text, so only buttons count.
+        verify(visibleItems(control("readerScroll"), item => item.text === "Copy code"
+                            && typeof item.clicked === "function").length === 1,
                "The reader keeps its Copy action")
         compare(JSON.stringify(preview), JSON.stringify(reader), "The preview draws sections as the reader does")
     }
@@ -812,7 +815,10 @@ TestCase {
     // and the status says so (JOPL-0209).
     function test_titlesOnlyUntilTheIndexIsReady() {
         verify(fixture.lockSearchIndex(true))
-        openSample()
+        // The status must need two lines beside the preview. The split width is in grid units,
+        // which follow the platform font, and the status text fits in one line there with a
+        // narrow platform font (macOS). A 16 pt window font makes the text wider than that line.
+        openSample({font: Qt.font({pointSize: 16})})
         compare(lib.searchIndex.ready, false)
         const splitWidth = Math.ceil(48 * K.Units.gridUnit)
         win.width = splitWidth - 1

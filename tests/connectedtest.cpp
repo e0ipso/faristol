@@ -23,6 +23,7 @@
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QMap>
 #include <QMetaEnum>
 #include <QMimeData>
@@ -31,6 +32,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSemaphore>
@@ -93,6 +95,14 @@ void recordAnnouncement(QAccessibleEvent *event)
     }
     if (previousAccessibilityHandler)
         previousAccessibilityHandler(event);
+}
+
+// The QTemporaryDir template of a directory in the canonical temporary folder. Faristol names a
+// sync folder library by its canonical path, and on macOS $TMPDIR is under /var, a symbolic link
+// to /private/var, so the sync folders that tests compare with that path are made here.
+QString canonicalTemporaryTemplate()
+{
+    return QDir(QDir::tempPath()).canonicalPath() + u'/' + QCoreApplication::applicationName() + u"-XXXXXX"_s;
 }
 
 #ifdef Q_OS_MACOS
@@ -263,6 +273,8 @@ class ConnectedFixture : public QObject
     Q_PROPERTY(int heldSearchCount READ heldSearchCount)
     Q_PROPERTY(int abortedSearches MEMBER abortedSearches)
     Q_PROPERTY(QString wordFolder READ wordFolder CONSTANT)
+    Q_PROPERTY(bool mnemonicsEnabled READ mnemonicsEnabled CONSTANT)
+    Q_PROPERTY(QString controlsStyle READ controlsStyle CONSTANT)
 
 public:
     ConnectedFixture()
@@ -749,6 +761,28 @@ public:
             return true;
         }
         return false;
+    }
+
+    // The text that the platform shows for a portable key sequence such as "Ctrl+J". On macOS, Ctrl
+    // in a portable sequence is the Command key, so the text is "⌘J" there.
+    Q_INVOKABLE static QString nativeShortcut(const QString &portable)
+    {
+        return QKeySequence(portable, QKeySequence::PortableText).toString(QKeySequence::NativeText);
+    }
+
+    // Whether Alt with the marked letter of a button's text presses the button. Qt turns these
+    // mnemonics off on macOS, which has none.
+    static bool mnemonicsEnabled()
+    {
+        return !QKeySequence::mnemonic(u"&A"_s).isEmpty();
+    }
+
+    // The Qt Quick Controls style of the test run, which tests/CMakeLists.txt sets per platform.
+    // Only the KDE desktop style (org.kde.desktop) gives a dialog a close button in its title bar
+    // and draws the frame that Kirigami.StyleHints.showFramedBackground asks for.
+    static QString controlsStyle()
+    {
+        return QQuickStyle::name();
     }
 
     // The disposable settings store that connectedtest.cpp points QSettings at.
@@ -1784,7 +1818,7 @@ private:
     bool commitWrite = true;
     bool denyDetails = false;
     QString handoff;
-    QTemporaryDir syncFolders;
+    QTemporaryDir syncFolders{canonicalTemporaryTemplate()};
     QHash<QString, QVariantMap> apiResults;
     QTemporaryDir emptyBin;
     const QByteArray originalPath = qgetenv("PATH");
@@ -1913,7 +1947,13 @@ public Q_SLOTS:
         this->engine = engine;
         if (!settingsDir.isValid())
             qFatal("Could not create disposable Faristol settings");
-        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
+#ifdef Q_OS_MACOS
+        // The native format on macOS is CFPreferences, which ignores setPath: every test process
+        // would share the user's preferences domain, and read the global domain's keys as
+        // fallbacks. INI files in settingsDir keep each process's settings disposable and its own.
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+#endif
+        QSettings::setPath(QSettings::defaultFormat(), QSettings::UserScope, settingsDir.path());
         QDesktopServices::setUrlHandler(u"joplin"_s, this, "openNote");
         // Web links record the URL in the fixture instead of starting a browser.
         QDesktopServices::setUrlHandler(u"https"_s, this, "openNote");

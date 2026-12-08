@@ -1267,7 +1267,7 @@ TestCase {
 
         // The tooltip follows the shortcut's sequence.
         shortcutNamed("searchShortcut").sequence = "Ctrl+J"
-        verify(search.Controls.ToolTip.text.includes("Ctrl+J"), search.Controls.ToolTip.text)
+        verify(search.Controls.ToolTip.text.includes(fixture.nativeShortcut("Ctrl+J")), search.Controls.ToolTip.text)
 
         keyClick(Qt.Key_F2)
         tryCompare(win, "editing", true)

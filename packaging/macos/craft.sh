@@ -14,12 +14,15 @@
 # 2. Craft checks out its blueprints at the revision there.
 # 3. Craft installs each blueprint in packaging/macos/craft-packages.txt with its dependencies.
 #    It skips the packages that are installed at the same version.
-# 4. check_qt fails when the installed Qt is older than 6.10.
-# 5. The downloaded archives are removed, so that a cache of the directory keeps only what is
+# 4. relink_leaf_names makes the libraries load each dependency that has a leaf install name
+#    through @rpath, so that Qt's FFmpeg media plugin loads.
+# 5. check_qt fails when the installed Qt is older than 6.10.
+# 6. The downloaded archives are removed, so that a cache of the directory keeps only what is
 #    installed.
 #
-# Needs git and Python 3.11 or later as python3. The Craft root has absolute paths in it, so it
-# works only at the path where it was set up.
+# Needs git, Python 3.11 or later as python3, and the Xcode command line tools (otool,
+# install_name_tool, codesign). The Craft root has absolute paths in it, so it works only at the
+# path where it was set up.
 #
 # Sourcing the script defines its functions and runs nothing.
 #
@@ -72,6 +75,40 @@ check_qt() {
     pass "Qt $version in $1"
 }
 
+# relink_leaf_names PREFIX: changes each install name in the dylibs of PREFIX that is a file name
+# without a directory, and names a library in PREFIX/lib, to @rpath/<name>. Craft's libvpx has the
+# install name libvpx.12.dylib, and FFmpeg's libraries load it by that name. dyld looks for such a
+# name only in the working directory and in /usr/local/lib and /usr/lib, so Qt's FFmpeg media
+# plugin cannot load. Qt then uses its AVFoundation backend without a warning, which cannot play
+# WebM. Craft relocates only the install names that start with its build prefix. Every Craft binary
+# has PREFIX/lib as an rpath. A changed library is signed again ad hoc, as Apple silicon needs.
+# Running it again changes nothing.
+relink_leaf_names() {
+    local prefix=$1 file id dep changed count=0
+    while IFS= read -r -d '' file; do
+        changed=0
+        # otool -D prints the file name, then the install name of a library.
+        id=$(otool -D "$file" | sed -n 2p) || fail "cannot read the install name of $file"
+        if [ -n "$id" ] && [[ $id != */* ]]; then
+            install_name_tool -id "@rpath/$id" "$file" || fail "cannot change the install name of $file"
+            changed=1
+        fi
+        # otool -L prints the file name, then one line per install name: "<name> (compatibility ...)".
+        while IFS= read -r dep; do
+            if [[ $dep != */* ]] && [ -f "$prefix/lib/$dep" ]; then
+                install_name_tool -change "$dep" "@rpath/$dep" "$file" || fail "cannot change $dep in $file"
+                changed=1
+            fi
+        done < <(otool -L "$file" | sed -n -e '2,$s/^[[:space:]]*\(.*\) (compatibility.*$/\1/p')
+        if [ "$changed" -eq 1 ]; then
+            codesign --force --sign - "$file" >/dev/null 2>&1 || fail "cannot sign $file again"
+            echo "relinked: $file"
+            count=$((count + 1))
+        fi
+    done < <(find "$prefix/lib" "$prefix/plugins" -type f -name '*.dylib' -print0)
+    pass "$count libraries in $prefix load their leaf-name dependencies through @rpath"
+}
+
 # fetch_craftmaster DIR: checks out CraftMaster at the pinned commit in DIR.
 fetch_craftmaster() {
     local dir=$1
@@ -118,6 +155,7 @@ main() {
     # The same bootstrap as the KDE CI: Craft and its blueprints, without the virtual packages.
     craftmaster "$root" -c -i --options virtual.ignored=True --update craft || fail "cannot set up Craft and its blueprints"
     craftmaster "$root" -c "${packages[@]}" || fail "cannot install ${packages[*]}"
+    relink_leaf_names "$root/$target"
     check_qt "$root/$target"
     rm -rf -- "$root/downloads"
     pass "the Craft root $root/$target is ready"
