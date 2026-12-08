@@ -129,9 +129,11 @@ TestCase {
 
         const [folders, notes] = connectFixture()
         compare(folders.map(folder => folder.id), [folderId, otherFolderId])
-        compare(notes.map(note => note.id), [noteId, otherNoteId])
-        compare(notes[1].parent_id, otherFolderId)
-        compare(notes[1].body, undefined)
+        // The note pages load a few at a time, so the notes can arrive in either order.
+        compare(notes.map(note => note.id).sort(), [noteId, otherNoteId].sort())
+        const later = notes.find(note => note.id === otherNoteId)
+        compare(later.parent_id, otherFolderId)
+        compare(later.body, undefined)
         compare(requests("GET", "/folders").map(request => request.page), ["1", "2"])
         // The note pages load a few at a time, so at most one page past the last is asked for.
         const notePages = requests("GET", "/notes").map(request => request.page).sort()
