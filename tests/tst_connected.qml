@@ -40,9 +40,16 @@ TestCase {
         fixture.clearSearchIndexes()
     }
 
+    // A test that switches the editor to raw Markdown stores that mode. Put the editor and the
+    // stored mode back to formatted text, so later tests open the editor as they expect.
     function cleanup() {
-        if (win)
+        if (win) {
+            const body = findChild(win.contentItem, "draftBody")
+            if (body)
+                body.mode = "rich"
             win.destroy()
+        }
+        fixture.setSetting("Editor/mode", "rich")
     }
 
     function resetFixture(body, overrides = {}, omitted = [], forbidden = false, title = "Known title") {
@@ -1283,6 +1290,32 @@ TestCase {
         keyClick(Qt.Key_F2)
         tryCompare(body, "activeFocus", true)
         compare(body.text, "Original Markdown")
+
+        // Ctrl+Shift+M switches to raw Markdown and back while the editor or the format bar has
+        // the focus, and does nothing from the title field.
+        const modeKey = () => keyClick(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        modeKey()
+        verify(body.rawMode, "Ctrl+Shift+M in the editor shows raw Markdown")
+        tryCompare(findChild(body, "markdownSourceArea"), "activeFocus", true)
+        modeKey()
+        verify(!body.rawMode, "Ctrl+Shift+M in raw Markdown goes back to formatted text")
+        tryCompare(findChild(body, "markdownEditorArea"), "activeFocus", true)
+        const modeButton = findChild(win.contentItem, "markdownModeButton")
+        modeButton.forceActiveFocus()
+        tryCompare(modeButton, "activeFocus", true)
+        modeKey()
+        verify(body.rawMode, "Ctrl+Shift+M in the format bar shows raw Markdown")
+        modeKey()
+        verify(!body.rawMode, "Ctrl+Shift+M switches back")
+        const draftTitle = findChild(win.contentItem, "draftTitle")
+        draftTitle.forceActiveFocus()
+        tryCompare(draftTitle, "activeFocus", true)
+        modeKey()
+        verify(!body.rawMode, "Ctrl+Shift+M in the title field does not switch the mode")
+        compare(body.text, "Original Markdown")
+        verify(!win.draftChanged, "switching the mode is not a change")
+
+        body.forceActiveFocus()
         body.text = "Edited **Markdown**"
         keyClick(Qt.Key_S, Qt.ControlModifier)
         tryCompare(win, "editing", false)
@@ -1710,6 +1743,127 @@ TestCase {
         compare(stored.body, body)
         compare(win.current.title, title)
         compare(win.current.body, body)
+    }
+
+    // The caption beside the format bar, which names the body field.
+    function bodyCaptionText() {
+        const tools = findChild(win.contentItem, "draftTools")
+        const caption = Array.from(tools.children).find(item => item.objectName !== "formatBar" && item.visible
+                                                       && typeof item.text === "string")
+        verify(caption, "the body caption shows")
+        return caption.text
+    }
+
+    function expectMode(body, raw, description) {
+        compare(body.rawMode, raw, description)
+        compare(bodyCaptionText(), raw ? "Markdown source" : "Note text", description + ": caption")
+        compare(body.Accessible.name, bodyCaptionText(), description + ": accessible name")
+        compare(findChild(win.contentItem, "markdownModeButton").checked, raw, description + ": mode button")
+        tryCompare(raw ? findChild(body, "markdownSourceArea") : findChild(body, "markdownEditorArea"),
+                   "activeFocus", true, 5000, description)
+    }
+
+    // Issue #44: switching between formatted text and raw Markdown keeps an untouched body byte for
+    // byte, and the next edit opens in the last mode the writer chose. A raw edit makes the draft
+    // dirty and keeps the bytes of the lines it does not change.
+    function test_rawModeFidelity() {
+        openFidelityNote()
+        const body = findChild(win.contentItem, "draftBody")
+        const source = findChild(body, "markdownSourceArea")
+        const overlay = dialogOverlay(win.contentItem)
+        const modeKey = () => keyClick(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        const storedMode = () => fixture.settingsValues()["Editor/mode"]
+
+        // Two switches and Cancel: no change and no discard prompt.
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        expectMode(body, false, "a new edit")
+        modeKey()
+        expectMode(body, true, "after one switch")
+        verify(source.text.includes("\tplugin markup  \n"), "raw Markdown shows the source: " + JSON.stringify(source.text))
+        modeKey()
+        expectMode(body, false, "after two switches")
+        compare(body.text, fidelityBody)
+        verify(!win.draftChanged, "two switches are not a change")
+        clickVisibleText("Cancel")
+        tryCompare(win, "editing", false)
+        verify(!findVisibleText(overlay, "Discard"), "Cancel after switching asks nothing")
+
+        // Two switches and a title edit: the save writes only the title, and the body stays.
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        modeKey()
+        modeKey()
+        expectMode(body, false, "before the title edit")
+        findChild(win.contentItem, "draftTitle").text = "Revised title"
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite.body, undefined, "an unchanged body is not sent")
+        compare(fixture.storedNote().body, fidelityBody)
+
+        // Each switch stores the mode.
+        keyClick(Qt.Key_F2)
+        tryCompare(body, "activeFocus", true)
+        modeKey()
+        expectMode(body, true, "switched to raw Markdown")
+        tryVerify(() => storedMode() === "raw", 5000, "the raw mode is stored")
+        modeKey()
+        expectMode(body, false, "switched back")
+        tryVerify(() => storedMode() === "rich", 5000, "the formatted mode is stored")
+        modeKey()
+        expectMode(body, true, "switched to raw Markdown again")
+        tryVerify(() => storedMode() === "raw", 5000, "the raw mode is stored again")
+        clickVisibleText("Cancel")
+        tryCompare(win, "editing", false)
+        verify(!findVisibleText(overlay, "Discard"))
+
+        // The next edit opens in raw Markdown. A raw edit of one line is a change, and Save writes
+        // it with the other lines byte for byte.
+        keyClick(Qt.Key_F2)
+        tryCompare(win, "editing", true)
+        expectMode(body, true, "the next edit")
+        compare(body.text, fidelityBody)
+        verify(!win.draftChanged, "opening in raw Markdown is not a change")
+        source.cursorPosition = source.text.indexOf("Attachment]") + "Attachment".length
+        keyClick(Qt.Key_S)
+        const edited = fidelityBody.replace("[Attachment]", "[Attachments]")
+        compare(body.text, edited)
+        verify(win.draftChanged, "a raw edit is a change")
+        clickVisibleText("Cancel")
+        tryVerify(() => !!findVisibleText(overlay, "Discard"), 5000, "Cancel after a raw edit asks to discard")
+        clickVisibleText("Cancel", "text", overlay)
+        tryVerify(() => !findVisibleText(overlay, "Discard"))
+        verify(win.editing)
+        compare(body.text, edited)
+        source.forceActiveFocus()
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite.body, edited)
+        compare(fixture.storedNote().body, edited)
+        compare(win.current.body, edited)
+    }
+
+    // Issue #44: a raw edit stays in the draft when the save fails, so the writer can save again.
+    // The body has a link, whose formatted text changes while the save disables the editor.
+    function test_rawEditSurvivesRejectedSave() {
+        open("First line with a [link](https://example.test/)\n\nSecond line")
+        keyClick(Qt.Key_F2)
+        const body = findChild(win.contentItem, "draftBody")
+        tryCompare(body, "activeFocus", true)
+        keyClick(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        verify(body.rawMode)
+        const source = findChild(body, "markdownSourceArea")
+        source.cursorPosition = source.text.indexOf("Second")
+        keyClick(Qt.Key_X)
+        const edited = "First line with a [link](https://example.test/)\n\nxSecond line"
+        compare(body.text, edited)
+
+        fixture.setToken("other-token")
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryVerify(() => !win.pending && win.problem !== "", 5000, "the save fails")
+        verify(win.editing)
+        compare(body.text, edited, "the raw edit stays in the draft")
+        compare(source.text, edited, "the raw edit stays on screen")
     }
 
     // The open note's sidebar row, which takes focus after Save.
@@ -2713,6 +2867,53 @@ TestCase {
         compare(fixture.lastWrite.body, saved)
         verifyReaderImage()
         verifyReaderCard("warranty.pdf", "application/pdf")
+    }
+
+    // Issue #44: a file dropped on raw Markdown goes in as a Markdown link on a line of its own at
+    // the drop position. The mode cannot switch while the file is being attached.
+    function test_dropInRawMode() {
+        open("Service draft\n\nLast line")
+        win.edit(false)
+        const body = findChild(win.contentItem, "draftBody")
+        const modeButton = findChild(win.contentItem, "markdownModeButton")
+        verify(waitForPolish(win))
+        mouseClick(modeButton)
+        verify(body.rawMode)
+        const source = findChild(body, "markdownSourceArea")
+        tryCompare(source, "activeFocus", true)
+        const dropAt = (position, file, offset) => {
+            verify(waitForPolish(win))
+            const place = source.positionToRectangle(position)
+            return fixture.dragFiles(source, place.x + offset, place.y + place.height / 2,
+                                     [String(fixture.attachmentFileUrl(file))], true)
+        }
+
+        // At the end of the first line.
+        verify(dropAt("Service draft".length, "whiteboard.png", 1))
+        verify(win.attaching)
+        verify(!body.canToggleMode, "the mode cannot switch while a file is attaching")
+        verify(!modeButton.enabled, "the mode button is off while a file is attaching")
+        body.toggleMode()
+        verify(body.rawMode, "toggleMode() does nothing while a file is attaching")
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        compare(win.problem, "")
+        verify(body.canToggleMode)
+        verify(modeButton.enabled)
+        const image = linkedResource(body.text, "whiteboard.png")
+        compare(body.text, "Service draft\n![whiteboard.png](:/" + image + ")\n\nLast line")
+        compare(fixture.createdResource(image).mime, "image/png")
+
+        // At the start of the last line.
+        verify(dropAt(source.text.indexOf("Last line"), "warranty.pdf", 0))
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        const pdf = linkedResource(body.text, "warranty.pdf")
+        compare(body.text, "Service draft\n![whiteboard.png](:/" + image + ")\n\n[warranty.pdf](:/" + pdf + ")\nLast line")
+        compare(fixture.createdResource(pdf).mime, "application/pdf")
+
+        const saved = body.text
+        win.save()
+        tryCompare(win, "editing", false)
+        compare(fixture.lastWrite.body, saved)
     }
 
     // JOPL-0133: when Joplin refuses the file, the draft stays as it was and the error shows.
