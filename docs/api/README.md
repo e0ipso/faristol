@@ -8,6 +8,8 @@ Copy the `skills/faristol-api` directory to a skill location supported by your r
 
 The connection export is a JSON object with `url` for the HTTPS origin and `certificate` for the PEM-encoded public certificate. Use the exported certificate as the trust store for the Faristol connection and verify the host in the exported URL. Store the client secret separately.
 
+A runner that cannot keep the export file can use environment variables instead. Set `FARISTOL_URL`, or set `FARISTOL_HOST` with `FARISTOL_PORT`. Set `FARISTOL_CA_CERT_FILE` to a PEM file with exactly one certificate from the export. Setting `FARISTOL_URL` with `FARISTOL_HOST` or `FARISTOL_PORT` is an error. The skill's Python client reads these variables when you pass `None` as the export path. An explicit export path wins over the variables. The client trusts only that certificate, and the certificate matches the IP address, not `localhost`. `FARISTOL_CA_CERT_FILE` can point at the same file as `NODE_EXTRA_CA_CERTS`. Details are in [connect with environment variables](../../skills/faristol-api/references/connection.md#use-environment-variables).
+
 Faristol keeps the same certificate across restarts at the same address. If the URL or certificate changes, export the settings again and update the changed values in each agent. When Faristol reports a certificate error, resolve the identity storage problem before starting the listener and exporting its settings again.
 
 ## Connect a local MCP client
