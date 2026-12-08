@@ -134,8 +134,13 @@ TestCase {
         tryCompare(d, "opened", true)
         tryCompare(d, "inspecting", false)
         verify(waitForPolish(win))
-        mouseClick(findChild(d.footer, "trashNotebookConfirm"))
-        tryVerify(() => control("trashUndo").visible, 10000, win.trashProblem)
+        const confirm = findChild(d.footer, "trashNotebookConfirm")
+        tryVerify(() => confirm.enabled, 10000,
+                  "The confirm button stays disabled: pending " + win.pending + ", blocked \"" + d.blockedReason + "\"")
+        mouseClick(confirm)
+        tryCompare(d, "visible", false, 5000)
+        tryVerify(() => win.trashOperation?.id === id && !win.pending, 10000, win.trashProblem)
+        verify(control("trashUndo").visible, win.trashProblem)
     }
     function undoButton() {
         const undo = control("trashUndo")
@@ -402,7 +407,7 @@ TestCase {
         verify(win.current?.id !== route)
         verify(deletedTime(path, route) > 0)
 
-        tryVerify(() => !win.pending)
+        tryVerify(() => win.current?.id === packing && !win.pending, 10000, "The parent notebook's first note opens")
         confirmNotebookTrash(travel)
         tryCompare(win, "book", null, 10000)
         compare(win.current, null)
