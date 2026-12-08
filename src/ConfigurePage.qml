@@ -28,6 +28,7 @@ K.Page {
     property string lockedReason: ""
     property bool apiServerAvailable: false
     signal openApiServer()
+    signal openAbout()
     signal portEdited(int port)
     signal cardSizeEdited(string size)
     signal notebookOrderEdited(string order)
@@ -129,6 +130,10 @@ K.Page {
 
     function focusApiServer() {
         apiServerSettings.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    function focusAbout() {
+        aboutButton.forceActiveFocus(Qt.TabFocusReason)
     }
 
     // Reports a typed port once the edit ends: Return, leaving the field, or closing the dialog
@@ -394,6 +399,19 @@ K.Page {
             objectName: "restoreDefaultsScope"
             Layout.maximumWidth: page.cardWidth
             text: qsTr("Defaults reset the port, card size, sort orders and sidebar.")
+        }
+
+        FormCard.FormCard {
+            Layout.topMargin: K.Units.largeSpacing
+            maximumWidth: page.cardWidth
+            FormCard.FormButtonDelegate {
+                id: aboutButton
+                objectName: "aboutButton"
+                text: qsTr("About Faristol")
+                icon.name: "help-about"
+                Accessible.name: text
+                onClicked: page.openAbout()
+            }
         }
     }
 }
