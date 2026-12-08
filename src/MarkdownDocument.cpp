@@ -2171,7 +2171,7 @@ void MarkdownDocument::setSourceDocument(QQuickTextDocument *sourceDocument)
     m_sourceInsertions.clear();
     m_sourceDocument = sourceDocument;
     if (QTextDocument *current = plainSource())
-        connect(current, &QTextDocument::contentsChanged, this, &MarkdownDocument::takeSourceEdit);
+        connect(current, &QTextDocument::contentsChange, this, &MarkdownDocument::takeSourceEdit);
     if (m_sourceMode)
         fillSource();
     Q_EMIT sourceDocumentChanged();
@@ -2197,8 +2197,13 @@ void MarkdownDocument::setSourceMode(bool on)
     } else {
         // A new body has no place for the attachments that a drop on the source reserved.
         m_sourceInsertions.clear();
-        if (m_sourceStale)
+        if (m_sourceStale) {
             load();
+        } else if (QTextDocument *target = editableDocument()) {
+            // Undo starts again in each mode, as after a load.
+            target->setUndoRedoEnabled(false);
+            target->setUndoRedoEnabled(true);
+        }
         m_sourceStale = false;
     }
     Q_EMIT sourceModeChanged();
@@ -2212,7 +2217,6 @@ QTextDocument *MarkdownDocument::plainSource() const
 // Shows the body in the source document, with no undo history: Undo stays in one mode.
 void MarkdownDocument::fillSource()
 {
-    m_sourceBase = m_markdown;
     m_sourceInsertions.clear();
     QTextDocument *source = plainSource();
     if (!source)
@@ -2224,14 +2228,23 @@ void MarkdownDocument::fillSource()
     source->setModified(false);
 }
 
-// An edit of the source document sets the body. Lines that the edit did not change keep the bytes
-// that the plain text cannot show, such as CRLF and no-break spaces.
-void MarkdownDocument::takeSourceEdit()
+// An edit of the source document sets the body. Only the text that the edit replaced changes: the
+// rest keeps the bytes that the plain text cannot show, such as CRLF and no-break spaces.
+void MarkdownDocument::takeSourceEdit(int position, int removed, int added)
 {
     QTextDocument *source = plainSource();
     if (m_fillingSource || !m_sourceMode || !source)
         return;
-    QString markdown = MarkdownSourceText::restoreSource(m_sourceBase, source->toPlainText());
+    // A change can count the document's last paragraph separator, which the text does not have.
+    const int excess = std::max(0, position + added - (source->characterCount() - 1));
+    added -= excess;
+    removed = std::max(0, removed - excess);
+    // The inserted text as typed: unlike toPlainText(), the selection keeps no-break spaces.
+    QTextCursor change(source);
+    change.setPosition(position);
+    change.setPosition(position + added, QTextCursor::KeepAnchor);
+    const QString inserted = change.selectedText().replace(QChar::ParagraphSeparator, u'\n');
+    QString markdown = MarkdownSourceText::replaceShown(m_markdown, position, removed, inserted);
     if (markdown == m_markdown)
         return;
     m_markdown = std::move(markdown);

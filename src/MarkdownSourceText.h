@@ -19,4 +19,12 @@ QString normalise(QStringView text);
 // original line that it replaces, or else the line break before it. With no edit, the result is
 // `original`. One edit costs one pass over both texts.
 QString restoreSource(const QString &original, const QString &edited);
+
+// The Markdown after one edit of the plain text that normalise(original) shows: from `position`,
+// `removed` characters of that text became `inserted`, with LF line breaks. All other characters
+// keep their bytes, so a line equal to another line elsewhere cannot take its place. A replaced
+// line that the edit wrote again keeps its bytes too (restoreSource()), and a new line break takes
+// the line break of the line where it goes. `inserted` may hold characters that normalise()
+// changes, such as a typed U+00A0; they save as typed.
+QString replaceShown(const QString &original, qsizetype position, qsizetype removed, const QString &inserted);
 }

@@ -340,6 +340,55 @@ TestCase {
         compare(editor.text, third)
     }
 
+    // A raw edit changes only the lines that it touches: a line equal to another line elsewhere
+    // cannot take its place, long runs of equal lines keep their bytes, and a typed no-break space
+    // saves as typed (review of issue #44).
+    function test_rawEditsTouchOnlyTheirLines() {
+        editor.text = "Item\u00a0one\r\nItem one\nTail"
+        editor.toggleMode()
+        const area = editor.textArea
+        area.remove(0, "Item one\n".length)
+        compare(editor.text, "Item one\nTail", "the deleted line is the first one, not its equal")
+
+        const run = "Item\u00a0one\r\n".repeat(520)
+        editor.text = "Head\n" + run + "Foot"
+        area.insert(0, "X")
+        area.insert(area.length, "Y")
+        compare(editor.text, "XHead\n" + run + "FootY", "the lines between the edits keep their bytes")
+
+        editor.text = "one two"
+        editor.savedText = editor.text
+        area.remove(3, 4)
+        area.insert(3, "\u00a0")
+        compare(editor.text, "one\u00a0two", "a typed no-break space saves as typed")
+        verify(editor.differsFromSaved)
+    }
+
+    // Undo starts again after a switch, also when the formatted document does not load again.
+    function test_switchWithoutEditsClearsUndo() {
+        editor.text = "Draft"
+        editor.textArea.cursorPosition = editor.textArea.length
+        typeText(" edit")
+        wait(0)
+        verify(editor.textArea.canUndo)
+        editor.toggleMode()
+        editor.toggleMode()
+        verify(!editor.rawMode)
+        verify(!editor.textArea.canUndo, "the formatted mode starts with no undo history")
+        compare(editor.text, "Draft edit")
+    }
+
+    // A note dropped in raw mode links with its title as literal text.
+    function test_rawNoteLinkEscapesItsTitle() {
+        editor.text = ""
+        editor.toggleMode()
+        const id = "0123456789abcdef0123456789abcdef"
+        verify(editor.insertNoteLink(0, id, "<https://example.test/> *x*"))
+        compare(editor.text, "[\\<https://example.test/\\> \\*x\\*](:/" + id + ")")
+        editor.toggleMode()
+        compare(editor.formatAt(1).link, ":/" + id, "the label is not an autolink")
+    }
+
     // In raw mode the bar has no formatting commands, the mode button shows the mode, and typed
     // Markdown stays as typed. Ctrl+Shift+M switches the mode.
     function test_rawModeFormatBar() {

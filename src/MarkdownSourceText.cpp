@@ -404,4 +404,40 @@ QString restoreSource(const QString &original, const QString &edited)
         appendApart(restored, QStringView(original).sliced(end->original));
     return restored;
 }
+
+QString replaceShown(const QString &original, qsizetype position, qsizetype removed, const QString &inserted)
+{
+    // A CRLF line break shows as one character; every other character shows as one.
+    const auto sourceOffset = [&original](qsizetype from, qsizetype shown) {
+        for (; shown > 0 && from < original.size(); --shown)
+            from += std::max<qsizetype>(lineBreakAt(original, from), 1);
+        return from;
+    };
+    const qsizetype start = sourceOffset(0, position);
+    const qsizetype end = sourceOffset(start, removed);
+    const QString replaced = original.sliced(start, end - start);
+    QString written;
+    if (std::any_of(replaced.cbegin(), replaced.cend(), isLineBreak)) {
+        written = restoreSource(replaced, inserted);
+    } else {
+        // The line break that ends the line where the text goes, or else the one before it.
+        qsizetype next = end;
+        while (next < original.size() && !lineBreakAt(original, next))
+            ++next;
+        QStringView lineBreak;
+        if (next < original.size())
+            lineBreak = QStringView(original).sliced(next, lineBreakAt(original, next));
+        else if (start > 0)
+            lineBreak = QStringView(original).first(start).last(lineBreakBefore(original, start, 0));
+        written = inserted;
+        if (!lineBreak.isEmpty() && lineBreak != u"\n")
+            written.replace(u'\n', lineBreak.toString());
+    }
+    QString restored;
+    restored.reserve(original.size() - replaced.size() + written.size() + 1);
+    restored.append(QStringView(original).first(start));
+    appendApart(restored, written);
+    appendApart(restored, QStringView(original).sliced(end));
+    return restored;
+}
 }

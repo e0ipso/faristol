@@ -240,7 +240,7 @@ private:
     QTextDocument *editableDocument() const;
     QTextDocument *plainSource() const;
     void fillSource();
-    void takeSourceEdit();
+    void takeSourceEdit(int position, int removed, int added);
     QVariantMap insertSourceResource(QTextCursor cursor, const QVariantMap &resource);
     void load();
     void startStagedLoad();
@@ -336,12 +336,11 @@ private:
     // The end of a link that linkTypedSyntax() or setLink() made, while typing continues there; null otherwise.
     QTextCursor m_typedLinkEnd;
     int m_lastInsertion = 0;
-    // Raw Markdown mode; see sourceMode(). The body that filled the source document, which its edits
-    // map back onto; whether the formatted document no longer shows the body; whether the source
-    // document is being filled; and the reserved insertion positions in the source document.
+    // Raw Markdown mode; see sourceMode(). Whether the formatted document no longer shows the body,
+    // whether the source document is being filled, and the reserved insertion positions in the
+    // source document.
     QPointer<QQuickTextDocument> m_sourceDocument;
     bool m_sourceMode = false;
-    QString m_sourceBase;
     bool m_sourceStale = false;
     bool m_fillingSource = false;
     QHash<int, QTextCursor> m_sourceInsertions;

@@ -37,6 +37,8 @@ FocusScope {
         editor.mode = editor.rawMode ? "rich" : "raw"
         const shown = editor.activeArea
         shown.cursorPosition = editor.loading ? 0 : Math.round(fraction * shown.length)
+        if (!editor.rawMode)
+            Qt.callLater(editor.showResourceImages)
         shown.forceActiveFocus()
         editor.modeToggled()
     }
@@ -287,7 +289,10 @@ FocusScope {
         if (!NoteLink.isNoteId(id))
             return false
         if (editor.rawMode) {
-            const link = "[" + (title || qsTr("Untitled note")).replace(/[\[\]\\\r\n]/g, " ").trim() + "](" + NoteLink.href(id) + ")"
+            // The title is literal text: the punctuation that would make it a link, code, emphasis or
+            // an entity inside the label is escaped.
+            const label = (title || qsTr("Untitled note")).replace(/[\r\n]+/g, " ").trim().replace(/[\\`*_\[\]<>&]/g, "\\$&")
+            const link = "[" + label + "](" + NoteLink.href(id) + ")"
             sourceArea.insert(position, link)
             sourceArea.cursorPosition = position + link.length
             sourceArea.forceActiveFocus()
@@ -331,7 +336,8 @@ FocusScope {
     // An image is at most as wide as the text column and follows it when the editor narrows or
     // widens (JOPL-0192).
     function showResourceImages() {
-        if (!editor.resources)
+        // The formatted document is hidden in raw Markdown mode; its images show when it returns.
+        if (!editor.resources || editor.rawMode)
             return
         for (const id of markdownDocument.resourceImageIds) {
             const entry = editor.resources.resource(id)
