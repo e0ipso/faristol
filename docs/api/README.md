@@ -63,7 +63,7 @@ connection export.
 | `token_endpoint` | `<origin>/mcp/oauth/token` |
 | `scopes_supported` | `["library:read","notes:write","notebooks:write"]` |
 | `response_types_supported` | `["code"]` |
-| `grant_types_supported` | `["authorization_code","client_credentials"]` |
+| `grant_types_supported` | `["authorization_code","client_credentials","refresh_token"]` |
 | `code_challenge_methods_supported` | `["S256"]` |
 | `authorization_response_iss_parameter_supported` | `true` |
 | `token_endpoint_auth_methods_supported` | `["none","client_secret_basic"]` on a loopback address. `["client_secret_basic"]` on other addresses. |
@@ -76,6 +76,9 @@ connection export.
   built-in public client, on a loopback address only.
 - `grant_type=client_credentials`, with the same form and rules as
   `POST /oauth/token`. Send `resource=<origin>/mcp` to get an MCP token.
+- `grant_type=refresh_token`, with the same client authentication as the
+  authorization code exchange that issued the refresh token. See
+  [Refresh tokens](#refresh-tokens).
 
 Faristol does not accept `client_secret_post`. A token request with a
 `client_secret` form field returns `400` with `{"error":"invalid_request"}`.
@@ -104,8 +107,9 @@ Faristol would send the authorization code to that peer. On other addresses,
 
 A pending approval times out after 90 seconds. An authorization code is valid
 for one exchange within two minutes. Access tokens expire after 15 minutes.
-Start a new authorization flow after expiry or revocation. Faristol issues no
-refresh token. Approve-flow tokens work only on `/mcp`.
+The code exchange also returns a `refresh_token`. Use it as described in
+[Refresh tokens](#refresh-tokens). Start a new authorization flow when the
+session ends. Approve-flow tokens work only on `/mcp`.
 
 #### Registered clients on any address
 
@@ -217,7 +221,8 @@ The token is the same kind of token that client credentials issue with
 `resource=<origin>/mcp`. It is valid for 900 seconds (15 minutes) and works
 only on `/mcp`. A secret rotation, a revocation, or a grant that is removed,
 reduced or moved to another library takes effect on the next request.
-Faristol issues no refresh token. Start a new sign-in after the token expires.
+The code exchange also returns a `refresh_token`. Use it as described in
+[Refresh tokens](#refresh-tokens). Start a new sign-in when the session ends.
 
 Authorization requests for registered clients and token requests with HTTP
 Basic share the rate limit of the client credentials token endpoint. The limit
@@ -229,6 +234,57 @@ Over the limit, Faristol returns `429` with `{"error":"rate_limited"}` and
 The browser that opens the authorization URL and the MCP client both connect
 to Faristol over HTTPS. Both must trust the certificate from the connection
 export. See [Trust the certificate](connect-mcp.md#trust-the-certificate).
+
+#### Refresh tokens
+
+Every authorization code exchange returns a `refresh_token` next to the access
+token. This covers the built-in public client and registered clients. Client
+credentials responses have no refresh token.
+
+Send `grant_type=refresh_token` and `refresh_token=<value>` to
+`POST /mcp/oauth/token`:
+
+- A registered client authenticates with HTTP Basic (`client_secret_basic`).
+  The request shares the rate limit of registered-client token requests: 10
+  requests per peer address and 120 in total in each 60-second window.
+- The built-in public client sends `client_id=faristol-local-client` with no
+  client authentication, on a loopback address only. It has no rate limit.
+- `resource` is optional. If you send it, it must be the listener's `/mcp` URL.
+- `scope` is optional. If you send it, it must be a subset of the approved
+  scope. A refresh never widens the scope. The Approve flow stays read-only.
+
+Each refresh returns a new refresh token and a new access token that is valid
+for 15 minutes. The new access token replaces the previous one of the session.
+The previous access token stops working. The previous refresh token is consumed.
+Store the new refresh token and discard the old one.
+
+Faristol treats a consumed refresh token that comes back as a replay. It ends
+the whole session, which is the refresh token family, and revokes the access
+token of that family. The request returns `invalid_grant`. The client must sign
+in again.
+
+A family also ends when:
+
+- 30 days pass after the approval.
+- 24 hours pass after its last use.
+- It reaches 4096 refreshes.
+- A new sign-in needs a slot and 32 families already exist. Faristol keeps at
+  most 32 families and ends the one with the oldest last use.
+- Someone rotates the client secret, removes the grant, or moves the grant to
+  another library. The next refresh returns `invalid_grant`. If someone only
+  reduces the grant in the same library, the refresh succeeds, and the token
+  keeps only the access that the grant still allows.
+- Someone revokes the registered client. The next refresh fails client
+  authentication with `401 invalid_client`.
+
+Faristol keeps refresh tokens in memory only. An app restart, a server stop,
+turning **Enable MCP Server** off, and a switch to another library end every
+session. The client must sign in again with a new approval. To revoke the
+built-in public client, turn MCP off.
+
+`POST /oauth/token` still rejects `grant_type=refresh_token` with
+`unsupported_grant_type`. The client credentials metadata lists only
+`client_credentials`.
 
 #### MCP token errors
 
@@ -246,10 +302,12 @@ redirect URI, it reports the result of the prompt through a redirect to
 | Authorize | Redirect with `error=access_denied` | The owner denied, the prompt timed out after 90 seconds, or the registration changed while the prompt was open. |
 | Authorize | Redirect with `error=temporarily_unavailable` | Another prompt is open, or too many approvals are outstanding. |
 | Token | `400 invalid_request` | Bad form or content type, or a `client_secret` form field. |
-| Token | `400 unsupported_grant_type` | A grant other than `authorization_code` or `client_credentials`. |
+| Token | `400 unsupported_grant_type` | A grant other than `authorization_code`, `client_credentials` or `refresh_token`. |
 | Token | `401 invalid_client` | Wrong or rotated secret, unknown or revoked client, malformed Basic credentials, or a `client_id` form field that differs from the Basic client ID. The response has `WWW-Authenticate: Basic realm="Faristol"`. |
 | Token | `400 invalid_client` | No client authentication, and the client is not the built-in client on a loopback address. |
 | Token | `400 invalid_target` | `resource` is not the listener's `/mcp` URL. |
+| Token | `400 invalid_scope` | A refresh request asks for a `scope` outside the approved scope. |
+| Token | `400 invalid_grant` | A refresh token that is unknown, expired, consumed, or from another client. Replaying a consumed refresh token also revokes its family. Also returned when someone rotated the secret, or removed the grant or moved it to another library, since approval. |
 | Token | `400 invalid_grant` | The code is unknown, expired or already used, belongs to another client, or does not match `redirect_uri` or `code_verifier`. Also returned when someone rotated the secret, or removed the grant or moved it to another library, since approval. |
 | Token | `429 rate_limited` | Too many Basic-authenticated requests from this peer or in total. Wait for `Retry-After`. |
 | Token | `503 temporarily_unavailable` | Faristol cannot read the client registry. Retry after `Retry-After`. |

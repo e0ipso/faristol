@@ -261,7 +261,34 @@ struct McpOAuthFixture {
             headers.append(Header::Authorization, authorization);
         return requestHttps(connection, u"/mcp/oauth/token"_s, headers, form.query(QUrl::FullyEncoded).toLatin1());
     }
+
+    // Redeems the refresh_token of issued. The public client names itself with client_id. A registered
+    // client passes its client_secret_basic credentials as authorization. extra adds resource or scope.
+    HttpsResponse refresh(const QJsonObject &connection,
+                          const HttpsResponse &issued,
+                          const QByteArray &authorization = {},
+                          const QList<std::pair<QString, QString>> &extra = {}) const
+    {
+        QUrlQuery form{
+            {u"grant_type"_s, u"refresh_token"_s},
+            {u"refresh_token"_s, issued.body.value(u"refresh_token"_s).toString()},
+        };
+        QHttpHeaders headers;
+        headers.append(Header::ContentType, "application/x-www-form-urlencoded");
+        if (authorization.isEmpty())
+            form.addQueryItem(u"client_id"_s, clientId);
+        else
+            headers.append(Header::Authorization, authorization);
+        for (const auto &[name, value] : extra)
+            form.addQueryItem(name, value);
+        return requestHttps(connection, u"/mcp/oauth/token"_s, headers, form.query(QUrl::FullyEncoded).toLatin1());
+    }
 };
+
+QString oauthError(const HttpsResponse &response)
+{
+    return QString::number(response.status) + u' ' + response.body.value(u"error"_s).toString();
+}
 
 bool writeFixtureFile(const QString &path, const QByteArray &bytes)
 {
@@ -289,6 +316,8 @@ private Q_SLOTS:
     void desktopMcpLifecycle();
     void nonLoopbackMcpListener();
     void registeredMcpAuthorizationCode();
+    void mcpRefreshPublicClient();
+    void mcpRefreshRegisteredClient();
     void ipv6LoopbackMcpResource();
     void guardedMcpReadTools_data();
     void guardedMcpReadTools();
@@ -536,6 +565,16 @@ void FaristolApiServerTest::scopedCredentialLifecycle()
             QCOMPARE(issued.body.value(u"scope"_s).toString(), u"library:read"_s);
             QCOMPARE(issued.body.value(u"expires_in"_s).toInt(), 900);
             QCOMPARE(issued.cacheControl, QByteArrayLiteral("no-store"));
+            QVERIFY(!issued.body.contains(u"refresh_token"_s));
+            // The REST token endpoint serves client_credentials only. Its form also has no refresh_token parameter.
+            QHttpHeaders refreshHeaders;
+            refreshHeaders.append(Header::Authorization, basicCredentials(id, secret));
+            refreshHeaders.append(Header::ContentType, "application/x-www-form-urlencoded");
+            const auto restRefresh = [&](const QByteArray &form) {
+                return oauthError(requestHttps(listener.connectionSettings(), u"/oauth/token"_s, refreshHeaders, form));
+            };
+            QCOMPARE(restRefresh("grant_type=refresh_token"), u"400 unsupported_grant_type"_s);
+            QCOMPARE(restRefresh("grant_type=refresh_token&refresh_token=" + QByteArray(64, '0')), u"400 invalid_request"_s);
             const auto token = issued.body.value(u"access_token"_s).toString().toLatin1();
             QVERIFY(!token.isEmpty());
             const auto registry = readFile(paths.credentials);
@@ -567,6 +606,10 @@ void FaristolApiServerTest::scopedCredentialLifecycle()
         const QLoggingCategory httpLogs("qt.httpserver.http1handler");
         QVERIFY(!httpLogs.isDebugEnabled());
         const auto connection = listener.connectionSettings();
+        // Without the authorization code flow, the metadata advertises no refresh_token grant.
+        const auto metadata = requestHttps(connection, u"/.well-known/oauth-authorization-server"_s, {});
+        QCOMPARE(metadata.status, 200);
+        QCOMPARE(metadata.body.value(u"grant_types_supported"_s).toArray(), QJsonArray{u"client_credentials"_s});
         const auto issued = requestToken(connection, id, secret);
         QCOMPARE(issued.status, 200);
         QCOMPARE(credentials.authenticateBearer(bearer(issued), {}), id);
@@ -1019,7 +1062,7 @@ void FaristolApiServerTest::mcpOAuthAuthorization()
     QCOMPARE(metadata.body.value(u"scopes_supported"_s).toArray(), supportedScopes);
     // Loopback serves the public client and registered clients from one token endpoint.
     QCOMPARE(metadata.body.value(u"token_endpoint_auth_methods_supported"_s).toArray(), (QJsonArray{u"none"_s, u"client_secret_basic"_s}));
-    QCOMPARE(metadata.body.value(u"grant_types_supported"_s).toArray(), (QJsonArray{u"authorization_code"_s, u"client_credentials"_s}));
+    QCOMPARE(metadata.body.value(u"grant_types_supported"_s).toArray(), (QJsonArray{u"authorization_code"_s, u"client_credentials"_s, u"refresh_token"_s}));
 
     const auto &verifier = oauth.verifier;
     const auto authorize = [&](const QString &audience) {
@@ -1052,7 +1095,7 @@ void FaristolApiServerTest::mcpOAuthAuthorization()
     QCOMPARE(token.status, 200);
     QCOMPARE(token.cacheControl, QByteArray("no-store"));
     QCOMPARE(token.body.value(u"expires_in"_s).toInt(), 900);
-    QVERIFY(!token.body.contains(u"refresh_token"_s));
+    QCOMPARE(token.body.value(u"refresh_token"_s).toString().size(), 64);
     QCOMPARE(exchange(code, resource, verifier).status, 400);
     QCOMPARE(discover(bearer(token)).status, 200);
     QVERIFY(!listener.connectionSettings().contains(u"access_token"_s));
@@ -1270,6 +1313,11 @@ void FaristolApiServerTest::desktopMcpLifecycle()
         QCOMPARE(registeredToken.status, 200);
         QCOMPARE(registeredToken.body.value(u"scope"_s).toString(), u"library:read"_s);
         QCOMPARE(requestMcp(connection, u"server/discover"_s, bearer(registeredToken).value(Header::Authorization).toByteArray()).status, 200);
+        const auto registeredBasic = basicCredentials(registeredClient.clientId, rest.value(u"secret"_s).toByteArray());
+        const auto publicRefreshed = oauth.refresh(connection, mcpToken);
+        QCOMPARE(publicRefreshed.status, 200);
+        const auto registeredRefreshed = registeredClient.refresh(connection, registeredToken, registeredBasic);
+        QCOMPARE(registeredRefreshed.status, 200);
 
         host.setMcpEnabled(false);
         QCOMPARE(settings.value(u"ApiServer/mcpEnabled"_s), QVariant(false));
@@ -1278,6 +1326,10 @@ void FaristolApiServerTest::desktopMcpLifecycle()
         QCOMPARE(requestHttps(connection, restPath, bearer(restToken)).status, 200);
         host.setMcpEnabled(true);
         QCOMPARE(requestMcp(connection, u"server/discover"_s, authorization).status, 401);
+        // MCP off ended both refresh families.
+        QCOMPARE(oauthError(oauth.refresh(connection, publicRefreshed)), u"400 invalid_grant"_s);
+        QCOMPARE(oauthError(registeredClient.refresh(connection, registeredRefreshed, registeredBasic)), u"400 invalid_grant"_s);
+        QCOMPARE(requestMcp(connection, u"server/discover"_s, bearer(registeredRefreshed).value(Header::Authorization).toByteArray()).status, 401);
 
         const auto renewed = exchange(approve());
         QCOMPARE(renewed.status, 200);
@@ -1294,6 +1346,8 @@ void FaristolApiServerTest::desktopMcpLifecycle()
         QVERIFY2(host.start(u"127.0.0.1"_s, origin.port()), qPrintable(host.errorString()));
         QCOMPARE(host.mcpUrl(), QUrl(resource));
         QCOMPARE(requestMcp(connectionSettings(host), u"server/discover"_s, renewedAuthorization).status, 401);
+        // The stop ended the refresh family too.
+        QCOMPARE(oauthError(oauth.refresh(connectionSettings(host), renewed)), u"400 invalid_grant"_s);
     }
     QVERIFY(fixture.remove());
 }
@@ -1360,7 +1414,7 @@ void FaristolApiServerTest::nonLoopbackMcpListener()
                                {u"token_endpoint"_s, QString(origin + u"/mcp/oauth/token"_s)},
                                {u"scopes_supported"_s, QJsonArray{u"library:read"_s, u"notes:write"_s, u"notebooks:write"_s}},
                                {u"response_types_supported"_s, QJsonArray{u"code"_s}},
-                               {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s}},
+                               {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s, u"refresh_token"_s}},
                                {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
                                {u"code_challenge_methods_supported"_s, QJsonArray{u"S256"_s}},
                                {u"authorization_response_iss_parameter_supported"_s, true}};
@@ -1510,7 +1564,7 @@ void FaristolApiServerTest::registeredMcpAuthorizationCode()
                                {u"token_endpoint"_s, QString(origin + u"/mcp/oauth/token"_s)},
                                {u"scopes_supported"_s, QJsonArray{u"library:read"_s, u"notes:write"_s, u"notebooks:write"_s}},
                                {u"response_types_supported"_s, QJsonArray{u"code"_s}},
-                               {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s}},
+                               {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s, u"refresh_token"_s}},
                                {u"token_endpoint_auth_methods_supported"_s, QJsonArray{u"client_secret_basic"_s}},
                                {u"code_challenge_methods_supported"_s, QJsonArray{u"S256"_s}},
                                {u"authorization_response_iss_parameter_supported"_s, true}};
@@ -1583,6 +1637,7 @@ void FaristolApiServerTest::registeredMcpAuthorizationCode()
     const auto token = exchange(client, code, basicCredentials(writerId, writerSecret));
     QCOMPARE(token.status, 200);
     QCOMPARE(token.body.value(u"scope"_s).toString(), u"library:read notes:write notebooks:write"_s);
+    QCOMPARE(token.body.value(u"refresh_token"_s).toString().size(), 64);
     QCOMPARE(token.cacheControl, QByteArray("no-store"));
     const auto list = requestMcp(connection, u"tools/list"_s, bearer(token).value(Header::Authorization).toByteArray());
     QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 13);
@@ -1614,6 +1669,7 @@ void FaristolApiServerTest::registeredMcpAuthorizationCode()
         requestHttps(connection, u"/mcp/oauth/token"_s, form, "grant_type=client_credentials&resource=" + resource.toUtf8().toPercentEncoding());
     QCOMPARE(clientCredentials.status, 200);
     QCOMPARE(clientCredentials.body.value(u"scope"_s).toString(), u"library:read notes:write notebooks:write"_s);
+    QVERIFY(!clientCredentials.body.contains(u"refresh_token"_s));
 
     // Token requests that must not redeem a live code.
     credentialTime += std::chrono::seconds(60);
@@ -1704,6 +1760,325 @@ void FaristolApiServerTest::registeredMcpAuthorizationCode()
     QCOMPARE(limited.status, 429);
     QVERIFY(!limited.retryAfter.isEmpty());
     QCOMPARE(exchange(client, QString(64, u'0'), basicCredentials(writerId, writerSecret)).status, 429);
+    listener.stop();
+}
+
+// The loopback public client renews its access token with rotating refresh tokens.
+void FaristolApiServerTest::mcpRefreshPublicClient()
+{
+    using namespace std::chrono_literals;
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    QVERIFY(root.mkpath(u"library"_s));
+    QVERIFY(
+        writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s), u"Refresh fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto identity = library.activeSource()->mutationIdentity();
+    const McpOAuthFixture oauth{u"faristol-refresh-fixture"_s};
+    credentialTime = {};
+    FaristolHttpsListener listener({},
+                                   FaristolMcpOAuth::Configuration{
+                                       {oauth.clientId, u"Faristol refresh fixture"_s, QUrl(oauth.redirectUri)},
+                                       [&](const FaristolMcpOAuth::ConsentRequest &) {
+                                           return QtFuture::makeReadyValueFuture(std::optional(FaristolMcpOAuth::Grant{identity, notebookId}));
+                                       },
+                                       [] {
+                                           return credentialTime;
+                                       },
+                                   });
+    FaristolServer server(library, listener, {}, statePaths(root));
+    const auto error = server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto connection = listener.connectionSettings();
+    const auto origin = listener.listeningUrl().toString(QUrl::FullyEncoded);
+    const auto resource = origin + u"/mcp"_s;
+    const auto signIn = [&] {
+        const auto approved = oauth.authorize(connection, resource);
+        return oauth.exchange(connection, QUrlQuery(QUrl::fromEncoded(approved.location)).queryItemValue(u"code"_s), resource, oauth.verifier);
+    };
+    const auto discover = [&](const HttpsResponse &token) {
+        return requestMcp(connection, u"server/discover"_s, bearer(token).value(Header::Authorization).toByteArray()).status;
+    };
+    const auto refresh = [&](const HttpsResponse &token, const QList<std::pair<QString, QString>> &extra = {}) {
+        return oauth.refresh(connection, token, {}, extra);
+    };
+
+    // Each refresh rotates the refresh token and replaces the access token.
+    const auto token = signIn();
+    QCOMPARE(token.status, 200);
+    QCOMPARE(token.body.value(u"refresh_token"_s).toString().size(), 64);
+    const auto rotated = refresh(token);
+    QCOMPARE(rotated.status, 200);
+    QCOMPARE(rotated.cacheControl, QByteArray("no-store"));
+    QCOMPARE(rotated.body.value(u"token_type"_s).toString(), u"Bearer"_s);
+    QCOMPARE(rotated.body.value(u"expires_in"_s).toInt(), 900);
+    QCOMPARE(rotated.body.value(u"scope"_s).toString(), u"library:read"_s);
+    QCOMPARE(rotated.body.value(u"refresh_token"_s).toString().size(), 64);
+    QVERIFY(rotated.body.value(u"refresh_token"_s) != token.body.value(u"refresh_token"_s));
+    QVERIFY(rotated.body.value(u"access_token"_s) != token.body.value(u"access_token"_s));
+    QCOMPARE(discover(token), 401);
+    QCOMPARE(discover(rotated), 200);
+    // A replayed refresh token ends the family and its live access token.
+    QCOMPARE(oauthError(refresh(token)), u"400 invalid_grant"_s);
+    QCOMPARE(discover(rotated), 401);
+    QCOMPARE(oauthError(refresh(rotated)), u"400 invalid_grant"_s);
+
+    // Refused requests that do not end the family.
+    QString createError;
+    const auto registered = server.createScopedClient(u"Registered fixture"_s, notebookId, createError);
+    QVERIFY2(createError.isEmpty(), qPrintable(createError));
+    const auto registeredBasic = basicCredentials(registered.value(u"id"_s).toString(), registered.value(u"secret"_s).toByteArray());
+    const auto bound = signIn();
+    QCOMPARE(bound.status, 200);
+    HttpsResponse unknown;
+    unknown.body.insert(u"refresh_token"_s, QString(64, u'0'));
+    HttpsResponse malformed;
+    malformed.body.insert(u"refresh_token"_s, u"short"_s);
+    QCOMPARE(oauthError(McpOAuthFixture{u"another-client"_s}.refresh(connection, bound)), u"400 invalid_client"_s);
+    QCOMPARE(oauthError(oauth.refresh(connection, bound, registeredBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(oauthError(oauth.refresh(connection, bound, basicCredentials(oauth.clientId, QByteArray(64, 'f')))), u"401 invalid_client"_s);
+    QCOMPARE(oauthError(refresh(bound, {{u"resource"_s, origin + u"/v1"_s}})), u"400 invalid_target"_s);
+    QCOMPARE(oauthError(refresh(bound, {{u"scope"_s, u"library:read notes:write"_s}})), u"400 invalid_scope"_s);
+    QCOMPARE(oauthError(refresh(bound, {{u"scope"_s, u"bogus:scope"_s}})), u"400 invalid_scope"_s);
+    QCOMPARE(oauthError(refresh(unknown)), u"400 invalid_grant"_s);
+    QCOMPARE(oauthError(refresh(malformed)), u"400 invalid_grant"_s);
+    QCOMPARE(discover(bound), 200);
+    const auto stillValid = refresh(bound, {{u"resource"_s, resource}, {u"scope"_s, u"library:read"_s}});
+    QCOMPARE(stillValid.status, 200);
+    QCOMPARE(stillValid.body.value(u"scope"_s).toString(), u"library:read"_s);
+
+    // The family ends 24 hours after its last use.
+    credentialTime += 24h - 1s;
+    QCOMPARE(discover(stillValid), 401);
+    const auto beforeIdle = refresh(stillValid);
+    QCOMPARE(beforeIdle.status, 200);
+    QCOMPARE(discover(beforeIdle), 200);
+    credentialTime += 24h;
+    QCOMPARE(oauthError(refresh(beforeIdle)), u"400 invalid_grant"_s);
+
+    // The family ends 30 days after approval, however often it is used. Public refreshes are not rate limited.
+    auto current = signIn();
+    QCOMPARE(current.status, 200);
+    for (int day = 0; day < 31; ++day) {
+        credentialTime += 23h;
+        current = refresh(current);
+        QCOMPARE(current.status, 200);
+    }
+    credentialTime += 7h - 1s;
+    current = refresh(current);
+    QCOMPARE(current.status, 200);
+    credentialTime += 1s;
+    QCOMPARE(oauthError(refresh(current)), u"400 invalid_grant"_s);
+    QCOMPARE(discover(current), 401);
+
+    // MCP off ends every family.
+    const auto beforeOff = signIn();
+    QCOMPARE(beforeOff.status, 200);
+    listener.setMcpEnabled(false);
+    QCOMPARE(refresh(beforeOff).status, 404);
+    listener.setMcpEnabled(true);
+    QCOMPARE(oauthError(refresh(beforeOff)), u"400 invalid_grant"_s);
+    server.stop();
+}
+
+// Registered clients refresh on a non-loopback listener. The registry is checked again on every refresh.
+void FaristolApiServerTest::mcpRefreshRegisteredClient()
+{
+    using namespace std::chrono_literals;
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    QVERIFY(root.mkpath(u"library"_s));
+    QVERIFY(writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s),
+                             u"Registered refresh fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto identity = library.activeSource()->mutationIdentity();
+    const auto paths = statePaths(root);
+    credentialTime = {};
+    FaristolClientCredentials credentials(paths.credentials, [] {
+        return credentialTime;
+    });
+    QString error;
+    const FaristolClientCredentials::Grant writerGrant{identity, notebookId, true, true};
+    const auto writer = credentials.createClient(u"Registered writer"_s, writerGrant, error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto other = credentials.createClient(u"Other client"_s, {identity, notebookId}, error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto writerId = writer.value(u"id"_s).toString();
+    auto writerBasic = basicCredentials(writerId, writer.value(u"secret"_s).toByteArray());
+    const auto otherId = other.value(u"id"_s).toString();
+    const auto otherBasic = basicCredentials(otherId, other.value(u"secret"_s).toByteArray());
+
+    const McpOAuthFixture publicClient{u"faristol-network-fixture"_s};
+    FaristolHttpsListener listener({},
+                                   FaristolMcpOAuth::Configuration{
+                                       {publicClient.clientId, u"Faristol network fixture"_s, QUrl(publicClient.redirectUri)},
+                                       [](const FaristolMcpOAuth::ConsentRequest &) {
+                                           return QtFuture::makeReadyValueFuture(std::optional(FaristolMcpOAuth::Grant{}));
+                                       },
+                                       [] {
+                                           return credentialTime;
+                                       },
+                                   });
+    listener.isLoopback = [](const QHostAddress &) {
+        return false;
+    };
+    error = listener.start(library, credentials, {}, paths);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    auto connection = listener.connectionSettings();
+    const auto origin = listener.listeningUrl();
+    const auto resource = origin.toString(QUrl::FullyEncoded) + u"/mcp"_s;
+
+    const McpOAuthFixture client{writerId, u"http://localhost:53682/callback"_s};
+    const McpOAuthFixture otherClient{otherId, u"http://127.0.0.1:53684/cb"_s};
+    // Two rate-limited requests: authorize and exchange.
+    const auto signIn = [&](const McpOAuthFixture &who, const QByteArray &authorization, const QString &scope = {}) {
+        const auto approved = who.authorize(connection, resource, scope);
+        return who.exchange(connection, QUrlQuery(QUrl::fromEncoded(approved.location)).queryItemValue(u"code"_s), resource, who.verifier, authorization);
+    };
+    const auto tools = [&](const HttpsResponse &token) {
+        const auto list = requestMcp(connection, u"tools/list"_s, bearer(token).value(Header::Authorization).toByteArray());
+        return list.status == 200 ? list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size() : -list.status;
+    };
+    const auto scopeOf = [](const HttpsResponse &response) {
+        return response.body.value(u"scope"_s).toString();
+    };
+
+    // Registered requests share 10 per peer in 60 s, so every block starts a new window.
+    credentialTime += 60s;
+    HttpsResponse unknown;
+    unknown.body.insert(u"refresh_token"_s, QString(64, u'0'));
+    QCOMPARE(oauthError(publicClient.refresh(connection, unknown)), u"400 invalid_client"_s);
+    const auto token = signIn(client, writerBasic, u"library:read notes:write"_s);
+    QCOMPARE(token.status, 200);
+    QCOMPARE(scopeOf(token), u"library:read notes:write"_s);
+    QCOMPARE(token.body.value(u"refresh_token"_s).toString().size(), 64);
+    const auto rotated = client.refresh(connection, token, writerBasic);
+    QCOMPARE(rotated.status, 200);
+    QCOMPARE(scopeOf(rotated), u"library:read notes:write"_s);
+    QVERIFY(rotated.body.value(u"refresh_token"_s) != token.body.value(u"refresh_token"_s));
+    QCOMPARE(tools(token), -401);
+    const auto notesTools = tools(rotated);
+    QVERIFY(notesTools > 5);
+    // A refresh never gets more than the approval. A refused scope consumes nothing.
+    for (const auto &widened : {u"library:read notes:write notebooks:write"_s, u"library:read notebooks:write"_s}) {
+        QCOMPARE(oauthError(client.refresh(connection, rotated, writerBasic, {{u"scope"_s, widened}})), u"400 invalid_scope"_s);
+    }
+    // As at authorize, library:read alone asks for every approved scope.
+    const auto restored = client.refresh(connection, rotated, writerBasic, {{u"scope"_s, u"library:read"_s}});
+    QCOMPARE(scopeOf(restored), u"library:read notes:write"_s);
+    // Another client, a wrong secret or another audience is refused without ending the family.
+    QCOMPARE(oauthError(client.refresh(connection, restored, otherBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(oauthError(client.refresh(connection, restored, basicCredentials(writerId, QByteArray(64, 'f')))), u"401 invalid_client"_s);
+    QCOMPARE(oauthError(client.refresh(connection, restored, writerBasic, {{u"resource"_s, origin.toString(QUrl::FullyEncoded) + u"/v1"_s}})),
+             u"400 invalid_target"_s);
+    const auto survived = client.refresh(connection, restored, writerBasic, {{u"resource"_s, resource}});
+    QCOMPARE(survived.status, 200);
+    QCOMPARE(tools(survived), notesTools);
+
+    // A replayed refresh token ends the family and its live access token.
+    credentialTime += 60s;
+    QCOMPARE(oauthError(client.refresh(connection, restored, writerBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(tools(survived), -401);
+    QCOMPARE(oauthError(client.refresh(connection, survived, writerBasic)), u"400 invalid_grant"_s);
+    // A same-library grant reduction narrows the refreshed token and keeps the family.
+    const auto full = signIn(client, writerBasic);
+    QCOMPARE(scopeOf(full), u"library:read notes:write notebooks:write"_s);
+    QVERIFY2(credentials.setGrant(writerId, FaristolClientCredentials::Grant{identity, notebookId}, error), qPrintable(error));
+    QCOMPARE(tools(full), 5);
+    const auto narrowed = client.refresh(connection, full, writerBasic);
+    QCOMPARE(scopeOf(narrowed), u"library:read"_s);
+    QCOMPARE(tools(narrowed), 5);
+    QVERIFY2(credentials.setGrant(writerId, writerGrant, error), qPrintable(error));
+    const auto widenedAgain = client.refresh(connection, narrowed, writerBasic);
+    QCOMPARE(scopeOf(widenedAgain), u"library:read notes:write notebooks:write"_s);
+    QCOMPARE(tools(widenedAgain), 13);
+    // A refresh can ask for less than the approval.
+    const auto fewer = client.refresh(connection, widenedAgain, writerBasic, {{u"scope"_s, u"library:read notes:write"_s}});
+    QCOMPARE(scopeOf(fewer), u"library:read notes:write"_s);
+    QCOMPARE(tools(fewer), notesTools);
+
+    // A secret rotation ends the family: the old secret no longer authenticates and the new one gets invalid_grant.
+    credentialTime += 60s;
+    const auto beforeRotation = signIn(client, writerBasic);
+    QCOMPARE(beforeRotation.status, 200);
+    writerBasic = basicCredentials(writerId, credentials.rotateClient(writerId, error).value(u"secret"_s).toByteArray());
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(oauthError(client.refresh(connection, beforeRotation, basicCredentials(writerId, writer.value(u"secret"_s).toByteArray()))),
+             u"401 invalid_client"_s);
+    QCOMPARE(oauthError(client.refresh(connection, beforeRotation, writerBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(tools(beforeRotation), -401);
+    // A removed grant ends the family, so restoring the grant does not bring it back.
+    const FaristolClientCredentials::Grant otherGrant{identity, notebookId};
+    const auto beforeRemoval = signIn(otherClient, otherBasic);
+    QCOMPARE(beforeRemoval.status, 200);
+    QVERIFY2(credentials.setGrant(otherId, std::nullopt, error), qPrintable(error));
+    QCOMPARE(oauthError(otherClient.refresh(connection, beforeRemoval, otherBasic)), u"400 invalid_grant"_s);
+    QVERIFY2(credentials.setGrant(otherId, otherGrant, error), qPrintable(error));
+    QCOMPARE(oauthError(otherClient.refresh(connection, beforeRemoval, otherBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(tools(beforeRemoval), -401);
+
+    // A move to another library ends the family the same way.
+    credentialTime += 60s;
+    const auto beforeMove = signIn(otherClient, otherBasic);
+    QCOMPARE(beforeMove.status, 200);
+    QVERIFY2(credentials.setGrant(otherId, FaristolClientCredentials::Grant{"another library", notebookId}, error), qPrintable(error));
+    QCOMPARE(oauthError(otherClient.refresh(connection, beforeMove, otherBasic)), u"400 invalid_grant"_s);
+    QVERIFY2(credentials.setGrant(otherId, otherGrant, error), qPrintable(error));
+    QCOMPARE(oauthError(otherClient.refresh(connection, beforeMove, otherBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(tools(beforeMove), -401);
+    // A revoked client no longer authenticates.
+    const auto beforeRevocation = signIn(otherClient, otherBasic);
+    QCOMPARE(beforeRevocation.status, 200);
+    QVERIFY2(credentials.revokeClient(otherId, error), qPrintable(error));
+    QCOMPARE(oauthError(otherClient.refresh(connection, beforeRevocation, otherBasic)), u"401 invalid_client"_s);
+
+    // Refreshes share the per-peer budget with authorize and code exchange. A limited request consumes nothing.
+    credentialTime += 60s;
+    auto current = signIn(client, writerBasic);
+    QCOMPARE(current.status, 200);
+    for (int i = 0; i < 8; ++i) {
+        current = client.refresh(connection, current, writerBasic);
+        QCOMPARE(current.status, 200);
+    }
+    const auto limited = client.refresh(connection, current, writerBasic);
+    QCOMPARE(limited.status, 429);
+    QVERIFY(!limited.retryAfter.isEmpty());
+    QCOMPARE(client.authorize(connection, resource).status, 429);
+    credentialTime += 60s;
+    current = client.refresh(connection, current, writerBasic);
+    QCOMPARE(current.status, 200);
+
+    // MCP off ends every family.
+    const auto beforeOff = signIn(client, writerBasic);
+    QCOMPARE(beforeOff.status, 200);
+    listener.setMcpEnabled(false);
+    QCOMPARE(client.refresh(connection, beforeOff, writerBasic).status, 404);
+    listener.setMcpEnabled(true);
+    QCOMPARE(oauthError(client.refresh(connection, beforeOff, writerBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(tools(beforeOff), -401);
+
+    // A server stop ends every family, even when the listener comes back at the same origin.
+    credentialTime += 60s;
+    const auto beforeStop = signIn(client, writerBasic);
+    QCOMPARE(beforeStop.status, 200);
+    QCOMPARE(tools(beforeStop), 13);
+    listener.stop();
+    error = listener.start(library, credentials, {QHostAddress::LocalHost, quint16(origin.port())}, paths);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(listener.listeningUrl(), origin);
+    connection = listener.connectionSettings();
+    QCOMPARE(oauthError(client.refresh(connection, beforeStop, writerBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(tools(beforeStop), -401);
     listener.stop();
 }
 
