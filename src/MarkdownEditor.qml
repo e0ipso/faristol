@@ -10,9 +10,36 @@ import "NoteLink.js" as NoteLink
 // show as the reader shows them. Video and HTML show as their source (JOPL-0132). An image dropped
 // in this session shows as the image (JOPL-0133), as does a resource image of the body once it loads
 // from `resources` (JOPL-0185); other images show as their source. Source blocks the writer does not
-// change save byte for byte, so an untouched note keeps its body.
+// change save byte for byte, so an untouched note keeps its body. Raw Markdown mode shows the body
+// as plain source instead (issue #44).
 FocusScope {
     id: editor
+    // "rich" edits the body as formatted text; "raw" edits its Markdown source in the note's
+    // fixed-width font, with no formatting commands. Setting the mode before a new body keeps a raw
+    // edit from loading the formatted document that it does not show.
+    property string mode: "rich"
+    readonly property bool rawMode: editor.mode === "raw"
+    // The owner is adding files, whose links a switch would lose.
+    property bool busy: false
+    readonly property bool canToggleMode: editor.enabled && !editor.loading && !editor.busy
+    // The writer switched the mode; see toggleMode().
+    signal modeToggled()
+    // The area of the current mode and its scroll view.
+    readonly property C.TextArea activeArea: editor.rawMode ? sourceArea : area
+    readonly property Item activeScroll: editor.rawMode ? sourceScroll : scroll
+    // Switches between formatted text and raw Markdown. The caret keeps its place in proportion to
+    // the text, and Undo starts again in the new mode.
+    function toggleMode() {
+        if (!editor.canToggleMode)
+            return
+        const fraction = editor.activeArea.cursorPosition / Math.max(1, editor.activeArea.length)
+        findBar.close()
+        editor.mode = editor.rawMode ? "rich" : "raw"
+        const shown = editor.activeArea
+        shown.cursorPosition = editor.loading ? 0 : Math.round(fraction * shown.length)
+        shown.forceActiveFocus()
+        editor.modeToggled()
+    }
     // The note body as Markdown. Setting it loads the editor; editing updates it.
     property string text
     property alias savedText: markdownDocument.savedMarkdown
@@ -35,20 +62,20 @@ FocusScope {
     }
     function showStart() {
         editor.forgetCaret()
-        if (markdownDocument.charactersBefore > 0)
+        if (!editor.rawMode && markdownDocument.charactersBefore > 0)
             markdownDocument.moveWindow(0, -1)
-        area.cursorPosition = 0
-        const flickable = scroll.contentItem as Flickable
+        editor.activeArea.cursorPosition = 0
+        const flickable = editor.activeScroll.contentItem as Flickable
         if (flickable)
             flickable.contentY = 0
     }
     // The end of the body, with the caret after its last character.
     function showEnd() {
         editor.forgetCaret()
-        if (markdownDocument.charactersAfter > 0)
+        if (!editor.rawMode && markdownDocument.charactersAfter > 0)
             markdownDocument.moveWindow(editor.text.length, -1)
-        area.cursorPosition = area.length
-        const flickable = scroll.contentItem as Flickable
+        editor.activeArea.cursorPosition = editor.activeArea.length
+        const flickable = editor.activeScroll.contentItem as Flickable
         if (flickable)
             flickable.contentY = Math.max(0, flickable.contentHeight - flickable.height)
     }
@@ -109,7 +136,7 @@ FocusScope {
     }
     function followView() {
         const flickable = scroll.contentItem as Flickable
-        if (!flickable || !markdownDocument.windowed || markdownDocument.loading || noteBar.pressed)
+        if (!flickable || editor.rawMode || !markdownDocument.windowed || markdownDocument.loading || noteBar.pressed)
             return
         const top = flickable.contentY
         const bottom = top + flickable.height
@@ -170,8 +197,9 @@ FocusScope {
     property alias bottomPadding: area.bottomPadding
     property alias font: area.font
     property alias color: area.color
-    // The editing surface, for controls that act on its selection, such as the formatting bar.
-    readonly property alias textArea: area
+    // The editing surface of the current mode, for controls that act on its selection, such as the
+    // formatting bar.
+    readonly property C.TextArea textArea: editor.activeArea
     // The document is setting text to its edited Markdown.
     property bool documentWriting: false
     // A long body is still loading, in runs between frames; the text takes no edits until it ends
@@ -192,13 +220,14 @@ FocusScope {
     }
     // Scrolls the editor so the text from start to end shows.
     function reveal(start: int, end: int) {
-        const flickable = scroll.contentItem as Flickable
+        const flickable = editor.activeScroll.contentItem as Flickable
         if (!flickable)
             return
-        const first = area.positionToRectangle(start)
-        const last = area.positionToRectangle(end)
-        const top = first.y - area.topPadding
-        const bottom = last.y + last.height + area.bottomPadding
+        const shown = editor.activeArea
+        const first = shown.positionToRectangle(start)
+        const last = shown.positionToRectangle(end)
+        const top = first.y - shown.topPadding
+        const bottom = last.y + last.height + shown.bottomPadding
         if (top < flickable.contentY)
             flickable.contentY = Math.max(0, top)
         else if (bottom > flickable.contentY + flickable.height)
@@ -211,8 +240,9 @@ FocusScope {
     }
     // The formatting of the selection, or at the caret; see MarkdownDocument.formatOf(). Reading the
     // text makes it follow edits, including format changes, which change the Markdown.
-    // The formatting controls only need the selection once the draft takes input.
-    readonly property var selectionFormat: !editor.loading && editor.text.length >= 0 && area.length >= 0
+    // The formatting controls only need the selection once the draft takes input, and raw Markdown
+    // has no formatting.
+    readonly property var selectionFormat: !editor.rawMode && !editor.loading && editor.text.length >= 0 && area.length >= 0
         ? markdownDocument.formatOf(area.selectionStart, area.selectionEnd) : ({})
 
     // Formatting commands for the selection, or for the word or block at the caret (JOPL-0046). Each
@@ -256,6 +286,13 @@ FocusScope {
     function insertNoteLink(position: int, id: string, title: string): bool {
         if (!NoteLink.isNoteId(id))
             return false
+        if (editor.rawMode) {
+            const link = "[" + (title || qsTr("Untitled note")).replace(/[\[\]\\\r\n]/g, " ").trim() + "](" + NoteLink.href(id) + ")"
+            sourceArea.insert(position, link)
+            sourceArea.cursorPosition = position + link.length
+            sourceArea.forceActiveFocus()
+            return true
+        }
         const done = markdownDocument.insertLink(position, title || qsTr("Untitled note"), NoteLink.href(id))
         if (done.start === undefined)
             return false
@@ -283,7 +320,7 @@ FocusScope {
         const done = markdownDocument.insertResource(reservation, resource, image)
         if (done.start === undefined)
             return false
-        area.cursorPosition = done.start
+        editor.activeArea.cursorPosition = done.start
         return true
     }
     // Shows the body's images of Joplin resources as images (JOPL-0185): an object with
@@ -332,7 +369,7 @@ FocusScope {
     // to the find bar.
     onActiveFocusChanged: {
         if (activeFocus && !findBar.within(editor.Window.activeFocusItem))
-            area.forceActiveFocus()
+            editor.activeArea.forceActiveFocus()
     }
 
     NoteStyle {
@@ -348,6 +385,7 @@ FocusScope {
 
     C.ScrollView {
         id: scroll
+        visible: !editor.rawMode
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -358,7 +396,7 @@ FocusScope {
         C.TextArea {
             id: area
             objectName: "markdownEditorArea"
-            focus: true
+            focus: !editor.rawMode
             enabled: editor.enabled
             selectByMouse: true
             // The selection stays while a formatting control has the focus.
@@ -528,13 +566,44 @@ FocusScope {
             }
         }
     }
+    // Raw Markdown mode: the body's source as plain text, in the note's fixed-width font. None of the
+    // formatted area's handling applies to it; MarkdownDocument maps its edits back onto the body.
+    C.ScrollView {
+        id: sourceScroll
+        visible: editor.rawMode
+        anchors.fill: scroll
+        C.TextArea {
+            id: sourceArea
+            objectName: "markdownSourceArea"
+            focus: editor.rawMode
+            enabled: editor.enabled
+            selectByMouse: true
+            persistentSelection: true
+            wrapMode: TextEdit.Wrap
+            textFormat: TextEdit.PlainText
+            font: noteStyle.fixedFont
+            color: area.color
+            leftPadding: area.leftPadding
+            rightPadding: area.rightPadding
+            topPadding: area.topPadding
+            bottomPadding: area.bottomPadding
+            Accessible.name: editor.Accessible.name
+            background: Rectangle {
+                objectName: "markdownSourceFrame"
+                color: "transparent"
+                radius: K.Units.cornerRadius
+                border.width: sourceArea.activeFocus ? 2 : 1
+                border.color: sourceArea.activeFocus ? K.Theme.focusColor : sourceArea.hovered ? K.Theme.hoverColor : "transparent"
+            }
+        }
+    }
     // The scroll bar of a long body (JOPL-0216).
     C.ScrollBar {
         id: noteBar
         objectName: "markdownEditorNoteBar"
         readonly property Flickable flickable: scroll.contentItem as Flickable
         readonly property real total: noteBar.flickable ? editor.heightBefore + noteBar.flickable.contentHeight + editor.heightAfter : 0
-        visible: editor.windowed && editor.charHeight > 0
+        visible: editor.windowed && !editor.rawMode && editor.charHeight > 0
         orientation: Qt.Vertical
         anchors.right: scroll.right
         anchors.top: scroll.top
@@ -551,13 +620,13 @@ FocusScope {
         id: findBar
         objectName: "markdownFindBar"
         // Matches outside the window of a long body (JOPL-0216).
-        outside: editor.windowed ? markdownDocument : null
+        outside: editor.windowed && !editor.rawMode ? markdownDocument : null
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.leftMargin: area.leftPadding - K.Units.smallSpacing
         anchors.rightMargin: area.rightPadding - K.Units.smallSpacing
-        area: area
+        area: editor.activeArea
         enabled: editor.enabled
         onReveal: (start, end) => editor.reveal(start, end)
     }
@@ -571,8 +640,9 @@ FocusScope {
         enabled: editor.enabled
         keys: ["text/uri-list", NoteLink.mimeType]
         function positionAt(x: real, y: real): int {
-            const point = dropArea.mapToItem(area, x, y)
-            return area.positionAt(point.x, point.y)
+            const shown = editor.activeArea
+            const point = dropArea.mapToItem(shown, x, y)
+            return shown.positionAt(point.x, point.y)
         }
         onEntered: drag => {
             if (drag.formats.includes(NoteLink.mimeType)) {
@@ -617,8 +687,8 @@ FocusScope {
     Rectangle {
         id: dropCaret
         objectName: "noteDropCaret"
-        readonly property rect place: dropArea.notePosition >= 0 ? area.positionToRectangle(dropArea.notePosition) : Qt.rect(0, 0, 0, 0)
-        readonly property point origin: area.mapToItem(editor, dropCaret.place.x, dropCaret.place.y)
+        readonly property rect place: dropArea.notePosition >= 0 ? editor.activeArea.positionToRectangle(dropArea.notePosition) : Qt.rect(0, 0, 0, 0)
+        readonly property point origin: editor.activeArea.mapToItem(editor, dropCaret.place.x, dropCaret.place.y)
         visible: dropArea.notePosition >= 0
         x: dropCaret.origin.x
         y: dropCaret.origin.y
@@ -641,6 +711,8 @@ FocusScope {
         id: markdownDocument
         objectName: "markdownDocument"
         textDocument: area.textDocument
+        sourceDocument: sourceArea.textDocument
+        sourceMode: editor.rawMode
         style: noteStyle
         prepareKeyPress: editor.prepareKeyPress
         onMarkdownChanged: {

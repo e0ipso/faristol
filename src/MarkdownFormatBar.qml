@@ -8,7 +8,8 @@ import org.kde.kirigami as K
 // The formatting commands of a MarkdownEditor (JOPL-0046): headings, bold, italic, inline code,
 // links, bulleted, numbered and task lists, and code blocks. Each button shows whether the selection
 // has its format. The shortcuts work while the editor or the bar has the focus. The buttons wrap to
-// more rows when the bar is narrow.
+// more rows when the bar is narrow. The last button switches the editor to raw Markdown and back
+// (issue #44); raw Markdown takes no formatting commands.
 Item {
     id: bar
     required property MarkdownEditor editor
@@ -27,8 +28,10 @@ Item {
     readonly property real rowHeight: headingButton.implicitHeight
 
     readonly property var current: bar.editor.selectionFormat
-    readonly property bool inlineAllowed: !bar.current.codeBlock && !bar.current.source
-    readonly property bool blockAllowed: !bar.current.source && !bar.current.table
+    // Raw Markdown has no formatting commands; the selection format is empty there.
+    readonly property bool richCommands: !bar.editor.rawMode
+    readonly property bool inlineAllowed: bar.richCommands && !bar.current.codeBlock && !bar.current.source
+    readonly property bool blockAllowed: bar.richCommands && !bar.current.source && !bar.current.table
     readonly property bool commandsEnabled: bar.enabled && bar.editor.enabled
         && (bar.within(bar.Window.activeFocusItem, bar) || bar.within(bar.Window.activeFocusItem, bar.editor))
 
@@ -208,6 +211,20 @@ Item {
             enabled: bar.blockAllowed
             onClicked: bar.editor.toggleCodeBlock()
         }
+        K.Separator {
+            height: headingButton.implicitHeight
+            width: 1
+        }
+        FormatButton {
+            id: modeButton
+            objectName: "markdownModeButton"
+            text: qsTr("Markdown source")
+            iconName: "text-x-markdown"
+            shortcut: modeShortcut
+            active: bar.editor.rawMode
+            enabled: bar.editor.canToggleMode
+            onClicked: bar.editor.toggleMode()
+        }
     }
 
     // Ctrl+1 to Ctrl+6 make headings; Ctrl+0 makes normal text.
@@ -257,6 +274,13 @@ Item {
         sequence: "Ctrl+Shift+9"
         enabled: bar.commandsEnabled && bar.blockAllowed && !bar.current.codeBlock
         onActivated: bar.editor.toggleList("task")
+    }
+    Shortcut {
+        id: modeShortcut
+        objectName: "markdownModeShortcut"
+        sequence: "Ctrl+Shift+M"
+        enabled: bar.commandsEnabled && bar.editor.canToggleMode
+        onActivated: bar.editor.toggleMode()
     }
     Shortcut {
         id: codeBlockShortcut
