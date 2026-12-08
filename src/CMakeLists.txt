@@ -1,4 +1,5 @@
 qt_add_library(faristol-library STATIC
+    AboutInfo.cpp AboutInfo.h
     Api.cpp Api.h
     ApiCreateJournal.cpp ApiCreateJournal.h
     FaristolApiAccess.cpp FaristolApiAccess.h
@@ -32,6 +33,20 @@ qt_add_resources(faristol-library "faristol_search_scripts"
     PREFIX "/faristol/search"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES MarkdownSections.js SearchText.js
+)
+# The full GPL-3.0 text for the About Faristol page, at :/faristol/LICENSE.
+qt_add_resources(faristol-library "faristol_license"
+    PREFIX "/faristol"
+    BASE "${PROJECT_SOURCE_DIR}"
+    FILES "${PROJECT_SOURCE_DIR}/LICENSE"
+)
+# Library versions for the About Faristol page. ecm_find_qmlmodule reads the kirigami-addons
+# version from the module's kde-qmlmodule.version file; an unknown version stays empty.
+set(faristol_kirigami_addons_version "${org.kde.kirigamiaddons.formcard-QMLModule_VERSION}")
+target_compile_definitions(faristol-library PRIVATE
+    FARISTOL_KIRIGAMI_VERSION="${KF6Kirigami_VERSION}"
+    FARISTOL_SYNTAXHIGHLIGHTING_VERSION="${KF6SyntaxHighlighting_VERSION}"
+    FARISTOL_KIRIGAMI_ADDONS_VERSION="${faristol_kirigami_addons_version}"
 )
 
 qt_add_library(faristol-desktop-library STATIC
