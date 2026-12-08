@@ -55,6 +55,13 @@ const QRegularExpression &mathOpening()
     return pattern;
 }
 
+// A thematic break, such as --- or * * *.
+const QRegularExpression &thematicBreak()
+{
+    static const QRegularExpression pattern(u"^ {0,3}([-*_])(?:[ \\t]*\\1){2,}[ \\t]*$"_s);
+    return pattern;
+}
+
 // A link reference definition or a footnote definition.
 const QRegularExpression &definition()
 {
@@ -101,6 +108,10 @@ Split split(const QString &body)
         return QStringView(body).sliced(all[index].start, all[index].end - all[index].start);
     };
     const qsizetype count = all.size();
+    // A thematic break between blank lines, which the writer cannot write back as its source.
+    const auto loneBreak = [&](qsizetype index) {
+        return thematicBreak().matchView(text(index)).hasMatch() && (index + 1 == count || isBlank(text(index + 1)));
+    };
     qsizetype index = 0;
     while (index < count && isBlank(text(index)))
         ++index;
@@ -133,16 +144,20 @@ Split split(const QString &body)
             segment.kind = Segment::Raw;
             while (index + 1 < count && !isBlank(text(index + 1)))
                 ++index;
+        } else if (loneBreak(index)) {
+            // A lone thematic break shows as source. Deciding that here saves loading the whole body
+            // a second time.
+            segment.kind = Segment::Raw;
         } else {
             // Prose runs to a blank line. An indented line after blank lines continues it, as a
-            // list item's paragraph or indented code does.
+            // list item's paragraph or indented code does, unless it is a lone thematic break.
             while (true) {
                 while (index + 1 < count && !isBlank(text(index + 1)) && !interruptsProse(text(index + 1)))
                     ++index;
                 qsizetype next = index + 1;
                 while (next < count && isBlank(text(next)))
                     ++next;
-                if (next == index + 1 || next == count || !(text(next).startsWith(u' ') || text(next).startsWith(u'\t')))
+                if (next == index + 1 || next == count || !(text(next).startsWith(u' ') || text(next).startsWith(u'\t')) || loneBreak(next))
                     break;
                 index = next;
             }

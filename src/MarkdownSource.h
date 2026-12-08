@@ -9,7 +9,8 @@ namespace MarkdownSource
 {
 struct Segment {
     // Rich segments load as formatted text, and Code segments as a fenced code block. Raw
-    // segments (HTML, math and reference or footnote definitions) show and save as their source.
+    // segments (HTML, math, reference or footnote definitions and lone thematic breaks) show and
+    // save as their source.
     enum Kind {
         Rich,
         Code,

@@ -124,6 +124,21 @@ TestCase {
         compare(editor.text, data.body)
     }
 
+    function test_loneThematicBreaksShowTheirSource_data() {
+        return ["---", "***", "___", "- - -", " *  *  * ", "-----"].map(rule => ({tag: rule, rule: rule}))
+    }
+
+    // A thematic break alone between blank lines shows and saves as its source, as other Markdown
+    // that the writer cannot write back does.
+    function test_loneThematicBreaksShowTheirSource(data) {
+        const body = "# Report\n\nBefore\n\n" + data.rule + "\n\nAfter\n\n" + data.rule
+        editor.text = body
+        compare(shown(), "Report\nBefore\n" + data.rule + "\nAfter\n" + data.rule)
+        compare(editor.text, body)
+        touch(0)
+        compare(editor.text, body, "a document whose text is unchanged writes the body unchanged")
+    }
+
     // Prose of at least `size` characters: paragraphs, a heading, a list and a code block in turn.
     function longFiller(size) {
         const parts = []

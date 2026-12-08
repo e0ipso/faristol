@@ -1646,7 +1646,17 @@ void MarkdownDocument::load()
     {
         const QScopedValueRollback loading(m_loading, true);
         target->setUndoRedoEnabled(false);
-        buildBody(target, m_markdown, &m_split, &m_written, MarkdownSource::referenceDefinitions(m_markdown));
+        // The body loads and takes its style in a document of its own, then is copied in at once:
+        // each change to the editor's laid-out document costs a layout, so building and styling the
+        // body there takes many times as long. The restyle below then changes only the first blocks.
+        LoadedChunk loaded = loadChunk(m_markdown, MarkdownSource::referenceDefinitions(m_markdown), 0);
+        if (m_style)
+            m_style->apply(loaded.document.get(), false);
+        m_split = std::move(loaded.split);
+        m_written = std::move(loaded.written);
+        target->clear();
+        appendBlocks(target, *loaded.document);
+        removeLeadingEmptyBlock(target);
         resetWriteCache();
         setStagedLoading(false);
         restyle(false);
