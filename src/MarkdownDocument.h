@@ -63,6 +63,12 @@ class MarkdownDocument : public QObject
     // The characters of Markdown before and after the window, 0 without one.
     Q_PROPERTY(int charactersBefore READ charactersBefore NOTIFY windowChanged)
     Q_PROPERTY(int charactersAfter READ charactersAfter NOTIFY windowChanged)
+    // The plain-text TextEdit's textDocument of raw Markdown mode (issue #44).
+    Q_PROPERTY(QQuickTextDocument *sourceDocument READ sourceDocument WRITE setSourceDocument NOTIFY sourceDocumentChanged)
+    // Raw Markdown mode: sourceDocument shows the body as plain text, and its edits set markdown
+    // without a load. The formatted document loads again when the mode ends, only if the body
+    // changed. Lines that the writer did not change keep their bytes (MarkdownSourceText).
+    Q_PROPERTY(bool sourceMode READ sourceMode WRITE setSourceMode NOTIFY sourceModeChanged)
 
 public:
     explicit MarkdownDocument(QObject *parent = nullptr);
@@ -89,6 +95,10 @@ public:
     bool windowed() const;
     int charactersBefore() const;
     int charactersAfter() const;
+    QQuickTextDocument *sourceDocument() const;
+    void setSourceDocument(QQuickTextDocument *sourceDocument);
+    bool sourceMode() const;
+    void setSourceMode(bool on);
 
     // Moves the window of a long body so that the chunk with the body's Markdown offset is in its
     // middle (JOPL-0216). Chunks that leave the window keep the Markdown they write; chunks that come in
@@ -157,6 +167,7 @@ public:
 
     // Attachments dropped on the editor (JOPL-0133). A drop reserves its text position before the
     // library stores the file; the position follows later edits until the reservation ends.
+    // In source mode the position is in sourceDocument, and the link goes in as its Markdown.
     // Returns the reservation, which is 0 without a document.
     Q_INVOKABLE int reserveInsertion(int position);
     // Ends a reservation without inserting anything.
@@ -186,6 +197,8 @@ Q_SIGNALS:
     void codeBlocksChanged();
     void resourceImageIdsChanged();
     void loadingChanged();
+    void sourceDocumentChanged();
+    void sourceModeChanged();
     void windowChanged();
     // Undo or redo moved the window back or forward (JOPL-0216), or passed a step that a window move
     // left for Redo (JOPL-0228). That changed no text, so the editor undoes (`undone`) or redoes the
@@ -225,6 +238,10 @@ private:
 
     QTextDocument *document() const;
     QTextDocument *editableDocument() const;
+    QTextDocument *plainSource() const;
+    void fillSource();
+    void takeSourceEdit();
+    QVariantMap insertSourceResource(QTextCursor cursor, const QVariantMap &resource);
     void load();
     void startStagedLoad();
     void transferStaged(int generation);
@@ -319,4 +336,13 @@ private:
     // The end of a link that linkTypedSyntax() or setLink() made, while typing continues there; null otherwise.
     QTextCursor m_typedLinkEnd;
     int m_lastInsertion = 0;
+    // Raw Markdown mode; see sourceMode(). The body that filled the source document, which its edits
+    // map back onto; whether the formatted document no longer shows the body; whether the source
+    // document is being filled; and the reserved insertion positions in the source document.
+    QPointer<QQuickTextDocument> m_sourceDocument;
+    bool m_sourceMode = false;
+    QString m_sourceBase;
+    bool m_sourceStale = false;
+    bool m_fillingSource = false;
+    QHash<int, QTextCursor> m_sourceInsertions;
 };
