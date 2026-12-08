@@ -1,5 +1,6 @@
 #include "AboutInfo.h"
 #include "Api.h"
+#include "DesktopShell.h"
 #include "FaristolApiHost.h"
 #include "Library.h"
 #include "WindowStartup.h"
@@ -19,6 +20,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QWindow>
 #include <QtQml/QQmlExtensionPlugin>
 #include <memory>
 
@@ -93,10 +95,13 @@ int main(int argc, char **argv)
     FaristolApiHost apiServer(library, apiServerPaths(), preferences);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &apiServer, &FaristolApiHost::stop);
     AboutInfo aboutInfo;
+    // Background mode and the status icon (issue #40). Main reads it when it closes.
+    DesktopShell desktopShell(preferences, &apiServer);
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"library"_s, &library);
     engine.rootContext()->setContextProperty(u"apiServer"_s, &apiServer);
     engine.rootContext()->setContextProperty(u"aboutInfo"_s, &aboutInfo);
+    engine.rootContext()->setContextProperty(u"desktopShell"_s, &desktopShell);
     // A small progress window shows at once while Main builds in slices
     // (JOPL-0229).
     QQmlComponent progress(&engine, u"com.canpicasoft.faristol"_s, u"StartupProgress"_s);
@@ -110,9 +115,11 @@ int main(int argc, char **argv)
             iconThemeUpdates->scheduleRefresh();
     });
 #endif
-    QObject::connect(&startup, &WindowStartup::ready, &app, [&window, &iconThemeUpdates](QObject *built) {
+    QObject::connect(&startup, &WindowStartup::ready, &app, [&window, &iconThemeUpdates, &desktopShell](QObject *built) {
         window.reset(built);
         iconThemeUpdates = std::make_unique<IconThemeUpdates>(built);
+        // The status icon and an MCP approval request restore this window (issue #40).
+        desktopShell.setWindow(qobject_cast<QWindow *>(built));
     });
     QObject::connect(&startup, &WindowStartup::failed, &app, [] {
         QCoreApplication::exit(1);

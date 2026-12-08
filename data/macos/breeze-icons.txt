@@ -78,6 +78,12 @@ view-refresh
 # their MIME type icon, or "unknown" when this list does not have it.
 application-octet-stream
 
+# src/DesktopShell.cpp: the status icon menu (issue #40). The QML also asks for the
+# media-playback icons; they are listed here too, so that this section is complete.
+application-exit
+media-playback-start
+media-playback-stop
+
 # Kirigami and kirigami-addons controls that Faristol uses ask for these themselves.
 # SearchField:
 edit-clear-locationbar-ltr

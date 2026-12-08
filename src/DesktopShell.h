@@ -1,0 +1,92 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <functional>
+#include <memory>
+
+class FaristolApiHost;
+class QAction;
+class QMenu;
+class QSettings;
+class QSystemTrayIcon;
+class QWindow;
+
+// Background mode (issue #40). With the "run in background" setting on and a system tray (a
+// status notifier host on Linux, the menu bar on macOS) available, closing the main window hides
+// it, and the HTTPS API and the MCP listener keep running. A status icon then shows the API
+// server state with Start or Stop, brings the window back, and quits.
+//
+// Main asks hideOnClose at its final accepted close pass: true means hide, false means quit.
+// A full quit (the status icon's Quit, QCoreApplication::quit(), Cmd+Q, the Dock's Quit) clears
+// hideOnClose until a close guard refuses the close and calls cancelQuit().
+class DesktopShell final : public QObject
+{
+    Q_OBJECT
+    // The stored setting, Desktop/runInBackground. It stays stored when no tray is available.
+    Q_PROPERTY(bool runInBackground READ runInBackground WRITE setRunInBackground NOTIFY runInBackgroundChanged)
+    Q_PROPERTY(bool trayAvailable READ trayAvailable NOTIFY trayAvailableChanged)
+    // runInBackground && trayAvailable && no full quit requested.
+    Q_PROPERTY(bool hideOnClose READ hideOnClose NOTIFY hideOnCloseChanged)
+
+public:
+    // An empty trayProbe uses QSystemTrayIcon::isSystemTrayAvailable(). apiHost may be null; the
+    // status icon then has no API server entries.
+    DesktopShell(QSettings &preferences, FaristolApiHost *apiHost, std::function<bool()> trayProbe = {}, QObject *parent = nullptr);
+    ~DesktopShell() override;
+
+    bool runInBackground() const;
+    void setRunInBackground(bool enabled);
+    bool trayAvailable() const;
+    bool hideOnClose() const;
+
+    // The main window, which showWindow() restores.
+    void setWindow(QWindow *window);
+
+    // Sets the full-quit flag and asks Qt to quit, which runs Main's close guards first.
+    Q_INVOKABLE void requestQuit();
+    // Clears the full-quit flag when a close guard refused the close.
+    Q_INVOKABLE void cancelQuit();
+    // Main calls it when its final close pass quits. While background mode keeps Qt from
+    // quitting on the last window, it finishes a full quit that a close guard deferred.
+    Q_INVOKABLE void closeAccepted();
+    // Shows, un-minimizes, raises and activates the main window.
+    Q_INVOKABLE void showWindow();
+
+Q_SIGNALS:
+    void runInBackgroundChanged();
+    void trayAvailableChanged();
+    void hideOnCloseChanged();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private Q_SLOTS:
+    // Runs the tray probe again. The status notifier watcher and host changes on D-Bus call it.
+    void refreshTrayAvailability();
+
+private:
+    bool backgroundModeEffective() const;
+    void setQuitRequested(bool requested);
+    void update();
+    void updateApiServerEntries();
+    void startOrStopApiServer();
+    void showMcpConsent();
+    void watchStatusNotifierHost();
+
+    QSettings &m_preferences;
+    QPointer<FaristolApiHost> m_apiHost;
+    std::function<bool()> m_trayProbe;
+    QPointer<QWindow> m_window;
+    std::unique_ptr<QMenu> m_menu;
+    QSystemTrayIcon *m_trayIcon = nullptr;
+    QAction *m_showAction = nullptr;
+    QAction *m_stateAction = nullptr;
+    QAction *m_startStopAction = nullptr;
+    QAction *m_quitAction = nullptr;
+    bool m_runInBackground = false;
+    bool m_trayAvailable = false;
+    bool m_quitRequested = false;
+    bool m_hideOnClose = false;
+    bool m_effective = false;
+};

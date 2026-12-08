@@ -24,6 +24,13 @@ target_link_libraries(faristol-api-server-tests PRIVATE Qt6::Test Qt6::HttpServe
 add_test(NAME faristol.headless-api-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-api-server-tests>")
 
+# The background mode controller and its status icon (issue #40). Offscreen has no system tray, so
+# the test gives the controller a tray probe.
+qt_add_executable(faristol-desktop-shell-tests desktopshelltest.cpp)
+target_link_libraries(faristol-desktop-shell-tests PRIVATE Qt6::Test Qt6::Widgets faristol-desktop-library)
+add_test(NAME faristol.headless-desktop-shell COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION QT_QPA_PLATFORM=offscreen "$<TARGET_FILE:faristol-desktop-shell-tests>")
+
 qt_add_executable(faristol-api-create-tests apicreatetest.cpp)
 target_link_libraries(faristol-api-create-tests PRIVATE Qt6::Test Qt6::HttpServer Qt6::Sql faristol-library)
 add_test(NAME faristol.headless-api-create COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY

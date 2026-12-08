@@ -57,6 +57,7 @@ target_compile_definitions(faristol-library PRIVATE
 )
 
 qt_add_library(faristol-desktop-library STATIC
+    DesktopShell.cpp DesktopShell.h
     FixtureSource.cpp FixtureSource.h
     FaristolApiHost.cpp FaristolApiHost.h
     FaristolApiMutation.h
@@ -70,7 +71,10 @@ qt_add_library(faristol-desktop-library STATIC
     SidebarRows.cpp SidebarRows.h
     WindowStartup.cpp WindowStartup.h
 )
-target_link_libraries(faristol-desktop-library PUBLIC faristol-library PRIVATE Qt6::Quick)
+# DesktopShell's status icon is a QSystemTrayIcon with a QMenu, and on Linux it watches the status
+# notifier host on the session bus (issue #40).
+target_link_libraries(faristol-desktop-library PUBLIC faristol-library PRIVATE Qt6::Quick Qt6::Widgets)
+faristol_link_dbus(faristol-desktop-library)
 
 qt_add_executable(faristol main.cpp)
 # Markdown for the editor, the reader and the import wizard, shared with the QML tests. WordFile

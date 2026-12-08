@@ -1,0 +1,365 @@
+#include "DesktopShell.h"
+#include "FaristolApiHost.h"
+#include "LibraryOperations.h"
+#include "SyncFolderSource.h"
+#include <QAction>
+#include <QApplication>
+#include <QDir>
+#include <QMenu>
+#include <QPixmap>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QSystemTrayIcon>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QWindow>
+
+using namespace Qt::StringLiterals;
+
+// The desktop shell decides whether closing the main window hides it or quits, and owns the
+// status icon (issue #40). The offscreen platform has no system tray, so each test gives the
+// shell a probe that says whether a tray is available.
+namespace
+{
+const auto settingKey = u"Desktop/runInBackground"_s;
+
+std::function<bool()> trayProbe(const bool &available)
+{
+    return [&available] {
+        return available;
+    };
+}
+
+QSystemTrayIcon *statusIcon(DesktopShell &shell)
+{
+    return shell.findChild<QSystemTrayIcon *>();
+}
+
+QAction *menuAction(DesktopShell &shell, const QString &name)
+{
+    return shell.findChild<QAction *>(name);
+}
+
+// Runs the application event loop until something quits it, or until `limitMs` passes. Returns
+// exec()'s exit code: 0 for a quit, `timedOut` when the time ran out.
+constexpr int timedOut = 7;
+int runEventLoop(const std::function<void()> &start, int limitMs = 2000)
+{
+    QTimer limit;
+    limit.setSingleShot(true);
+    QObject::connect(&limit, &QTimer::timeout, qApp, [] {
+        QCoreApplication::exit(timedOut);
+    });
+    limit.start(limitMs);
+    QTimer::singleShot(0, qApp, start);
+    return QCoreApplication::exec();
+}
+} // namespace
+
+class DesktopShellTest : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void initTestCase();
+    void init();
+    void settingRoundTripsThroughQSettings();
+    void noTrayKeepsCloseToQuit();
+    void trayAndSettingHideOnClose();
+    void trayLossShowsTheHiddenWindow();
+    void showWindowRestoresAMinimizedWindow();
+    void statusMenuFollowsTheApiServer();
+    void statusMenuWithoutAnApiServer();
+    void quitEventRequestsAFullQuit();
+    void closeAcceptedQuitsOnlyAFullQuit();
+
+private:
+    std::unique_ptr<QTemporaryDir> m_settingsDir;
+    std::unique_ptr<QSettings> m_settings;
+};
+
+void DesktopShellTest::initTestCase()
+{
+    // The status icon shows the application window icon, as the app sets it in main.cpp.
+    QPixmap icon(16, 16);
+    icon.fill(Qt::darkCyan);
+    QApplication::setWindowIcon(QIcon(icon));
+}
+
+void DesktopShellTest::init()
+{
+    m_settings.reset();
+    m_settingsDir = std::make_unique<QTemporaryDir>();
+    QVERIFY(m_settingsDir->isValid());
+    m_settings = std::make_unique<QSettings>(QDir(m_settingsDir->path()).filePath(u"settings.ini"_s), QSettings::IniFormat);
+}
+
+void DesktopShellTest::settingRoundTripsThroughQSettings()
+{
+    const bool tray = true;
+    {
+        DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+        QVERIFY(!shell.runInBackground());
+        QSignalSpy changed(&shell, &DesktopShell::runInBackgroundChanged);
+        shell.setRunInBackground(true);
+        QVERIFY(shell.runInBackground());
+        QCOMPARE(changed.count(), 1);
+        shell.setRunInBackground(true);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(m_settings->value(settingKey), QVariant(true));
+    }
+
+    // A new settings object on the same file, as the next start of Faristol reads it.
+    const auto file = m_settings->fileName();
+    m_settings.reset();
+    QSettings reread(file, QSettings::IniFormat);
+    {
+        DesktopShell shell(reread, nullptr, trayProbe(tray));
+        QVERIFY(shell.runInBackground());
+        shell.setRunInBackground(false);
+        QVERIFY(!shell.runInBackground());
+    }
+    QSettings last(file, QSettings::IniFormat);
+    QCOMPARE(last.value(settingKey).toBool(), false);
+}
+
+void DesktopShellTest::noTrayKeepsCloseToQuit()
+{
+    m_settings->setValue(settingKey, true);
+    const bool tray = false;
+    DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+    // The stored "on" stays stored, but close quits without a tray to come back from.
+    QVERIFY(shell.runInBackground());
+    QVERIFY(!shell.trayAvailable());
+    QVERIFY(!shell.hideOnClose());
+    QVERIFY(QGuiApplication::quitOnLastWindowClosed());
+    QVERIFY(statusIcon(shell));
+    QVERIFY(!statusIcon(shell)->isVisible());
+
+    shell.setRunInBackground(false);
+    shell.setRunInBackground(true);
+    QVERIFY(!shell.hideOnClose());
+    QVERIFY(QGuiApplication::quitOnLastWindowClosed());
+}
+
+void DesktopShellTest::trayAndSettingHideOnClose()
+{
+    const bool tray = true;
+    {
+        DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+        QVERIFY(shell.trayAvailable());
+        QVERIFY(!shell.hideOnClose());
+        QVERIFY(QGuiApplication::quitOnLastWindowClosed());
+        QVERIFY(!statusIcon(shell)->isVisible());
+
+        QSignalSpy hideChanged(&shell, &DesktopShell::hideOnCloseChanged);
+        shell.setRunInBackground(true);
+        QVERIFY(shell.hideOnClose());
+        QCOMPARE(hideChanged.count(), 1);
+        QVERIFY(!QGuiApplication::quitOnLastWindowClosed());
+        QVERIFY(statusIcon(shell)->isVisible());
+
+        shell.setRunInBackground(false);
+        QVERIFY(!shell.hideOnClose());
+        QCOMPARE(hideChanged.count(), 2);
+        QVERIFY(QGuiApplication::quitOnLastWindowClosed());
+        QVERIFY(!statusIcon(shell)->isVisible());
+
+        shell.setRunInBackground(true);
+        QVERIFY(!QGuiApplication::quitOnLastWindowClosed());
+    }
+    // The shell gives Qt's default back when it goes.
+    QVERIFY(QGuiApplication::quitOnLastWindowClosed());
+}
+
+void DesktopShellTest::trayLossShowsTheHiddenWindow()
+{
+    m_settings->setValue(settingKey, true);
+    bool tray = true;
+    DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+    QWindow window;
+    shell.setWindow(&window);
+    QVERIFY(shell.hideOnClose());
+    QVERIFY(!window.isVisible());
+
+    // The D-Bus watcher runs the probe again when the status notifier watcher or host changes.
+    QSignalSpy trayChanged(&shell, &DesktopShell::trayAvailableChanged);
+    tray = false;
+    QVERIFY(QMetaObject::invokeMethod(&shell, "refreshTrayAvailability"));
+    QCOMPARE(trayChanged.count(), 1);
+    QVERIFY(!shell.trayAvailable());
+    QVERIFY(!shell.hideOnClose());
+    QVERIFY(QGuiApplication::quitOnLastWindowClosed());
+    QVERIFY(!statusIcon(shell)->isVisible());
+    QVERIFY(window.isVisible());
+
+    tray = true;
+    QVERIFY(QMetaObject::invokeMethod(&shell, "refreshTrayAvailability"));
+    QCOMPARE(trayChanged.count(), 2);
+    QVERIFY(shell.hideOnClose());
+    QVERIFY(window.isVisible());
+}
+
+void DesktopShellTest::showWindowRestoresAMinimizedWindow()
+{
+    const bool tray = true;
+    DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+    shell.showWindow();
+
+    QWindow window;
+    window.setWindowStates(Qt::WindowMinimized | Qt::WindowMaximized);
+    shell.setWindow(&window);
+    shell.showWindow();
+    QVERIFY(window.isVisible());
+    QCOMPARE(window.windowStates(), Qt::WindowStates(Qt::WindowMaximized));
+
+    // A destroyed window is not shown.
+    {
+        QWindow gone;
+        shell.setWindow(&gone);
+    }
+    shell.showWindow();
+}
+
+void DesktopShellTest::statusMenuFollowsTheApiServer()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library"_s));
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        FaristolApiHost host(library,
+                             {root.filePath(u"api/clients.json"_s), root.filePath(u"api/certificate.pem"_s), root.filePath(u"api/private-key.pem"_s)},
+                             *m_settings);
+        const bool tray = true;
+        DesktopShell shell(*m_settings, &host, trayProbe(tray));
+        auto *show = menuAction(shell, u"showWindow"_s);
+        auto *state = menuAction(shell, u"apiServerState"_s);
+        auto *startStop = menuAction(shell, u"apiServerStartStop"_s);
+        auto *quit = menuAction(shell, u"quit"_s);
+        QVERIFY(show && state && startStop && quit);
+        auto *menu = statusIcon(shell)->contextMenu();
+        QVERIFY(menu);
+        QList<QAction *> entries;
+        for (auto *action : menu->actions()) {
+            if (!action->isSeparator())
+                entries.append(action);
+        }
+        QCOMPARE(entries, QList<QAction *>({show, state, startStop, quit}));
+        QCOMPARE(show->text(), u"Show Faristol"_s);
+        QCOMPARE(quit->text(), u"Quit Faristol"_s);
+        QVERIFY(state->isVisible() && startStop->isVisible());
+
+        // The state line is information, not a command.
+        QVERIFY(!state->isEnabled());
+        QCOMPARE(state->text(), u"API server: stopped"_s);
+        QCOMPARE(startStop->text(), u"Start API server"_s);
+        QVERIFY(!startStop->isEnabled());
+
+        source.open(root.filePath(u"library"_s), false);
+        QVERIFY(QTest::qWaitFor([&library] {
+            return library.apiMetadataReady();
+        }));
+        QVERIFY(!startStop->isEnabled());
+        QVERIFY(host.selectCurrentLibrary());
+        QVERIFY(startStop->isEnabled());
+        QCOMPARE(startStop->text(), u"Start API server"_s);
+
+        QVERIFY2(host.start(u"127.0.0.1"_s, 0), qPrintable(host.errorString()));
+        QCOMPARE(state->text(), u"API server: running at %1"_s.arg(host.listeningUrl().toString()));
+        QCOMPARE(startStop->text(), u"Stop API server"_s);
+        QVERIFY(startStop->isEnabled());
+
+        startStop->trigger();
+        QVERIFY(!host.running());
+        QCOMPARE(state->text(), u"API server: stopped"_s);
+        QCOMPARE(startStop->text(), u"Start API server"_s);
+
+        // Start uses the last address and port. Port 0 lets Faristol choose a port again.
+        startStop->trigger();
+        QVERIFY2(host.running(), qPrintable(host.errorString()));
+        QCOMPARE(host.listeningUrl().host(), u"127.0.0.1"_s);
+        QCOMPARE(state->text(), u"API server: running at %1"_s.arg(host.listeningUrl().toString()));
+        QCOMPARE(startStop->text(), u"Stop API server"_s);
+        host.stop();
+    }
+    QVERIFY(fixture.remove());
+}
+
+void DesktopShellTest::statusMenuWithoutAnApiServer()
+{
+    const bool tray = true;
+    DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+    QVERIFY(menuAction(shell, u"showWindow"_s)->isVisible());
+    QVERIFY(menuAction(shell, u"quit"_s)->isVisible());
+    QVERIFY(!menuAction(shell, u"apiServerState"_s)->isVisible());
+    QVERIFY(!menuAction(shell, u"apiServerStartStop"_s)->isVisible());
+}
+
+// These two tests run the application event loop, so they come last. They quit only that loop.
+void DesktopShellTest::quitEventRequestsAFullQuit()
+{
+    m_settings->setValue(settingKey, true);
+    const bool tray = true;
+    DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+    QVERIFY(shell.hideOnClose());
+    QSignalSpy hideChanged(&shell, &DesktopShell::hideOnCloseChanged);
+
+    // QCoreApplication::quit(), Cmd+Q and the Dock's Quit send QEvent::Quit to the application.
+    QCOMPARE(runEventLoop([] {
+                 QCoreApplication::quit();
+             }),
+             0);
+    QVERIFY(!shell.hideOnClose());
+    QCOMPARE(hideChanged.count(), 1);
+    // Background mode stays effective, so the window that a close guard keeps open is not
+    // the last one to close.
+    QVERIFY(!QGuiApplication::quitOnLastWindowClosed());
+    QVERIFY(statusIcon(shell)->isVisible());
+
+    // A close guard refused the close.
+    shell.cancelQuit();
+    QVERIFY(shell.hideOnClose());
+    QCOMPARE(hideChanged.count(), 2);
+}
+
+void DesktopShellTest::closeAcceptedQuitsOnlyAFullQuit()
+{
+    m_settings->setValue(settingKey, true);
+    const bool tray = true;
+    DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+
+    // Without a full quit, the final close pass hides the window and Faristol keeps running.
+    QCOMPARE(runEventLoop(
+                 [&shell] {
+                     shell.closeAccepted();
+                 },
+                 200),
+             timedOut);
+
+    // A full quit whose first close pass a guard deferred: the final pass quits.
+    QCOMPARE(runEventLoop([] {
+                 QCoreApplication::quit();
+             }),
+             0);
+    QCOMPARE(runEventLoop([&shell] {
+                 shell.closeAccepted();
+             }),
+             0);
+
+    // With the setting off, Qt quits when the last window closes, so the shell does nothing.
+    shell.setRunInBackground(false);
+    QVERIFY(QGuiApplication::quitOnLastWindowClosed());
+    QCOMPARE(runEventLoop(
+                 [&shell] {
+                     shell.closeAccepted();
+                 },
+                 200),
+             timedOut);
+}
+
+QTEST_MAIN(DesktopShellTest)
+#include "desktopshelltest.moc"

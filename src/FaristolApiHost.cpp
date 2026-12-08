@@ -467,6 +467,13 @@ bool FaristolApiHost::start(const QString &address, int port)
     return running();
 }
 
+bool FaristolApiHost::startWithLastSettings()
+{
+    if (m_requestedAddress.isNull())
+        return start();
+    return start(m_requestedAddress.toString(), m_requestedPort);
+}
+
 void FaristolApiHost::stop()
 {
     m_server.stop();
