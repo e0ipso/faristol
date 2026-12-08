@@ -526,6 +526,8 @@ void SyncFolderSource::scan(const QString &folder, bool canWrite, const QString 
     }
     if (promise.isCanceled())
         return;
+    // Qt throttles progress, but always sends the maximum, so the status shows the full count.
+    promise.setProgressValue(int(std::min<qsizetype>(read, std::numeric_limits<int>::max())));
     if (cached) {
         for (auto entry = cached->cbegin(); entry != cached->cend(); ++entry) {
             if (!current.contains(entry.key()))

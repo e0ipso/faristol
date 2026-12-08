@@ -1085,11 +1085,15 @@ TestCase {
     property Text windowLoadingStatus
     Connections {
         target: test.fixture
-        function onGuiTick(elapsed) {
-            test.windowTicks.push(elapsed)
+        function onGuiTick(elapsed) { test.windowTicks.push(elapsed) }
+    }
+    // Record every status text. Progress that arrives in one event batch would be missed by a tick.
+    Connections {
+        target: test.windowLoadingStatus
+        function onTextChanged() {
             const status = test.windowLoadingStatus
             const texts = test.statusTexts
-            if (status?.visible && status.text !== texts[texts.length - 1])
+            if (status.visible && status.text !== texts[texts.length - 1])
                 texts.push(status.text)
         }
     }
