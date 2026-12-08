@@ -74,6 +74,7 @@ add_test(NAME faristol.move COMMAND faristol-connected-tests -input "${CMAKE_CUR
 add_test(NAME faristol.announcements COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_announcements.qml")
 add_test(NAME faristol.read-only COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_read_only.qml")
 add_test(NAME faristol.configure COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_configure.qml")
+add_test(NAME faristol.about COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_about.qml")
 add_test(NAME faristol.cover-override COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_cover_override.qml")
 add_test(NAME faristol.first-run COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_first_run.qml")
 add_test(NAME faristol.scratchpad COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_scratchpad.qml")
@@ -86,13 +87,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 else()
     set(faristol_test_style Fusion)
 endif()
-set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup PROPERTIES
+set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${faristol_test_style}")
 # These suites open Main.qml. A binding loop there may show while a test file loads, before
 # QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
 set_tests_properties(faristol.connected-reader faristol.notebook-navigation faristol.search faristol.connection-actions
     faristol.connection-preferences faristol.window-state faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only
-    faristol.configure faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup PROPERTIES
+    faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup PROPERTIES
     FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 qt_add_executable(faristol-scratchpad-storage-tests scratchpadstoragetest.cpp)
