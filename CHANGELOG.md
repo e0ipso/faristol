@@ -1,3 +1,9 @@
+## [0.10.0](https://github.com/e0ipso/faristol/compare/v0.9.0...v0.10.0) (2026-12-08)
+
+### Features
+
+* colour fenced code blocks by their language ([#35](https://github.com/e0ipso/faristol/issues/35)) ([d0ac8d6](https://github.com/e0ipso/faristol/commit/d0ac8d628d876bfe34de89dc4f0dd5256c7c42a6)), closes [#33](https://github.com/e0ipso/faristol/issues/33) [#33](https://github.com/e0ipso/faristol/issues/33) [#33](https://github.com/e0ipso/faristol/issues/33) [#33](https://github.com/e0ipso/faristol/issues/33) [#33](https://github.com/e0ipso/faristol/issues/33) [#33](https://github.com/e0ipso/faristol/issues/33)
+
 ## [0.9.0](https://github.com/e0ipso/faristol/compare/v0.8.1...v0.9.0) (2026-12-07)
 
 ### Features
