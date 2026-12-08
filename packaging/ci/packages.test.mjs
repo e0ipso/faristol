@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CHECKSUMS, identities, record, sha256, verify, writeChecksums } from './packages.mjs';
+import { CHECKSUMS, dmgIdentity, identities, record, sha256, verify, writeChecksums } from './packages.mjs';
 
 const cwd = fileURLToPath(new URL('../..', import.meta.url));
 const VERSION = '0.2.0';
@@ -33,12 +33,17 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'faristol-packages-')); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('identities', () => {
-  it('follows the formats.tsv packages with the Flatpak bundle', () => {
-    assert.ok(info.length > 1);
-    assert.deepEqual(info.at(-1), {
+  it('follows the formats.tsv packages with the Flatpak bundle, then the macOS disk image', () => {
+    assert.ok(info.length > 2);
+    assert.deepEqual(info.at(-2), {
       format: 'flatpak', version: VERSION, nativeVersion: VERSION, filename: `faristol-${VERSION}-x86_64.flatpak`,
       architecture: 'x86_64', label: 'Faristol Flatpak for KDE Plasma (x86_64)',
     });
+    assert.deepEqual(info.at(-1), {
+      format: 'dmg', version: VERSION, nativeVersion: VERSION, filename: `faristol-${VERSION}-arm64.dmg`,
+      architecture: 'arm64', label: 'Faristol disk image for macOS (Apple silicon, arm64)',
+    });
+    assert.deepEqual(dmgIdentity('1.2.0-rc.1').filename, 'faristol-1.2.0-rc.1-arm64.dmg');
   });
 });
 
@@ -60,9 +65,18 @@ describe('record', () => {
       sha256: sha256(join(dir, file)),
     });
   });
-  it('refuses an unknown format, naming formats.tsv and the Flatpak bundle', () => {
+  it('records the macOS disk image like a native package', () => {
+    stage();
+    const file = `faristol-${VERSION}-arm64.dmg`;
+    assert.deepEqual(JSON.parse(readFileSync(recordFile('dmg'), 'utf8')), {
+      format: 'dmg', version: VERSION, nativeVersion: VERSION, architecture: 'arm64',
+      label: 'Faristol disk image for macOS (Apple silicon, arm64)', package: file, revision: REVISION, runId: RUN_ID,
+      sha256: sha256(join(dir, file)),
+    });
+  });
+  it('refuses an unknown format, naming formats.tsv, the Flatpak bundle and the disk image', () => {
     assert.throws(() => record({ format: 'nope', version: VERSION, file: 'x', revision: REVISION, runId: RUN_ID, cwd }),
-      /nope is not a format of packaging\/formats\.tsv or the Flatpak bundle/);
+      /nope is not a format of packaging\/formats\.tsv, the Flatpak bundle or the macOS disk image/);
   });
   it('refuses a file that is not the format package, a short commit or a missing run', () => {
     const file = join(dir, 'other.deb');
@@ -84,6 +98,7 @@ describe('verify', () => {
     const expected = info.map(item => item.filename).sort().map(name => `${sha256(join(dir, name))}  ${name}`);
     assert.deepEqual(sums.trimEnd().split('\n'), expected);
     assert.match(sums, new RegExp(`^[0-9a-f]{64}  faristol-${VERSION.replaceAll('.', '\\.')}-x86_64\\.flatpak$`, 'm'));
+    assert.match(sums, new RegExp(`^[0-9a-f]{64}  faristol-${VERSION.replaceAll('.', '\\.')}-arm64\\.dmg$`, 'm'));
     const result = spawnSync('sha256sum', ['--check', '--strict', CHECKSUMS], { cwd: dir, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   });
@@ -91,6 +106,18 @@ describe('verify', () => {
     stage();
     writeFileSync(join(dir, info[1].filename), 'a different package\n');
     assert.throws(() => check(), new RegExp(`${info[1].format}.json has sha256 .*, but the release needs`));
+  });
+  it('stops a disk image whose digest differs from its record, or a missing one', () => {
+    const image = `faristol-${VERSION}-arm64.dmg`;
+    stage();
+    writeFileSync(join(dir, image), 'a different disk image\n');
+    assert.throws(() => check(), /dmg\.json has sha256 .*, but the release needs/);
+    stage();
+    edit('dmg', { sha256: '0'.repeat(64) });
+    assert.throws(() => check(), /dmg\.json has sha256 "0{64}"/);
+    stage();
+    rmSync(join(dir, image));
+    assert.throws(() => check(), new RegExp(`Expected .*${image.replaceAll('.', '\\.')}.* found: `));
   });
   it('stops a package built from another commit', () => {
     stage();

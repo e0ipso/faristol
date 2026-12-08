@@ -311,7 +311,9 @@ C.Dialog {
                 Layout.fillWidth: true
                 visible: !wordFile.available
                 type: K.MessageType.Information
-                text: qsTr("To import Word documents, install pandoc with Discover or your distribution's package manager. The package is usually named “pandoc”. Then open this dialog again.")
+                text: Qt.platform.os === "osx"
+                      ? qsTr("To import Word documents, install pandoc with Homebrew: run “brew install pandoc” in Terminal. Then open this dialog again.")
+                      : qsTr("To import Word documents, install pandoc with Discover or your distribution's package manager. The package is usually named “pandoc”. Then open this dialog again.")
             }
             // Before a file is chosen, the step explains what to do and offers the file dialog
             // (KDE HIG: simple by default).

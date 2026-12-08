@@ -1076,8 +1076,10 @@ TestCase {
         compare(heading.text, "Preview")
         const preview = wizardControl("importPreview")
         compare(preview.Accessible.name, "Preview")
-        verify(preview.background && preview.background.visible, "The preview has a frame")
         verify(preview.K.StyleHints.showFramedBackground)
+        // The KDE desktop style draws the frame that the hint asks for. Fusion (macOS) has none.
+        if (fixture.controlsStyle === "org.kde.desktop")
+            verify(preview.background && preview.background.visible, "The preview has a frame")
         verify(waitForPolish(win))
         verify(heading.mapToItem(preview, 0, heading.height).y <= 0, "The heading is above the frame")
         tryVerify(() => !!findChild(win.importWizard.contentItem, "importPreviewBody"))
@@ -1259,6 +1261,8 @@ TestCase {
     // JOPL-0167: the title bar's close button calls reject(), which ignores closePolicy. While the
     // save is pending it must not close the wizard; after the save it closes the wizard again.
     function test_titleBarCloseWaitsForTheSave() {
+        if (fixture.controlsStyle !== "org.kde.desktop")
+            skip("Only the KDE desktop style puts a close button in a dialog's title bar")
         fixture.reset({
             id: serviceNote, parent_id: serviceFolder, title: "Known title", body: "Existing",
             updated_time: 1711972800000, markup_language: 1, encryption_applied: 0,
@@ -1406,6 +1410,8 @@ TestCase {
     }
 
     function test_cancelAccelerator(data) {
+        if (!fixture.mnemonicsEnabled)
+            skip("Qt turns off Alt accelerators on macOS, which has none")
         openSample()
         const before = JSON.stringify(win.notes.rows())
         openWizardWithKeyboard()
@@ -1429,6 +1435,8 @@ TestCase {
     // JOPL-0198: Alt with the marked letter of Next, Back and Import moves through the steps and
     // imports the note. Each step can go back and on again, so every footer button keeps its key.
     function test_stepAccelerators() {
+        if (!fixture.mnemonicsEnabled)
+            skip("Qt turns off Alt accelerators on macOS, which has none")
         openSample()
         const before = win.notes.count
         openWizardWithKeyboard()

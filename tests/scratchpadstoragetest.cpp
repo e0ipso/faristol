@@ -65,6 +65,11 @@ void ScratchpadStorageTest::survivesRestart_data()
 void ScratchpadStorageTest::survivesRestart()
 {
     QFETCH(bool, flatpak);
+#ifndef Q_OS_LINUX
+    // The data folder of a Flatpak follows XDG_DATA_HOME, which only Linux uses.
+    if (flatpak)
+        QSKIP("Flatpak exists only on Linux.");
+#endif
     QTemporaryDir fixture;
     QVERIFY(fixture.isValid());
     const QDir root(fixture.path());

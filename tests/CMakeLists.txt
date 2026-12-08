@@ -46,7 +46,13 @@ qt_add_executable(faristol-connected-tests connectedtest.cpp)
 faristol_add_sample_attachments(faristol-connected-tests)
 target_compile_definitions(faristol-connected-tests PRIVATE FARISTOL_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments"
     FARISTOL_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word")
-target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Widgets Qt6::DBus Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Sql
+    faristol-desktop-library faristol-markdownplugin)
+faristol_link_dbus(faristol-connected-tests)
+# On macOS, watchSyncCreations reads file events from FSEvents, part of CoreServices.
+if(APPLE)
+    target_link_libraries(faristol-connected-tests PRIVATE "-framework CoreServices")
+endif()
 # The runners link the Markdown editor's static QML module. Distribution Qt builds find their
 # shared QML plugins at run time, as the app does.
 get_target_property(qt_library_type Qt6::Core TYPE)
@@ -74,8 +80,14 @@ add_test(NAME faristol.scratchpad COMMAND faristol-connected-tests -input "${CMA
 add_test(NAME faristol.import COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_import.qml")
 add_test(NAME faristol.formcard COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_formcard.qml")
 add_test(NAME faristol.startup COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_startup.qml")
+# The style that the app sets when none is given (main.cpp).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(faristol_test_style org.kde.desktop)
+else()
+    set(faristol_test_style Fusion)
+endif()
 set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop")
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${faristol_test_style}")
 # These suites open Main.qml. A binding loop there may show while a test file loads, before
 # QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
 set_tests_properties(faristol.connected-reader faristol.notebook-navigation faristol.search faristol.connection-actions
@@ -98,11 +110,13 @@ endif()
 
 # Live colour scheme switching needs the KDE platform theme, a private session bus and a
 # disposable kdeglobals, which color-scheme-session.sh provides.
-add_test(NAME faristol.color-scheme COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/color-scheme-session.sh"
-    "$<TARGET_FILE:faristol-connected-tests>" -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_color_scheme.qml")
-set_tests_properties(faristol.color-scheme PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
-    FAIL_REGULAR_EXPRESSION "Binding loop detected")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME faristol.color-scheme COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/color-scheme-session.sh"
+        "$<TARGET_FILE:faristol-connected-tests>" -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_color_scheme.qml")
+    set_tests_properties(faristol.color-scheme PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=org.kde.desktop"
+        FAIL_REGULAR_EXPRESSION "Binding loop detected")
+endif()
 
 # The installed AppStream file, with the release entry the configure step adds (JOPL-0222).
 find_program(APPSTREAMCLI appstreamcli)
@@ -114,6 +128,13 @@ add_test(NAME faristol.version COMMAND "${CMAKE_COMMAND}" -DFARISTOL_SOURCE_DIR=
     -DFARISTOL_BINARY_DIR=${PROJECT_BINARY_DIR} -DFARISTOL_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/faristol-version
     -DFARISTOL_BUILT_VERSION=${FARISTOL_RESOLVED_VERSION} -DFARISTOL_OVERRIDE=${FARISTOL_VERSION} -DFARISTOL_METAINFO=${faristol_metainfo}
     -P "${PROJECT_SOURCE_DIR}/cmake/FaristolVersionTest.cmake")
+# Builds without a freedesktop icon theme bundle the Breeze icons in data/macos/breeze-icons.txt.
+# The list must cover the icons that the QML asks for, and the Breeze theme found here must have them.
+include("${PROJECT_SOURCE_DIR}/cmake/FaristolBreezeIcons.cmake")
+faristol_find_breeze_icons()
+add_test(NAME faristol.breeze-icons COMMAND "${CMAKE_COMMAND}" -DFARISTOL_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+    -DFARISTOL_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/faristol-breeze-icons -DFARISTOL_BREEZE_ICONS_DIR=${FARISTOL_BREEZE_ICONS_DIR}
+    -P "${PROJECT_SOURCE_DIR}/cmake/FaristolBreezeIconsTest.cmake")
 find_program(DESKTOP_FILE_VALIDATE desktop-file-validate)
 if(DESKTOP_FILE_VALIDATE)
     add_test(NAME faristol.desktop-entry COMMAND "${DESKTOP_FILE_VALIDATE}"
@@ -126,7 +147,8 @@ endif()
 # `FARISTOL_BENCH_SCALE=0.2 ctest --test-dir build/dev -L benchmark`.
 qt_add_executable(faristol-large-library-bench bench/largelibrarybench.cpp)
 target_link_libraries(faristol-large-library-bench PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::Widgets
-    Qt6::DBus Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+    Qt6::Sql faristol-desktop-library faristol-markdownplugin)
+faristol_link_dbus(faristol-large-library-bench)
 if(qt_library_type STREQUAL "SHARED_LIBRARY")
     set_target_properties(faristol-large-library-bench PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 endif()

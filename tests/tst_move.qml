@@ -454,6 +454,11 @@ TestCase {
         verify(hover(row, source))
         verify(highlighted(row))
         const rowId = row.modelData.id
+        // The view hands out its oldest pooled row first. How many rows an earlier layout left in
+        // the pool depends on the style's row height, and with Fusion they would take every
+        // reuse below. Turning reuse off and on again empties the pool, so this row is reused next.
+        list.reuseItems = false
+        list.reuseItems = true
         let reused = false, shown = 0
         const end = list.originY + list.contentHeight - list.height
         for (let step = 0; step < 200 && list.contentY < end; ++step) {

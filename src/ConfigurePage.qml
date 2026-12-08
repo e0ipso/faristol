@@ -143,6 +143,15 @@ K.Page {
     // so a later change to the stored port, or Restore defaults, sets the field here (JOPL-0195).
     function showStoredPort() {
         portBox.value = page.port
+        // A style that sets the value only when the edit ends (Fusion, on macOS) keeps typed text
+        // when the value does not change, and would store that text when the edit ends. The text
+        // is replaced as typing replaces it, which keeps the style's binding to displayText.
+        const input = portBox.contentItem as TextInput
+        const shown = String(portBox.value) // As portBox.textFromValue shows a port.
+        if (input && input.text !== shown) {
+            input.remove(0, input.length)
+            input.insert(0, shown)
+        }
     }
 
     onPortChanged: showStoredPort()

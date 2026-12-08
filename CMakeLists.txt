@@ -29,7 +29,20 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 6.10 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network HttpServer DBus Sql)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Widgets Quick QuickControls2 Network HttpServer Sql)
+# The session bus carries the KDE icon theme notification. Linux builds require it; macOS has none.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 6.10 REQUIRED COMPONENTS DBus)
+else()
+    find_package(Qt6 6.10 QUIET OPTIONAL_COMPONENTS DBus)
+endif()
+# Links Qt6::DBus into a target and defines FARISTOL_DBUS for its D-Bus code, when D-Bus was found.
+function(faristol_link_dbus target)
+    if(TARGET Qt6::DBus)
+        target_link_libraries(${target} PRIVATE Qt6::DBus)
+        target_compile_definitions(${target} PRIVATE FARISTOL_DBUS)
+    endif()
+endfunction()
 find_package(KF6Kirigami 6.0 REQUIRED)
 find_package(KF6SyntaxHighlighting 6.0 REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
@@ -51,10 +64,69 @@ set(faristol_metainfo "${PROJECT_BINARY_DIR}/data/${faristol_id}.metainfo.xml")
 faristol_write_metainfo(INPUT "${PROJECT_SOURCE_DIR}/data/${faristol_id}.metainfo.xml" OUTPUT "${faristol_metainfo}"
     VERSION "${FARISTOL_RESOLVED_VERSION}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/data/${faristol_id}.metainfo.xml")
-install(TARGETS faristol ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
-install(FILES data/${faristol_id}.desktop DESTINATION ${KDE_INSTALL_APPDIR})
-install(FILES data/${faristol_id}.svg DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
-install(FILES "${faristol_metainfo}" DESTINATION ${KDE_INSTALL_METAINFODIR})
+
+if(APPLE)
+    # macOS apps are bundles. The bundle is named Faristol.app, so OUTPUT_NAME is Faristol and the
+    # executable is Faristol.app/Contents/MacOS/Faristol. Linux keeps the faristol executable.
+    # The bundle goes to bin/ of the build tree, after RUNTIME_OUTPUT_DIRECTORY in src/CMakeLists.txt.
+    set(faristol_icns "${PROJECT_BINARY_DIR}/data/macos/faristol.icns")
+    set_target_properties(faristol PROPERTIES
+        MACOSX_BUNDLE TRUE
+        OUTPUT_NAME Faristol
+        MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/data/macos/Info.plist.in"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "${faristol_id}"
+        MACOSX_BUNDLE_BUNDLE_NAME Faristol
+        # CFBundleShortVersionString and CFBundleVersion take MAJOR.MINOR.PATCH only.
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_LONG_VERSION_STRING "${FARISTOL_RESOLVED_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE faristol.icns
+    )
+    # Qt finalizes the target at the end of src/, before MACOSX_BUNDLE is set here, so it skips
+    # its bundle setup. This is the run path from that setup, for the frameworks macdeployqt adds.
+    set_property(TARGET faristol APPEND PROPERTY INSTALL_RPATH "@executable_path/../Frameworks")
+
+    # The .icns is made at build time from the app SVG, so no binary icon is committed.
+    find_program(FARISTOL_SIPS sips REQUIRED)
+    find_program(FARISTOL_ICONUTIL iconutil REQUIRED)
+    find_program(FARISTOL_RSVG_CONVERT rsvg-convert)
+    find_program(FARISTOL_QLMANAGE qlmanage)
+    if(NOT FARISTOL_RSVG_CONVERT AND NOT FARISTOL_QLMANAGE)
+        message(FATAL_ERROR "The macOS icon needs rsvg-convert or qlmanage to render ${faristol_id}.svg.")
+    endif()
+    set(faristol_icon_renderer "-DRSVG_CONVERT=${FARISTOL_RSVG_CONVERT}")
+    if(NOT FARISTOL_RSVG_CONVERT)
+        set(faristol_icon_renderer "-DQLMANAGE=${FARISTOL_QLMANAGE}")
+    endif()
+    add_custom_command(OUTPUT "${faristol_icns}"
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSVG=${PROJECT_SOURCE_DIR}/data/${faristol_id}.svg"
+            "-DOUTPUT=${faristol_icns}"
+            "-DWORK_DIR=${PROJECT_BINARY_DIR}/data/macos/icon"
+            "-DSIPS=${FARISTOL_SIPS}"
+            "-DICONUTIL=${FARISTOL_ICONUTIL}"
+            "${faristol_icon_renderer}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/FaristolMacIcon.cmake"
+        DEPENDS "${PROJECT_SOURCE_DIR}/data/${faristol_id}.svg" "${PROJECT_SOURCE_DIR}/cmake/FaristolMacIcon.cmake"
+        COMMENT "Making faristol.icns from ${faristol_id}.svg"
+        VERBATIM)
+    # The rule lives in this directory and faristol in src/, so a target here runs it.
+    add_custom_target(faristol-macos-icon DEPENDS "${faristol_icns}")
+    add_dependencies(faristol faristol-macos-icon)
+    set_source_files_properties("${faristol_icns}" TARGET_DIRECTORY faristol PROPERTIES
+        GENERATED TRUE
+        MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(faristol PRIVATE "${faristol_icns}")
+endif()
+
+# On macOS, the bundle goes to the top of the install prefix; the other kinds keep the KDE defaults.
+install(TARGETS faristol ${KDE_INSTALL_TARGETS_DEFAULT_ARGS} BUNDLE DESTINATION .)
+# The desktop entry, the hicolor icon and the AppStream file are for Linux desktops only.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(FILES data/${faristol_id}.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+    install(FILES data/${faristol_id}.svg DESTINATION ${KDE_INSTALL_ICONDIR}/hicolor/scalable/apps)
+    install(FILES "${faristol_metainfo}" DESTINATION ${KDE_INSTALL_METAINFODIR})
+endif()
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

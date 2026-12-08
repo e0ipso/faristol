@@ -394,6 +394,12 @@ void FaristolApiServerTest::addressChangeAndInjectedIdentity()
         QTcpServer probe;
         if (!probe.listen(QHostAddress::LocalHostIPv6))
             QSKIP("IPv6 loopback is unavailable.");
+    } else {
+        // Linux routes all of 127.0.0.0/8 to the loopback interface. macOS configures only
+        // 127.0.0.1 there, so the IPv6 row is the address change that it tests.
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress(address)))
+            QSKIP("127.0.0.2 is not a local address on this device.");
     }
 
     QTemporaryDir fixture;

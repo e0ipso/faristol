@@ -3,6 +3,7 @@
 The release requirements are in PRD.md. The interactive designs are in docs/design.
 Build and test the desktop app with the CMake dev preset described in README.md.
 Keep UI colors, focus indicators, icons, and sizing tied to the active KDE theme.
+On macOS, icon and style code uses the bundled Breeze icons and Fusion instead; the macOS CI job builds with KDE Craft.
 Use a disposable Joplin profile or a loopback fixture for integration tests.
 Write Conventional Commits without co-author trailers, AI attribution, or Sift ticket IDs.
 

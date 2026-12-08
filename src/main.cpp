@@ -6,7 +6,9 @@
 #include "FlatpakTheme.h"
 #endif
 #include <QApplication>
+#ifdef FARISTOL_DBUS
 #include <QDBusConnection>
+#endif
 #include <QDir>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -45,7 +47,9 @@ public:
         connect(&m_refresh, &QTimer::timeout, window, [window] {
             QMetaObject::invokeMethod(window, "refreshIcons");
         });
+#ifdef FARISTOL_DBUS
         QDBusConnection::sessionBus().connect({}, u"/KIconLoader"_s, u"org.kde.KIconLoader"_s, u"iconChanged"_s, this, SLOT(scheduleRefresh()));
+#endif
     }
 
 public Q_SLOTS:
@@ -69,9 +73,19 @@ int main(int argc, char **argv)
     app.setOrganizationDomain(u"canpicasoft.com"_s);
     app.setOrganizationName(u"Can Picasoft"_s);
     app.setDesktopFileName(u"com.canpicasoft.faristol"_s);
+#ifndef Q_OS_LINUX
+    // Without a freedesktop icon theme, the Breeze icons and the app icon come from the resources
+    // that src/CMakeLists.txt compiles in. The theme is set before QML loads.
+    QIcon::setThemeSearchPaths({u":/icons"_s});
+    QIcon::setThemeName(u"breeze"_s);
+    app.setWindowIcon(QIcon(u":/faristol/icons/com.canpicasoft.faristol.svg"_s));
+    if (QQuickStyle::name().isEmpty())
+        QQuickStyle::setStyle(u"Fusion"_s);
+#else
     app.setWindowIcon(QIcon::fromTheme(u"com.canpicasoft.faristol"_s, QIcon::fromTheme(u"accessories-text-editor"_s)));
     if (QQuickStyle::name().isEmpty())
         QQuickStyle::setStyle(u"org.kde.desktop"_s);
+#endif
     Api service;
     Library library(&service);
     QSettings preferences;

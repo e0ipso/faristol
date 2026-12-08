@@ -1992,7 +1992,9 @@ void MarkdownDocument::endTypedLink(int position, int removed, int added)
 bool MarkdownDocument::typeAfterLink(int position, const QString &text)
 {
     QTextDocument *target = editableDocument();
-    const bool printable = std::all_of(text.cbegin(), text.cend(), std::mem_fn(&QChar::isPrint));
+    const bool printable = std::all_of(text.cbegin(), text.cend(), [](QChar c) {
+        return c.isPrint();
+    });
     if (!target || m_typedLinkEnd.isNull() || m_typedLinkEnd.position() != position || text.isEmpty() || !printable)
         return false;
     QTextCursor cursor(target);

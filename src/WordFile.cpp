@@ -65,6 +65,18 @@ QString firstLine(const QByteArray &bytes)
     const auto line = QString::fromUtf8(bytes.left(4096)).trimmed().section(u'\n', 0, 0).trimmed();
     return line.size() > 200 ? line.left(200) + u'…' : line;
 }
+
+// pandoc on PATH. An app opened from Finder gets a minimal PATH, so on macOS look in the
+// Homebrew folders too.
+QString findPandoc()
+{
+    auto found = QStandardPaths::findExecutable(u"pandoc"_s);
+#ifdef Q_OS_MACOS
+    if (found.isEmpty())
+        found = QStandardPaths::findExecutable(u"pandoc"_s, {u"/opt/homebrew/bin"_s, u"/usr/local/bin"_s});
+#endif
+    return found;
+}
 }
 
 WordFile::WordFile(QObject *parent)
@@ -72,7 +84,7 @@ WordFile::WordFile(QObject *parent)
 {
     timer.setSingleShot(true);
     connect(&timer, &QTimer::timeout, this, &WordFile::timedOut);
-    pandoc = QStandardPaths::findExecutable(u"pandoc"_s);
+    pandoc = findPandoc();
 }
 
 WordFile::~WordFile()
@@ -118,7 +130,7 @@ bool WordFile::accepts(const QUrl &url) const
 
 void WordFile::refresh()
 {
-    const auto found = QStandardPaths::findExecutable(u"pandoc"_s);
+    const auto found = findPandoc();
     if (found == pandoc)
         return;
     const bool was = available();
@@ -147,7 +159,9 @@ void WordFile::convert(const QUrl &url)
         return;
     }
     // pandoc writes the images into a folder that only this user can read, named in the links.
-    media = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/faristol-word-XXXXXX"_s);
+    // The folder is under the canonical temporary folder, as the image URLs are canonical paths
+    // (collectImages): on macOS $TMPDIR is under /var, a symbolic link to /private/var.
+    media = std::make_unique<QTemporaryDir>(QDir(QDir::tempPath()).canonicalPath() + u"/faristol-word-XXXXXX"_s);
     if (!media->isValid()) {
         media.reset();
         finish(refused(fileName, tr("Faristol could not make a temporary folder for this document's images.")));

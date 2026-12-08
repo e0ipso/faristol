@@ -2,7 +2,7 @@
 // three package recipes must agree on. Run with `npm run test:packaging`.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -174,6 +174,194 @@ test('the versioned Flatpak manifest passes the version to the faristol module o
     faristol['config-opts'].push('-DFARISTOL_VERSION=1.2.0-rc.1');
     assert.deepEqual(versioned, original);
     assert.equal(run('versioned-manifest.sh', ['1.2.0'], {}, flatpak).status, 2);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+const makeDmg = join(packaging, 'macos', 'make-dmg.sh');
+
+/** Sources make-dmg.sh and runs one of its functions, as the script itself would. */
+function dmgFunction(name, args, env = {}) {
+  const result = spawnSync('bash', ['-c', 'source "$1" && shift && "$@"', 'bash', makeDmg, name, ...args],
+    { encoding: 'utf8', env: { ...process.env, ...env } });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** The bundle paths make-dmg.sh requires after macdeployqt, relative to Faristol.app. */
+function bundleItems() {
+  const items = [];
+  for (const [kind, path] of rows('runtime-modules.txt').map(line => line.split('\t'))) {
+    if (kind === 'qml' && path !== 'org.kde.desktop') items.push(`Contents/Resources/qml/${path.replace(/\./g, '/')}/qmldir`);
+    if (kind === 'plugin') items.push(`Contents/PlugIns/${path.replace(/\.so$/, '.dylib')}`);
+  }
+  return [...items, 'Contents/PlugIns/tls/libqopensslbackend.dylib',
+    'Contents/Frameworks/libcrypto.3.dylib', 'Contents/Frameworks/libKF6SyntaxHighlighting.6.dylib'];
+}
+
+test('the macOS bundle check names each runtime item that macdeployqt did not deploy', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-app-'));
+  try {
+    const app = join(work, 'Faristol.app');
+    const items = bundleItems();
+    assert.ok(items.includes('Contents/Resources/qml/org/kde/kirigamiaddons/formcard/qmldir'));
+    assert.ok(!items.some(item => item.includes('org/kde/desktop')));
+    for (const item of items) {
+      mkdirSync(dirname(join(app, item)), { recursive: true });
+      writeFileSync(join(app, item), '');
+    }
+    const complete = dmgFunction('check_bundle', [app]);
+    assert.equal(complete.status, 0, complete.stderr);
+    for (const item of items) {
+      rmSync(join(app, item));
+      const missing = dmgFunction('check_bundle', [app]);
+      assert.equal(missing.status, 1, item);
+      const name = item.includes('/Frameworks/') ? item.replace(/^.*\/(lib)?|\.\d+\.dylib$/g, '') : item;
+      assert.ok(missing.stderr.includes(name), `${name} is not named in: ${missing.stderr}`);
+      assert.equal(missing.stderr.match(/^missing: /gm).length, 1, missing.stderr);
+      writeFileSync(join(app, item), '');
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the macOS dmg script skips signing unless every Apple secret is set', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-sign-'));
+  try {
+    // Stand-ins for the signing tools record any call, so a skipped step must leave no marker.
+    const marker = join(work, 'called');
+    for (const tool of ['security', 'codesign', 'xcrun', 'hdiutil']) {
+      writeFileSync(join(work, tool), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+    }
+    const secrets = ['APPLE_CERTIFICATE_P12', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_SIGNING_IDENTITY',
+      'APPLE_ID', 'APPLE_TEAM_ID', 'APPLE_APP_PASSWORD'];
+    const none = Object.fromEntries(secrets.map(name => [name, '']));
+    const cases = [none, ...secrets.map(unset => ({ ...Object.fromEntries(secrets.map(name => [name, 'secret-value'])), [unset]: '' }))];
+    for (const env of cases) {
+      const result = dmgFunction('sign_and_notarize', [join(work, 'Faristol.app'), join(work, 'faristol.dmg')],
+        { ...env, PATH: `${work}:${process.env.PATH}` });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, 'Signing skipped: Apple secrets not set\n');
+      assert.ok(!`${result.stdout}${result.stderr}`.includes('secret-value'));
+    }
+    assert.equal(existsSync(marker), false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the macOS dmg script rejects missing arguments and unpackageable versions', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-dmg-'));
+  try {
+    const app = join(work, 'Faristol.app');
+    mkdirSync(app);
+    const usage = spawnSync(makeDmg, [], { encoding: 'utf8' });
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /--app <Faristol\.app> --version <semver> --craft-root <dir> --out-dir <dir>/);
+    const bad = spawnSync(makeDmg, ['--app', app, '--version', '1.2', '--craft-root', work, '--out-dir', join(work, 'out')],
+      { encoding: 'utf8' });
+    assert.equal(bad.status, 2);
+    assert.equal(existsSync(join(work, 'out')), false);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+const macos = join(packaging, 'macos');
+
+/** Sources a macOS script and runs one of its functions, as the script itself would. */
+function macosFunction(script, name, args, env = {}) {
+  const result = spawnSync('bash', ['-c', 'source "$1" && shift && "$@"', 'bash', join(macos, script), name, ...args],
+    { encoding: 'utf8', env: { ...process.env, ...env } });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+test('the Craft setup accepts Qt 6.10 or later only', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-craft-'));
+  try {
+    const prefix = join(work, 'prefix');
+    mkdirSync(join(prefix, 'bin'), { recursive: true });
+    const tool = (name, version) => writeFileSync(join(prefix, 'bin', name), `#!/bin/sh\necho '${version}'\n`, { mode: 0o755 });
+    const check = () => macosFunction('craft.sh', 'check_qt', [prefix]);
+    const none = check();
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no qtpaths or qmake/);
+    for (const [version, status] of [['6.9.3', 1], ['5.15.17', 1], ['6.10.0', 0], ['6.12.0', 0], ['7.0', 0], ['six', 1]]) {
+      tool('qtpaths', version);
+      const result = check();
+      assert.equal(result.status, status, `${version}: ${result.stderr}`);
+      if (status) assert.match(result.stderr, version === 'six' ? /is not a Qt version/ : /is older than 6\.10/);
+      else assert.match(result.stdout, new RegExp(`^ok: Qt ${version.replace(/\./g, '\\.')} in `));
+    }
+    // qmake answers when there is no qtpaths.
+    rmSync(join(prefix, 'bin', 'qtpaths'));
+    tool('qmake', '6.9.0');
+    assert.equal(check().status, 1);
+    const usage = spawnSync(join(macos, 'craft.sh'), [], { encoding: 'utf8' });
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /--root <dir>/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the Craft package list names blueprints only', () => {
+  const packages = rows('macos/craft-packages.txt');
+  assert.ok(packages.length > 0);
+  for (const name of packages) assert.match(name, /^[a-z0-9-]+(\/[a-z0-9-]+)+$/, name);
+  for (const name of ['libs/qt6/qtbase', 'libs/qt6/qtmultimedia', 'libs/ffmpeg', 'libs/openssl',
+    'kde/frameworks/tier1/kirigami', 'kde/unreleased/kirigami-addons', 'kde/frameworks/tier1/syntax-highlighting']) {
+    assert.ok(packages.includes(name), name);
+  }
+});
+
+test('the Breeze icon theme script refuses an archive with another SHA-256', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-breeze-'));
+  try {
+    const archive = join(work, 'breeze-icons.tar.xz');
+    writeFileSync(archive, 'not the release');
+    const out = join(work, 'out');
+    const result = spawnSync(join(macos, 'breeze-icons.sh'), [out],
+      { encoding: 'utf8', env: { ...process.env, BREEZE_ICONS_ARCHIVE: archive } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /has SHA-256 [0-9a-f]{64}, not 3e14087f/);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(readdirSync(out), []);
+    assert.equal(spawnSync(join(macos, 'breeze-icons.sh'), [], { encoding: 'utf8' }).status, 2);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the Breeze icon theme script writes index.theme as the breeze-icons build does', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-breeze-'));
+  try {
+    writeFileSync(join(work, 'breeze.theme.in'), '[Icon Theme]\nName=Breeze\n');
+    writeFileSync(join(work, 'commonthemeinfo.theme.in'), 'Directories=actions/16\n');
+    const result = macosFunction('breeze-icons.sh', 'theme_index', [work]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(work, 'index.theme'), 'utf8'), '[Icon Theme]\nName=Breeze\nDirectories=actions/16\n');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the macOS build script rejects missing arguments and root', () => {
+  const work = mkdtempSync(join(tmpdir(), 'faristol-macos-build-'));
+  try {
+    const script = join(macos, 'ci-build.sh');
+    const usage = spawnSync(script, [], { encoding: 'utf8' });
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /--craft-root <dir> --version <semver> --build-dir <dir>/);
+    // A stand-in for id reports root.
+    writeFileSync(join(work, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
+    const build = join(work, 'build');
+    const root = spawnSync(script, ['--craft-root', work, '--version', '1.2.0', '--build-dir', build],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${work}:${process.env.PATH}` } });
+    assert.equal(root.status, 1);
+    assert.match(root.stderr, /other than root/);
+    assert.equal(existsSync(build), false);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

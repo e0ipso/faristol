@@ -67,7 +67,8 @@ TestCase {
     function openWithShortcut() {
         const shortcut = windowObject("configureShortcut")
         verify(shortcut.enabled)
-        compare(shortcut.nativeText, "Ctrl+Shift+,")
+        // The platform's text for Ctrl+Shift+, which is "⇧⌘," on macOS.
+        compare(shortcut.nativeText, fixture.nativeShortcut("Ctrl+Shift+,"))
         keyClick(Qt.Key_Comma, Qt.ControlModifier | Qt.ShiftModifier)
         const dialog = configureDialog()
         tryCompare(dialog, "opened", true)
@@ -691,7 +692,12 @@ TestCase {
         }
 
         type([Qt.Key_4, Qt.Key_1, Qt.Key_1, Qt.Key_8, Qt.Key_5])
-        compare(port.value, 41185)
+        // The KDE desktop style sets the value from each typed port. Fusion (macOS) sets it when
+        // the edit ends and shows the typed text until then.
+        if (fixture.controlsStyle === "org.kde.desktop")
+            compare(port.value, 41185)
+        else
+            compare(port.contentItem.text, "41185")
         compare(stored(), undefined, "Typing stores no intermediate port")
         compare(applied, [], "Typing applies no intermediate port")
         keyClick(Qt.Key_Return)
