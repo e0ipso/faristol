@@ -159,3 +159,8 @@ if(PYTHON3)
         "$<TARGET_FILE:faristol-large-library-bench>")
     set_tests_properties(faristol.bench.large-library PROPERTIES LABELS benchmark TIMEOUT 7200)
 endif()
+
+if(PYTHON3)
+    # The faristol-api skill client: settings from an export or FARISTOL_* variables, and TLS trust.
+    add_test(NAME faristol.skill-client COMMAND "${PYTHON3}" -I "${CMAKE_CURRENT_SOURCE_DIR}/faristol_skill_client_test.py")
+endif()
