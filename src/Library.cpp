@@ -263,11 +263,14 @@ QVariantMap Library::importCoverImage(const QUrl &file)
 QList<QUrl> Library::resolveDroppedFiles(const QList<QUrl> &urls, const QString &key) const
 {
     const auto transfer = transferKey(key);
-    // A native drop also carries the key; its host paths exist and stay.
+    if (transfer.isEmpty())
+        return urls;
+    // A native drop also carries the key; its host paths exist and stay. In the Flatpak sandbox a
+    // host path can name a different file of the sandbox, such as one in /usr, so the portal decides.
     const auto readable = std::all_of(urls.cbegin(), urls.cend(), [](const QUrl &url) {
         return !url.isLocalFile() || QFileInfo::exists(url.toLocalFile());
     });
-    if (transfer.isEmpty() || readable)
+    if (readable && qEnvironmentVariableIsEmpty("FLATPAK_ID"))
         return urls;
     const auto paths = droppedFileResolver ? droppedFileResolver(transfer) : retrieveTransferredFiles(transfer);
     QList<QUrl> files;

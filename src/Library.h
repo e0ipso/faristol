@@ -156,9 +156,9 @@ public:
     // Resolve dropped files (issue #43): the URLs to attach for the URLs `urls` of a file drop and
     // the drag's application/vnd.portal.filetransfer key `key`, or an empty key. In the Flatpak
     // sandbox the dropped host paths do not exist, and the portal gives document-portal paths for
-    // the same files. Returns `urls` when the key is empty or every file: URL names an existing path,
-    // so a native drop keeps its host paths. Otherwise it asks the resolver and returns the absolute
-    // paths it gives as file URLs, or `urls` when it gives none. The portal ends the transfer with
+    // the same files. Returns `urls` when the key is empty, or outside the Flatpak when every file:
+    // URL names an existing path, so a native drop keeps its host paths. Otherwise it asks the
+    // resolver and returns the absolute paths it gives as file URLs, or `urls` when it gives none. The portal ends the transfer with
     // the drag, so the drop handler calls it before it returns.
     Q_INVOKABLE QList<QUrl> resolveDroppedFiles(const QList<QUrl> &urls, const QString &key) const;
     // Replaces the resolver that resolveDroppedFiles asks. An empty resolver restores the default,

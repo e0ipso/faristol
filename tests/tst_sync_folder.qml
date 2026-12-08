@@ -78,6 +78,7 @@ TestCase {
         fixture.lockSearchIndex(false)
         fixture.recordAnnouncements(false)
         fixture.restorePortal(lib)
+        fixture.setFlatpakId(false)
         if (win)
             win.destroy()
         win = null
@@ -2083,8 +2084,8 @@ TestCase {
         return decodeURIComponent(String(url).replace(/^file:\/\//, ""))
     }
 
-    // Issue #43: the FileTransfer portal resolves a drop only when a dropped path is missing and the
-    // drag has a key, and a portal that gives no usable path leaves the drop as it was.
+    // Issue #43: the FileTransfer portal resolves a drag with a key in the Flatpak, or natively only
+    // when a dropped path is missing, and a portal that gives no usable path leaves the drop as it was.
     function test_resolveDroppedFilesAsksThePortalForMissingPaths() {
         const present = fixture.attachmentFileUrl("whiteboard.png")
         const missing = Qt.resolvedUrl("data/attachments/missing-file.pdf")
@@ -2096,7 +2097,7 @@ TestCase {
         compare(fixture.portalCalls(), 0)
 
         // A missing path takes the portal's absolute paths. The key loses the NUL that ends it.
-        compare(lib.resolveDroppedFiles([missing], "test-key\u0000").map(String), ["file://" + resolved])
+        compare(lib.resolveDroppedFiles([missing], "test-key\u0000").map(String), [String(fixture.attachmentFileUrl("warranty.pdf"))])
         compare(fixture.portalCalls(), 1)
 
         // A portal that gives no paths for the key leaves the drop as it was.
@@ -2106,6 +2107,14 @@ TestCase {
         // A drag without a key is not a portal transfer.
         compare(lib.resolveDroppedFiles([missing], " \n").map(String), [String(missing)])
         compare(fixture.portalCalls(), 2)
+
+        // In the Flatpak sandbox a host path can name a different file of the sandbox, such as one
+        // in /usr, so a drag with a key always asks the portal.
+        fixture.setFlatpakId(true)
+        compare(lib.resolveDroppedFiles([present], "test-key").map(String), [String(fixture.attachmentFileUrl("warranty.pdf"))])
+        compare(fixture.portalCalls(), 3)
+        compare(lib.resolveDroppedFiles([present], " \n").map(String), [String(present)])
+        compare(fixture.portalCalls(), 3)
     }
 
     // Issue #43: in the Flatpak sandbox the dropped host path does not exist, and the file is

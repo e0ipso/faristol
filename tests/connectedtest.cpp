@@ -680,6 +680,16 @@ public:
         portalLibrary(library)->setDroppedFileResolver({});
     }
 
+    // Makes Faristol run as in the Flatpak sandbox, which sets FLATPAK_ID, or, with `sandboxed`
+    // false, as a native app.
+    Q_INVOKABLE void setFlatpakId(bool sandboxed)
+    {
+        if (sandboxed)
+            qputenv("FLATPAK_ID", "com.canpicasoft.faristol");
+        else
+            qunsetenv("FLATPAK_ID");
+    }
+
     // The requests that the fake portal of fakePortal got.
     Q_INVOKABLE int portalCalls() const
     {
