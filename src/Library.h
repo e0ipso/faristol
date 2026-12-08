@@ -12,6 +12,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <QUrl>
+#include <functional>
 #include <memory>
 
 class Api;
@@ -149,6 +150,21 @@ public:
     // with the same request ID, never before control returns to the event loop. A library that
     // Faristol does not write to, a folder, and a file larger than maxResourceSize are refused.
     Q_INVOKABLE void attachFile(const QUrl &file, int requestId);
+    // Gives the paths of the files that a drag with the FileTransfer portal key `key` carries, as
+    // this process can read them, or none.
+    using DroppedFileResolver = std::function<QStringList(const QString &key)>;
+    // Resolve dropped files (issue #43): the URLs to attach for the URLs `urls` of a file drop and
+    // the drag's application/vnd.portal.filetransfer key `key`, or an empty key. In the Flatpak
+    // sandbox the dropped host paths do not exist, and the portal gives document-portal paths for
+    // the same files. Returns `urls` when the key is empty, or outside the Flatpak when every file:
+    // URL names an existing path, so a native drop keeps its host paths. Otherwise it asks the
+    // resolver and returns the absolute paths it gives as file URLs, or `urls` when it gives none. The portal ends the transfer with
+    // the drag, so the drop handler calls it before it returns.
+    Q_INVOKABLE QList<QUrl> resolveDroppedFiles(const QList<QUrl> &urls, const QString &key) const;
+    // Replaces the resolver that resolveDroppedFiles asks. An empty resolver restores the default,
+    // which calls RetrieveFiles on the FileTransfer portal over the session bus, and gives no paths
+    // on a build without D-Bus.
+    void setDroppedFileResolver(DroppedFileResolver resolver);
     // Delete unlinked resource: deletes the resource `id` that attachFile stored in the open library
     // since it opened, unless a note links it (see LibrarySource::deleteUnlinkedResource). Emits
     // resourceDeleted(id, deleted), never before control returns to the event loop. Any other
@@ -182,6 +198,8 @@ private:
     QString coverImagePath(const QString &id) const;
 
     Api *service = nullptr;
+    // Empty asks the FileTransfer portal.
+    DroppedFileResolver droppedFileResolver;
     LibraryRows allNotes{notes(), LibraryRows::Filter::None, this};
     LibraryRows allNotebooks{notebooks(), LibraryRows::Filter::None, this};
     LibraryRows shelf{notebooks(), LibraryRows::Filter::Shelf, this};

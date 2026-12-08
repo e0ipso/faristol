@@ -241,6 +241,10 @@ FocusScope {
     // Files dropped on the editor (JOPL-0133): the local file URLs and the text position under the
     // drop. The receiver stores each file and inserts its link with insertResource().
     signal filesDropped(var urls, int position)
+    // Turns the URLs of a file drop into files that Faristol can read (issue #43): an object with
+    // resolveDroppedFiles(urls, key), such as the library. Without it, filesDropped gets the
+    // dropped URLs.
+    property var dropResolver: null
     // A note dragged into the editor was linked where it was dropped.
     signal noteDropped()
     // A file or a note is being dragged over the editor.
@@ -595,7 +599,14 @@ FocusScope {
                 }
                 return
             }
-            const files = drop.urls.filter(file => String(file).startsWith("file:"))
+            // In the Flatpak sandbox the dropped host paths do not exist. A drag source that
+            // supports portals also sends a FileTransfer key for the files. The transfer ends with
+            // the drag, so the key is resolved here, before the handler returns (issue #43).
+            const transfer = "application/vnd.portal.filetransfer"
+            const urls = editor.dropResolver && drop.formats.includes(transfer)
+                ? editor.dropResolver.resolveDroppedFiles(drop.urls, drop.getDataAsString(transfer))
+                : drop.urls
+            const files = urls.filter(file => String(file).startsWith("file:"))
             if (!files.length)
                 return
             drop.accept(Qt.CopyAction)
