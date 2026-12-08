@@ -30,7 +30,7 @@ _formats_read() {
             if ($i == "" || columns[$i]++) invalid = 1; if ($i == name) want = i
         } next }
         NF != header || seen[$1]++ { invalid = 1; next }
-        { for (i = 1; i <= NF; i++) if ($i == "") invalid = 1; keys[++count] = $1; values[$1] = $want }
+        { for (i = 1; i <= NF; i++) if ($i == "") invalid = 1; keys[++count] = $1; if (want) values[$1] = $want }
         END {
             if (!header || !count || invalid) exit 5
             if (mode == "keys") { for (i = 1; i <= count; i++) print keys[i]; exit 0 }
