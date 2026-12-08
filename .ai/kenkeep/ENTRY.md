@@ -1,7 +1,7 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:8a3b980c043df866b05e00a470d94d4413d6665efe99e2cf8e0cb84eb70f0188'
-node_count: 36
+nodes_hash: 'sha256:aec9d57f34453f50edc8e6b5f37f9af63152ea05ffde5c85834afc80fb255b16'
+node_count: 37
 ---
 # kenkeep
 
@@ -17,3 +17,4 @@ node_count: 36
 
 ## Conventions (how we build)
 - Open [**Deliver HTTPS upload refusals before closing TLS**](nodes/practice-deliver-https-upload-refusals-before-closing-tls.md) to learn about: Stage uploads before Qt dispatch. On early HTTP 413, send the response, discard a bounded body, then close TLS. #attachments #https #qt #tls
+- Open [**QApplication quit does not close the QML main window**](nodes/practice-qapplication-quit-skips-qquickwindow-close-guards.md) to learn about: QApplication's Quit closes only widgets, so Main's onClosing guards never run; DesktopShell closes the window first (issue #40). #qt6 #qml #quit #close #macos

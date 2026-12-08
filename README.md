@@ -55,6 +55,8 @@ Use an assistant that can call Faristol’s HTTPS API. You choose the notebook i
 
 Open **API Server** in settings (**Ctrl+Shift+,**) and select **Use current library**. For an assistant on this computer, leave the listen address at `127.0.0.1` and click **Start**. Once the HTTPS address appears, export the connection settings for your assistant. Click **Stop** here to take the API offline.
 
+The API stops when you close the window, unless you turn on **Keep running in the background when the window is closed** in Configure Faristol. With that setting on, the close button hides the window and the library, HTTPS API and MCP keep running. The setting is off by default. Faristol still asks about unsaved drafts and pending deletes first. A status icon shows the server state. Its menu has **Show Faristol**, the server state (**API server: running at <url>** or **API server: stopped**), **Start API server** or **Stop API server**, and **Quit Faristol**. **Start API server** uses the last address and port, or 127.0.0.1:8443 if there is none. It stays disabled until you select a library on the API Server page. **Quit Faristol** stops the server. If the desktop has no status icon area, the setting is disabled and closing the window quits Faristol.
+
 | Ready to start | Listening on this computer |
 | --- | --- |
 | ![Stopped API listener with the loopback address selected and Start available](docs/screenshots/api-listener-stopped.png) | ![Running API listener showing its HTTPS address, Stop, and Export connection settings](docs/screenshots/api-listener-running.png) |
@@ -119,6 +121,8 @@ macOS uses the Fusion style and the Breeze icons that Faristol bundles. Linux ke
 1. In Joplin Desktop, open **Tools → Options** on Linux or Windows, or **Joplin → Preferences** on macOS. Find the folder listed for the **File system** synchronisation target. [Joplin configuration guide](https://joplinapp.org/help/apps/config_screen)
 2. Launch Faristol, click **Choose sync folder…** and select that folder. Your notebooks appear on the shelf. Faristol remembers the folder, your display settings and the last note you read in each library.
 
+To keep the API available while the window is closed, turn on **Keep running in the background when the window is closed** in settings. On Linux, starting Faristol again shows the running instance instead of a second process. On macOS the menu bar icon replaces the status icon, a click on the Dock icon brings the window back, and the Dock icon stays. **Cmd+Q** quits and stops the server.
+
 You can change libraries in settings (**Ctrl+Shift+,**). In the Flatpak, choose the sync folder through KDE's folder chooser. Faristol remembers the access granted by the desktop portal across restarts. If Faristol asks for the folder again, reconnect its drive if needed and use **Choose sync folder…** to select the original folder again.
 
 To bring in a Markdown or Word document as a note, press **Ctrl+I** to open the import wizard and click **Choose File…**. The Flatpak includes Pandoc 3.14 for Word (`.docx`) import. For a native install, install Pandoc on the host for Word import. On macOS, run `brew install pandoc`. Faristol also looks for Pandoc in `/opt/homebrew/bin` and `/usr/local/bin`.
@@ -147,7 +151,7 @@ On macOS, Scratchpad lives in `$TMPDIR`. macOS purges that directory after about
 
 ## Build and run
 
-Build with a C++20 compiler, CMake 3.25+, Qt 6.10+, OpenSSL 3+ and the KDE Extra CMake Modules 6, Kirigami 6 and KSyntaxHighlighting 6 development packages. Install the Qt development files for Widgets, Quick, Quick Controls, QML, Network, HTTP Server, WebSockets, DBus, SQL and Quick Test. Faristol uses OpenSSL's development files to build certificate generation and Qt's OpenSSL backend to serve HTTPS.
+Build with a C++20 compiler, CMake 3.25+, Qt 6.10+, OpenSSL 3+ and the KDE Extra CMake Modules 6, Kirigami 6 and KSyntaxHighlighting 6 development packages. On Linux, also install the KDBusAddons 6 development package (`libkf6dbusaddons-dev` on Debian and Ubuntu). Install the Qt development files for Widgets, Quick, Quick Controls, QML, Network, HTTP Server, WebSockets, DBus, SQL and Quick Test. Faristol uses OpenSSL's development files to build certificate generation and Qt's OpenSSL backend to serve HTTPS.
 
 Install the QML runtime modules for Qt Quick, Controls, Dialogs, Layouts, QtMultimedia, QtTest, Kirigami, the KDE desktop style and kirigami-addons 1.11+ FormCard (`org.kde.kirigamiaddons.formcard`). CMake checks for FormCard and QtMultimedia when it configures.
 

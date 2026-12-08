@@ -308,6 +308,9 @@ private Q_SLOTS:
     void addressChangeAndInjectedIdentity_data();
     void addressChangeAndInjectedIdentity();
     void unavailableIdentity();
+    void startWithLastSettings_data();
+    void startWithLastSettings();
+    void startWithLastSettingsRetriesAnInvalidAddress();
     void scopedCredentialLifecycle();
     void grantsStayWithSelectedLibrary();
     void notebookRowsShowTheTree();
@@ -525,6 +528,96 @@ void FaristolApiServerTest::unavailableIdentity()
         QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
         const auto connection = connectionSettings(server);
         verifyHttps(connection, exportedCertificate(connection));
+    }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::startWithLastSettings_data()
+{
+    QTest::addColumn<QString>("address");
+    QTest::newRow("IPv4") << u"127.0.0.1"_s;
+    QTest::newRow("IPv6") << u"::1"_s;
+}
+
+// The status icon's Start uses the last requested address and port, or the API Server page's
+// defaults when start() never ran (issue #40).
+void FaristolApiServerTest::startWithLastSettings()
+{
+    QFETCH(QString, address);
+    if (address == u"::1") {
+        QTcpServer probe;
+        if (!probe.listen(QHostAddress::LocalHostIPv6))
+            QSKIP("IPv6 loopback is unavailable.");
+    }
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QVERIFY(!server.startWithLastSettings());
+        QVERIFY(!server.running());
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+
+        // Never started: 127.0.0.1:8443. Another program can hold that port, so the start then
+        // fails with the port refusal.
+        QTcpServer defaultPort;
+        const auto defaultFree = defaultPort.listen(QHostAddress::LocalHost, 8443);
+        defaultPort.close();
+        if (defaultFree) {
+            QVERIFY2(server.startWithLastSettings(), qPrintable(server.errorString()));
+            QCOMPARE(server.listeningUrl().host(), u"127.0.0.1"_s);
+            QCOMPARE(server.listeningUrl().port(), 8443);
+        } else {
+            QVERIFY(!server.startWithLastSettings());
+            QVERIFY(server.errorString().contains(u"different port"_s));
+        }
+        server.stop();
+
+        QTcpServer spare;
+        QVERIFY(spare.listen(QHostAddress(address)));
+        const int port = spare.serverPort();
+        spare.close();
+        QVERIFY(port != 8443);
+        QVERIFY2(server.start(address, port), qPrintable(server.errorString()));
+        server.stop();
+        QVERIFY(!server.running());
+        QVERIFY2(server.startWithLastSettings(), qPrintable(server.errorString()));
+        QCOMPARE(server.listeningUrl().host(), address);
+        QCOMPARE(server.listeningUrl().port(), port);
+        // A running server on the last address and port stays as it is.
+        const auto url = server.listeningUrl();
+        QVERIFY(server.startWithLastSettings());
+        QCOMPARE(server.listeningUrl(), url);
+        server.stop();
+    }
+    QVERIFY(fixture.remove());
+}
+
+// A request with an address that does not parse is still the last request. The status icon's
+// Start retries it and does not fall back to 127.0.0.1:8443 (issue #40).
+void FaristolApiServerTest::startWithLastSettingsRetriesAnInvalidAddress()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+
+        QVERIFY(!server.start(u"invalid-address"_s, 9443));
+        const auto error = server.errorString();
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!server.startWithLastSettings());
+        QVERIFY(!server.running());
+        QCOMPARE(server.errorString(), error);
+        QVERIFY(server.listeningOnLoopback());
     }
     QVERIFY(fixture.remove());
 }

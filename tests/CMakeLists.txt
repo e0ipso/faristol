@@ -24,6 +24,14 @@ target_link_libraries(faristol-api-server-tests PRIVATE Qt6::Test Qt6::HttpServe
 add_test(NAME faristol.headless-api-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-api-server-tests>")
 
+# The background mode controller and its status icon (issue #40). Offscreen has no system tray, so
+# the test gives the controller a tray probe.
+qt_add_executable(faristol-desktop-shell-tests desktopshelltest.cpp)
+target_link_libraries(faristol-desktop-shell-tests PRIVATE Qt6::Test Qt6::Widgets faristol-desktop-library)
+faristol_link_dbus(faristol-desktop-shell-tests)
+add_test(NAME faristol.headless-desktop-shell COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION QT_QPA_PLATFORM=offscreen "$<TARGET_FILE:faristol-desktop-shell-tests>")
+
 qt_add_executable(faristol-api-create-tests apicreatetest.cpp)
 target_link_libraries(faristol-api-create-tests PRIVATE Qt6::Test Qt6::HttpServer Qt6::Sql faristol-library)
 add_test(NAME faristol.headless-api-create COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
@@ -81,19 +89,20 @@ add_test(NAME faristol.scratchpad COMMAND faristol-connected-tests -input "${CMA
 add_test(NAME faristol.import COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_import.qml")
 add_test(NAME faristol.formcard COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_formcard.qml")
 add_test(NAME faristol.startup COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_startup.qml")
+add_test(NAME faristol.background COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_background.qml")
 # The style that the app sets when none is given (main.cpp).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(faristol_test_style org.kde.desktop)
 else()
     set(faristol_test_style Fusion)
 endif()
-set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup PROPERTIES
+set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup faristol.background PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${faristol_test_style}")
 # These suites open Main.qml. A binding loop there may show while a test file loads, before
 # QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
 set_tests_properties(faristol.connected-reader faristol.notebook-navigation faristol.search faristol.connection-actions
     faristol.connection-preferences faristol.window-state faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only
-    faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup PROPERTIES
+    faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup faristol.background PROPERTIES
     FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 qt_add_executable(faristol-scratchpad-storage-tests scratchpadstoragetest.cpp)

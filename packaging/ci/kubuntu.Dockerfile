@@ -6,7 +6,8 @@
 FROM ubuntu:26.04@sha256:f144425ff09be612d6d9ad965196e9cdc23dae1f42110a8a11a3e9a8198759f7
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Build: ECM, Qt 6, Kirigami and KSyntaxHighlighting development files, and the SQLite driver for the search index.
+# Build: ECM, Qt 6, Kirigami, KSyntaxHighlighting and KDBusAddons development files, and the
+# SQLite driver for the search index.
 # Tests: the QML modules the app imports, the org.kde.desktop style, plasma-integration and
 # dbus-run-session for faristol.color-scheme, and the metainfo and desktop entry validators.
 # The sort order and text layout tests expect a real locale (title collation) and the Noto Sans
@@ -16,7 +17,7 @@ RUN apt-get update -q \
     && apt-get install -y -q --no-install-recommends \
         build-essential ccache cmake extra-cmake-modules git \
         qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qt6-httpserver-dev qt6-websockets-dev \
-        libkirigami-dev libkf6syntaxhighlighting-dev libqt6sql6-sqlite libssl-dev libssl3t64 \
+        libkirigami-dev libkf6syntaxhighlighting-dev libkf6dbusaddons-dev libqt6sql6-sqlite libssl-dev libssl3t64 \
         qml6-module-org-kde-kirigami qml6-module-org-kde-kirigamiaddons-formcard \
         qml6-module-org-kde-desktop qml6-module-qtmultimedia \
         qml6-module-qtqml-models qml6-module-qtqml-workerscript qml6-module-qtquick \

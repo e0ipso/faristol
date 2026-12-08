@@ -57,6 +57,7 @@ target_compile_definitions(faristol-library PRIVATE
 )
 
 qt_add_library(faristol-desktop-library STATIC
+    DesktopShell.cpp DesktopShell.h
     FixtureSource.cpp FixtureSource.h
     FaristolApiHost.cpp FaristolApiHost.h
     FaristolApiMutation.h
@@ -70,7 +71,17 @@ qt_add_library(faristol-desktop-library STATIC
     SidebarRows.cpp SidebarRows.h
     WindowStartup.cpp WindowStartup.h
 )
-target_link_libraries(faristol-desktop-library PUBLIC faristol-library PRIVATE Qt6::Quick)
+# DesktopShell's status icon is a QSystemTrayIcon with a QMenu, and on Linux it watches the status
+# notifier host on the session bus (issue #40).
+target_link_libraries(faristol-desktop-library PUBLIC faristol-library PRIVATE Qt6::Quick Qt6::Widgets)
+faristol_link_dbus(faristol-desktop-library)
+if(APPLE)
+    # DesktopShell holds off App Nap while the API server runs with the window hidden (issue #40).
+    # The root CMakeLists.txt enables OBJCXX. ARC keeps the activity token retained.
+    target_sources(faristol-desktop-library PRIVATE AppNap.h AppNap.mm)
+    set_source_files_properties(AppNap.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(faristol-desktop-library PRIVATE "-framework Foundation")
+endif()
 
 qt_add_executable(faristol main.cpp)
 # Markdown for the editor, the reader and the import wizard, shared with the QML tests. WordFile
@@ -116,6 +127,11 @@ target_link_libraries(faristol PRIVATE
     Qt6::Widgets Qt6::Quick Qt6::QuickControls2 KF6::Kirigami faristol-desktop-library faristol-markdownplugin
 )
 faristol_link_dbus(faristol)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # A relaunch raises the running app instead of starting another one (issue #40).
+    target_link_libraries(faristol PRIVATE KF6::DBusAddons)
+    target_compile_definitions(faristol PRIVATE FARISTOL_SINGLE_INSTANCE)
+endif()
 option(FARISTOL_FLATPAK_THEME "Use the KDE Settings portal for live theme updates in Flatpak" OFF)
 if(FARISTOL_FLATPAK_THEME)
     find_package(KF6ColorScheme REQUIRED)

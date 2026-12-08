@@ -1,11 +1,11 @@
 ---
 schema_version: 3
-nodes_hash: 'sha256:8a3b980c043df866b05e00a470d94d4413d6665efe99e2cf8e0cb84eb70f0188'
-node_count: 36
+nodes_hash: 'sha256:aec9d57f34453f50edc8e6b5f37f9af63152ea05ffde5c85834afc80fb255b16'
+node_count: 37
 ---
 # kenkeep Graph
 
-Total nodes: 36
+Total nodes: 37
 
 ## map-announcer-speaks-status-text-that-stays-shown
 
@@ -196,6 +196,13 @@ Total nodes: 36
 - **path:** qml-ui/practice-put-note-drag-sources-under-the-row.md
 - **tags:** qml, drag-and-drop, testing, offscreen
 - **relates_to:** practice-simulate-file-drops-with-the-harness-dragfiles, map-qml-tests-run-on-the-offscreen-platform
+
+## practice-qapplication-quit-skips-qquickwindow-close-guards
+
+- **kind:** practice
+- **title:** QApplication quit does not close the QML main window
+- **path:** practice-qapplication-quit-skips-qquickwindow-close-guards.md
+- **tags:** qt6, qml, quit, close, macos
 
 ## practice-qml-javascript-engine-limits
 

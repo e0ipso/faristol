@@ -201,7 +201,7 @@ describes the rules.
    computer that runs the browser. Choose **Approve** only for a sign-in that you
    or a person you trust started. Choose **Deny** for any other request.
 
-The prompt waits 90 seconds. If nobody answers, the sign-in fails with
+If the window is hidden in background mode, the prompt brings it back and Faristol shows the notification **Faristol: MCP approval needed**. The prompt waits 90 seconds. If nobody answers, the sign-in fails with
 `access_denied`. Faristol shows one prompt at a time. A second sign-in while a
 prompt is open fails with `temporarily_unavailable`.
 

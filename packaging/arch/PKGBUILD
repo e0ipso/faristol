@@ -13,7 +13,7 @@ license=('GPL-3.0-or-later')
 depends=('gcc-libs' 'glibc' 'openssl' 'qt6-base>=6.10' 'qt6-declarative>=6.10'
          'qt6-httpserver>=6.10' 'qt6-multimedia>=6.10' 'qt6-multimedia-ffmpeg'
          'qt6-svg' 'qt6-wayland' 'kirigami>=6.0' 'kirigami-addons>=1.11'
-         'syntax-highlighting>=6.0'
+         'syntax-highlighting>=6.0' 'kdbusaddons>=6.0'
          'qqc2-desktop-style' 'breeze' 'breeze-icons' 'hicolor-icon-theme')
 makedepends=('cmake>=3.25' 'extra-cmake-modules>=6.0')
 # The full ctest: the session bus, the validators, fonts, the en_US.UTF-8 locale and Python,

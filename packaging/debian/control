@@ -2,7 +2,7 @@ Source: faristol
 Section: utils
 Priority: optional
 Maintainer: Faristol contributors <contributors@example.invalid>
-# Build: the CMake, ECM, Qt, Kirigami and KSyntaxHighlighting floors of CMakeLists.txt, and the QML modules that
+# Build: the CMake, ECM, Qt, Kirigami, KSyntaxHighlighting and KDBusAddons floors of CMakeLists.txt, and the QML modules that
 # ecm_find_qmlmodule requires at configure time. <!nocheck>: what the full ctest needs, as in
 # packaging/ci/kubuntu.Dockerfile (QML test modules, the desktop style, a session bus,
 # the validators, fonts and Python for the benchmark helper).
@@ -10,6 +10,7 @@ Build-Depends: debhelper-compat (= 13),
                cmake (>= 3.25),
                extra-cmake-modules (>= 6.0~),
                libkirigami-dev (>= 6.0~),
+               libkf6dbusaddons-dev (>= 6.0~),
                libkf6syntaxhighlighting-dev (>= 6.0~),
                libqt6sql6-sqlite (>= 6.10~),
                libssl-dev (>= 3.0~),
@@ -49,7 +50,7 @@ Homepage: https://canpicasoft.com/
 
 Package: faristol
 Architecture: amd64
-# ${shlibs:Depends} covers the linked Qt, Kirigami and KSyntaxHighlighting libraries. The QML modules, the style,
+# ${shlibs:Depends} covers the linked Qt, Kirigami, KSyntaxHighlighting and KDBusAddons libraries. The QML modules, the style,
 # the SQLite driver, the media backend and the SVG icon engine load at run time, so
 # packaging/runtime-modules.txt lists them and packaging/scripts/check-package.sh checks them.
 # kde-style-breeze: org.kde.desktop paints its controls with the Qt widget style.

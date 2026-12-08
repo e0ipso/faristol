@@ -439,6 +439,9 @@ bool FaristolApiHost::start(const QString &address, int port)
     } else {
         m_requestedAddress = requested;
         m_requestedPort = static_cast<quint16>(port);
+        // An address that does not parse is null, so keep the text for startWithLastSettings() (issue #40).
+        m_requestedHost = host;
+        m_startRequested = true;
         m_error = m_server.start({m_requestedAddress, m_requestedPort});
     }
 
@@ -465,6 +468,13 @@ bool FaristolApiHost::start(const QString &address, int port)
     }
     Q_EMIT statusChanged();
     return running();
+}
+
+bool FaristolApiHost::startWithLastSettings()
+{
+    if (!m_startRequested)
+        return start();
+    return start(m_requestedHost, m_requestedPort);
 }
 
 void FaristolApiHost::stop()

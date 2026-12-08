@@ -27,6 +27,12 @@ K.Page {
     // Why the port or the sync folder cannot change now. Shown under a disabled control.
     property string lockedReason: ""
     property bool apiServerAvailable: false
+    // Background mode (issue #40): whether Faristol can run in the background, the stored
+    // setting, and whether the desktop has a status icon area. Restore defaults keeps the setting.
+    property bool backgroundModeAvailable: false
+    property bool runInBackground: false
+    property bool trayAvailable: false
+    signal runInBackgroundEdited(bool enabled)
     signal openApiServer()
     signal openAbout()
     signal portEdited(int port)
@@ -272,6 +278,34 @@ K.Page {
                 icon.name: "network-server"
                 Accessible.name: text
                 onClicked: page.openApiServer()
+            }
+        }
+
+        FormCard.FormCard {
+            visible: page.backgroundModeAvailable
+            Layout.topMargin: K.Units.largeSpacing
+            maximumWidth: page.cardWidth
+            Setting {
+                id: backgroundSetting
+                label: qsTr("Keep running in the background when the window is closed")
+                description: page.trayAvailable
+                    ? qsTr("Closing the window hides it, the API server keeps running, and the status icon brings the window back or quits Faristol.")
+                    : qsTr("This desktop has no status icon area, so closing the window quits Faristol.")
+                C.Switch {
+                    id: backgroundSwitch
+                    objectName: "runInBackgroundPreference"
+                    enabled: page.trayAvailable
+                    // Without a status icon area, closing quits whatever the stored setting says.
+                    checked: page.runInBackground && page.trayAvailable
+                    Accessible.name: backgroundSetting.label
+                    Accessible.description: backgroundSetting.description
+                    // A toggle replaces the checked binding, so restore it: the stored setting and
+                    // the status icon area can change later.
+                    onToggled: {
+                        page.runInBackgroundEdited(checked)
+                        checked = Qt.binding(() => page.runInBackground && page.trayAvailable)
+                    }
+                }
             }
         }
 

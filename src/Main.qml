@@ -41,6 +41,9 @@ C.ApplicationWindow {
     property string librarySearchStateBeforeScratchpad: "complete"
     // qmllint disable unqualified
     property QtObject faristolApiHost: typeof apiServer !== "undefined" ? apiServer : null
+    // Background mode and the status icon (issue #40): the DesktopShell that main.cpp sets as
+    // desktopShell, or null. It decides whether the final close pass hides the window or quits.
+    property QtObject faristolShell: typeof desktopShell !== "undefined" ? desktopShell : null
     readonly property var viewLibrary: inScratchpad ? library.scratchpad : library
     // qmllint enable unqualified
     // The open library's rows live in C++ models that Library keeps up to date (JOPL-0210). `books`
@@ -2564,8 +2567,12 @@ C.ApplicationWindow {
             return
         focusAfterTrash(operation.focus)
     }
+    // The guards refuse the close and call close() again when they finish: the discard dialog and
+    // finishClosing. Only the final pass hides the window or quits (issue #40).
     onClosing: event=>{
-        if(pending){event.accepted=false;return}
+        // A refused close also ends a full quit (the status icon's Quit, Cmd+Q), so the next close
+        // can hide the window again.
+        if(pending){event.accepted=false;faristolShell?.cancelQuit();return}
         if(editing&&draftChanged){event.accepted=false;quitting=true;discard.open();return}
         // Quitting runs the import wizard's cleanup, and the window waits for the deletes up to
         // closeDeadline (JOPL-0196). A delete that has not answered by then stays pending.
@@ -2574,7 +2581,20 @@ C.ApplicationWindow {
             event.accepted=false
             closingAfterDeletes=true
             closeDeadline.start()
+            return
         }
+        // A resize that the window state timer has not stored yet is lost once the window hides or
+        // Faristol quits, so store it now.
+        if(windowStateTimer.running){windowStateTimer.stop();storeWindowState()}
+        // In background mode the window hides, and the library and the API server keep running.
+        // A full quit clears hideOnClose, so its close goes through and quits (issue #40).
+        if(faristolShell?.hideOnClose){
+            event.accepted=false
+            hide()
+            closingAfterDeletes=false;quitting=false
+            return
+        }
+        faristolShell?.closeAccepted()
     }
     Connections {
         // Only listen here while the scratchpad is open. The viewLibrary connection
@@ -5814,6 +5834,14 @@ C.ApplicationWindow {
             noteOrder:win.noteOrder
             syncFolder:configure.syncFolder
             apiServerAvailable:!!win.faristolApiHost
+            // The controller stores the setting (issue #40).
+            backgroundModeAvailable:!!win.faristolShell
+            runInBackground:!!win.faristolShell?.runInBackground
+            trayAvailable:!!win.faristolShell?.trayAvailable
+            onRunInBackgroundEdited: enabled => {
+                if (win.faristolShell)
+                    win.faristolShell.runInBackground = enabled
+            }
             onOpenApiServer:win.openApiServerSettings(null)
             onOpenAbout:win.openAbout(null)
             portEditable:!win.editing&&!win.pending
@@ -6312,10 +6340,13 @@ C.ApplicationWindow {
         onDiscarded:{
             const exitApp=win.quitting, leave=win.disconnecting, trashed=win.trashingNote
             win.discardDraft();close()
+            // The window closes again, and its final pass hides it or quits (issue #40).
             if(exitApp)win.close()
             else if(leave)win.disconnectLibrary()
             else if(trashed)win.trashNote(trashed)
         }
+        // Cancel after a close keeps the window, so a full quit that asked for it ends (issue #40).
+        onRejected:if(win.quitting)win.faristolShell?.cancelQuit()
         onClosed:{
             win.quitting=false;win.disconnecting=false;win.trashingNote=null
             // Closing the dialog returns focus to the hidden editor, so move it again.

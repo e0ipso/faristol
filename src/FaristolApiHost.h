@@ -52,6 +52,9 @@ public:
     Q_INVOKABLE QStringList localAddresses() const;
     Q_INVOKABLE bool selectCurrentLibrary();
     Q_INVOKABLE bool start(const QString &address = QString(), int port = 8443);
+    // Starts with the last address and port that start() was given, or with start()'s defaults
+    // when it never ran. The status icon's Start uses it (issue #40).
+    Q_INVOKABLE bool startWithLastSettings();
     Q_INVOKABLE void stop();
     Q_INVOKABLE bool copyMcpUrl() const;
     // Decides a public-client consent with the chosen notebook. An empty ID denies. A registered
@@ -101,6 +104,9 @@ private:
     QByteArray m_selectedIdentity;
     QHostAddress m_requestedAddress;
     quint16 m_requestedPort = 0;
+    // The last start() request as given, which startWithLastSettings() retries (issue #40).
+    QString m_requestedHost;
+    bool m_startRequested = false;
     QString m_error;
     QString m_refresh;
     QVariantList m_activity;

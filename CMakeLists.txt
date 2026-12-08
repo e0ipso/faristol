@@ -12,6 +12,11 @@ if(FARISTOL_VERSION STREQUAL "")
 endif()
 
 project(Faristol VERSION ${faristol_version_core} LANGUAGES CXX)
+# src/AppNap.mm, the project's Objective-C++ source, holds off App Nap on macOS (issue #40). The
+# language is enabled here, above src/ and tests/, which both have targets that link it.
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
 
 find_package(ECM 6.0 REQUIRED NO_MODULE)
 list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
@@ -44,6 +49,11 @@ function(faristol_link_dbus target)
     endif()
 endfunction()
 find_package(KF6Kirigami 6.0 REQUIRED)
+# KDBusService keeps one Faristol per session on Linux: a relaunch raises the running app (issue #40).
+# macOS gets single instance from Launch Services.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(KF6DBusAddons 6.0 REQUIRED)
+endif()
 find_package(KF6SyntaxHighlighting 6.0 REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 # The settings and form dialogs use the kirigami-addons FormCard QML module. Only its run-time
