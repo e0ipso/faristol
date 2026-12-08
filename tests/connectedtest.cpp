@@ -1875,12 +1875,15 @@ public:
         QNetworkProxy::setApplicationProxy(previousProxy);
     }
 
-    Q_INVOKABLE QObject *createApiSettingsFixture()
+    // Builds the API host on a new settings file that holds `settings` before the host reads it.
+    Q_INVOKABLE QObject *createApiSettingsFixture(const QVariantMap &settings = {})
     {
         apiDirectory = std::make_unique<QTemporaryDir>();
         if (!apiDirectory->isValid())
             return nullptr;
         apiPreferences = std::make_unique<QSettings>(apiDirectory->filePath(u"settings.ini"_s), QSettings::IniFormat);
+        for (const auto &[key, value] : settings.asKeyValueRange())
+            apiPreferences->setValue(key, value);
         const FaristolServerPaths paths{apiDirectory->filePath(u"clients.json"_s),
                                         apiDirectory->filePath(u"tls/certificate.pem"_s),
                                         apiDirectory->filePath(u"tls/key.pem"_s)};

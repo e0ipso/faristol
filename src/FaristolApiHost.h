@@ -15,6 +15,9 @@ class FaristolApiHost final : public QObject
     Q_PROPERTY(bool running READ running NOTIFY statusChanged)
     Q_PROPERTY(QUrl listeningUrl READ listeningUrl NOTIFY statusChanged)
     Q_PROPERTY(bool listeningOnLoopback READ listeningOnLoopback NOTIFY statusChanged)
+    // The listener of the last successful start, which the next launch uses (issue #41).
+    Q_PROPERTY(QString storedAddress READ storedAddress NOTIFY statusChanged)
+    Q_PROPERTY(int storedPort READ storedPort NOTIFY statusChanged)
     Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY statusChanged)
     Q_PROPERTY(QUrl mcpUrl READ mcpUrl NOTIFY statusChanged)
     Q_PROPERTY(bool mcpConsentPending READ mcpConsentPending NOTIFY mcpConsentChanged)
@@ -37,6 +40,9 @@ public:
     // True when the configured listener address is loopback. Before the first start() it is
     // true, because start() uses 127.0.0.1 when no address is given.
     bool listeningOnLoopback() const;
+    // The stored listener address and port, or 127.0.0.1 and 8443 when none is stored.
+    QString storedAddress() const;
+    int storedPort() const;
     bool mcpEnabled() const;
     void setMcpEnabled(bool enabled);
     QUrl mcpUrl() const;
@@ -52,9 +58,11 @@ public:
     Q_INVOKABLE QStringList localAddresses() const;
     Q_INVOKABLE bool selectCurrentLibrary();
     Q_INVOKABLE bool start(const QString &address = QString(), int port = 8443);
-    // Starts with the last address and port that start() was given, or with start()'s defaults
-    // when it never ran. The status icon's Start uses it (issue #40).
+    // Starts with the last address and port that start() was given in this session or that a
+    // successful start stored, or with start()'s defaults. The status icon's Start uses it
+    // (issues #40 and #41).
     Q_INVOKABLE bool startWithLastSettings();
+    // The user's stop. The next launch does not start the server (issue #41).
     Q_INVOKABLE void stop();
     Q_INVOKABLE bool copyMcpUrl() const;
     // Decides a public-client consent with the chosen notebook. An empty ID denies. A registered
@@ -73,6 +81,11 @@ public:
     // Call on the owning thread when the mutation settles.
     void recordMutation(const FaristolApiMutation &mutation);
 
+public Q_SLOTS:
+    // Stops the server when the application quits. The stored settings do not change, so the
+    // next launch starts the server again (issue #41).
+    void stopForQuit();
+
 Q_SIGNALS:
     void statusChanged();
     void mcpConsentChanged();
@@ -87,6 +100,10 @@ private:
     QByteArray activeLibraryIdentity() const;
     bool librarySelected() const;
     void checkLibrary();
+    void stopServer();
+    void rememberListener();
+    void saveListenerSettings();
+    void startStoredListener();
     std::optional<Grant> makeGrant(const QString &notebookId, bool notesWrite, bool notebooksWrite);
     QFuture<std::optional<Grant>> requestMcpConsent(const FaristolMcpOAuth::ConsentRequest &request);
     QVariantMap describeMcpConsent(const FaristolMcpOAuth::ConsentRequest &request) const;
@@ -107,6 +124,8 @@ private:
     // The last start() request as given, which startWithLastSettings() retries (issue #40).
     QString m_requestedHost;
     bool m_startRequested = false;
+    // The library to serve again after a launch, until the first listed library decides it (issue #41).
+    QByteArray m_autoStartIdentity;
     QString m_error;
     QString m_refresh;
     QVariantList m_activity;

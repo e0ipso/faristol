@@ -31,6 +31,8 @@ C.Page {
     }
 
     function prepare() {
+        address = host.storedAddress
+        port = host.storedPort
         addresses = host.localAddresses()
         if (!addresses.includes(address))
             addresses = [address].concat(addresses)
