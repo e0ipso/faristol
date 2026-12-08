@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as C
 import QtTest
 import org.kde.kirigami as Kirigami
 import com.canpicasoft.faristol.markdown
@@ -17,6 +18,10 @@ TestCase {
     height: 480
 
     readonly property string video: ":/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+    // quicktest.cpp gives the raw Markdown helpers, which the app calls from C++ only.
+    // qmllint disable unqualified
+    readonly property var sourceText: harnessSourceText
+    // qmllint enable unqualified
 
     Faristol.MarkdownFormatBar {
         id: bar
@@ -28,6 +33,12 @@ TestCase {
         anchors.fill: parent
         anchors.topMargin: bar.height
         focus: true
+    }
+    // A plain-text area, as raw Markdown mode shows a body in.
+    C.TextArea {
+        id: plainProbe
+        textFormat: TextEdit.PlainText
+        visible: false
     }
     // The Markdown that the document writes.
     SignalSpy {
@@ -122,6 +133,122 @@ TestCase {
         compare(editor.text, data.body, "a document whose text is unchanged writes the body unchanged")
         touch(editor.textArea.length)
         compare(editor.text, data.body)
+    }
+
+    function test_plainTextNormalisation_data() {
+        return [
+            {tag: "LF", input: "a\nb\n", expected: "a\nb\n"},
+            {tag: "CRLF", input: "a\r\nb\r\n", expected: "a\nb\n"},
+            {tag: "lone CR", input: "a\rb\r", expected: "a\nb\n"},
+            {tag: "CR before CRLF", input: "a\r\r\nb", expected: "a\n\nb"},
+            {tag: "LF before CR", input: "a\n\rb", expected: "a\n\nb"},
+            {tag: "no-break space", input: "a\u00a0b", expected: "a b"},
+            {tag: "line separator", input: "a\u2028b", expected: "a\nb"},
+            {tag: "paragraph separator", input: "a\u2029b", expected: "a\nb"},
+            {tag: "frame markers", input: "a\ufdd0b\ufdd1c", expected: "a\nb\nc"},
+            {tag: "other spaces and controls", input: "\ta\u202fb\u2007c\u200bd\u000be\u000cf\u0085g\ufeffh\ufffci\u0000j",
+                expected: "\ta\u202fb\u2007c\u200bd\u000be\u000cf\u0085g\ufeffh\ufffci\u0000j"},
+            {tag: "every other character", input: otherCharacters(), expected: otherCharacters()}
+        ]
+    }
+
+    // Each UTF-16 code unit but the surrogates and the ones that test_plainTextNormalisation changes,
+    // and then a surrogate pair.
+    function otherCharacters() {
+        const changed = [0x0a, 0x0d, 0xa0, 0x2028, 0x2029, 0xfdd0, 0xfdd1]
+        const characters = []
+        for (let code = 0; code <= 0xffff; ++code) {
+            if ((code < 0xd800 || code > 0xdfff) && !changed.includes(code))
+                characters.push(String.fromCharCode(code))
+        }
+        return characters.join("") + "\ud83d\ude00"
+    }
+
+    // What a plain-text TextArea gives back for a body. Qt reads CRLF, a lone CR, U+2028 LINE
+    // SEPARATOR, U+2029 PARAGRAPH SEPARATOR and the frame markers U+FDD0 and U+FDD1 as line breaks
+    // and gives back LF for each. It gives back U+00A0 NO-BREAK SPACE as a space. Every other UTF-16
+    // code unit, and a surrogate pair, comes back as it went in. Raw Markdown mode restores these
+    // characters in the lines that the writer did not change (MarkdownSourceText).
+    function test_plainTextNormalisation(data) {
+        plainProbe.text = data.input
+        compare(plainProbe.text, data.expected)
+        compare(sourceText.normalise(data.input), data.expected, "normalise() changes what the area changes")
+    }
+
+    function test_untouchedSourceRestoresByteForByte_data() {
+        return test_untouchedBodiesSaveByteForByte_data()
+    }
+
+    function test_untouchedSourceRestoresByteForByte(data) {
+        const shown = sourceText.normalise(data.body)
+        plainProbe.text = data.body
+        compare(shown, plainProbe.text)
+        compare(sourceText.restoreSource(data.body, shown), data.body)
+    }
+
+    // Every line break that a plain-text area changes, and a no-break space.
+    readonly property string mixedSource: "a\u00a01\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"
+
+    function test_restoredSourceKeepsUntouchedLines_data() {
+        return [
+            {tag: "change a line", original: mixedSource, edited: "a 1\nb\nC\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nb\u2028C\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "change the first line", original: mixedSource, edited: "A 1\nb\nc\nd\ne\nf\ng\nh\n",
+                expected: "A 1\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "change the last line", original: mixedSource, edited: "a 1\nb\nc\nd\ne\nf\ng\nH\n",
+                expected: "a\u00a01\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nH\r\n"},
+            // A new line takes the line break of the line before it.
+            {tag: "insert a line", original: mixedSource, edited: "a 1\nb\nc\nnew\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nb\u2028c\rnew\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "delete a line", original: mixedSource, edited: "a 1\nb\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nb\u2028d\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            // The line break that is left is the one after the second line.
+            {tag: "join two lines", original: mixedSource, edited: "a 1\nbc\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nbc\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "split the first line", original: mixedSource, edited: "a\n 1\nb\nc\nd\ne\nf\ng\nh\n",
+                expected: "a\r\n 1\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "remove the last line break", original: mixedSource, edited: "a 1\nb\nc\nd\ne\nf\ng\nh",
+                expected: "a\u00a01\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh"},
+            {tag: "add a last line", original: mixedSource, edited: "a 1\nb\nc\nd\ne\nf\ng\nh\nend",
+                expected: mixedSource + "end"},
+            {tag: "add a last line break", original: "x\r\ny", edited: "x\ny\n", expected: "x\r\ny\r\n"},
+            {tag: "clear the body", original: mixedSource, edited: "", expected: ""},
+            {tag: "fill an empty body", original: "", edited: "x\ny", expected: "x\ny"},
+            // A CR that LF follows would read as one line break, so the CR becomes CRLF.
+            {tag: "CR before a kept LF", original: "x\ry\n\nz", edited: "x\n\nz", expected: "x\r\n\nz"},
+            {tag: "CR before the same lines at the end", original: "p\na\rb\n\nc", edited: "P\na\n\nc", expected: "P\na\r\n\nc"},
+            // No line occurs once on each side, so the lines align by their longest common run.
+            {tag: "repeated lines", original: "a\u00a0\r\nb\r\nb\r\na\u00a0\r\nX", edited: "Y\na \nb\nb\na ",
+                expected: "Y\r\na\u00a0\r\nb\r\nb\r\na\u00a0"}
+        ]
+    }
+
+    // Lines that an edit did not change keep their bytes and their line breaks. A changed line takes
+    // the line break of the line it replaces.
+    function test_restoredSourceKeepsUntouchedLines(data) {
+        const restored = sourceText.restoreSource(data.original, data.edited)
+        compare(restored, data.expected)
+        compare(sourceText.normalise(restored), data.edited, "the restored source shows as the edited text")
+    }
+
+    // Edits far apart in a long body, and a long pasted run, keep the lines between them.
+    function test_restoredSourceKeepsLinesBetweenEdits() {
+        const lines = []
+        for (let index = 0; index < 20000; ++index)
+            lines.push("Line " + index + "\u00a0end")
+        const original = lines.join("\r\n") + "\r\n"
+        const shown = sourceText.normalise(original)
+        const edited = shown.replace("Line 10 end", "Line ten").replace("Line 19990 end", "Line 19990 changed\nNew line")
+        compare(sourceText.restoreSource(original, edited),
+                original.replace("Line 10\u00a0end", "Line ten").replace("Line 19990\u00a0end", "Line 19990 changed\r\nNew line"))
+        const pasted = []
+        for (let index = 0; index < 5000; ++index)
+            pasted.push("Pasted " + index)
+        const pastedEdit = shown.replace("Line 100 end\n", "Line 100 end\n" + pasted.join("\n") + "\n")
+            .replace("Line 15000 end", "Line 15000")
+        compare(sourceText.restoreSource(original, pastedEdit),
+                original.replace("Line 100\u00a0end\r\n", "Line 100\u00a0end\r\n" + pasted.join("\r\n") + "\r\n")
+                    .replace("Line 15000\u00a0end", "Line 15000"))
     }
 
     function test_loneThematicBreaksShowTheirSource_data() {

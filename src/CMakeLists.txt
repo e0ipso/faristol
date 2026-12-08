@@ -100,12 +100,14 @@ qt_add_qml_module(faristol-markdown
         MarkdownImport.h
         MarkdownText.cpp MarkdownText.h
         MarkdownSource.cpp MarkdownSource.h
+        MarkdownSourceText.cpp MarkdownSourceText.h
         MarkdownStyle.cpp MarkdownStyle.h
         MarkdownWindow.cpp MarkdownWindow.h
         MarkdownWriter.cpp MarkdownWriter.h
         NoteChunks.cpp NoteChunks.h
         WordFile.cpp WordFile.h
 )
+target_include_directories(faristol-markdown PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(faristol-markdown PRIVATE Qt6::Gui Qt6::Quick KF6::SyntaxHighlighting)
 
 # The fixture library's attachments (JOPL-0126), which FixtureSource reads from :/faristol/attachments.
