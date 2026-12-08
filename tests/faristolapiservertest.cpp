@@ -1745,6 +1745,12 @@ void FaristolApiServerTest::registeredMcpAuthorizationCode()
     });
     QCOMPARE(removedGrant.body.value(u"error"_s).toString(), u"invalid_grant"_s);
     QVERIFY2(setOtherGrant(otherGrant), qPrintable(error));
+    // Restoring the grant before the exchange does not revive the code.
+    credentialTime += std::chrono::seconds(60);
+    const auto removedAndRestored = changedBeforeExchange([&] {
+        return setOtherGrant(std::nullopt) && setOtherGrant(otherGrant);
+    });
+    QCOMPARE(removedAndRestored.body.value(u"error"_s).toString(), u"invalid_grant"_s);
     // A revoked client can no longer authenticate, so the code is refused before it is looked up.
     const auto revoked = changedBeforeExchange([&] {
         return credentials.revokeClient(otherId, error);
@@ -1869,12 +1875,16 @@ void FaristolApiServerTest::mcpRefreshPublicClient()
         current = refresh(current);
         QCOMPARE(current.status, 200);
     }
-    credentialTime += 7h - 1s;
+    // The access token never outlives the family, even when no OAuth request follows.
+    credentialTime += 7h - 5min;
     current = refresh(current);
     QCOMPARE(current.status, 200);
+    QCOMPARE(current.body.value(u"expires_in"_s).toInt(), 300);
+    credentialTime += 5min - 1s;
+    QCOMPARE(discover(current), 200);
     credentialTime += 1s;
-    QCOMPARE(oauthError(refresh(current)), u"400 invalid_grant"_s);
     QCOMPARE(discover(current), 401);
+    QCOMPARE(oauthError(refresh(current)), u"400 invalid_grant"_s);
 
     // MCP off ends every family.
     const auto beforeOff = signIn();
@@ -1883,6 +1893,22 @@ void FaristolApiServerTest::mcpRefreshPublicClient()
     QCOMPARE(refresh(beforeOff).status, 404);
     listener.setMcpEnabled(true);
     QCOMPARE(oauthError(refresh(beforeOff)), u"400 invalid_grant"_s);
+
+    // A revoked client's family frees its slot. Faristol keeps 32 families and evicts the one with the
+    // oldest last use, so the oldest family survives the 33rd sign-in only when the revoked family goes first.
+    const auto oldest = signIn();
+    QCOMPARE(oldest.status, 200);
+    credentialTime += 1s;
+    const auto registeredId = registered.value(u"id"_s).toString();
+    const McpOAuthFixture registeredClient{registeredId, u"http://127.0.0.1:53684/cb"_s};
+    const auto registeredCode = QUrlQuery(QUrl::fromEncoded(registeredClient.authorize(connection, resource).location)).queryItemValue(u"code"_s);
+    QCOMPARE(registeredClient.exchange(connection, registeredCode, resource, registeredClient.verifier, registeredBasic).status, 200);
+    credentialTime += 1s;
+    for (int i = 0; i < 30; ++i)
+        QCOMPARE(signIn().status, 200);
+    QVERIFY2(server.clientCredentials().revokeClient(registeredId, createError), qPrintable(createError));
+    QCOMPARE(signIn().status, 200);
+    QCOMPARE(refresh(oldest).status, 200);
     server.stop();
 }
 
@@ -1973,21 +1999,24 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     for (const auto &widened : {u"library:read notes:write notebooks:write"_s, u"library:read notebooks:write"_s}) {
         QCOMPARE(oauthError(client.refresh(connection, rotated, writerBasic, {{u"scope"_s, widened}})), u"400 invalid_scope"_s);
     }
-    // As at authorize, library:read alone asks for every approved scope.
-    const auto restored = client.refresh(connection, rotated, writerBasic, {{u"scope"_s, u"library:read"_s}});
-    QCOMPARE(scopeOf(restored), u"library:read notes:write"_s);
+    // Unlike authorize, an explicit scope gets exactly that subset: library:read alone is read-only.
+    const auto readOnly = client.refresh(connection, rotated, writerBasic, {{u"scope"_s, u"library:read"_s}});
+    QCOMPARE(scopeOf(readOnly), u"library:read"_s);
+    QCOMPARE(tools(readOnly), 5);
     // Another client, a wrong secret or another audience is refused without ending the family.
-    QCOMPARE(oauthError(client.refresh(connection, restored, otherBasic)), u"400 invalid_grant"_s);
-    QCOMPARE(oauthError(client.refresh(connection, restored, basicCredentials(writerId, QByteArray(64, 'f')))), u"401 invalid_client"_s);
-    QCOMPARE(oauthError(client.refresh(connection, restored, writerBasic, {{u"resource"_s, origin.toString(QUrl::FullyEncoded) + u"/v1"_s}})),
+    QCOMPARE(oauthError(client.refresh(connection, readOnly, otherBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(oauthError(client.refresh(connection, readOnly, basicCredentials(writerId, QByteArray(64, 'f')))), u"401 invalid_client"_s);
+    QCOMPARE(oauthError(client.refresh(connection, readOnly, writerBasic, {{u"resource"_s, origin.toString(QUrl::FullyEncoded) + u"/v1"_s}})),
              u"400 invalid_target"_s);
-    const auto survived = client.refresh(connection, restored, writerBasic, {{u"resource"_s, resource}});
+    // Without scope, the refresh gets the approved scope again: the family keeps it.
+    const auto survived = client.refresh(connection, readOnly, writerBasic, {{u"resource"_s, resource}});
     QCOMPARE(survived.status, 200);
+    QCOMPARE(scopeOf(survived), u"library:read notes:write"_s);
     QCOMPARE(tools(survived), notesTools);
 
     // A replayed refresh token ends the family and its live access token.
     credentialTime += 60s;
-    QCOMPARE(oauthError(client.refresh(connection, restored, writerBasic)), u"400 invalid_grant"_s);
+    QCOMPARE(oauthError(client.refresh(connection, readOnly, writerBasic)), u"400 invalid_grant"_s);
     QCOMPARE(tools(survived), -401);
     QCOMPARE(oauthError(client.refresh(connection, survived, writerBasic)), u"400 invalid_grant"_s);
     // A same-library grant reduction narrows the refreshed token and keeps the family.
@@ -2018,6 +2047,7 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     QCOMPARE(oauthError(client.refresh(connection, beforeRotation, writerBasic)), u"400 invalid_grant"_s);
     QCOMPARE(tools(beforeRotation), -401);
     // A removed grant ends the family, so restoring the grant does not bring it back.
+    credentialTime += 60s;
     const FaristolClientCredentials::Grant otherGrant{identity, notebookId};
     const auto beforeRemoval = signIn(otherClient, otherBasic);
     QCOMPARE(beforeRemoval.status, 200);
@@ -2026,6 +2056,13 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     QVERIFY2(credentials.setGrant(otherId, otherGrant, error), qPrintable(error));
     QCOMPARE(oauthError(otherClient.refresh(connection, beforeRemoval, otherBasic)), u"400 invalid_grant"_s);
     QCOMPARE(tools(beforeRemoval), -401);
+    // This holds when the grant comes back before the next refresh too.
+    const auto removedAndRestored = signIn(otherClient, otherBasic);
+    QCOMPARE(removedAndRestored.status, 200);
+    QVERIFY2(credentials.setGrant(otherId, std::nullopt, error), qPrintable(error));
+    QVERIFY2(credentials.setGrant(otherId, otherGrant, error), qPrintable(error));
+    QCOMPARE(tools(removedAndRestored), -401);
+    QCOMPARE(oauthError(otherClient.refresh(connection, removedAndRestored, otherBasic)), u"400 invalid_grant"_s);
 
     // A move to another library ends the family the same way.
     credentialTime += 60s;
@@ -2036,7 +2073,15 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     QVERIFY2(credentials.setGrant(otherId, otherGrant, error), qPrintable(error));
     QCOMPARE(oauthError(otherClient.refresh(connection, beforeMove, otherBasic)), u"400 invalid_grant"_s);
     QCOMPARE(tools(beforeMove), -401);
+    const auto movedAndBack = signIn(otherClient, otherBasic);
+    QCOMPARE(movedAndBack.status, 200);
+    QVERIFY2(credentials.setGrant(otherId, FaristolClientCredentials::Grant{"another library", notebookId}, error), qPrintable(error));
+    QVERIFY2(credentials.setGrant(otherId, otherGrant, error), qPrintable(error));
+    QCOMPARE(tools(movedAndBack), -401);
+    QCOMPARE(oauthError(otherClient.refresh(connection, movedAndBack, otherBasic)), u"400 invalid_grant"_s);
+
     // A revoked client no longer authenticates.
+    credentialTime += 60s;
     const auto beforeRevocation = signIn(otherClient, otherBasic);
     QCOMPARE(beforeRevocation.status, 200);
     QVERIFY2(credentials.revokeClient(otherId, error), qPrintable(error));
@@ -2058,7 +2103,27 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     current = client.refresh(connection, current, writerBasic);
     QCOMPARE(current.status, 200);
 
+    // The access token never outlives the family's 30 days, even when no OAuth request follows.
+    // Each refresh is in a new rate limit window and within the idle timeout.
+    auto lasting = signIn(client, writerBasic);
+    QCOMPARE(lasting.status, 200);
+    for (int day = 0; day < 31; ++day) {
+        credentialTime += 23h;
+        lasting = client.refresh(connection, lasting, writerBasic);
+        QCOMPARE(lasting.status, 200);
+    }
+    credentialTime += 7h - 5min;
+    lasting = client.refresh(connection, lasting, writerBasic);
+    QCOMPARE(lasting.status, 200);
+    QCOMPARE(lasting.body.value(u"expires_in"_s).toInt(), 300);
+    credentialTime += 5min - 1s;
+    QCOMPARE(tools(lasting), 13);
+    credentialTime += 1s;
+    QCOMPARE(tools(lasting), -401);
+    QCOMPARE(oauthError(client.refresh(connection, lasting, writerBasic)), u"400 invalid_grant"_s);
+
     // MCP off ends every family.
+    credentialTime += 60s;
     const auto beforeOff = signIn(client, writerBasic);
     QCOMPARE(beforeOff.status, 200);
     listener.setMcpEnabled(false);

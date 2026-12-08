@@ -250,24 +250,32 @@ Send `grant_type=refresh_token` and `refresh_token=<value>` to
 - The built-in public client sends `client_id=faristol-local-client` with no
   client authentication, on a loopback address only. It has no rate limit.
 - `resource` is optional. If you send it, it must be the listener's `/mcp` URL.
-- `scope` is optional. If you send it, it must be a subset of the approved
-  scope. A refresh never widens the scope. The Approve flow stays read-only.
+- `scope` is optional. Without it, the new access token gets the approved
+  scope. If you send it, each value must be in the approved scope, and the
+  token gets exactly the scopes that you list. `library:read` alone gives a
+  read-only token, unlike in an authorization request. The next refresh
+  without `scope` gets the approved scope again. A refresh never widens the
+  scope. The Approve flow stays read-only.
 
-Each refresh returns a new refresh token and a new access token that is valid
-for 15 minutes. The new access token replaces the previous one of the session.
+Each refresh returns a new refresh token and a new access token. The access
+token is valid for 15 minutes, but never after the 30-day limit of its family.
+Near that limit, `expires_in` is less than 900. The new access token replaces
+the previous one of the session.
 The previous access token stops working. The previous refresh token is consumed.
 Store the new refresh token and discard the old one.
 
 Faristol treats a consumed refresh token that comes back as a replay. It ends
 the whole session, which is the refresh token family, and revokes the access
 token of that family. The request returns `invalid_grant`. The client must sign
-in again.
+in again. For replay detection, Faristol remembers the most recent 4096 consumed
+refresh tokens of each family. An older consumed refresh token gets
+`invalid_grant` like an unknown token, and the family continues.
 
 A family also ends when:
 
-- 30 days pass after the approval.
+- 30 days pass after the approval. Its access token stops working at the same
+  time.
 - 24 hours pass after its last use.
-- It reaches 4096 refreshes.
 - A new sign-in needs a slot and 32 families already exist. Faristol keeps at
   most 32 families and ends the one with the oldest last use.
 - Someone rotates the client secret, removes the grant, or moves the grant to
@@ -277,13 +285,20 @@ A family also ends when:
 - Someone revokes the registered client. The next refresh fails client
   authentication with `401 invalid_client`.
 
+A secret rotation, a grant removal, a library move or a revocation ends the
+family for good. Restoring the grant or moving it back before the next refresh
+does not bring the family back.
+
 Faristol keeps refresh tokens in memory only. An app restart, a server stop,
 turning **Enable MCP Server** off, and a switch to another library end every
 session. The client must sign in again with a new approval. To revoke the
 built-in public client, turn MCP off.
 
-`POST /oauth/token` still rejects `grant_type=refresh_token` with
-`unsupported_grant_type`. The client credentials metadata lists only
+`POST /oauth/token` still rejects refresh requests. A form with only
+`grant_type=refresh_token` returns `400` with
+`{"error":"unsupported_grant_type"}`. A form that also has a `refresh_token`
+field returns `400` with `{"error":"invalid_request"}`, because that endpoint
+accepts no `refresh_token` field. The client credentials metadata lists only
 `client_credentials`.
 
 #### MCP token errors

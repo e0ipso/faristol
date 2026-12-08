@@ -431,12 +431,22 @@ FaristolClientCredentials::BasicCredentials FaristolClientCredentials::verifyBas
     return {BasicStatus::Ok, registrationFrom(clientId, client)};
 }
 
-std::optional<FaristolClientCredentials::IssuedToken>
-FaristolClientCredentials::issueToken(const Registration &client, bool notesWrite, bool notebooksWrite, const QUrl &audience, const QByteArray &family)
+std::optional<FaristolClientCredentials::IssuedToken> FaristolClientCredentials::issueToken(const Registration &client,
+                                                                                            bool notesWrite,
+                                                                                            bool notebooksWrite,
+                                                                                            const QUrl &audience,
+                                                                                            const QByteArray &family,
+                                                                                            std::optional<Clock::time_point> notAfter)
 {
     if (!client.grant)
         return std::nullopt;
-    return issue(client, client.grant->library, notesWrite && client.grant->notesWrite, notebooksWrite && client.grant->notebooksWrite, audience, family);
+    return issue(client,
+                 client.grant->library,
+                 notesWrite && client.grant->notesWrite,
+                 notebooksWrite && client.grant->notebooksWrite,
+                 audience,
+                 family,
+                 notAfter);
 }
 
 std::optional<FaristolClientCredentials::IssuedToken> FaristolClientCredentials::issue(const Registration &client,
@@ -444,23 +454,35 @@ std::optional<FaristolClientCredentials::IssuedToken> FaristolClientCredentials:
                                                                                        bool notesWrite,
                                                                                        bool notebooksWrite,
                                                                                        const QUrl &audience,
-                                                                                       const QByteArray &family)
+                                                                                       const QByteArray &family,
+                                                                                       std::optional<Clock::time_point> notAfter)
 {
     const auto time = now();
     tokens.removeIf([time](auto it) {
         return it.value().expires <= time;
     });
+    const auto expires = notAfter ? std::min<Clock::time_point>(time + tokenLifetime, *notAfter) : time + tokenLifetime;
+    // expires_in rounds down, so a client never expects more time than the token has.
+    const auto lifetime = std::chrono::duration_cast<std::chrono::seconds>(expires - time);
+    if (lifetime < 1s)
+        return std::nullopt;
     const auto token = FaristolOAuth::randomHex(secretBytes);
     const auto digest = FaristolOAuth::digest(token);
     if (token.isEmpty() || tokens.contains(digest))
         return std::nullopt;
-    tokens.insert(digest, {client.id, client.secretVersion, time + tokenLifetime, library, notesWrite, notebooksWrite, audience, family});
+    tokens.insert(digest, {client.id, client.secretVersion, expires, library, notesWrite, notebooksWrite, audience, family});
+    if (!family.isEmpty()) {
+        // Replace the family's previous token only now that the new one exists. A failure above keeps it valid.
+        tokens.removeIf([&family, &digest](auto it) {
+            return it.value().family == family && it.key() != digest;
+        });
+    }
     QString scope = QString::fromLatin1(readScope);
     if (notesWrite)
         scope += u" "_s + QString::fromLatin1(notesScope);
     if (notebooksWrite)
         scope += u" "_s + QString::fromLatin1(notebooksScope);
-    return IssuedToken{token, scope, int(tokenLifetime.count())};
+    return IssuedToken{token, scope, int(lifetime.count())};
 }
 
 QString FaristolClientCredentials::authenticateBearer(const QHttpHeaders &headers, const QUrl &audience) const
@@ -500,9 +522,16 @@ void FaristolClientCredentials::clearTokens()
 
 void FaristolClientCredentials::clearClientTokens(const QString &id)
 {
+    // The new epoch also ends the client's MCP refresh token families, even if the change is undone later.
+    ++clientEpochs[id];
     tokens.removeIf([&id](auto it) {
         return it.value().clientId == id;
     });
+}
+
+quint64 FaristolClientCredentials::clientEpoch(const QString &id) const
+{
+    return clientEpochs.value(id);
 }
 
 void FaristolClientCredentials::clearFamilyTokens(const QByteArray &family)

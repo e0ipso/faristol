@@ -3,8 +3,8 @@
 #include "FaristolClientCredentials.h"
 #include <QFuture>
 #include <QHostAddress>
+#include <QList>
 #include <QPointer>
-#include <QSet>
 #include <QUrl>
 #include <memory>
 
@@ -88,24 +88,29 @@ private:
         QByteArray redirect;
         // True for a registered client. Its exchange must authenticate with client_secret_basic.
         bool confidential = false;
-        // The registration's secret version at approval. Rotation invalidates the code.
+        // The registration's secret version and FaristolClientCredentials::clientEpoch at approval.
+        // Rotation, revocation, or a grant removal or library change invalidates the code, even when undone.
         QString secretVersion;
+        quint64 epoch = 0;
     };
     // The refresh tokens that one authorization code exchange started. Every refresh rotates the token.
     struct Family {
         QString clientId;
         // True for a registered client. Its refresh must authenticate with client_secret_basic.
         bool confidential = false;
-        // The registration's secret version at approval. Rotation ends the family.
+        // The registration's secret version at approval, and FaristolClientCredentials::clientEpoch at the
+        // code exchange. A change of either ends the family.
         QString secretVersion;
+        quint64 epoch = 0;
         QUrl audience;
         // The principal and grant at approval. For a registered client, the write flags are the issued scope.
         FaristolClientCredentials::Client approved;
+        // The absolute end of the family. No access token of the family expires later.
         Clock::time_point expires;
         Clock::time_point lastUse;
-        // The digest of the live refresh token, and of each consumed one for reuse detection.
+        // The digest of the live refresh token, and of the most recent consumed ones, oldest first, for replay detection.
         QByteArray current;
-        QSet<QByteArray> consumed;
+        QList<QByteArray> consumed;
     };
     // A new refresh token and the digest that the server keeps.
     struct RefreshToken {
@@ -131,9 +136,13 @@ private:
     QHttpServerResponse exchangePublic(const Parameters &params);
     QHttpServerResponse exchangeRegistered(const QHttpServerRequest &request, const Parameters &params);
     QHttpServerResponse refresh(const QHttpServerRequest &request, const Parameters &params);
-    // Issues the access token of a valid refresh. It replaces the family's previous access token.
-    std::optional<FaristolClientCredentials::IssuedToken>
-    refreshedToken(const QByteArray &id, const Family &family, const FaristolClientCredentials::Registration &client, const QByteArray &requested);
+    // Issues the access token of a valid refresh at now. Once it exists, it replaces the family's previous
+    // access token. It expires with the family at the latest.
+    std::optional<FaristolClientCredentials::IssuedToken> refreshedToken(const QByteArray &id,
+                                                                         const Family &family,
+                                                                         const FaristolClientCredentials::Registration &client,
+                                                                         const QByteArray &requested,
+                                                                         Clock::time_point now);
     // Authenticates a registered client with client_secret_basic after the shared rate limit.
     // Returns the error response, or nullopt with client set.
     std::optional<QHttpServerResponse>
