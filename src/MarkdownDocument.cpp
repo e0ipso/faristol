@@ -1962,7 +1962,9 @@ void MarkdownDocument::scheduleUpdate()
 
 void MarkdownDocument::update()
 {
-    if (m_loading || m_replaying)
+    // In source mode the formatted document is hidden and can be stale: a restyle of it, such as
+    // when the editor is disabled, must not write its Markdown over the source edits.
+    if (m_loading || m_replaying || m_sourceMode)
         return;
     const QString next = serialize();
     if (next == m_markdown)
@@ -2184,6 +2186,10 @@ void MarkdownDocument::setSourceMode(bool on)
 {
     if (m_sourceMode == on)
         return;
+    // An edit of the formatted document that a long body writes on the next turn writes now,
+    // before source mode stops its writes.
+    if (on && m_updatePending)
+        update();
     m_sourceMode = on;
     if (on) {
         m_sourceStale = false;
