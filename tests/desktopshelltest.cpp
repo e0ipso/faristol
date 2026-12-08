@@ -15,6 +15,15 @@
 #include <QTest>
 #include <QTimer>
 #include <QWindow>
+#include <atomic>
+#include <optional>
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QThread>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -71,6 +80,24 @@ int runEventLoop(const std::function<void()> &start, int limitMs = 2000)
     QTimer::singleShot(0, qApp, start);
     return QCoreApplication::exec();
 }
+
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+// A stand-in for the status notifier watcher, with only the property the tray probe reads.
+class StandInWatcher final : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.kde.StatusNotifierWatcher")
+    Q_PROPERTY(bool IsStatusNotifierHostRegistered READ hostRegistered)
+
+public:
+    std::atomic_bool host = false;
+
+    bool hostRegistered() const
+    {
+        return host;
+    }
+};
+#endif
 } // namespace
 
 class DesktopShellTest : public QObject
@@ -90,6 +117,7 @@ private Q_SLOTS:
     void quitEventRequestsAFullQuit();
     void quitClosesTheWindowFirst();
     void closeAcceptedQuitsOnlyAFullQuit();
+    void statusNotifierHostFollowsTheWatcher();
 
 private:
     std::unique_ptr<QTemporaryDir> m_settingsDir;
@@ -405,6 +433,69 @@ void DesktopShellTest::closeAcceptedQuitsOnlyAFullQuit()
                  },
                  200),
              timedOut);
+}
+
+// On Linux, Qt reports a tray when the status notifier watcher is on the bus, also with no host
+// registered. The default tray probe reads the watcher's IsStatusNotifierHostRegistered property
+// instead, so a panel that drops its last host brings the hidden window back (issue #40). The test
+// runs a private session bus with a stand-in watcher.
+void DesktopShellTest::statusNotifierHostFollowsTheWatcher()
+{
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+    const auto daemon = QStandardPaths::findExecutable(u"dbus-daemon"_s);
+    if (daemon.isEmpty())
+        QSKIP("dbus-daemon is unavailable.");
+    QProcess busProcess;
+    busProcess.start(daemon, {u"--session"_s, u"--nofork"_s, u"--print-address"_s});
+    QVERIFY(busProcess.waitForStarted());
+    QTRY_VERIFY(busProcess.canReadLine());
+    const auto address = QString::fromUtf8(busProcess.readLine()).trimmed();
+    {
+        auto client = QDBusConnection::connectToBus(address, u"faristol-test-client"_s);
+        auto owner = QDBusConnection::connectToBus(address, u"faristol-test-owner"_s);
+        QVERIFY(client.isConnected());
+        QVERIFY(owner.isConnected());
+
+        // Without a watcher on the bus the probe has no answer and falls back to Qt.
+        QCOMPARE(statusNotifierHostRegistered(client), std::nullopt);
+
+        // The client blocks on its call, so the watcher answers from its own thread.
+        QThread thread;
+        StandInWatcher watcher;
+        watcher.moveToThread(&thread);
+        thread.start();
+        QVERIFY(owner.registerObject(u"/StatusNotifierWatcher"_s, &watcher, QDBusConnection::ExportAllProperties));
+        QVERIFY(owner.registerService(u"org.kde.StatusNotifierWatcher"_s));
+
+        QCOMPARE(statusNotifierHostRegistered(client), std::optional(false));
+        watcher.host = true;
+        QCOMPARE(statusNotifierHostRegistered(client), std::optional(true));
+        watcher.host = false;
+        QCOMPARE(statusNotifierHostRegistered(client), std::optional(false));
+
+        owner.unregisterService(u"org.kde.StatusNotifierWatcher"_s);
+        owner.unregisterObject(u"/StatusNotifierWatcher"_s);
+        // Only the watcher's own thread can hand it back to the test thread.
+        auto *testThread = QThread::currentThread();
+        QMetaObject::invokeMethod(
+            &watcher,
+            [&watcher, testThread] {
+                watcher.moveToThread(testThread);
+            },
+            Qt::BlockingQueuedConnection);
+        thread.quit();
+        QVERIFY(thread.wait());
+
+        // A session bus that is not connected has no answer either.
+        QCOMPARE(statusNotifierHostRegistered(QDBusConnection(u"faristol-test-missing"_s)), std::nullopt);
+    }
+    QDBusConnection::disconnectFromBus(u"faristol-test-client"_s);
+    QDBusConnection::disconnectFromBus(u"faristol-test-owner"_s);
+    busProcess.terminate();
+    QVERIFY(busProcess.waitForFinished());
+#else
+    QSKIP("The status notifier watcher is a Linux D-Bus service.");
+#endif
 }
 
 QTEST_MAIN(DesktopShellTest)

@@ -310,6 +310,7 @@ private Q_SLOTS:
     void unavailableIdentity();
     void startWithLastSettings_data();
     void startWithLastSettings();
+    void startWithLastSettingsRetriesAnInvalidAddress();
     void scopedCredentialLifecycle();
     void grantsStayWithSelectedLibrary();
     void notebookRowsShowTheTree();
@@ -592,6 +593,31 @@ void FaristolApiServerTest::startWithLastSettings()
         QVERIFY(server.startWithLastSettings());
         QCOMPARE(server.listeningUrl(), url);
         server.stop();
+    }
+    QVERIFY(fixture.remove());
+}
+
+// A request with an address that does not parse is still the last request. The status icon's
+// Start retries it and does not fall back to 127.0.0.1:8443 (issue #40).
+void FaristolApiServerTest::startWithLastSettingsRetriesAnInvalidAddress()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(root.filePath(u"settings.ini"_s), QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QVERIFY(selectFixtureLibrary(root, source, library, server));
+
+        QVERIFY(!server.start(u"invalid-address"_s, 9443));
+        const auto error = server.errorString();
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!server.startWithLastSettings());
+        QVERIFY(!server.running());
+        QCOMPARE(server.errorString(), error);
+        QVERIFY(server.listeningOnLoopback());
     }
     QVERIFY(fixture.remove());
 }

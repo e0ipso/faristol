@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <functional>
 #include <memory>
+#include <optional>
 #ifdef Q_OS_MACOS
 #include "AppNap.h"
 #endif
@@ -14,6 +15,15 @@ class QMenu;
 class QSettings;
 class QSystemTrayIcon;
 class QWindow;
+
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+class QDBusConnection;
+
+// The IsStatusNotifierHostRegistered property of the status notifier watcher on `bus`, or no value
+// when the bus is not connected or no watcher answers (issue #40). Qt counts the watcher alone as a
+// system tray, but a panel shows the status icon only while it has a host registered.
+std::optional<bool> statusNotifierHostRegistered(const QDBusConnection &bus);
+#endif
 
 // Background mode (issue #40). With the "run in background" setting on and a system tray (a
 // status notifier host on Linux, the menu bar on macOS) available, closing the main window hides
@@ -36,8 +46,9 @@ class DesktopShell final : public QObject
     Q_PROPERTY(bool hideOnClose READ hideOnClose NOTIFY hideOnCloseChanged)
 
 public:
-    // An empty trayProbe uses QSystemTrayIcon::isSystemTrayAvailable(). apiHost may be null; the
-    // status icon then has no API server entries.
+    // An empty trayProbe uses QSystemTrayIcon::isSystemTrayAvailable(). On Linux it first asks the
+    // session bus's status notifier watcher whether a host is registered (issue #40). apiHost may be
+    // null; the status icon then has no API server entries.
     DesktopShell(QSettings &preferences, FaristolApiHost *apiHost, std::function<bool()> trayProbe = {}, QObject *parent = nullptr);
     ~DesktopShell() override;
 

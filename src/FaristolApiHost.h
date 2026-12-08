@@ -104,6 +104,9 @@ private:
     QByteArray m_selectedIdentity;
     QHostAddress m_requestedAddress;
     quint16 m_requestedPort = 0;
+    // The last start() request as given, which startWithLastSettings() retries (issue #40).
+    QString m_requestedHost;
+    bool m_startRequested = false;
     QString m_error;
     QString m_refresh;
     QVariantList m_activity;

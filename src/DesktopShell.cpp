@@ -11,7 +11,9 @@
 #include <QWindow>
 #if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
 #include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDBusServiceWatcher>
+#include <QDBusVariant>
 #endif
 
 using namespace Qt::StringLiterals;
@@ -19,6 +21,12 @@ using namespace Qt::StringLiterals;
 namespace
 {
 const auto runInBackgroundKey = u"Desktop/runInBackground"_s;
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+const auto watcherService = u"org.kde.StatusNotifierWatcher"_s;
+const auto watcherPath = u"/StatusNotifierWatcher"_s;
+// The probe runs on the GUI thread, so a watcher that hangs must not hold the window for long.
+constexpr int watcherTimeoutMs = 1000;
+#endif
 
 void quitLater(QObject *context)
 {
@@ -42,13 +50,40 @@ QIcon statusIcon()
     return QGuiApplication::windowIcon();
 #endif
 }
+bool defaultTrayProbe()
+{
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+    if (const auto host = statusNotifierHostRegistered(QDBusConnection::sessionBus()))
+        return *host;
+#endif
+    return QSystemTrayIcon::isSystemTrayAvailable();
+}
 } // namespace
+
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+std::optional<bool> statusNotifierHostRegistered(const QDBusConnection &bus)
+{
+    if (!bus.isConnected())
+        return std::nullopt;
+    auto get = QDBusMessage::createMethodCall(watcherService, watcherPath, u"org.freedesktop.DBus.Properties"_s, u"Get"_s);
+    get << watcherService << u"IsStatusNotifierHostRegistered"_s;
+    // Asking must not start a watcher that is not running.
+    get.setAutoStartService(false);
+    const auto reply = bus.call(get, QDBus::Block, watcherTimeoutMs);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().isEmpty())
+        return std::nullopt;
+    const auto value = qvariant_cast<QDBusVariant>(reply.arguments().constFirst()).variant();
+    if (value.typeId() != QMetaType::Bool)
+        return std::nullopt;
+    return value.toBool();
+}
+#endif
 
 DesktopShell::DesktopShell(QSettings &preferences, FaristolApiHost *apiHost, std::function<bool()> trayProbe, QObject *parent)
     : QObject(parent)
     , m_preferences(preferences)
     , m_apiHost(apiHost)
-    , m_trayProbe(trayProbe ? std::move(trayProbe) : &QSystemTrayIcon::isSystemTrayAvailable)
+    , m_trayProbe(trayProbe ? std::move(trayProbe) : &defaultTrayProbe)
     , m_menu(std::make_unique<QMenu>())
     , m_runInBackground(preferences.value(runInBackgroundKey, false).toBool())
 {
@@ -291,13 +326,11 @@ void DesktopShell::watchStatusNotifierHost()
     auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected())
         return;
-    const auto service = u"org.kde.StatusNotifierWatcher"_s;
-    auto *watcher = new QDBusServiceWatcher(service, bus, QDBusServiceWatcher::WatchForRegistration | QDBusServiceWatcher::WatchForUnregistration, this);
+    auto *watcher = new QDBusServiceWatcher(watcherService, bus, QDBusServiceWatcher::WatchForRegistration | QDBusServiceWatcher::WatchForUnregistration, this);
     connect(watcher, &QDBusServiceWatcher::serviceRegistered, this, &DesktopShell::refreshTrayAvailability);
     connect(watcher, &QDBusServiceWatcher::serviceUnregistered, this, &DesktopShell::refreshTrayAvailability);
-    const auto path = u"/StatusNotifierWatcher"_s;
-    bus.connect(service, path, service, u"StatusNotifierHostRegistered"_s, this, SLOT(refreshTrayAvailability()));
-    bus.connect(service, path, service, u"StatusNotifierHostUnregistered"_s, this, SLOT(refreshTrayAvailability()));
+    bus.connect(watcherService, watcherPath, watcherService, u"StatusNotifierHostRegistered"_s, this, SLOT(refreshTrayAvailability()));
+    bus.connect(watcherService, watcherPath, watcherService, u"StatusNotifierHostUnregistered"_s, this, SLOT(refreshTrayAvailability()));
 #endif
 }
 

@@ -28,6 +28,7 @@ add_test(NAME faristol.headless-api-server COMMAND "${CMAKE_COMMAND}" -E env --u
 # the test gives the controller a tray probe.
 qt_add_executable(faristol-desktop-shell-tests desktopshelltest.cpp)
 target_link_libraries(faristol-desktop-shell-tests PRIVATE Qt6::Test Qt6::Widgets faristol-desktop-library)
+faristol_link_dbus(faristol-desktop-shell-tests)
 add_test(NAME faristol.headless-desktop-shell COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION QT_QPA_PLATFORM=offscreen "$<TARGET_FILE:faristol-desktop-shell-tests>")
 

@@ -151,7 +151,7 @@ On macOS, Scratchpad lives in `$TMPDIR`. macOS purges that directory after about
 
 ## Build and run
 
-Build with a C++20 compiler, CMake 3.25+, Qt 6.10+, OpenSSL 3+ and the KDE Extra CMake Modules 6, Kirigami 6 and KSyntaxHighlighting 6 development packages. Install the Qt development files for Widgets, Quick, Quick Controls, QML, Network, HTTP Server, WebSockets, DBus, SQL and Quick Test. Faristol uses OpenSSL's development files to build certificate generation and Qt's OpenSSL backend to serve HTTPS.
+Build with a C++20 compiler, CMake 3.25+, Qt 6.10+, OpenSSL 3+ and the KDE Extra CMake Modules 6, Kirigami 6 and KSyntaxHighlighting 6 development packages. On Linux, also install the KDBusAddons 6 development package (`libkf6dbusaddons-dev` on Debian and Ubuntu). Install the Qt development files for Widgets, Quick, Quick Controls, QML, Network, HTTP Server, WebSockets, DBus, SQL and Quick Test. Faristol uses OpenSSL's development files to build certificate generation and Qt's OpenSSL backend to serve HTTPS.
 
 Install the QML runtime modules for Qt Quick, Controls, Dialogs, Layouts, QtMultimedia, QtTest, Kirigami, the KDE desktop style and kirigami-addons 1.11+ FormCard (`org.kde.kirigamiaddons.formcard`). CMake checks for FormCard and QtMultimedia when it configures.
 
