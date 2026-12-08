@@ -20,7 +20,7 @@ Faristol keeps the same certificate across restarts at the same address. If the 
 4. Configure the client with the copied URL and the exported certificate. Use the exact host and port Faristol shows and keep TLS certificate and hostname verification enabled. Follow the [MCP Python SDK 2.3.0 example](connect-mcp.md#connect-with-the-mcp-python-sdk) for a compatible client setup.
 5. When the client connects, Faristol asks for local approval. Approve only a connection you started. Choose the notebook the client may search and read, including its subnotebooks, then select **Allow read access**.
 
-Keep Faristol and its API listener running while the client is connected. Turn off **Enable MCP Server** to end all MCP approvals while keeping REST available. While it is off, `/mcp` returns 404 for every client, registered clients included. Stopping the listener, quitting Faristol or switching libraries also ends MCP approvals. After a library switch, select the new library and start the listener before approving access again.
+If the window is hidden in background mode, the approval request brings it back and Faristol shows the notification **Faristol: MCP approval needed**. The request still times out after 90 seconds. Keep Faristol and its API listener running while the client is connected. Turn off **Enable MCP Server** to end all MCP approvals while keeping REST available. While it is off, `/mcp` returns 404 for every client, registered clients included. Stopping the listener, quitting Faristol or switching libraries also ends MCP approvals. After a library switch, select the new library and start the listener before approving access again.
 
 ### MCP transport and authorization
 
