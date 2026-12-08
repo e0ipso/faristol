@@ -2794,7 +2794,7 @@ C.ApplicationWindow {
             && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !moveNoteDialog.visible && !connection.visible
             && !importer.visible && !configure.visible && !notebookCreate.visible && !coverMenu.visible && !coverPicker.visible
             && !noteMenu.visible && !toolbarMenu.visible
-            && !apiSettings.visible && !mcpConsent.visible
+            && !apiSettings.visible && !aboutDialog.visible && !mcpConsent.visible
         onActivated:trashUndoAction.trigger()
     }
     Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
@@ -3578,6 +3578,12 @@ C.ApplicationWindow {
             return
         apiSettings.returnFocus = opener
         apiSettings.open()
+    }
+    // Opens About Faristol. When the dialog closes, `opener` gets the focus back, or Configure
+    // Faristol's About button when no opener is given.
+    function openAbout(opener: Item) {
+        aboutDialog.returnFocus = opener
+        aboutDialog.open()
     }
     // The label with the shortcut's native text, so a changed sequence changes the tooltip.
     function withShortcut(label: string, shortcut: Shortcut): string {
@@ -5809,6 +5815,7 @@ C.ApplicationWindow {
             syncFolder:configure.syncFolder
             apiServerAvailable:!!win.faristolApiHost
             onOpenApiServer:win.openApiServerSettings(null)
+            onOpenAbout:win.openAbout(null)
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             lockedReason:win.editing ? qsTr("Save or discard the open note first.")
@@ -5855,6 +5862,31 @@ C.ApplicationWindow {
                 returnFocus.forceActiveFocus(Qt.TabFocusReason)
             else if (configure.visible)
                 configurePage.focusApiServer()
+            else
+                win.restoreFocus("view")
+            returnFocus = null
+        }
+    }
+    C.Dialog {
+        id:aboutDialog;objectName:"aboutDialog"
+        modal:true;anchors.centerIn:parent
+        width:configure.width
+        height:Math.min(implicitHeight,win.height-2*K.Units.largeSpacing)
+        padding:0
+        title:qsTr("About Faristol")
+        standardButtons:C.Dialog.Close
+        contentItem:AboutPage {
+            id:aboutPage
+        }
+        // The control that opened the dialog outside Configure Faristol, which gets the focus back.
+        property Item returnFocus:null
+        onAboutToShow:aboutPage.prepare()
+        onOpened:aboutPage.focusFirstField()
+        onClosed:{
+            if (returnFocus?.visible)
+                returnFocus.forceActiveFocus(Qt.TabFocusReason)
+            else if (configure.visible)
+                configurePage.focusAbout()
             else
                 win.restoreFocus("view")
             returnFocus = null

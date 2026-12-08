@@ -1,4 +1,5 @@
 qt_add_library(faristol-library STATIC
+    AboutInfo.cpp AboutInfo.h
     Api.cpp Api.h
     ApiCreateJournal.cpp ApiCreateJournal.h
     FaristolApiAccess.cpp FaristolApiAccess.h
@@ -32,6 +33,27 @@ qt_add_resources(faristol-library "faristol_search_scripts"
     PREFIX "/faristol/search"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES MarkdownSections.js SearchText.js
+)
+# The full GPL-3.0 text for the About Faristol page, at :/faristol/LICENSE.
+qt_add_resources(faristol-library "faristol_license"
+    PREFIX "/faristol"
+    BASE "${PROJECT_SOURCE_DIR}"
+    FILES "${PROJECT_SOURCE_DIR}/LICENSE"
+)
+# The app icon at :/faristol/icons. The About Faristol page shows it on every platform, and macOS,
+# which has no freedesktop icon theme, also uses it as the window icon (main.cpp).
+qt_add_resources(faristol-library "faristol_app_icon"
+    PREFIX "/faristol/icons"
+    BASE "${PROJECT_SOURCE_DIR}/data"
+    FILES "${PROJECT_SOURCE_DIR}/data/com.canpicasoft.faristol.svg"
+)
+# Library versions for the About Faristol page. ecm_find_qmlmodule reads the kirigami-addons
+# version from the module's kde-qmlmodule.version file; an unknown version stays empty.
+set(faristol_kirigami_addons_version "${org.kde.kirigamiaddons.formcard-QMLModule_VERSION}")
+target_compile_definitions(faristol-library PRIVATE
+    FARISTOL_KIRIGAMI_VERSION="${KF6Kirigami_VERSION}"
+    FARISTOL_SYNTAXHIGHLIGHTING_VERSION="${KF6SyntaxHighlighting_VERSION}"
+    FARISTOL_KIRIGAMI_ADDONS_VERSION="${faristol_kirigami_addons_version}"
 )
 
 qt_add_library(faristol-desktop-library STATIC
@@ -124,6 +146,7 @@ qt_add_qml_module(faristol
         Breadcrumbs.qml
         ConfigurePage.qml
         ApiServerPage.qml
+        AboutPage.qml
         FirstRunPage.qml
         ImportWizard.qml
         Jacket.qml
@@ -147,7 +170,7 @@ qt_add_qml_module(faristol
 )
 
 # Without a freedesktop icon theme (macOS), the app carries the Breeze icons that it shows, as the
-# "breeze" theme under :/icons, and its own icon. main.cpp selects them. Linux uses the system theme.
+# "breeze" theme under :/icons. main.cpp selects them. Linux uses the system theme.
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     include("${PROJECT_SOURCE_DIR}/cmake/FaristolBreezeIcons.cmake")
     faristol_find_breeze_icons()
@@ -163,10 +186,5 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
         PREFIX "/icons/breeze"
         BASE "${faristol_breeze_dir}"
         FILES ${faristol_breeze_files}
-    )
-    qt_add_resources(faristol "faristol_app_icon"
-        PREFIX "/faristol/icons"
-        BASE "${PROJECT_SOURCE_DIR}/data"
-        FILES "${PROJECT_SOURCE_DIR}/data/com.canpicasoft.faristol.svg"
     )
 endif()

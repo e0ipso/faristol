@@ -1,3 +1,4 @@
+#include "AboutInfo.h"
 #include "Api.h"
 #include "FaristolApiHost.h"
 #include "Library.h"
@@ -91,9 +92,11 @@ int main(int argc, char **argv)
     QSettings preferences;
     FaristolApiHost apiServer(library, apiServerPaths(), preferences);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &apiServer, &FaristolApiHost::stop);
+    AboutInfo aboutInfo;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(u"library"_s, &library);
     engine.rootContext()->setContextProperty(u"apiServer"_s, &apiServer);
+    engine.rootContext()->setContextProperty(u"aboutInfo"_s, &aboutInfo);
     // A small progress window shows at once while Main builds in slices
     // (JOPL-0229).
     QQmlComponent progress(&engine, u"com.canpicasoft.faristol"_s, u"StartupProgress"_s);

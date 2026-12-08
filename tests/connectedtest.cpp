@@ -1,3 +1,4 @@
+#include "AboutInfo.h"
 #include "Api.h"
 #include "FaristolApiHost.h"
 #include "Library.h"
@@ -1924,6 +1925,7 @@ public:
         const auto removed = !removeTemporaryFiles || (QDir(directory).removeRecursively() && !QFileInfo::exists(directory));
         library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
         engine->rootContext()->setContextProperty(u"library"_s, library.get());
+        engine->rootContext()->setContextProperty(u"aboutInfo"_s, &aboutInfo);
         return removed;
     }
 
@@ -1963,6 +1965,7 @@ public Q_SLOTS:
         // `harnessFixture` to TestCase properties so qmllint can resolve them.
         // `service` is the REST source that `library` routes to once it connects.
         engine->rootContext()->setContextProperty(u"library"_s, library.get());
+        engine->rootContext()->setContextProperty(u"aboutInfo"_s, &aboutInfo);
         engine->rootContext()->setContextProperty(u"service"_s, service.get());
         engine->rootContext()->setContextProperty(u"fixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
@@ -1997,6 +2000,7 @@ private:
     QTemporaryDir settingsDir;
     QTemporaryDir indexDir;
     ConnectedFixture fixture;
+    AboutInfo aboutInfo;
     QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
     std::unique_ptr<Api> service;
     std::unique_ptr<Library> library;
@@ -2010,6 +2014,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setOrganizationName(u"Faristol tests"_s);
     app.setOrganizationDomain(u"faristol.test"_s);
+    app.setApplicationVersion(QStringLiteral(FARISTOL_VERSION_STRING));
     ConnectedSetup setup;
     return quick_test_main_with_setup(argc, argv, "faristol_connected", nullptr, &setup);
 }

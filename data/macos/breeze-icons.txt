@@ -50,8 +50,11 @@ go-previous
 go-previous-symbolic
 go-up
 go-up-search
+help-about
 image-missing
 insert-link
+internet-services
+license
 list-add
 media-playback-pause
 media-playback-start
