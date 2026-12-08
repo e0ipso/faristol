@@ -17,13 +17,24 @@ _PEM_END = "-----END CERTIFICATE-----"
 _HOST_ERROR = "FARISTOL_HOST must be a host name or an IP address, with no IPv6 zone ID."
 
 
+def _has_unsafe_origin_text(url):
+    """Return True if url has whitespace, an ASCII control character, "?" or "#".
+
+    urlsplit removes tabs, newlines and leading spaces, and drops an empty query or
+    fragment. http.client rejects a host with a space or a control character.
+    """
+    return any(c in "?#\x7f" or c < " " or c.isspace() for c in url)
+
+
 def _validate_origin(url, source):
     """Return the host and port of an HTTPS origin. Errors never echo the URL."""
-    try:
-        origin = urlsplit(url)
-        port = origin.port
-    except ValueError:
-        origin, port = None, None
+    origin, port = None, None
+    if not _has_unsafe_origin_text(url):
+        try:
+            origin = urlsplit(url)
+            port = origin.port
+        except ValueError:
+            origin = None
     if (
         origin is None
         or origin.scheme != "https"
@@ -32,8 +43,6 @@ def _validate_origin(url, source):
         or origin.username is not None
         or origin.password is not None
         or origin.path not in ("", "/")
-        or origin.query
-        or origin.fragment
         or port is None
         or not 1 <= port <= 65535
     ):
@@ -79,9 +88,11 @@ def _url_host(host):
 
 def _origin_from_host_port(host, port):
     """Build an HTTPS origin from FARISTOL_HOST and FARISTOL_PORT."""
-    if not (port.isascii() and port.isdecimal() and len(port) <= 5) or not 1 <= int(port) <= 65535:
+    # Leading zeros are allowed. Limit the significant digits before int() converts them.
+    digits = port.lstrip("0")
+    if not (port.isascii() and port.isdecimal() and len(digits) <= 5) or not 1 <= int(digits or "0") <= 65535:
         raise ValueError("FARISTOL_PORT must be a decimal port from 1 to 65535.")
-    return f"https://{_url_host(host)}:{int(port)}"
+    return f"https://{_url_host(host)}:{int(digits)}"
 
 
 def _settings_from_export(export_path):

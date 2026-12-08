@@ -3,54 +3,42 @@
 import http.server
 import importlib.util
 import json
-import shutil
 import ssl
-import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 
-_CLIENT_PATH = Path(__file__).resolve().parent.parent / "skills" / "faristol-api" / "scripts" / "faristol.py"
+_TESTS = Path(__file__).resolve().parent
+_CLIENT_PATH = _TESTS.parent / "skills" / "faristol-api" / "scripts" / "faristol.py"
 # Loading the client by path must not leave a __pycache__ directory in the skill.
 sys.dont_write_bytecode = True
 _spec = importlib.util.spec_from_file_location("faristol_skill_client", _CLIENT_PATH)
 faristol = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(faristol)
 
+# Static test-only identities, shaped like the certificate that Faristol issues. See the README.
+_DATA = _TESTS / "data" / "skill-client"
+CERT, KEY = _DATA / "server-cert.pem", _DATA / "server-key.pem"
+OTHER_CERT = _DATA / "other-cert.pem"
+PEM = CERT.read_text(encoding="ascii")
+PRIVATE_KEY_PEM = KEY.read_text(encoding="ascii")
+
 _TOKEN = "t"
+_ENV_ADDRESS = "FARISTOL_URL (or FARISTOL_HOST and FARISTOL_PORT)"
 _tmp = None
 _dir = None
 
 
-def _make_certificate(name):
-    """Write a self-signed EC certificate for 127.0.0.1 and ::1; return the cert and key paths."""
-    cert, key = _dir / f"{name}-cert.pem", _dir / f"{name}-key.pem"
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
-         "-keyout", str(key), "-out", str(cert), "-subj", "/CN=faristol-test",
-         "-addext", "subjectAltName=IP:127.0.0.1,IP:::1", "-days", "2"],
-        check=True, capture_output=True,
-    )
-    return cert, key
-
-
 def setUpModule():
-    global _tmp, _dir, CERT, KEY, OTHER_CERT, PEM, PRIVATE_KEY_PEM
-    if shutil.which("openssl") is None:
-        raise unittest.SkipTest("openssl is not on PATH")
+    global _tmp, _dir
     _tmp = tempfile.TemporaryDirectory()
     _dir = Path(_tmp.name)
-    CERT, KEY = _make_certificate("server")
-    OTHER_CERT, _ = _make_certificate("other")
-    PEM = CERT.read_text(encoding="ascii")
-    PRIVATE_KEY_PEM = KEY.read_text(encoding="ascii")
 
 
 def tearDownModule():
-    if _tmp is not None:
-        _tmp.cleanup()
+    _tmp.cleanup()
 
 
 def _secret(_client_id):
@@ -92,11 +80,25 @@ class SettingsTest(unittest.TestCase):
                 client = self.client(**kwargs)
                 self.assertEqual((client._host, client._port), (host, port))
 
+    def test_accepts_ports_with_leading_zeros(self):
+        for port in ("0443", "000443"):
+            for environ in (
+                {"FARISTOL_HOST": "127.0.0.1", "FARISTOL_PORT": port},
+                {"FARISTOL_URL": f"https://127.0.0.1:{port}"},
+            ):
+                with self.subTest(**environ):
+                    client = self.client(FARISTOL_CA_CERT_FILE=str(CERT), **environ)
+                    self.assertEqual((client._host, client._port), ("127.0.0.1", 443))
+        # More digits than the int() conversion limit, all but five of them leading zeros.
+        port = "0" * 5000 + "65535"
+        client = self.client(FARISTOL_HOST="127.0.0.1", FARISTOL_PORT=port, FARISTOL_CA_CERT_FILE=str(CERT))
+        self.assertEqual(client._port, 65535)
+
     def test_trust_context_requires_the_one_given_certificate(self):
         client = self.client(FARISTOL_URL="https://127.0.0.1:1", FARISTOL_CA_CERT_FILE=str(CERT))
         self.assertEqual(client._tls.verify_mode, ssl.CERT_REQUIRED)
         self.assertTrue(client._tls.check_hostname)
-        self.assertEqual(client._tls.cert_store_stats()["x509_ca"], 1)
+        self.assertEqual(client._tls.cert_store_stats()["x509"], 1)
 
     def test_export_path_wins_over_env(self):
         client = self.client(
@@ -112,6 +114,38 @@ class SettingsTest(unittest.TestCase):
         self.assertRejected("HTTPS origin with a port in the Faristol export", _export("http://127.0.0.1:1", PEM))
         self.assertRejected("HTTPS origin with a port in the Faristol export", _export("https://127.0.0.1", PEM))
 
+    def test_rejects_origins_with_whitespace_controls_query_or_fragment(self):
+        urls = (
+            "https://127.0.0.1 :443",
+            " https://127.0.0.1:443",
+            "https://127.0.0.1:443 ",
+            "https://127.0.0.1\t:443",
+            "https://127.0.0.1:443\n",
+            "https://127.0.0.1\x00:443",
+            "https://127.0.0.1\x7f:443",
+            "https://127.0.0.1\u00a0:443",
+            "https://127.0.0.1:443?",
+            "https://127.0.0.1:443#",
+            "https://127.0.0.1:443/?",
+            "https://127.0.0.1:443/#",
+        )
+        for url in urls:
+            with self.subTest(url=url):
+                message = self.assertRejected(
+                    "^Expected an HTTPS origin with a port in FARISTOL_URL[.]$",
+                    FARISTOL_URL=url, FARISTOL_CA_CERT_FILE=str(CERT),
+                )
+                self.assertNotIn("127.0.0.1", message)
+                self.assertRejected(
+                    "^Expected an HTTPS origin with a port in the Faristol export[.]$", _export(url, PEM)
+                )
+        for host in ("127.0.0.1 ", "faristol.example\x7f"):
+            with self.subTest(host=host):
+                self.assertRejected(
+                    "^Expected an HTTPS origin with a port in FARISTOL_HOST and FARISTOL_PORT[.]$",
+                    FARISTOL_HOST=host, FARISTOL_PORT="443", FARISTOL_CA_CERT_FILE=str(CERT),
+                )
+
     def test_rejects_url_with_host_or_port(self):
         url = "https://127.0.0.1:1"
         message = self.assertRejected(
@@ -122,13 +156,19 @@ class SettingsTest(unittest.TestCase):
         self.assertRejected("not both: FARISTOL_URL, FARISTOL_PORT", FARISTOL_URL=url, FARISTOL_PORT="1")
 
     def test_reports_every_missing_variable(self):
+        cert = str(CERT)
         cases = [
-            ({}, ["FARISTOL_URL (or FARISTOL_HOST and FARISTOL_PORT)", "FARISTOL_CA_CERT_FILE"]),
-            ({"FARISTOL_HOST": "h"}, ["FARISTOL_PORT", "FARISTOL_CA_CERT_FILE"]),
-            ({"FARISTOL_PORT": "1", "FARISTOL_CA_CERT_FILE": str(CERT)}, ["FARISTOL_HOST"]),
+            ({}, [_ENV_ADDRESS, "FARISTOL_CA_CERT_FILE"]),
+            ({"FARISTOL_URL": "", "FARISTOL_HOST": "", "FARISTOL_PORT": "", "FARISTOL_CA_CERT_FILE": ""},
+             [_ENV_ADDRESS, "FARISTOL_CA_CERT_FILE"]),
+            ({"FARISTOL_URL": "", "FARISTOL_CA_CERT_FILE": ""}, [_ENV_ADDRESS, "FARISTOL_CA_CERT_FILE"]),
+            ({"FARISTOL_CA_CERT_FILE": cert}, [_ENV_ADDRESS]),
             ({"FARISTOL_URL": "https://h:1"}, ["FARISTOL_CA_CERT_FILE"]),
-            ({"FARISTOL_URL": "", "FARISTOL_CA_CERT_FILE": ""},
-             ["FARISTOL_URL (or FARISTOL_HOST and FARISTOL_PORT)", "FARISTOL_CA_CERT_FILE"]),
+            ({"FARISTOL_HOST": "h", "FARISTOL_PORT": "1"}, ["FARISTOL_CA_CERT_FILE"]),
+            ({"FARISTOL_HOST": "h"}, ["FARISTOL_PORT", "FARISTOL_CA_CERT_FILE"]),
+            ({"FARISTOL_HOST": "h", "FARISTOL_CA_CERT_FILE": cert}, ["FARISTOL_PORT"]),
+            ({"FARISTOL_PORT": "1"}, ["FARISTOL_HOST", "FARISTOL_CA_CERT_FILE"]),
+            ({"FARISTOL_PORT": "1", "FARISTOL_CA_CERT_FILE": cert}, ["FARISTOL_HOST"]),
         ]
         for environ, names in cases:
             with self.subTest(environ=environ):
@@ -136,8 +176,9 @@ class SettingsTest(unittest.TestCase):
                 self.assertEqual(message, f"Missing Faristol settings: {', '.join(names)}.")
 
     def test_rejects_bad_ports_and_hosts(self):
-        for port in ("0", "65536", "99999", "443x", "-1", "+443", "८०", "123456"):
-            with self.subTest(port=port):
+        for port in ("0", "00000", "000000", "065536", "65536", "99999", "443x", "-1", "+443", "८०", "123456",
+                     "0123456", " 443", "443 ", "4_43", "9" * 5000):
+            with self.subTest(port=port[:12]):
                 self.assertRejected(
                     "FARISTOL_PORT must be a decimal port",
                     FARISTOL_HOST="127.0.0.1", FARISTOL_PORT=port, FARISTOL_CA_CERT_FILE=str(CERT),
@@ -153,6 +194,22 @@ class SettingsTest(unittest.TestCase):
             FARISTOL_URL="https://[fe80::1%25eth0]:1", FARISTOL_CA_CERT_FILE=str(CERT),
         )
 
+    def test_accepts_crlf_and_surrounding_whitespace(self):
+        cases = {
+            "crlf": PEM.replace("\n", "\r\n"),
+            "whitespace": "\n\n  \t\n" + PEM + "\n \n\n",
+            "crlf-whitespace": "\r\n\r\n" + PEM.replace("\n", "\r\n") + "\r\n\r\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name=name):
+                clients = (
+                    self.client(FARISTOL_URL="https://127.0.0.1:1",
+                                FARISTOL_CA_CERT_FILE=str(_write(f"{name}.pem", text))),
+                    self.client(_export("https://127.0.0.1:1", text)),
+                )
+                for client in clients:
+                    self.assertEqual(client._tls.cert_store_stats()["x509"], 1)
+
     def test_rejects_malformed_certificates_without_echoing_them(self):
         body = PEM.splitlines()[1]
         cases = {
@@ -160,6 +217,9 @@ class SettingsTest(unittest.TestCase):
             "two": PEM + PEM,
             "private-key": PRIVATE_KEY_PEM,
             "key-and-cert": PRIVATE_KEY_PEM + PEM,
+            "text-before": "subject=CN = faristol-test-server\n" + PEM,
+            "text-after": PEM + "trailing text\n",
+            "text-around": "# Faristol\n" + PEM + "# end\n",
         }
         for name, text in cases.items():
             with self.subTest(name=name):
