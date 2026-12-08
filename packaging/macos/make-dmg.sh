@@ -12,8 +12,8 @@
 #
 # 1. macdeployqt copies the Qt and KDE Frameworks libraries, plugins and the QML modules that
 #    src/*.qml imports into the bundle. The KDE Frameworks QML modules are outside the Qt QML
-#    directory, so each Craft QML directory is given with -qmlimport. macdeployqt signs the
-#    bundle ad hoc, which Apple silicon needs to start it.
+#    directory, so each Craft QML directory is given with -qmlimport. sign_ad_hoc then signs the
+#    whole bundle ad hoc and verifies it, which Apple silicon needs to start it.
 # 2. check_bundle checks that the bundle has every row of packaging/runtime-modules.txt except
 #    org.kde.desktop (the Linux style), the OpenSSL TLS backend, libcrypto and
 #    KSyntaxHighlighting. It prints each missing item.
@@ -165,6 +165,16 @@ deploy() {
     pass "deployed the Qt and KDE runtime into $app"
 }
 
+# sign_ad_hoc APP: signs every file of APP ad hoc again and checks the signature. Apple silicon
+# runs no code without a valid signature, and macdeployqt can leave a copied framework with a
+# signature that no longer matches its files. A Developer ID signature replaces this one later.
+sign_ad_hoc() {
+    local app=$1
+    codesign --force --deep --sign - "$app" || fail "cannot sign $app ad hoc"
+    codesign --verify --deep --strict "$app" || fail "the ad hoc signature of $app does not verify"
+    pass "signed $app ad hoc"
+}
+
 main() {
     local app='' version='' craft='' out=''
     while [ $# -gt 0 ]; do
@@ -188,6 +198,7 @@ main() {
 
     trap cleanup EXIT
     deploy "$app" "$craft"
+    sign_ad_hoc "$app"
     check_bundle "$app"
     mkdir -p -- "$out"
     local dmg
