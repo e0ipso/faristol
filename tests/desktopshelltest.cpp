@@ -4,6 +4,7 @@
 #include "SyncFolderSource.h"
 #include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QDir>
 #include <QMenu>
 #include <QPixmap>
@@ -23,6 +24,21 @@ using namespace Qt::StringLiterals;
 namespace
 {
 const auto settingKey = u"Desktop/runInBackground"_s;
+
+// A window whose close events Main's close guards would answer: refused while `refuse` is set.
+class GuardedWindow final : public QWindow
+{
+public:
+    bool refuse = false;
+    int closeEvents = 0;
+
+protected:
+    void closeEvent(QCloseEvent *event) override
+    {
+        ++closeEvents;
+        event->setAccepted(!refuse);
+    }
+};
 
 std::function<bool()> trayProbe(const bool &available)
 {
@@ -72,6 +88,7 @@ private Q_SLOTS:
     void statusMenuFollowsTheApiServer();
     void statusMenuWithoutAnApiServer();
     void quitEventRequestsAFullQuit();
+    void quitClosesTheWindowFirst();
     void closeAcceptedQuitsOnlyAFullQuit();
 
 private:
@@ -324,6 +341,35 @@ void DesktopShellTest::quitEventRequestsAFullQuit()
     shell.cancelQuit();
     QVERIFY(shell.hideOnClose());
     QCOMPARE(hideChanged.count(), 2);
+}
+
+void DesktopShellTest::quitClosesTheWindowFirst()
+{
+    const bool tray = false;
+    DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
+    GuardedWindow window;
+    shell.setWindow(&window);
+    window.show();
+    QVERIFY(window.isVisible());
+
+    // QApplication quits without closing a QQuickWindow, so the shell closes it first and a
+    // refused close (an unsaved draft, pending deletes) cancels the quit.
+    window.refuse = true;
+    QEvent refused(QEvent::Quit);
+    QVERIFY(QCoreApplication::sendEvent(qApp, &refused));
+    QVERIFY(!refused.isAccepted());
+    QCOMPARE(window.closeEvents, 1);
+    QVERIFY(window.isVisible());
+    shell.cancelQuit();
+
+    // An accepted close lets the quit go on.
+    window.refuse = false;
+    QCOMPARE(runEventLoop([] {
+                 QCoreApplication::quit();
+             }),
+             0);
+    QCOMPARE(window.closeEvents, 2);
+    QVERIFY(!window.isVisible());
 }
 
 void DesktopShellTest::closeAcceptedQuitsOnlyAFullQuit()

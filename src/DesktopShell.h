@@ -43,7 +43,8 @@ public:
     // The main window, which showWindow() restores.
     void setWindow(QWindow *window);
 
-    // Sets the full-quit flag and asks Qt to quit, which runs Main's close guards first.
+    // Sets the full-quit flag and asks Qt to quit. The quit closes the window first, so Main's
+    // close guards run.
     Q_INVOKABLE void requestQuit();
     // Clears the full-quit flag when a close guard refused the close.
     Q_INVOKABLE void cancelQuit();

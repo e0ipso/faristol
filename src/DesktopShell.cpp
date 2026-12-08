@@ -150,10 +150,19 @@ void DesktopShell::showWindow()
 
 bool DesktopShell::eventFilter(QObject *watched, QEvent *event)
 {
-    // QCoreApplication::quit(), Cmd+Q and the Dock's Quit reach the application as QEvent::Quit,
-    // before Qt closes the windows. Each of them is a full quit.
-    if (event->type() == QEvent::Quit && watched == QCoreApplication::instance())
+    // QCoreApplication::quit(), Cmd+Q and the Dock's Quit reach the application as QEvent::Quit.
+    // Each of them is a full quit.
+    if (event->type() == QEvent::Quit && watched == QCoreApplication::instance()) {
         setQuitRequested(true);
+        // QApplication quits without closing a QQuickWindow, so Main's close guards (an unsaved
+        // draft, the import cleanup, pending deletes) would not run. Close the window first. A
+        // guard that refuses the close cancels this quit; when the guard finishes, Main's final
+        // close pass quits through closeAccepted() or Qt's last-window quit.
+        if (m_window && m_window->isVisible() && !m_window->close()) {
+            event->ignore();
+            return true;
+        }
+    }
     return QObject::eventFilter(watched, event);
 }
 
