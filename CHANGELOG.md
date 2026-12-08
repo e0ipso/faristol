@@ -1,3 +1,15 @@
+## [0.11.0](https://github.com/e0ipso/faristol/compare/v0.10.0...v0.11.0) (2026-12-08)
+
+### Features
+
+* add an About Faristol page with the version and licenses ([#47](https://github.com/e0ipso/faristol/issues/47)) ([a843bc0](https://github.com/e0ipso/faristol/commit/a843bc0298beeaabe67e52947a957fb2fe36d298))
+* build and package Faristol for macOS ([#36](https://github.com/e0ipso/faristol/issues/36)) ([d177575](https://github.com/e0ipso/faristol/commit/d1775757727e3f07a4a928bb87aea4a084dfd048)), closes [#34](https://github.com/e0ipso/faristol/issues/34) [#34](https://github.com/e0ipso/faristol/issues/34) [#34](https://github.com/e0ipso/faristol/issues/34) [#34](https://github.com/e0ipso/faristol/issues/34)
+* let the skill client read its connection settings from env vars ([#49](https://github.com/e0ipso/faristol/issues/49)) ([851fd6b](https://github.com/e0ipso/faristol/commit/851fd6b6a781c0b7a68151d0437d47afbd897b2a)), closes [#38](https://github.com/e0ipso/faristol/issues/38)
+
+### Bug Fixes
+
+* **macos:** publish a disk image with a valid signature ([#48](https://github.com/e0ipso/faristol/issues/48)) ([c3404a1](https://github.com/e0ipso/faristol/commit/c3404a166c8c5b9a958d7b60749c188b77af1ddb))
+
 ## [0.10.0](https://github.com/e0ipso/faristol/compare/v0.9.0...v0.10.0) (2026-12-08)
 
 ### Features
