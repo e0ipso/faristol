@@ -805,32 +805,31 @@ TestCase {
         return makeFolder(files)
     }
 
-    // The times at which the GUI thread ran a timer, and the time the library arrived.
+    // The times at which the GUI thread ran a timer.
     property var ticks: []
-    property real readyAt: 0
     Timer { id: ticker; interval: 5; repeat: true; onTriggered: test.ticks.push(Date.now()) }
-    Connections {
-        target: test.lib
-        function onLibraryListed() { test.readyAt = Date.now() }
-    }
 
+    // JOPL-0141: the read of a large folder runs off the GUI thread. While every worker thread is
+    // held, the scan cannot start, so the GUI thread must keep running timer ticks and no row may
+    // arrive. A read on the GUI thread would block openSyncFolder until every row was found.
     function test_largeFolderKeepsTheWindowResponsive() {
         const path = largeFolder()
-        ticks = []
-        const started = Date.now()
+        // Do not copy the rows of libraryReady into a SignalSpy on the GUI thread.
+        recordReadySignal = false
+        fixture.holdWorkers()
+        windowTicks = []
+        fixture.startGuiTimer()
         compare(lib.openSyncFolder(path), "")
-        ticker.start()
+        const base = windowTicks.length
+        const held = 10
+        tryVerify(() => windowTicks.length >= base + held, 10000, "The GUI thread runs timer ticks while the read waits for a worker")
+        compare(listed.count, 0, "No rows arrive while the workers are held")
+        fixture.releaseWorkers()
         tryCompare(listed, "count", 1, 120000)
-        ticker.stop()
-        // The longest time in which the GUI thread handled no event, from the open until every row
-        // has arrived.
-        const times = [started].concat(ticks.filter(time => time < readyAt), [readyAt])
-        let longest = 0
-        for (let i = 1; i < times.length; ++i)
-            longest = Math.max(longest, times[i] - times[i - 1])
-        const total = readyAt - started
-        verify(times.length > 4, "The GUI thread ran " + (times.length - 2) + " timer ticks in " + total + " ms of loading")
-        verify(longest < total / 2, "The GUI thread was blocked for " + longest + " ms of " + total + " ms")
+        fixture.stopGuiTimer()
+        compare(lib.source, "folder")
+        compare(lib.notebooks.rows().length, largeBooks)
+        compare(lib.notes.rows().length, largeCount)
     }
 
     function test_largeFolderMatchesItsFiles() {
