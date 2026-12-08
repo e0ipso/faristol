@@ -77,6 +77,7 @@ TestCase {
         fixture.releaseWorkers()
         fixture.lockSearchIndex(false)
         fixture.recordAnnouncements(false)
+        fixture.restorePortal(lib)
         if (win)
             win.destroy()
         win = null
@@ -2076,5 +2077,64 @@ TestCase {
         verify(reasons[2].indexOf("“attachments” is a folder") >= 0, reasons[2])
         verify(reasons[3].indexOf("“missing-file.pdf” does not exist") >= 0, reasons[3])
         compare(fixture.syncFolderSnapshot(path), before)
+    }
+
+    function localPath(url) {
+        return decodeURIComponent(String(url).replace(/^file:\/\//, ""))
+    }
+
+    // Issue #43: the FileTransfer portal resolves a drop only when a dropped path is missing and the
+    // drag has a key, and a portal that gives no usable path leaves the drop as it was.
+    function test_resolveDroppedFilesAsksThePortalForMissingPaths() {
+        const present = fixture.attachmentFileUrl("whiteboard.png")
+        const missing = Qt.resolvedUrl("data/attachments/missing-file.pdf")
+        const resolved = localPath(fixture.attachmentFileUrl("warranty.pdf"))
+        fixture.fakePortal(lib, "test-key", ["relative/warranty.pdf", ":/warranty.pdf", resolved])
+
+        // Files that this process can read keep their paths, and the portal is not asked.
+        compare(lib.resolveDroppedFiles([present], "test-key").map(String), [String(present)])
+        compare(fixture.portalCalls(), 0)
+
+        // A missing path takes the portal's absolute paths. The key loses the NUL that ends it.
+        compare(lib.resolveDroppedFiles([missing], "test-key\u0000").map(String), ["file://" + resolved])
+        compare(fixture.portalCalls(), 1)
+
+        // A portal that gives no paths for the key leaves the drop as it was.
+        compare(lib.resolveDroppedFiles([missing], "other-key").map(String), [String(missing)])
+        compare(fixture.portalCalls(), 2)
+
+        // A drag without a key is not a portal transfer.
+        compare(lib.resolveDroppedFiles([missing], " \n").map(String), [String(missing)])
+        compare(fixture.portalCalls(), 2)
+    }
+
+    // Issue #43: in the Flatpak sandbox the dropped host path does not exist, and the file is
+    // attached from the path that the FileTransfer portal gives for the drag's key.
+    function test_portalDropAttachesTheTransferredFile() {
+        const path = richFolder()
+        openFolderWindow(path)
+        fixture.fakePortal(lib, "test-key", [localPath(fixture.attachmentFileUrl("whiteboard.png"))])
+        win.openNoteInNotebook(win.notes.rows().find(row => row.id === packing))
+        tryVerify(() => win.current?.id === packing && !win.pending)
+        mouseClick(visibleControl("editNoteAction"))
+        const body = control("draftBody")
+        tryCompare(body, "activeFocus", true)
+        const original = body.text
+
+        verify(waitForPolish(win))
+        const area = findChild(body, "markdownEditorArea")
+        const end = area.positionToRectangle(area.length)
+        verify(fixture.dragMimeData(area, end.x + 1, end.y + end.height / 2, {
+            "text/uri-list": "file:///host/only/whiteboard.png\r\n",
+            "application/vnd.portal.filetransfer": "test-key"
+        }, true), "The editor takes the portal drop")
+        compare(fixture.portalCalls(), 1)
+        tryVerify(() => !win.attaching, 5000, win.problem)
+        compare(win.problem, "")
+        const image = linkedResource(body.text, "whiteboard.png")
+        verify(body.text.startsWith(original), "The draft text stays")
+        verify(body.text.endsWith("\n\n![whiteboard.png](:/" + image + ")"), body.text)
+        compare(fixture.syncFolderSnapshot(path)[".resource/" + image].split(":")[2], fixture.attachmentHash("whiteboard.png"))
+        fixture.clearSettings()
     }
 }

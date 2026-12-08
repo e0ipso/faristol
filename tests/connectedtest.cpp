@@ -662,6 +662,30 @@ public:
         QCoreApplication::sendEvent(item->window(), &leave);
     }
 
+    // Replaces the FileTransfer portal of `library` (issue #43): a drag with the key `key` carries
+    // the files `paths`, and any other key carries none. portalCalls counts the requests.
+    Q_INVOKABLE void fakePortal(QObject *library, const QString &key, const QStringList &paths)
+    {
+        portalRequests = 0;
+        portalLibrary(library)->setDroppedFileResolver([self = QPointer<ConnectedFixture>(this), key, paths](const QString &requested) {
+            if (self)
+                ++self->portalRequests;
+            return requested == key ? paths : QStringList();
+        });
+    }
+
+    // Gives `library` its D-Bus FileTransfer portal again.
+    Q_INVOKABLE void restorePortal(QObject *library)
+    {
+        portalLibrary(library)->setDroppedFileResolver({});
+    }
+
+    // The requests that the fake portal of fakePortal got.
+    Q_INVOKABLE int portalCalls() const
+    {
+        return portalRequests;
+    }
+
     Q_INVOKABLE void setToken(const QString &value)
     {
         token = value;
@@ -1201,6 +1225,14 @@ Q_SIGNALS:
 
 private:
     static constexpr Qt::DropActions dragActions = Qt::CopyAction | Qt::MoveAction | Qt::LinkAction;
+
+    static Library *portalLibrary(QObject *library)
+    {
+        auto *faristolLibrary = qobject_cast<Library *>(library);
+        if (!faristolLibrary)
+            qFatal("Expected a Faristol library");
+        return faristolLibrary;
+    }
 
     void setDragMimeData(const QVariantMap &data)
     {
@@ -1831,6 +1863,7 @@ private:
     int resourceReply = 200;
     int deleteReply = 200;
     std::unique_ptr<QMimeData> dragData;
+    int portalRequests = 0;
     // Large attachments for JOPL-0184, kept apart from the fixture manifest.
     QTemporaryDir largeFiles;
     QMap<QString, QJsonObject> largeAttachments;
