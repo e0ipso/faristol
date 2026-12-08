@@ -19,7 +19,13 @@
 #include <QTimer>
 #include <QUrl>
 #include <QUuid>
+#include <algorithm>
 #include <utility>
+
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+#include <QDBusConnection>
+#include <QDBusMessage>
+#endif
 
 #ifdef Q_OS_LINUX
 #include <cerrno>
@@ -82,6 +88,51 @@ void cleanFlatpakAttachmentCache()
     }
 }
 #endif
+
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+const auto documentPortalService = u"org.freedesktop.portal.Documents"_s;
+const auto documentPortalPath = u"/org/freedesktop/portal/documents"_s;
+const auto fileTransferInterface = u"org.freedesktop.portal.FileTransfer"_s;
+// The call blocks the GUI thread while a drop is handled, so a portal that hangs must not hold the
+// window for long.
+constexpr int fileTransferTimeoutMs = 3000;
+#endif
+
+// The default DroppedFileResolver (issue #43): the paths that the FileTransfer portal gives for
+// the drag `key`. None when the portal is missing, refuses the key or does not answer in time, and
+// on a build without D-Bus.
+QStringList retrieveTransferredFiles(const QString &key)
+{
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+    const auto bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected())
+        return {};
+    auto retrieve = QDBusMessage::createMethodCall(documentPortalService, documentPortalPath, fileTransferInterface, u"RetrieveFiles"_s);
+    retrieve << key << QVariant::fromValue(QVariantMap());
+    const auto reply = bus.call(retrieve, QDBus::Block, fileTransferTimeoutMs);
+    if (reply.type() != QDBusMessage::ReplyMessage || reply.signature() != u"as"_s)
+        return {};
+    return reply.arguments().constFirst().toStringList();
+#else
+    Q_UNUSED(key)
+    return {};
+#endif
+}
+
+// The drag's text names the transfer. Some drag sources end it with a NUL.
+QString transferKey(QString text)
+{
+    while (text.endsWith(QChar(u'\0')))
+        text.chop(1);
+    return text.trimmed();
+}
+
+// Only an absolute path from the resolver names a dropped file. Qt reads a path that starts with
+// ':' from its resources, which no drop names.
+bool droppedFilePath(const QString &path)
+{
+    return QDir::isAbsolutePath(path) && !path.startsWith(u':');
+}
 }
 
 Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
@@ -207,6 +258,29 @@ QVariantMap Library::importCoverImage(const QUrl &file)
         return failure(tr("Faristol could not save the cover image."));
     const QString id = u"image:"_s + name;
     return {{u"id"_s, id}};
+}
+
+QList<QUrl> Library::resolveDroppedFiles(const QList<QUrl> &urls, const QString &key) const
+{
+    const auto transfer = transferKey(key);
+    // A native drop also carries the key; its host paths exist and stay.
+    const auto readable = std::all_of(urls.cbegin(), urls.cend(), [](const QUrl &url) {
+        return !url.isLocalFile() || QFileInfo::exists(url.toLocalFile());
+    });
+    if (transfer.isEmpty() || readable)
+        return urls;
+    const auto paths = droppedFileResolver ? droppedFileResolver(transfer) : retrieveTransferredFiles(transfer);
+    QList<QUrl> files;
+    for (const auto &path : paths) {
+        if (droppedFilePath(path))
+            files.append(QUrl::fromLocalFile(path));
+    }
+    return files.isEmpty() ? urls : files;
+}
+
+void Library::setDroppedFileResolver(DroppedFileResolver resolver)
+{
+    droppedFileResolver = std::move(resolver);
 }
 
 void Library::connectPresentation()
@@ -578,10 +652,27 @@ void Library::attachFile(const QUrl &file, int requestId)
             return;
         }
     }
-    const QFileInfo info(file.isLocalFile() ? file.toLocalFile() : QString());
+    if (!file.isLocalFile()) {
+        refuseAttach(requestId, tr("Web links cannot be attached. Download the file first, then attach it."));
+        return;
+    }
+    const QFileInfo info(file.toLocalFile());
     const auto name = info.fileName();
-    if (!file.isLocalFile() || !info.isFile()) {
-        refuseAttach(requestId, tr("Faristol can attach only files from this computer, not folders or web links."));
+    if (!info.exists()) {
+        refuseAttach(requestId,
+                     qEnvironmentVariableIsEmpty("FLATPAK_ID")
+                         ? tr("“%1” does not exist. It may have been moved or deleted.").arg(name)
+                         : tr("Faristol cannot see “%1” from inside its sandbox. Drag it from a file manager that supports "
+                              "portals, such as Dolphin, or copy it into a folder that Faristol can see.")
+                               .arg(name));
+        return;
+    }
+    if (info.isDir()) {
+        refuseAttach(requestId, tr("“%1” is a folder. Faristol can attach only files.").arg(name));
+        return;
+    }
+    if (!info.isFile()) {
+        refuseAttach(requestId, tr("“%1” is not a regular file, so Faristol cannot attach it.").arg(name));
         return;
     }
     if (info.size() > LibrarySource::maxResourceSize) {

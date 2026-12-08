@@ -2059,16 +2059,22 @@ TestCase {
         compare(fixture.syncFolderSnapshot(path), before)
     }
 
-    // JOPL-0133: only regular local files are attached.
-    function test_attachRefusesFoldersAndWebLinks() {
+    // JOPL-0133: only regular local files are attached, and each refusal names its cause.
+    function test_attachRefusalsNameTheCause() {
         const path = richFolder()
         load(path)
         const before = fixture.syncFolderSnapshot(path)
         createFailures.clear()
         lib.attachFile("https://example.com/whiteboard.png", 1)
         lib.attachFile(Qt.resolvedUrl("data/attachments"), 2)
-        tryCompare(createFailures, "count", 2)
-        verify(createFailures.signalArguments.every(args => args[1].indexOf("only files from this computer") >= 0))
+        lib.attachFile(Qt.resolvedUrl("data/attachments/missing-file.pdf"), 3)
+        tryCompare(createFailures, "count", 3)
+        const reasons = {}
+        for (const args of createFailures.signalArguments)
+            reasons[args[0]] = args[1]
+        verify(reasons[1].indexOf("Web links cannot be attached") >= 0, reasons[1])
+        verify(reasons[2].indexOf("“attachments” is a folder") >= 0, reasons[2])
+        verify(reasons[3].indexOf("“missing-file.pdf” does not exist") >= 0, reasons[3])
         compare(fixture.syncFolderSnapshot(path), before)
     }
 }
