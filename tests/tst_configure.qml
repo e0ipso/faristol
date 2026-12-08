@@ -172,6 +172,7 @@ TestCase {
         const dialog = windowObject("apiServerDialog")
         tryCompare(dialog, "opened", true)
         const page = dialog.contentItem
+        compare(page.port, 8443)
         page.port = 0
 
         const address = apiControl(page, "apiListenAddress")
@@ -418,6 +419,25 @@ TestCase {
         openWindow()
         verify(!findChild(win.contentItem, "apiServerIndicator").visible)
         verify(!findChild(win.contentItem, "mcpServerIndicator").visible)
+    }
+
+    // The page opens on the stored listener. 192.0.2.1 is a documentation address (RFC 5737), so
+    // it is not local: the page prepends it and selects it, so the user sees what was stored.
+    function test_apiServerPagePrefillsStoredListener() {
+        const host = apiFixture.createApiSettingsFixture({"ApiServer/address": "192.0.2.1", "ApiServer/port": 9443})
+        verify(host)
+        fixture.setSetting("Connection/syncFolder", apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        openWindow({faristolApiHost: host})
+        const configure = openWithShortcut()
+        pressApiButton(configure.contentItem, "apiServerSettings")
+        const dialog = windowObject("apiServerDialog")
+        tryCompare(dialog, "opened", true)
+        const page = dialog.contentItem
+        compare(page.port, 9443)
+        compare(page.address, "192.0.2.1")
+        compare(page.addresses[0], "192.0.2.1")
+        compare(apiControl(page, "apiListenAddress").currentText, "192.0.2.1")
+        verify(!host.running)
     }
 
     // A configured address that is not loopback clears listeningOnLoopback. 192.0.2.1 is a

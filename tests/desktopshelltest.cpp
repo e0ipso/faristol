@@ -11,6 +11,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSystemTrayIcon>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -113,6 +114,7 @@ private Q_SLOTS:
     void trayLossShowsTheHiddenWindow();
     void showWindowRestoresAMinimizedWindow();
     void statusMenuFollowsTheApiServer();
+    void statusMenuUsesTheStoredListener();
     void statusMenuWithoutAnApiServer();
     void quitEventRequestsAFullQuit();
     void quitClosesTheWindowFirst();
@@ -330,6 +332,78 @@ void DesktopShellTest::statusMenuFollowsTheApiServer()
         QCOMPARE(state->text(), u"API server: running at %1"_s.arg(host.listeningUrl().toString()));
         QCOMPARE(startStop->text(), u"Stop API server"_s);
         host.stop();
+    }
+    QVERIFY(fixture.remove());
+}
+
+// The status icon's Stop is a user stop, so the next launch does not start the server. Its Start
+// after a relaunch uses the stored address and port (issue #41).
+void DesktopShellTest::statusMenuUsesTheStoredListener()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library"_s));
+    const auto settingsFile = m_settings->fileName();
+    const FaristolServerPaths paths{root.filePath(u"api/clients.json"_s), root.filePath(u"api/certificate.pem"_s), root.filePath(u"api/private-key.pem"_s)};
+    quint16 port = 0;
+    {
+        QTcpServer probe;
+        QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+        port = probe.serverPort();
+    }
+    QVERIFY(port > 0 && port != 8443);
+    const auto storedEnabled = [&settingsFile] {
+        return QSettings(settingsFile, QSettings::IniFormat).value(u"ApiServer/enabled"_s).toString();
+    };
+    const bool tray = true;
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost host(library, paths, settings);
+        DesktopShell shell(*m_settings, &host, trayProbe(tray));
+        auto *startStop = menuAction(shell, u"apiServerStartStop"_s);
+        QVERIFY(startStop);
+        source.open(root.filePath(u"library"_s), false);
+        QVERIFY(QTest::qWaitFor([&library] {
+            return library.apiMetadataReady();
+        }));
+        QVERIFY(host.selectCurrentLibrary());
+        QVERIFY2(host.start(u"127.0.0.1"_s, port), qPrintable(host.errorString()));
+        QCOMPARE(storedEnabled(), u"true"_s);
+
+        startStop->trigger();
+        QVERIFY(!host.running());
+        QCOMPARE(storedEnabled(), u"false"_s);
+        host.stopForQuit();
+        QCOMPARE(storedEnabled(), u"false"_s);
+    }
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost host(library, paths, settings);
+        DesktopShell shell(*m_settings, &host, trayProbe(tray));
+        auto *startStop = menuAction(shell, u"apiServerStartStop"_s);
+        QVERIFY(startStop);
+        source.open(root.filePath(u"library"_s), false);
+        QVERIFY(QTest::qWaitFor([&library] {
+            return library.apiMetadataReady();
+        }));
+        // The user stopped the server, so the launch leaves it stopped.
+        QVERIFY(!host.running());
+        QVERIFY(host.selectCurrentLibrary());
+        QCOMPARE(startStop->text(), u"Start API server"_s);
+
+        startStop->trigger();
+        QVERIFY2(host.running(), qPrintable(host.errorString()));
+        QCOMPARE(host.listeningUrl().host(), u"127.0.0.1"_s);
+        QCOMPARE(host.listeningUrl().port(), int(port));
+        QCOMPARE(storedEnabled(), u"true"_s);
+        host.stopForQuit();
     }
     QVERIFY(fixture.remove());
 }

@@ -1,6 +1,6 @@
 # Set up a Faristol API connection
 
-Faristol serves its automation API over HTTPS while the desktop app is running and the API server is started. To keep the server running after you close the window, turn on **Keep running in the background when the window is closed** in Configure Faristol. The window then hides and the status icon stays. Its menu has **Show Faristol**, **Start API server** or **Stop API server**, and **Quit Faristol**. Quit stops the server. Without a status icon area, the setting is disabled and closing the window quits Faristol.
+Faristol serves its automation API over HTTPS while the desktop app is running and the API server is started. Faristol remembers a started server and restarts it at the next launch (see [Restart at launch](#restart-at-launch)). To keep the server running after you close the window, turn on **Keep running in the background when the window is closed** in Configure Faristol. The window then hides and the status icon stays. Its menu has **Show Faristol**, **Start API server** or **Stop API server**, and **Quit Faristol**. Quit stops the server. Without a status icon area, the setting is disabled and closing the window quits Faristol.
 
 ## Start the server and export its connection settings
 
@@ -83,11 +83,23 @@ In the agent, send `Authorization: Bearer <access_token>` on v1 requests and kee
 - To replace a secret, select the client and click **Rotate secret…**, then confirm. The old secret and its tokens expire immediately. Replace the secret in the agent's credential store and request a new token with the same client ID.
 - To end an agent's access, select the client and click **Revoke…**, then confirm. Faristol denies its credentials and outstanding tokens on the next request.
 
+## Restart at launch
+
+After a successful **Start**, Faristol stores the listen address, the port, the library and an enabled flag. At the next launch it starts the server once, after the first library has loaded. The status icon's **Start API server** also uses the stored address and port. The API Server page pre-fills the stored address.
+
+The server stays stopped, and nothing is stored, in these cases. The API Server page shows the reason.
+
+- The library that loaded first is not the library that the server served. Select the library and click **Start**.
+- The stored address is no longer an address of this computer. Select a listen address and click **Start**.
+- The address or port cannot be bound. The page shows the **Cannot listen on** error.
+
+**Stop**, on the page or on the status icon, stores the flag as disabled. The next launch does not start the server until you click **Start**. Quitting Faristol and switching libraries do not change the stored state.
+
 ## Recover a connection
 
 To move a running listener to another address, click **Stop**, choose the address under **Listen address**, then click **Start** and export the new connection settings.
 
-- If the selected address is unavailable, the listener stays stopped and Faristol shows a **Cannot listen on** error. Check that the network interface is up and still has the selected IP. For tailnet access, check that Tailscale is connected on the Faristol computer and that its address is still present. Reopen **API Server** to refresh the address list, select an available address and click **Start**. If another service is using the port, check the URL in the error and free that port before retrying. The desktop listener uses port 8443.
+- If the selected address is unavailable, the listener stays stopped and Faristol shows a **Cannot listen on** error. Check that the network interface is up and still has the selected IP. For tailnet access, check that Tailscale is connected on the Faristol computer and that its address is still present. Reopen **API Server** to refresh the address list, select an available address and click **Start**. If another service is using the port, check the URL in the error and free that port before retrying. The desktop listener uses port 8443. If the listener does not start at launch, the API Server page shows why. See [Restart at launch](#restart-at-launch).
 - If Faristol is running but the agent cannot reach it, compare the agent's URL with the listener status. For LAN or tailnet access, check that the agent can reach the selected address and port under the owner's network and firewall settings.
 - If verification fails or Faristol reports a URL or certificate change, confirm the listener address with the Faristol owner. Once the listener is running, export the settings again and replace the saved URL and the trusted certificate in each agent. Reconnect with verification enabled. A restart at the same address normally keeps the certificate. If Faristol reports an identity storage error, resolve that error before starting the listener and exporting again.
 
