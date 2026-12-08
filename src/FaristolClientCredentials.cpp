@@ -432,15 +432,19 @@ FaristolClientCredentials::BasicCredentials FaristolClientCredentials::verifyBas
 }
 
 std::optional<FaristolClientCredentials::IssuedToken>
-FaristolClientCredentials::issueToken(const Registration &client, bool notesWrite, bool notebooksWrite, const QUrl &audience)
+FaristolClientCredentials::issueToken(const Registration &client, bool notesWrite, bool notebooksWrite, const QUrl &audience, const QByteArray &family)
 {
     if (!client.grant)
         return std::nullopt;
-    return issue(client, client.grant->library, notesWrite && client.grant->notesWrite, notebooksWrite && client.grant->notebooksWrite, audience);
+    return issue(client, client.grant->library, notesWrite && client.grant->notesWrite, notebooksWrite && client.grant->notebooksWrite, audience, family);
 }
 
-std::optional<FaristolClientCredentials::IssuedToken>
-FaristolClientCredentials::issue(const Registration &client, const QByteArray &library, bool notesWrite, bool notebooksWrite, const QUrl &audience)
+std::optional<FaristolClientCredentials::IssuedToken> FaristolClientCredentials::issue(const Registration &client,
+                                                                                       const QByteArray &library,
+                                                                                       bool notesWrite,
+                                                                                       bool notebooksWrite,
+                                                                                       const QUrl &audience,
+                                                                                       const QByteArray &family)
 {
     const auto time = now();
     tokens.removeIf([time](auto it) {
@@ -450,7 +454,7 @@ FaristolClientCredentials::issue(const Registration &client, const QByteArray &l
     const auto digest = FaristolOAuth::digest(token);
     if (token.isEmpty() || tokens.contains(digest))
         return std::nullopt;
-    tokens.insert(digest, {client.id, client.secretVersion, time + tokenLifetime, library, notesWrite, notebooksWrite, audience});
+    tokens.insert(digest, {client.id, client.secretVersion, time + tokenLifetime, library, notesWrite, notebooksWrite, audience, family});
     QString scope = QString::fromLatin1(readScope);
     if (notesWrite)
         scope += u" "_s + QString::fromLatin1(notesScope);
@@ -498,6 +502,15 @@ void FaristolClientCredentials::clearClientTokens(const QString &id)
 {
     tokens.removeIf([&id](auto it) {
         return it.value().clientId == id;
+    });
+}
+
+void FaristolClientCredentials::clearFamilyTokens(const QByteArray &family)
+{
+    if (family.isEmpty())
+        return;
+    tokens.removeIf([&family](auto it) {
+        return it.value().family == family;
     });
 }
 

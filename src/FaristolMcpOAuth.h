@@ -4,6 +4,7 @@
 #include <QFuture>
 #include <QHostAddress>
 #include <QPointer>
+#include <QSet>
 #include <QUrl>
 #include <memory>
 
@@ -12,6 +13,7 @@ class QJsonObject;
 
 // In-memory OAuth authority for one listener. The owner supplies registration
 // and consent through a local host integration. HTTP callers cannot set grants.
+// Refresh tokens are in memory too, so a restart ends every session.
 class FaristolMcpOAuth
 {
 public:
@@ -66,6 +68,7 @@ public:
     Flow flow() const;
     bool enabled() const;
     void setEnabled(bool enabled);
+    // Ends every pending code, public access token and refresh token family, and the registered access tokens that a family issued.
     void revoke();
 
 private:
@@ -74,6 +77,8 @@ private:
         FaristolClientCredentials::Client client;
         QUrl audience;
         Clock::time_point expires;
+        // The refresh token family of an access token. Empty for a code.
+        QByteArray family;
     };
     struct Code {
         Approval approval;
@@ -85,6 +90,27 @@ private:
         bool confidential = false;
         // The registration's secret version at approval. Rotation invalidates the code.
         QString secretVersion;
+    };
+    // The refresh tokens that one authorization code exchange started. Every refresh rotates the token.
+    struct Family {
+        QString clientId;
+        // True for a registered client. Its refresh must authenticate with client_secret_basic.
+        bool confidential = false;
+        // The registration's secret version at approval. Rotation ends the family.
+        QString secretVersion;
+        QUrl audience;
+        // The principal and grant at approval. For a registered client, the write flags are the issued scope.
+        FaristolClientCredentials::Client approved;
+        Clock::time_point expires;
+        Clock::time_point lastUse;
+        // The digest of the live refresh token, and of each consumed one for reuse detection.
+        QByteArray current;
+        QSet<QByteArray> consumed;
+    };
+    // A new refresh token and the digest that the server keeps.
+    struct RefreshToken {
+        QByteArray value;
+        QByteArray key;
     };
     // A validated authorization request client.
     struct Client {
@@ -104,8 +130,25 @@ private:
     QHttpServerResponse exchange(const QHttpServerRequest &request);
     QHttpServerResponse exchangePublic(const Parameters &params);
     QHttpServerResponse exchangeRegistered(const QHttpServerRequest &request, const Parameters &params);
+    QHttpServerResponse refresh(const QHttpServerRequest &request, const Parameters &params);
+    // Issues the access token of a valid refresh. It replaces the family's previous access token.
+    std::optional<FaristolClientCredentials::IssuedToken>
+    refreshedToken(const QByteArray &id, const Family &family, const FaristolClientCredentials::Registration &client, const QByteArray &requested);
+    // Authenticates a registered client with client_secret_basic after the shared rate limit.
+    // Returns the error response, or nullopt with client set.
+    std::optional<QHttpServerResponse>
+    authenticateRegistered(const QHttpServerRequest &request, const Parameters &params, FaristolClientCredentials::Registration &client);
     // Finds the code that params redeem for clientId, with a matching redirect, audience and PKCE verifier.
     std::optional<QHash<QByteArray, Code>::iterator> redeemable(const Parameters &params, const QString &clientId);
+    // Return an unused family ID or refresh token. Empty or nullopt when none can be generated.
+    QByteArray newFamilyId() const;
+    std::optional<RefreshToken> newRefreshToken() const;
+    // Stores family with first as its live refresh token. Evicts the family with the oldest last use when the store is full.
+    void startFamily(const QByteArray &id, Family family, const QByteArray &first);
+    // Ends a family, its refresh tokens and its live access tokens.
+    void dropFamily(const QByteArray &id);
+    // Removes a family's live access tokens from the store that holds them.
+    void clearFamilyTokens(const QByteArray &id, bool confidential);
     void prune();
 
     const QUrl origin;
@@ -115,6 +158,9 @@ private:
     const bool loopback;
     QHash<QByteArray, Code> codes;
     QHash<QByteArray, Approval> tokens;
+    // Families by ID, and the family of each current or consumed refresh token digest.
+    QHash<QByteArray, Family> families;
+    QHash<QByteArray, QByteArray> refreshIndex;
     bool acceptingRequests = true;
     bool consentPending = false;
     quint64 consentGeneration = 0;
