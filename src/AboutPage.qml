@@ -75,8 +75,8 @@ C.Page {
                         contentItem: RowLayout {
                             spacing: K.Units.largeSpacing
                             K.Icon {
-                                source: "com.canpicasoft.faristol"
-                                fallback: "accessories-text-editor"
+                                // The app icon compiled into Faristol, so it shows without an icon theme.
+                                source: "qrc:/faristol/icons/com.canpicasoft.faristol.svg"
                                 Layout.preferredWidth: K.Units.iconSizes.huge
                                 Layout.preferredHeight: K.Units.iconSizes.huge
                                 Accessible.ignored: true
