@@ -29,6 +29,19 @@ void quitLater(QObject *context)
         },
         Qt::QueuedConnection);
 }
+
+QIcon statusIcon()
+{
+#ifdef Q_OS_MACOS
+    // The menu bar shows a template image: macOS uses only its alpha and tints it for the light or
+    // dark menu bar (issue #40). The icon is one of the bundled Breeze icons.
+    auto icon = QIcon::fromTheme(u"view-pim-notes-symbolic"_s);
+    icon.setIsMask(true);
+    return icon;
+#else
+    return QGuiApplication::windowIcon();
+#endif
+}
 } // namespace
 
 DesktopShell::DesktopShell(QSettings &preferences, FaristolApiHost *apiHost, std::function<bool()> trayProbe, QObject *parent)
@@ -61,7 +74,7 @@ DesktopShell::DesktopShell(QSettings &preferences, FaristolApiHost *apiHost, std
     m_menu->addSeparator();
     m_menu->addAction(m_quitAction);
 
-    m_trayIcon = new QSystemTrayIcon(QGuiApplication::windowIcon(), this);
+    m_trayIcon = new QSystemTrayIcon(statusIcon(), this);
     m_trayIcon->setToolTip(QGuiApplication::applicationDisplayName());
     m_trayIcon->setContextMenu(m_menu.get());
     connect(m_trayIcon, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
@@ -73,8 +86,21 @@ DesktopShell::DesktopShell(QSettings &preferences, FaristolApiHost *apiHost, std
         connect(m_apiHost, &FaristolApiHost::statusChanged, this, &DesktopShell::updateApiServerEntries);
         connect(m_apiHost, &FaristolApiHost::libraryChanged, this, &DesktopShell::updateApiServerEntries);
         connect(m_apiHost, &FaristolApiHost::mcpConsentChanged, this, &DesktopShell::showMcpConsent);
+#ifdef Q_OS_MACOS
+        connect(m_apiHost, &FaristolApiHost::statusChanged, this, &DesktopShell::updateAppNap);
+#endif
     }
     updateApiServerEntries();
+
+#ifdef Q_OS_MACOS
+    // A Dock click on a running app reaches Qt as applicationShouldHandleReopen. Qt reports it as
+    // Qt::ApplicationActive and emits the signal even when the app is active already. With the
+    // window hidden in background mode, the click brings it back (issue #40).
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive && backgroundModeEffective() && m_window && !m_window->isVisible())
+            showWindow();
+    });
+#endif
 
     QCoreApplication::instance()->installEventFilter(this);
     watchStatusNotifierHost();
@@ -117,7 +143,16 @@ bool DesktopShell::hideOnClose() const
 
 void DesktopShell::setWindow(QWindow *window)
 {
+#ifdef Q_OS_MACOS
+    if (m_window)
+        disconnect(m_window.data(), &QWindow::visibleChanged, this, &DesktopShell::updateAppNap);
+#endif
     m_window = window;
+#ifdef Q_OS_MACOS
+    if (m_window)
+        connect(m_window.data(), &QWindow::visibleChanged, this, &DesktopShell::updateAppNap);
+    updateAppNap();
+#endif
 }
 
 void DesktopShell::requestQuit()
@@ -265,3 +300,17 @@ void DesktopShell::watchStatusNotifierHost()
     bus.connect(service, path, service, u"StatusNotifierHostUnregistered"_s, this, SLOT(refreshTrayAvailability()));
 #endif
 }
+
+#ifdef Q_OS_MACOS
+void DesktopShell::updateAppNap()
+{
+    // With the window hidden, macOS can nap the app and slow the API and MCP listener down
+    // (issue #40). A visible window or a stopped server needs no activity.
+    const auto listening = m_apiHost && m_apiHost->running();
+    const auto hidden = m_window && !m_window->isVisible();
+    if (listening && hidden)
+        m_appNap.begin(u"Faristol serves the API and MCP listener in the background"_s);
+    else
+        m_appNap.end();
+}
+#endif

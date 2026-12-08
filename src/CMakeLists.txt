@@ -75,6 +75,13 @@ qt_add_library(faristol-desktop-library STATIC
 # notifier host on the session bus (issue #40).
 target_link_libraries(faristol-desktop-library PUBLIC faristol-library PRIVATE Qt6::Quick Qt6::Widgets)
 faristol_link_dbus(faristol-desktop-library)
+if(APPLE)
+    # DesktopShell holds off App Nap while the API server runs with the window hidden (issue #40).
+    # The root CMakeLists.txt enables OBJCXX. ARC keeps the activity token retained.
+    target_sources(faristol-desktop-library PRIVATE AppNap.h AppNap.mm)
+    set_source_files_properties(AppNap.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(faristol-desktop-library PRIVATE "-framework Foundation")
+endif()
 
 qt_add_executable(faristol main.cpp)
 # Markdown for the editor, the reader and the import wizard, shared with the QML tests. WordFile

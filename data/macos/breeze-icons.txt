@@ -83,6 +83,8 @@ application-octet-stream
 application-exit
 media-playback-start
 media-playback-stop
+# The macOS menu bar icon, a template (mask) image.
+view-pim-notes-symbolic
 
 # Kirigami and kirigami-addons controls that Faristol uses ask for these themselves.
 # SearchField:

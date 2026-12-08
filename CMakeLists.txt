@@ -12,6 +12,11 @@ if(FARISTOL_VERSION STREQUAL "")
 endif()
 
 project(Faristol VERSION ${faristol_version_core} LANGUAGES CXX)
+# src/AppNap.mm, the project's Objective-C++ source, holds off App Nap on macOS (issue #40). The
+# language is enabled here, above src/ and tests/, which both have targets that link it.
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
 
 find_package(ECM 6.0 REQUIRED NO_MODULE)
 list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})

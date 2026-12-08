@@ -4,6 +4,9 @@
 #include <QPointer>
 #include <functional>
 #include <memory>
+#ifdef Q_OS_MACOS
+#include "AppNap.h"
+#endif
 
 class FaristolApiHost;
 class QAction;
@@ -20,6 +23,9 @@ class QWindow;
 // Main asks hideOnClose at its final accepted close pass: true means hide, false means quit.
 // A full quit (the status icon's Quit, QCoreApplication::quit(), Cmd+Q, the Dock's Quit) clears
 // hideOnClose until a close guard refuses the close and calls cancelQuit().
+//
+// On macOS, a Dock click while the window is hidden shows it again, the menu bar icon is a template
+// image, and App Nap is held off while the API server runs with the window hidden.
 class DesktopShell final : public QObject
 {
     Q_OBJECT
@@ -74,6 +80,9 @@ private:
     void startOrStopApiServer();
     void showMcpConsent();
     void watchStatusNotifierHost();
+#ifdef Q_OS_MACOS
+    void updateAppNap();
+#endif
 
     QSettings &m_preferences;
     QPointer<FaristolApiHost> m_apiHost;
@@ -90,4 +99,7 @@ private:
     bool m_quitRequested = false;
     bool m_hideOnClose = false;
     bool m_effective = false;
+#ifdef Q_OS_MACOS
+    AppNapActivity m_appNap;
+#endif
 };
