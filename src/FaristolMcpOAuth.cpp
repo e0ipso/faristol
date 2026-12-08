@@ -32,10 +32,22 @@ constexpr auto notebooksScope = "notebooks:write";
 constexpr std::array supportedScopes{readScope, notesScope, notebooksScope};
 constexpr auto codeLifetime = 2min;
 constexpr auto tokenLifetime = 15min;
-constexpr int tokenLifetimeSeconds = std::chrono::duration_cast<std::chrono::seconds>(tokenLifetime).count();
 constexpr int maxApprovals = 64;
 constexpr int maxParametersSize = 4096;
 constexpr int secretLength = 64;
+// A refresh token family ends refreshLifetime after approval, or refreshIdle after its last use.
+// No access token outlives its family.
+constexpr auto refreshLifetime = std::chrono::days(30);
+constexpr auto refreshIdle = 24h;
+// Families have their own cap, so they never take approval slots. Each public family keeps one live
+// access token in tokens, so the cap stays below maxApprovals. A new family evicts the one with the
+// oldest last use.
+constexpr int maxFamilies = 32;
+// Bounds the consumed digests that a family keeps for replay detection. At one refresh per access token
+// lifetime, a family rotates about 2,900 times in 30 days. Past the bound, the family forgets its oldest
+// consumed digest and continues. A replay of a forgotten token is then an unknown token: it gets
+// invalid_grant but does not end the family.
+constexpr int maxConsumed = 4096;
 
 QUrl atPath(QUrl origin, const char *path)
 {
@@ -66,10 +78,13 @@ Response error(const QString &name, Status status = Status::BadRequest, int retr
     return noStore(std::move(response));
 }
 
-Response tokenResponse(const QByteArray &token, int expiresIn, const QString &scope)
+Response tokenResponse(const QByteArray &token, int expiresIn, const QString &scope, const QByteArray &refreshToken)
 {
-    return noStore(Response(
-        QJsonObject{{u"access_token"_s, QString::fromLatin1(token)}, {u"token_type"_s, u"Bearer"_s}, {u"expires_in"_s, expiresIn}, {u"scope"_s, scope}}));
+    return noStore(Response(QJsonObject{{u"access_token"_s, QString::fromLatin1(token)},
+                                        {u"token_type"_s, u"Bearer"_s},
+                                        {u"expires_in"_s, expiresIn},
+                                        {u"scope"_s, scope},
+                                        {u"refresh_token"_s, QString::fromLatin1(refreshToken)}}));
 }
 
 Response redirect(QUrl target, const QByteArray &state, const QUrl &issuer, const QByteArray &field, const QByteArray &value)
@@ -133,6 +148,43 @@ FaristolMcpOAuth::Grant effectiveGrant(FaristolMcpOAuth::Grant grant, const QByt
         grant.notebooksWrite = grant.notebooksWrite && names.contains(notebooksScope);
     }
     return grant;
+}
+
+// RFC 6749 section 6: a refresh asks for library:read and the approved write scopes, never more.
+// Call it with a valid request.
+bool withinGrant(const QByteArray &requested, const FaristolMcpOAuth::Grant &approved)
+{
+    if (requested.isEmpty())
+        return true;
+    const auto names = requested.split(' ');
+    return std::all_of(names.cbegin(), names.cend(), [&approved](const QByteArray &name) {
+        return name == readScope || (approved.notesWrite && name == notesScope) || (approved.notebooksWrite && name == notebooksScope);
+    });
+}
+
+// RFC 6749 section 6: a refresh without scope gets the approved scope. Unlike authorize, an explicit scope
+// gets exactly the requested subset, so library:read alone is read-only. Call it with a request that
+// withinGrant accepts.
+FaristolMcpOAuth::Grant refreshedGrant(FaristolMcpOAuth::Grant approved, const QByteArray &requested)
+{
+    if (requested.isEmpty())
+        return approved;
+    const auto names = requested.split(' ');
+    approved.notesWrite = approved.notesWrite && names.contains(notesScope);
+    approved.notebooksWrite = approved.notebooksWrite && names.contains(notebooksScope);
+    return approved;
+}
+
+// The expiry of an access token issued at now: one token lifetime, but never after its family ends.
+FaristolMcpOAuth::Clock::time_point accessExpiry(FaristolMcpOAuth::Clock::time_point now, FaristolMcpOAuth::Clock::time_point familyExpires)
+{
+    return std::min<FaristolMcpOAuth::Clock::time_point>(now + tokenLifetime, familyExpires);
+}
+
+// The expires_in value: whole seconds from now until expires, rounded down.
+int expiresIn(FaristolMcpOAuth::Clock::time_point expires, FaristolMcpOAuth::Clock::time_point now)
+{
+    return int(std::chrono::duration_cast<std::chrono::seconds>(expires - now).count());
 }
 
 // RFC 8252 section 7.3: an http callback on a loopback host and any port, with a path and nothing else.
@@ -224,7 +276,7 @@ QJsonObject FaristolMcpOAuth::serverMetadata(const QUrl &origin, Flow flow)
             {u"token_endpoint"_s, atPath(origin, tokenPath).toString(QUrl::FullyEncoded)},
             {u"scopes_supported"_s, supportedScopeArray()},
             {u"response_types_supported"_s, QJsonArray{u"code"_s}},
-            {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s}},
+            {u"grant_types_supported"_s, QJsonArray{u"authorization_code"_s, u"client_credentials"_s, u"refresh_token"_s}},
             {u"token_endpoint_auth_methods_supported"_s, authMethods},
             {u"code_challenge_methods_supported"_s, QJsonArray{u"S256"_s}},
             {u"authorization_response_iss_parameter_supported"_s, true}};
@@ -329,6 +381,7 @@ FaristolMcpOAuth::approve(const Client &client, std::optional<Grant> grant, cons
             return fail("access_denied");
         code.approval.client = {client.id, effectiveGrant(*current->grant, scope)};
         code.secretVersion = current->secretVersion;
+        code.epoch = credentials->clientEpoch(client.id);
     } else {
         if (grant->library.isEmpty() || (!grant->root.isEmpty() && !LibrarySource::validResourceId(grant->root)))
             return fail("access_denied");
@@ -371,6 +424,8 @@ QHttpServerResponse FaristolMcpOAuth::exchange(const QHttpServerRequest &request
         // The advertised token endpoint serves every advertised grant. exchange() applies its own rate limit.
         return credentials ? credentials->exchange(request, resource) : error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
     }
+    if (grantType == "refresh_token")
+        return refresh(request, *params);
     if (grantType != "authorization_code")
         return error(u"unsupported_grant_type"_s);
     return headers.contains(Header::Authorization) ? exchangeRegistered(request, *params) : exchangePublic(*params);
@@ -389,46 +444,159 @@ QHttpServerResponse FaristolMcpOAuth::exchangePublic(const Parameters &params)
 
     const auto token = FaristolOAuth::randomHex(secretLength / 2);
     const auto key = FaristolOAuth::digest(token);
-    if (token.isEmpty() || tokens.contains(key))
+    const auto familyId = newFamilyId();
+    const auto refreshToken = newRefreshToken();
+    if (token.isEmpty() || tokens.contains(key) || familyId.isEmpty() || !refreshToken)
         return error(u"server_error"_s, Status::ServiceUnavailable);
     auto approval = std::move((*found)->approval);
     codes.erase(*found);
-    approval.expires = configuration.now() + tokenLifetime;
+    const auto now = configuration.now();
+    // A code expires codeLifetime after approval. The family lifetime counts from approval.
+    const auto familyExpires = approval.expires - codeLifetime + refreshLifetime;
+    startFamily(familyId, {clientId, false, {}, 0, resource, approval.client, familyExpires, now, {}, {}}, refreshToken->key);
+    approval.expires = accessExpiry(now, familyExpires);
+    approval.family = familyId;
+    const auto lifetime = expiresIn(approval.expires, now);
     tokens.insert(key, std::move(approval));
-    return tokenResponse(token, tokenLifetimeSeconds, QString::fromLatin1(readScope));
+    return tokenResponse(token, lifetime, QString::fromLatin1(readScope), refreshToken->value);
 }
 
 QHttpServerResponse FaristolMcpOAuth::exchangeRegistered(const QHttpServerRequest &request, const Parameters &params)
 {
-    if (!credentials)
-        return error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
-    if (const auto retry = credentials->retryAfter(request.remoteAddress()); retry > 0)
-        return error(u"rate_limited"_s, Status::TooManyRequests, retry);
-    const auto basic = credentials->verifyBasic(request.headers());
-    if (basic.status == FaristolClientCredentials::BasicStatus::Unavailable)
-        return error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
-    if (basic.status != FaristolClientCredentials::BasicStatus::Ok)
-        return error(u"invalid_client"_s, Status::Unauthorized);
-    const auto &client = basic.client;
-    if (params.contains("client_id") && params.value("client_id") != client.id.toUtf8())
-        return error(u"invalid_client"_s, Status::Unauthorized);
+    FaristolClientCredentials::Registration client;
+    if (auto failure = authenticateRegistered(request, params, client))
+        return std::move(*failure);
     if (!validAudience(params.value("resource"), resource))
         return error(u"invalid_target"_s);
     const auto found = redeemable(params, client.id);
     if (!found || !(*found)->confidential)
         return error(u"invalid_grant"_s);
 
-    // verifyBasic read the registry just now. Rotation, revocation or a library change since approval invalidates the code.
+    // verifyBasic read the registry just now. Rotation, revocation, a grant removal or a library change since approval
+    // invalidates the code, even when undone.
     const auto approved = (*found)->approval.client.grant;
-    if ((*found)->secretVersion != client.secretVersion || !client.grant || !approved || client.grant->library != approved->library) {
+    if ((*found)->secretVersion != client.secretVersion || (*found)->epoch != credentials->clientEpoch(client.id) || !client.grant || !approved
+        || client.grant->library != approved->library) {
         codes.erase(*found);
         return error(u"invalid_grant"_s);
     }
-    const auto issued = credentials->issueToken(client, approved->notesWrite, approved->notebooksWrite, resource);
+    const auto familyId = newFamilyId();
+    const auto refreshToken = newRefreshToken();
+    if (familyId.isEmpty() || !refreshToken)
+        return error(u"server_error"_s, Status::ServiceUnavailable);
+    // A code expires codeLifetime after approval. The family lifetime counts from approval.
+    const auto familyExpires = (*found)->approval.expires - codeLifetime + refreshLifetime;
+    const auto issued = credentials->issueToken(client, approved->notesWrite, approved->notebooksWrite, resource, familyId, familyExpires);
     if (!issued)
         return error(u"server_error"_s, Status::ServiceUnavailable);
+    // The family keeps the issued scope, so a later grant increase cannot widen a refresh.
+    auto familyGrant = *approved;
+    familyGrant.notesWrite = approved->notesWrite && client.grant->notesWrite;
+    familyGrant.notebooksWrite = approved->notebooksWrite && client.grant->notebooksWrite;
+    startFamily(familyId,
+                {client.id, true, client.secretVersion, (*found)->epoch, resource, {client.id, familyGrant}, familyExpires, configuration.now(), {}, {}},
+                refreshToken->key);
     codes.erase(*found);
-    return tokenResponse(issued->accessToken, issued->expiresIn, issued->scope);
+    return tokenResponse(issued->accessToken, issued->expiresIn, issued->scope, refreshToken->value);
+}
+
+QHttpServerResponse FaristolMcpOAuth::refresh(const QHttpServerRequest &request, const Parameters &params)
+{
+    // The client authenticates as at its code exchange: client_secret_basic, or the public client on loopback.
+    const bool confidential = request.headers().contains(Header::Authorization);
+    FaristolClientCredentials::Registration client;
+    if (confidential) {
+        if (auto failure = authenticateRegistered(request, params, client))
+            return std::move(*failure);
+    } else if (!loopback || params.value("client_id") != configuration.client.clientId.toUtf8()) {
+        return error(u"invalid_client"_s);
+    }
+    if (params.contains("resource") && !validAudience(params.value("resource"), resource))
+        return error(u"invalid_target"_s);
+    const auto value = params.value("refresh_token");
+    if (value.size() != secretLength)
+        return error(u"invalid_grant"_s);
+    prune();
+    const auto key = FaristolOAuth::digest(value);
+    const auto id = refreshIndex.value(key);
+    const auto family = families.find(id);
+    // A token of another client is refused without ending its family.
+    const auto &clientId = confidential ? client.id : configuration.client.clientId;
+    if (id.isEmpty() || family == families.end() || family->clientId != clientId || family->confidential != confidential || family->audience != resource
+        || !family->approved.grant) {
+        return error(u"invalid_grant"_s);
+    }
+    // RFC 9700 section 4.14.2: a consumed token was replayed, by its client or by an attacker, so the family ends.
+    // A secret rotation, a revocation, a removed grant or a library change since the code exchange also ends it,
+    // even when someone undid the change: the client epoch differs. So does a family with less than one second
+    // left, because its access token cannot outlive it.
+    const auto now = configuration.now();
+    const auto &approved = *family->approved.grant;
+    if (key != family->current || family->expires - now < 1s
+        || (confidential
+            && (client.secretVersion != family->secretVersion || credentials->clientEpoch(client.id) != family->epoch || !client.grant
+                || client.grant->library != approved.library))) {
+        dropFamily(id);
+        return error(u"invalid_grant"_s);
+    }
+    const auto requested = params.value("scope");
+    if (!validRequestedScope(requested) || !withinGrant(requested, approved))
+        return error(u"invalid_scope"_s);
+    const auto next = newRefreshToken();
+    if (!next)
+        return error(u"server_error"_s, Status::ServiceUnavailable);
+    const auto issued = refreshedToken(id, *family, client, requested, now);
+    if (!issued)
+        return error(u"server_error"_s, Status::ServiceUnavailable);
+    family->consumed.append(family->current);
+    // Forget the oldest consumed digests past the bound. The family itself continues.
+    while (family->consumed.size() > maxConsumed)
+        refreshIndex.remove(family->consumed.takeFirst());
+    family->current = next->key;
+    family->lastUse = now;
+    refreshIndex.insert(next->key, id);
+    return tokenResponse(issued->accessToken, issued->expiresIn, issued->scope, next->value);
+}
+
+std::optional<FaristolClientCredentials::IssuedToken> FaristolMcpOAuth::refreshedToken(const QByteArray &id,
+                                                                                       const Family &family,
+                                                                                       const FaristolClientCredentials::Registration &client,
+                                                                                       const QByteArray &requested,
+                                                                                       Clock::time_point now)
+{
+    if (family.confidential) {
+        // FaristolClientCredentials replaces the family's previous token, and keeps applying rotation,
+        // revocation and grant narrowing on every request.
+        const auto grant = refreshedGrant(*family.approved.grant, requested);
+        return credentials->issueToken(client, grant.notesWrite, grant.notebooksWrite, resource, id, family.expires);
+    }
+    const auto token = FaristolOAuth::randomHex(secretLength / 2);
+    const auto key = FaristolOAuth::digest(token);
+    if (token.isEmpty() || tokens.contains(key))
+        return std::nullopt;
+    // Replace the family's previous access token only now that the new one exists.
+    clearFamilyTokens(id, false);
+    const auto expires = accessExpiry(now, family.expires);
+    tokens.insert(key, {family.approved, resource, expires, id});
+    return FaristolClientCredentials::IssuedToken{token, QString::fromLatin1(readScope), expiresIn(expires, now)};
+}
+
+std::optional<QHttpServerResponse>
+FaristolMcpOAuth::authenticateRegistered(const QHttpServerRequest &request, const Parameters &params, FaristolClientCredentials::Registration &client)
+{
+    if (!credentials)
+        return error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
+    if (const auto retry = credentials->retryAfter(request.remoteAddress()); retry > 0)
+        return error(u"rate_limited"_s, Status::TooManyRequests, retry);
+    auto basic = credentials->verifyBasic(request.headers());
+    if (basic.status == FaristolClientCredentials::BasicStatus::Unavailable)
+        return error(u"temporarily_unavailable"_s, Status::ServiceUnavailable, 1);
+    if (basic.status != FaristolClientCredentials::BasicStatus::Ok)
+        return error(u"invalid_client"_s, Status::Unauthorized);
+    if (params.contains("client_id") && params.value("client_id") != basic.client.id.toUtf8())
+        return error(u"invalid_client"_s, Status::Unauthorized);
+    client = std::move(basic.client);
+    return std::nullopt;
 }
 
 std::optional<QHash<QByteArray, FaristolMcpOAuth::Code>::iterator> FaristolMcpOAuth::redeemable(const Parameters &params, const QString &clientId)
@@ -459,6 +627,59 @@ std::optional<FaristolClientCredentials::Client> FaristolMcpOAuth::authenticated
     return found->client;
 }
 
+QByteArray FaristolMcpOAuth::newFamilyId() const
+{
+    const auto id = FaristolOAuth::randomHex(secretLength / 2);
+    return families.contains(id) ? QByteArray() : id;
+}
+
+std::optional<FaristolMcpOAuth::RefreshToken> FaristolMcpOAuth::newRefreshToken() const
+{
+    auto value = FaristolOAuth::randomHex(secretLength / 2);
+    auto key = FaristolOAuth::digest(value);
+    if (value.isEmpty() || refreshIndex.contains(key))
+        return std::nullopt;
+    return RefreshToken{std::move(value), std::move(key)};
+}
+
+void FaristolMcpOAuth::startFamily(const QByteArray &id, Family family, const QByteArray &first)
+{
+    while (families.size() >= maxFamilies) {
+        const auto oldest = std::min_element(families.cbegin(), families.cend(), [](const Family &left, const Family &right) {
+            return left.lastUse < right.lastUse;
+        });
+        // Copy the key: dropFamily erases the entry that holds it.
+        const auto evicted = oldest.key();
+        dropFamily(evicted);
+    }
+    family.current = first;
+    refreshIndex.insert(first, id);
+    families.insert(id, std::move(family));
+}
+
+void FaristolMcpOAuth::dropFamily(const QByteArray &id)
+{
+    const auto family = families.constFind(id);
+    if (family == families.cend())
+        return;
+    refreshIndex.remove(family->current);
+    for (const auto &key : family->consumed)
+        refreshIndex.remove(key);
+    clearFamilyTokens(id, family->confidential);
+    families.erase(family);
+}
+
+void FaristolMcpOAuth::clearFamilyTokens(const QByteArray &id, bool confidential)
+{
+    if (!confidential) {
+        tokens.removeIf([&id](const auto &entry) {
+            return entry.value().family == id;
+        });
+    } else if (credentials) {
+        credentials->clearFamilyTokens(id);
+    }
+}
+
 void FaristolMcpOAuth::prune()
 {
     const auto now = configuration.now();
@@ -468,6 +689,14 @@ void FaristolMcpOAuth::prune()
     tokens.removeIf([now](const auto &entry) {
         return entry.value().expires <= now;
     });
+    // A family of a rotated, revoked or regranted client can never refresh again, so it gives up its slot.
+    QList<QByteArray> ended;
+    for (auto it = families.cbegin(); it != families.cend(); ++it) {
+        if (it->expires <= now || it->lastUse + refreshIdle <= now || (it->confidential && credentials && credentials->clientEpoch(it->clientId) != it->epoch))
+            ended.append(it.key());
+    }
+    for (const auto &id : ended)
+        dropFamily(id);
 }
 
 void FaristolMcpOAuth::revoke()
@@ -476,6 +705,13 @@ void FaristolMcpOAuth::revoke()
     consentPending = false;
     codes.clear();
     tokens.clear();
+    // Registered access tokens live in FaristolClientCredentials. End the ones that a family issued.
+    for (auto it = families.cbegin(); it != families.cend(); ++it) {
+        if (it->confidential)
+            clearFamilyTokens(it.key(), true);
+    }
+    families.clear();
+    refreshIndex.clear();
 }
 
 FaristolMcpOAuth::Flow FaristolMcpOAuth::flow() const

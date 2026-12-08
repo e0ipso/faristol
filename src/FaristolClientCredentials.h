@@ -77,8 +77,21 @@ public:
     // Verifies client_secret_basic. Missing means the request has no Authorization header.
     BasicCredentials verifyBasic(const QHttpHeaders &headers) const;
     // Issues a token for an already verified client. The write flags are limited to the client's grant.
-    // Returns nullopt when the client has no grant or no token can be generated.
-    std::optional<IssuedToken> issueToken(const Registration &client, bool notesWrite, bool notebooksWrite, const QUrl &audience);
+    // A non-empty family links the token to an MCP refresh token family, and the new token replaces the
+    // family's previous one. The token expires at notAfter at the latest. Returns nullopt when the client
+    // has no grant, no token can be generated, or less than one second remains before notAfter.
+    std::optional<IssuedToken> issueToken(const Registration &client,
+                                          bool notesWrite,
+                                          bool notebooksWrite,
+                                          const QUrl &audience,
+                                          const QByteArray &family = {},
+                                          std::optional<Clock::time_point> notAfter = std::nullopt);
+    // Removes the access tokens of one refresh token family. An empty family matches no token.
+    void clearFamilyTokens(const QByteArray &family);
+    // Changes each time this process ends the client's tokens: on creation, secret rotation, revocation,
+    // and when a grant is removed, added or moved to another library. A same-library grant change keeps it.
+    // An MCP refresh token family ends when the value differs from the one at its code exchange.
+    quint64 clientEpoch(const QString &id) const;
     // Counts one token or authorization request from peer. Returns the seconds to wait, or 0 when allowed.
     int retryAfter(const QHostAddress &peer);
 
@@ -91,17 +104,27 @@ private:
         bool notesWrite;
         bool notebooksWrite;
         QUrl audience;
+        // The MCP refresh token family, or empty.
+        QByteArray family;
     };
 
     QVariantMap createClient(const QString &name, std::optional<Grant> grant, QString &error);
     QVariantMap writeClient(const QString &id, const QString &name, const std::optional<Grant> &grant, QString &error);
     void clearClientTokens(const QString &id);
-    std::optional<IssuedToken> issue(const Registration &client, const QByteArray &library, bool notesWrite, bool notebooksWrite, const QUrl &audience);
+    std::optional<IssuedToken> issue(const Registration &client,
+                                     const QByteArray &library,
+                                     bool notesWrite,
+                                     bool notebooksWrite,
+                                     const QUrl &audience,
+                                     const QByteArray &family = {},
+                                     std::optional<Clock::time_point> notAfter = std::nullopt);
     int retryAfter(QHostAddress peer, Clock::time_point time);
 
     const QString registryPath;
     Clock::time_point (*const now)();
     QHash<QByteArray, Token> tokens;
+    // clearClientTokens increments a client's entry. Entries are never removed, so an old value never comes back.
+    QHash<QString, quint64> clientEpochs;
     QHash<QHostAddress, int> peerRequests;
     int totalRequests = 0;
     Clock::time_point windowEnd = Clock::time_point::min();

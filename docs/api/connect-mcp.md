@@ -49,7 +49,7 @@ METADATA = OAuthClientMetadata(
     client_name="Faristol reader",
     redirect_uris=[CALLBACK],
     token_endpoint_auth_method="none",
-    grant_types=["authorization_code"],
+    grant_types=["authorization_code", "refresh_token"],
     scope="library:read",
 )
 
@@ -211,8 +211,19 @@ registration does not grant, Faristol removes them and issues the other scopes.
 This rule differs from client credentials, which return `invalid_scope` for an
 ungranted scope.
 
-The token is valid for 900 seconds. Faristol issues no refresh token, so the
-client must sign in again, with a new approval, after the token expires.
+The access token is valid for 900 seconds. The token response also has a
+`refresh_token`. The client sends it to `/mcp/oauth/token` with
+`grant_type=refresh_token` to get a new access token without a new approval.
+Each refresh returns a new refresh token and replaces the previous access token.
+The client must store the new refresh token. If it sends an old one again,
+Faristol ends the whole session and the client must sign in again.
+
+A session ends 30 days after the approval or 24 hours after its last use. It
+also ends when Faristol restarts, the server stops, you turn **Enable MCP
+Server** off, you switch library, you rotate the client secret, you remove the
+grant, or you revoke the client. The client then signs in again, with a new
+approval. To revoke the built-in public client, turn MCP off. See
+[Refresh tokens](README.md#refresh-tokens) for the full rules.
 
 With Claude Code, add the server with the client ID. `--client-secret` makes
 Claude Code prompt for the secret. It also reads the secret from the
