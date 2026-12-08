@@ -1,3 +1,9 @@
+## [0.12.0](https://github.com/e0ipso/faristol/compare/v0.11.0...v0.12.0) (2026-12-08)
+
+### Features
+
+* **mcp:** keep MCP sessions alive with refresh tokens ([#50](https://github.com/e0ipso/faristol/issues/50)) ([af5fc3b](https://github.com/e0ipso/faristol/commit/af5fc3ba76ba15d8e30197eafeeb2dab1fb19d59)), closes [#39](https://github.com/e0ipso/faristol/issues/39)
+
 ## [0.11.0](https://github.com/e0ipso/faristol/compare/v0.10.0...v0.11.0) (2026-12-08)
 
 ### Features
