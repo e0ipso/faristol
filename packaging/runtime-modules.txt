@@ -4,7 +4,8 @@
 # that each one is installed once the package alone is installed, below the qml_dir and
 # plugin_dir of packaging/formats.tsv, and that the installed app starts offscreen.
 # QtCore, QtMultimedia, QtQuick.Dialogs and org.kde.kirigamiaddons.formcard are the imports of
-# src/*.qml; org.kde.desktop is the style src/main.cpp selects. sqldrivers holds the search
+# src/*.qml; org.kde.desktop is the style src/main.cpp selects on Linux only. macOS uses Fusion,
+# so the macOS bundle (packaging/macos/make-dmg.sh) does not have it. sqldrivers holds the search
 # index database driver, multimedia the video backend and iconengines the SVG icon engine.
 # kind	path
 qml	QtCore

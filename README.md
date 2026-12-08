@@ -4,7 +4,7 @@
 
 [![Watch the one-minute Faristol film. A video plays inside a Joplin note on Linux KDE.](docs/media/faristol-showcase-poster.webp)](docs/media/faristol-showcase.mp4?raw=true)
 
-**[Watch the film · 1 min](docs/media/faristol-showcase.mp4?raw=true)** · **[Get Faristol for Linux](#install-faristol)** · **[Connect your AI assistant](#connect-the-ai-assistant-of-your-choice)**
+**[Watch the film · 1 min](docs/media/faristol-showcase.mp4?raw=true)** · **[Get Faristol for Linux or macOS](#install-faristol)** · **[Connect your AI assistant](#connect-the-ai-assistant-of-your-choice)**
 
 ## Pick a shelf. Find the line.
 
@@ -103,6 +103,17 @@ flatpak run --user com.canpicasoft.faristol
 
 The bundle does not include the KDE runtime, so the install pulls it from the Flathub remote. Faristol itself is not on Flathub. To build the bundle yourself, see the [Flatpak build guide](packaging/flatpak/README.md).
 
+### macOS
+
+Faristol for macOS runs on Apple silicon only. Each [GitHub release](https://github.com/e0ipso/faristol/releases) attaches `faristol-<version>-arm64.dmg`. Open the disk image and drag **Faristol** to the **Applications** link.
+
+Until the project has Apple signing secrets, the app is not signed or notarized, and macOS blocks it on first launch. To open it anyway, use one of these:
+
+- Right-click **Faristol** in Applications, choose **Open**, then click **Open** in the dialog.
+- Try to open it once, then open **System Settings → Privacy & Security** and click **Open Anyway** next to the Faristol message.
+
+macOS uses the Fusion style and the Breeze icons that Faristol bundles. Linux keeps the KDE theme.
+
 ## Use
 
 1. In Joplin Desktop, open **Tools → Options** on Linux or Windows, or **Joplin → Preferences** on macOS. Find the folder listed for the **File system** synchronisation target. [Joplin configuration guide](https://joplinapp.org/help/apps/config_screen)
@@ -110,7 +121,7 @@ The bundle does not include the KDE runtime, so the install pulls it from the Fl
 
 You can change libraries in settings (**Ctrl+Shift+,**). In the Flatpak, choose the sync folder through KDE's folder chooser. Faristol remembers the access granted by the desktop portal across restarts. If Faristol asks for the folder again, reconnect its drive if needed and use **Choose sync folder…** to select the original folder again.
 
-To bring in a Markdown or Word document as a note, press **Ctrl+I** to open the import wizard and click **Choose File…**. The Flatpak includes Pandoc 3.14 for Word (`.docx`) import. For a native install, install Pandoc on the host for Word import.
+To bring in a Markdown or Word document as a note, press **Ctrl+I** to open the import wizard and click **Choose File…**. The Flatpak includes Pandoc 3.14 for Word (`.docx`) import. For a native install, install Pandoc on the host for Word import. On macOS, run `brew install pandoc`. Faristol also looks for Pandoc in `/opt/homebrew/bin` and `/usr/local/bin`.
 
 | Open your Joplin library | Import a document |
 | --- | --- |
@@ -130,6 +141,8 @@ Open **Scratchpad** to write outside your Joplin library. The Flatpak keeps Scra
 
 Native installs keep Scratchpad notes and attachments in a private `faristol-scratchpad-<UID>` directory under the system temporary directory (usually `/tmp`). They survive closing Faristol. If the system clears that directory, Scratchpad opens empty.
 
+On macOS, Scratchpad lives in `$TMPDIR`. macOS purges that directory after about 3 days without use, and then Scratchpad opens empty.
+
 </details>
 
 ## Build and run
@@ -147,6 +160,22 @@ ctest --preset dev
 
 To install the app, icon, launcher and AppStream metadata for your user, run `cmake --install build/dev --prefix "$HOME/.local"` and make sure `~/.local/bin` is on your session's PATH.
 
+### Build on macOS
+
+The macOS build uses Qt and the KDE Frameworks from [KDE Craft](https://community.kde.org/Craft), not the `dev` preset. You need Git, Python 3.11 or later as `python3`, the Xcode command line tools and `jq`. Run these from the repository root:
+
+```sh
+craft_dir="$HOME/craft"  # Craft uses absolute paths, so keep it at this path
+packaging/macos/craft.sh --root "$craft_dir"
+packaging/macos/ci-build.sh --craft-root "$craft_dir/macos-clang-arm64" \
+  --version "$(jq -r .version package.json)" --build-dir build/macos
+open build/macos/bin/Faristol.app
+```
+
+`craft.sh` installs the packages in `packaging/macos/craft-packages.txt` with the settings in `packaging/macos/CraftSettings.ini`, and fails if Qt is older than 6.10. The first run takes a long time. Later runs reuse the Craft root. `ci-build.sh` builds a Release build, runs `ctest` without the `benchmark` label, and must not run as root. It calls `packaging/macos/breeze-icons.sh` because Craft's breeze-icons package has no theme files on macOS. The macOS CI job runs the same scripts.
+
+macOS builds compile in the Breeze icons listed in `data/macos/breeze-icons.txt`. The `faristol.breeze-icons` test checks that the list covers the icon names in the QML. When you add an icon name to the QML, add it to that list.
+
 ## Packaging
 
 The CI matrix builds the three native packages listed under [Install Faristol](#install-faristol).
@@ -163,9 +192,21 @@ results for the desktop and each package format, and runs two CTest entries at a
 
 Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Faristol in a clean container. Set `FARISTOL_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FARISTOL_PACKAGE_JOBS=2` to limit local resource use.
 
+### Build the macOS disk image
+
+After [Build on macOS](#build-on-macos), make the disk image with `packaging/macos/make-dmg.sh`. It deploys Qt and the KDE Frameworks into the app bundle with `macdeployqt`, checks the bundle, and writes `faristol-<version>-arm64.dmg` to the output directory.
+
+```sh
+version="$(jq -r .version package.json)"
+packaging/macos/make-dmg.sh --app build/macos/bin/Faristol.app --version "$version" \
+  --craft-root "$craft_dir/macos-clang-arm64" --out-dir out/macos
+```
+
+The image is signed and notarized only when all six signing secrets are set in the environment: `APPLE_CERTIFICATE_P12` (the base64 of the `.p12` file), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`. Without all six, the script prints that signing is skipped and makes an unsigned image. The CI job reads the same names from the repository secrets.
+
 ### Build the Flatpak
 
-[Build the local bundle with Flatpak Builder and the KDE SDK](packaging/flatpak/README.md#build-the-upstream-bundle). GitHub Releases hosts the native packages and the Flatpak bundle.
+[Build the local bundle with Flatpak Builder and the KDE SDK](packaging/flatpak/README.md#build-the-upstream-bundle). GitHub Releases hosts the native packages, the Flatpak bundle and the macOS disk image.
 
 ## License
 
@@ -183,7 +224,7 @@ See the [product requirements](PRD.md) for release scope and planned features.
 - **Commits.** Write [Conventional Commits](https://www.conventionalcommits.org/) messages (`fix: …`, `feat: …`) without co-author trailers, AI attribution, or Sift ticket IDs. CI and the commit-msg hook installed by `npm ci` run commitlint.
   For the rollout push to `main` from `a07c3369c78fc381ea34dbd227682e20080f78fe`, CI starts linting at `3741aff5147553761b078ec3856307eb1d7758b3` (inclusive) if the pushed history contains that commit. Pull requests and all other pushes use the event's commit range. If the range base is unavailable, CI lints `HEAD` only.
 - **CI.** GitHub Actions runs `packaging/ci/check.sh` (build, QML lint, C++ format, tool checks and `ctest --preset dev`) on every pull request and main push, in the Kubuntu image from `packaging/ci/kubuntu.Dockerfile`, with the clang-format and shellcheck versions pinned in `tools/`. The [workflow](.github/workflows/ci.yml) shows how to build the image and run the checks under the checkout owner's UID. One more CI leg per package format runs `packaging/scripts/container-check.sh` (see [Packaging](#packaging)).
-- **Releases.** Each main push with a `feat`, `fix`, `perf`, `refactor`, `revert` or breaking commit gets a `vX.Y.Z` tag, a CHANGELOG.md entry and a GitHub release once CI passes. The release includes the checked native packages, the checked Flatpak bundle and `SHA256SUMS`. CI selects the release version before building the packages. CMake reads the version from `package.json` for local builds and accepts `-DFARISTOL_VERSION=<version>` for package builds.
+- **Releases.** Each main push with a `feat`, `fix`, `perf`, `refactor`, `revert` or breaking commit gets a `vX.Y.Z` tag, a CHANGELOG.md entry and a GitHub release once CI passes. The release includes the checked native packages, the checked Flatpak bundle, the checked macOS `.dmg` and `SHA256SUMS`. CI selects the release version before building the packages. CMake reads the version from `package.json` for local builds and accepts `-DFARISTOL_VERSION=<version>` for package builds.
 - **Style.** `cmake --build --preset dev --target clang-format` applies KDE's C++ style. The build writes a compilation database in `build/dev` for your IDE.
 - **Screenshots.** [docs/tools/design-capture](docs/tools/design-capture/README.md) captures native screens from a fixture library. The tour pairs footage from the showcase with native screenshots from a disposable library.
 - **Workflow tools.** Tickets (Sift, `.ai/sift`), project knowledge (Kenkeep, `.ai/kenkeep`) and plans (Strikethroo, `.ai/strikethroo`) are npm tools. With Node 22.14+, run `npm ci`, `npm run tools:init` and `npm run tools:check`. The native build does not need them.
