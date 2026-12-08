@@ -823,7 +823,10 @@ TestCase {
         const base = windowTicks.length
         const held = 10
         tryVerify(() => windowTicks.length >= base + held, 10000, "The GUI thread runs timer ticks while the read waits for a worker")
-        compare(listed.count, 0, "No rows arrive while the workers are held")
+        // The folder sends its first rows before libraryListed (JOPL-0211), so check the models too.
+        compare(listed.count, 0, "The library is not listed while the workers are held")
+        compare(lib.notebooks.count, 0, "No notebook rows arrive while the workers are held")
+        compare(lib.notes.count, 0, "No note rows arrive while the workers are held")
         fixture.releaseWorkers()
         tryCompare(listed, "count", 1, 120000)
         fixture.stopGuiTimer()

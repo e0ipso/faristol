@@ -139,8 +139,12 @@ TestCase {
                   "The confirm button stays disabled: pending " + win.pending + ", blocked \"" + d.blockedReason + "\"")
         mouseClick(confirm)
         tryCompare(d, "visible", false, 5000)
-        tryVerify(() => win.trashOperation?.id === id && !win.pending, 10000, win.trashProblem)
-        verify(control("trashUndo").visible, win.trashProblem)
+        // startTrash hides the earlier messages, so a visible error belongs to this trash.
+        const error = control("trashError")
+        tryVerify(() => (win.trashOperation?.id === id || error.visible) && !win.pending, 10000, "The notebook trash finishes")
+        verify(!error.visible, win.trashProblem)
+        compare(win.trashOperation?.id, id)
+        verify(control("trashUndo").visible)
     }
     function undoButton() {
         const undo = control("trashUndo")
