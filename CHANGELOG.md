@@ -1,3 +1,9 @@
+## [0.18.0](https://github.com/e0ipso/faristol/compare/v0.17.0...v0.18.0) (2026-12-09)
+
+### Features
+
+* pasted images and attach button ([#69](https://github.com/e0ipso/faristol/issues/69)) ([3a29938](https://github.com/e0ipso/faristol/commit/3a29938da89cbf6ed634bb0e36ce6d65516bf39a)), closes [#68](https://github.com/e0ipso/faristol/issues/68)
+
 ## [0.17.0](https://github.com/e0ipso/faristol/compare/v0.16.0...v0.17.0) (2026-12-09)
 
 ### Features
