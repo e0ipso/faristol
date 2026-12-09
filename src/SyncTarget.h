@@ -24,6 +24,10 @@ public:
     // Reads info.json, or .sync/version.txt for an older target. Messages name the folder but
     // never quote file contents.
     static Status inspect(const QString &path);
+    // Makes a completely empty, writable folder a Joplin version 3 target with encryption off. It
+    // never overwrites a file. Returns why the folder was refused or fails inspect, or an empty
+    // string.
+    static QString initialize(const QString &path);
     // Returns why Faristol must not write to the target, or an empty string.
     static QString writeProblem(const QString &path);
 };

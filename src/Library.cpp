@@ -957,6 +957,12 @@ QString Library::openSyncFolder(const QString &path)
     return status.problem;
 }
 
+QString Library::createSyncFolder(const QString &path)
+{
+    const auto problem = SyncTarget::initialize(path);
+    return problem.isEmpty() ? openSyncFolder(path) : problem;
+}
+
 void Library::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId)
 {
     // Report target problems while the folder is still opening. Once active, the
@@ -989,7 +995,7 @@ QString Library::createChildNotebook(const QString &parentId, const QString &tit
         requestId.toLatin1(),
         {LibrarySource::CreateKind::Notebook, parentId, title.trimmed(), {}, {}, {}, {}},
         [this, libraryId, parentId](const QString &) {
-            return libraryId == mutationLibraryId() && !syncFolderReadOnly() && !parentId.isEmpty() && notebooks()->has(parentId);
+            return libraryId == mutationLibraryId() && !syncFolderReadOnly() && (parentId.isEmpty() || notebooks()->has(parentId));
         },
         finished);
     return requestId;

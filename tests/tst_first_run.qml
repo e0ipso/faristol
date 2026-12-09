@@ -28,9 +28,11 @@ TestCase {
 
     function cleanup() {
         if (win) {
-            const dialog = windowObject("syncFolderDialog")
-            if (dialog?.visible)
-                dialog.close()
+            for (const name of ["syncFolderDialog", "newLibraryDialog"]) {
+                const dialog = windowObject(name)
+                if (dialog?.visible)
+                    dialog.close()
+            }
             win.destroy()
         }
         win = null
@@ -170,6 +172,8 @@ TestCase {
         const choose = control("chooseSyncFolder")
         tryCompare(choose, "activeFocus", true, 5000, "The first action has focus when the state shows")
         keyClick(Qt.Key_Tab)
+        tryCompare(control("startNewLibrary"), "activeFocus", true)
+        keyClick(Qt.Key_Tab)
         tryCompare(control("connectServiceAction"), "activeFocus", true)
         keyClick(Qt.Key_Tab)
         tryCompare(control("firstRunScratchpad"), "activeFocus", true)
@@ -184,6 +188,8 @@ TestCase {
         keyClick(Qt.Key_Escape)
         tryCompare(connection, "visible", false)
         tryCompare(control("connectServiceAction"), "activeFocus", true)
+        keyClick(Qt.Key_Backtab)
+        tryCompare(control("startNewLibrary"), "activeFocus", true)
         keyClick(Qt.Key_Backtab)
         tryCompare(choose, "activeFocus", true)
         keyClick(Qt.Key_Space)
@@ -233,6 +239,85 @@ TestCase {
         verify(!win.chooseSyncFolder("https://example.invalid/joplin"))
         compare(win.problem, "Choose a folder on this computer.")
         verify(control("firstRunProblem").visible)
+        compare(storedFolder(), missingFolder)
+    }
+
+    // Issue #54: a user with no Joplin library starts one in an empty folder.
+    function test_startNewLibraryActionIsShown() {
+        openFirstRunWindow()
+        const start = control("startNewLibrary")
+        verify(start.visible)
+        verify(start.enabled)
+        compare(start.text, "Start a new library…")
+        compare(start.icon.name, "folder-new")
+    }
+
+    // When the actions do not fit in one row, for example with a large font or a longer
+    // translation, they stack inside the content column instead of running past it, because the
+    // page never scrolls sideways.
+    function test_actionsStackWhenTheyDoNotFit() {
+        openFirstRunWindow()
+        win.width = win.minimumWidth
+        const names = ["chooseSyncFolder", "startNewLibrary", "connectServiceAction"]
+        const actions = control(names[0]).parent
+        compare(actions.columns, 3)
+        // A longer label, as a translation could have.
+        control("startNewLibrary").text = "Start a new library in an empty folder on this computer…"
+        tryCompare(actions, "columns", 1)
+        verify(waitForPolish(win))
+        const content = actions.parent
+        for (const name of names) {
+            const action = control(name)
+            const left = action.mapToItem(content, 0, 0).x
+            verify(left >= 0 && left + action.width <= content.width,
+                   name + " spans " + left + " to " + (left + action.width) + " in " + content.width)
+        }
+    }
+
+    function test_newLibraryInEmptyFolderOpensAndIsRemembered() {
+        openFirstRunWindow()
+        const path = fixture.makeEmptyFolder()
+        mouseClick(control("startNewLibrary"))
+        const dialog = windowObject("newLibraryDialog")
+        tryCompare(dialog, "visible", true)
+        compare(dialog.title, "Choose an empty folder for the new library")
+        verify(!windowObject("syncFolderDialog").visible)
+        dialog.selectedFolder = "file://" + path
+        dialog.accept()
+        compare(win.problem, "")
+        compare(win.librarySource, "folder")
+        verify(!win.firstRun)
+        verify(!control("firstRun").visible)
+        compare(storedFolder(), path)
+        const info = JSON.parse(fixture.readSyncFile(path, "info.json"))
+        compare(info.version, 3)
+        compare(info.e2ee.value, false)
+    }
+
+    function test_newLibraryInFolderThatIsNotEmptyIsRefused() {
+        openFirstRunWindow()
+        const path = fixture.makeEmptyFolder()
+        fixture.writeSyncFile(path, "notes.txt", "Keep me")
+        const before = fixture.syncFolderSnapshot(path)
+        mouseClick(control("startNewLibrary"))
+        const dialog = windowObject("newLibraryDialog")
+        tryCompare(dialog, "visible", true)
+        dialog.selectedFolder = "file://" + path
+        dialog.accept()
+        compare(win.librarySource, "none")
+        verify(win.firstRun)
+        verify(!!win.problem)
+        verify(control("firstRunProblem").visible)
+        compare(control("firstRunProblem").text, win.problem)
+        compare(storedFolder(), missingFolder, "A refused folder replaces nothing that is stored")
+        compare(fixture.syncFolderSnapshot(path), before, "A refused folder is left as it was")
+    }
+
+    function test_newLibraryOutsideThisComputerIsRefused() {
+        openFirstRunWindow()
+        verify(!win.createSyncFolder("https://example.invalid/joplin"))
+        compare(win.problem, "Choose a folder on this computer.")
+        compare(win.librarySource, "none")
         compare(storedFolder(), missingFolder)
     }
 

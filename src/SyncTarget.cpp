@@ -4,7 +4,12 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRandomGenerator>
 #include <QVersionNumber>
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <unistd.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -34,6 +39,72 @@ FileRead readSyncFile(const QString &path, QByteArray &data)
         return FileRead::Unreadable;
     data = file.read(maxSyncInfoSize + 1);
     return data.size() > maxSyncInfoSize ? FileRead::Invalid : FileRead::Read;
+}
+
+// Joplin's SyncInfo defaults for a version 3 target with encryption off, in Joplin's key order.
+constexpr char defaultSyncInfo[] =
+    R"({"version":3,"e2ee":{"value":false,"updatedTime":0},"activeMasterKeyId":{"value":"","updatedTime":0},"masterKeys":[],"ppk":{"value":null,"updatedTime":0},"appMinVersion":"3.7.0"})";
+
+// Writes `content` to an open new file, syncs it to disk and closes it.
+bool writeNewFile(QFile &file, const QByteArray &content)
+{
+    bool written = file.write(content) == content.size() && file.flush();
+#ifdef Q_OS_UNIX
+    written = written && ::fsync(file.handle()) == 0;
+#endif
+    file.close();
+    return written;
+}
+
+// Gives the finished temporary file `from` the name `to`, but never replaces a file at `to`.
+bool publishNewFile(const QString &from, const QString &to, const QByteArray &content)
+{
+#ifdef Q_OS_UNIX
+    // QFile::rename can fall back to rename(2), which replaces the target, after it checked that the
+    // target is absent. link(2) fails with EEXIST instead.
+    if (::link(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) == 0)
+        return true;
+    if (errno == EEXIST)
+        return false;
+    // The file system has no hard links. An exclusive create never replaces a file either.
+    QFile target(to);
+    if (!target.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return false;
+    if (writeNewFile(target, content))
+        return true;
+    target.remove();
+    return false;
+#else
+    // QFile::rename refuses when the target exists.
+    Q_UNUSED(content)
+    return QFile::rename(from, to);
+#endif
+}
+
+// Creates `name` in the empty folder `root` through Joplin's temp/ folder. It never replaces a
+// file, so a concurrent Joplin sync that writes the same name first wins. A failure leaves the
+// folder empty, so the user can try again.
+bool createFile(const QDir &root, const QString &name, const QByteArray &content)
+{
+    const auto tempDirName = u"temp"_s;
+    if (!root.mkdir(tempDirName))
+        return false;
+
+    // A random suffix keeps the name unique. NewOnly never opens a file that exists.
+    QFile temp;
+    bool opened = false;
+    for (int attempt = 0; attempt < 8 && !opened; ++attempt) {
+        temp.setFileName(root.filePath(tempDirName + u'/' + name + u".tmp-"_s + QString::number(QRandomGenerator::global()->generate(), 16)));
+        opened = temp.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+    }
+    const bool created = opened && writeNewFile(temp, content) && publishNewFile(temp.fileName(), root.filePath(name), content);
+    // Joplin never clears temp/, so Faristol removes its own temporary file. rmdir removes temp/
+    // only while it is empty.
+    if (opened)
+        QFile::remove(temp.fileName());
+    if (!created)
+        root.rmdir(tempDirName);
+    return created;
 }
 
 // Joplin writes `version` as a positive whole number.
@@ -131,6 +202,31 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
         return {invalid};
     }
     return {{}, encrypted};
+}
+
+QString SyncTarget::initialize(const QString &path)
+{
+    const QFileInfo folder(path);
+    const auto shown = QDir::toNativeSeparators(path);
+    if (path.isEmpty())
+        return tr("Choose a folder for the new library.");
+    if (folder.isRelative())
+        return tr("%1 is not a full path. Choose a full path for the new library.").arg(shown);
+    if (!folder.exists())
+        return tr("Faristol cannot find the folder %1. Create it or choose another folder.").arg(shown);
+    if (!folder.isDir())
+        return tr("%1 is not a folder. Choose an empty folder for the new library.").arg(shown);
+    // A folder that Faristol cannot list would look empty.
+    if (!folder.isReadable())
+        return tr("Faristol cannot read the folder %1. Check its permissions or choose another folder.").arg(shown);
+    const QDir dir(path);
+    if (!dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot).isEmpty())
+        return tr("The folder %1 is not empty. Choose an empty folder for the new library.").arg(shown);
+    if (!folder.isWritable() || !folder.isExecutable())
+        return tr("Faristol cannot write to the folder %1. Check its permissions or choose another folder.").arg(shown);
+    if (!createFile(dir, u"info.json"_s, QByteArray(defaultSyncInfo)))
+        return tr("Faristol could not create the Joplin sync data in %1. Check the folder’s permissions, then try again.").arg(shown);
+    return inspect(path).problem;
 }
 
 QString SyncTarget::writeProblem(const QString &path)

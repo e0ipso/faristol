@@ -13,6 +13,7 @@ C.ScrollView {
     // While a library opens or a connection runs, the actions wait.
     property bool busy: false
     signal chooseFolder()
+    signal startLibrary()
     signal connectService()
     signal openScratchpad()
 
@@ -82,11 +83,18 @@ C.ScrollView {
                 Accessible.name: text
                 Announcer { target: problemMessage }
             }
-            RowLayout {
+            // The actions sit in one row while they fit and stack when the page is narrow or the
+            // font is large.
+            GridLayout {
+                id: actions
+                readonly property real rowWidth: chooseAction.implicitWidth + startAction.implicitWidth + connectAction.implicitWidth + 2 * columnSpacing
                 Layout.alignment: Qt.AlignHCenter
-                spacing: K.Units.largeSpacing
+                columns: rowWidth <= column.width ? 3 : 1
+                columnSpacing: K.Units.largeSpacing
+                rowSpacing: K.Units.largeSpacing
                 C.Button {
                     id: chooseAction
+                    Layout.fillWidth: actions.columns === 1
                     objectName: "chooseSyncFolder"
                     text: qsTr("Choose sync folder…")
                     icon.name: "folder-open"
@@ -97,7 +105,21 @@ C.ScrollView {
                     onClicked: page.chooseFolder()
                 }
                 C.Button {
+                    id: startAction
+                    objectName: "startNewLibrary"
+                    Layout.fillWidth: actions.columns === 1
+                    text: qsTr("Start a new library…")
+                    icon.name: "folder-new"
+                    enabled: !page.busy
+                    Accessible.description: qsTr("Choose an empty folder. Faristol makes it a Joplin sync folder and opens it.")
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    onClicked: page.startLibrary()
+                }
+                C.Button {
+                    id: connectAction
                     objectName: "connectServiceAction"
+                    Layout.fillWidth: actions.columns === 1
                     text: qsTr("Connect to Joplin service")
                     icon.name: "network-server"
                     enabled: !page.busy

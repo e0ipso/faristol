@@ -608,7 +608,11 @@ C.ApplicationWindow {
     // leaves an empty library with the reason. JOPL-0101 loads the folder's notebooks and notes.
     function openSyncFolder(folder) {
         leaveScratchpad()
-        const reason = library.openSyncFolder(folder)
+        return applySyncFolderResult(folder, library.openSyncFolder(folder))
+    }
+    // Sets the state after the library tried to open a sync folder. `reason` is empty when the
+    // folder opened, which remembers it, or why it did not, which leaves an empty library.
+    function applySyncFolderResult(folder, reason) {
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
         librarySource = reason ? "none" : "folder"
@@ -656,6 +660,26 @@ C.ApplicationWindow {
             return false
         }
         return openSyncFolder(path)
+    }
+    // Opens the folder dialog for a new library.
+    function showNewLibraryDialog() {
+        if (pending)
+            return
+        newLibraryDialog.open()
+    }
+    // Starts a new library in the folder chosen in the new-library dialog. The library
+    // initializes the empty folder and opens it. A refused folder shows its reason in the
+    // first-run state, as in chooseSyncFolder.
+    function createSyncFolder(folderUrl) {
+        if (pending)
+            return false
+        const path = localFolderPath(folderUrl)
+        if (!path) {
+            problem = qsTr("Choose a folder on this computer.")
+            return false
+        }
+        leaveScratchpad()
+        return applySyncFolderResult(path, library.createSyncFolder(path))
     }
     function emoji(b) {
         if (!b) return ""
@@ -3900,11 +3924,12 @@ C.ApplicationWindow {
                 Action {
                     id:newNotebookAction
                     objectName:"newNotebookAction"
-                    visible:!!win.book && !win.editing && win.canCreateNotebooks
+                    // Inside a notebook it makes a child; at the shelf root, a top-level notebook.
+                    visible:!win.editing && win.canCreateNotebooks
                     enabled:!win.pending
                     text:qsTr("New notebook")
                     icon.name:win.themedIcon("folder-new")
-                    onClicked:notebookCreate.choose(win.book.id, newNotebookAction)
+                    onClicked:notebookCreate.choose(win.book ? win.book.id : "", newNotebookAction)
                 }
                 Action {objectName:"importAction";shortcut:importShortcut;visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
                 Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
@@ -4057,6 +4082,7 @@ C.ApplicationWindow {
             problem:win.problem
             busy:win.pending
             onChooseFolder:win.showSyncFolderDialog()
+            onStartLibrary:win.showNewLibraryDialog()
             onConnectService:connection.open()
             onOpenScratchpad:win.openScratchpad()
         }
@@ -4574,6 +4600,16 @@ C.ApplicationWindow {
                             visible:!win.shelfRows.count
                             Layout.leftMargin:shelfList.margin;Layout.rightMargin:shelfList.margin
                             text:qsTr("This library has no notebooks.")
+                        }
+                        Button {
+                            id:emptyNewNotebook
+                            objectName:"emptyNewNotebook"
+                            visible:!win.book && !win.shelfRows.count && !win.editing && win.canCreateNotebooks
+                            enabled:!win.pending
+                            Layout.leftMargin:shelfList.margin
+                            text:qsTr("New notebook")
+                            icon.name:win.themedIcon("folder-new")
+                            onClicked:notebookCreate.choose("", emptyNewNotebook)
                         }
                     }
                     // Each line holds a row of covers, the notes heading and a note, and shows one of
@@ -5559,6 +5595,15 @@ C.ApplicationWindow {
         onAccepted:win.chooseSyncFolder(selectedFolder)
         onRejected:win.restoreFocus("view")
     }
+    // The folder dialog for a new library, kept apart from syncFolderDialog so that dialog still
+    // refuses an empty folder.
+    D.FolderDialog {
+        id:newLibraryDialog
+        objectName:"newLibraryDialog"
+        title:qsTr("Choose an empty folder for the new library")
+        onAccepted:win.createSyncFolder(selectedFolder)
+        onRejected:win.restoreFocus("view")
+    }
     // Cover actions shared by shelf cards and the open notebook's sidebar.
     C.Dialog {
         id:notebookCreate
@@ -5575,7 +5620,8 @@ C.ApplicationWindow {
         property Item returnFocus
 
         function choose(notebookId, focusTarget) {
-            if (!win.canCreateNotebooks || win.pending || win.editing || !win.hasBook(notebookId))
+            // An empty ID is the top level of the library.
+            if (!win.canCreateNotebooks || win.pending || win.editing || (notebookId && !win.hasBook(notebookId)))
                 return
             parentId = notebookId
             returnFocus = focusTarget
@@ -5605,7 +5651,8 @@ C.ApplicationWindow {
                     notebookName.forceActiveFocus()
                 return
             }
-            notebookNavigation.setBranchExpanded(parentId, true)
+            if (parentId)
+                notebookNavigation.setBranchExpanded(parentId, true)
             close()
             win.confirm(qsTr("Notebook created"))
         }
@@ -5617,8 +5664,10 @@ C.ApplicationWindow {
 
         contentItem:ColumnLayout {
             C.Label {
+                objectName:"newNotebookParent"
                 Layout.fillWidth:true
-                text:qsTr("Create in %1").arg(win.path(win.bookById(notebookCreate.parentId)))
+                text:notebookCreate.parentId ? qsTr("Create in %1").arg(win.path(win.bookById(notebookCreate.parentId)))
+                                             : qsTr("Create at the top level")
                 textFormat:Text.PlainText
                 wrapMode:Text.Wrap
             }
