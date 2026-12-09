@@ -1,3 +1,9 @@
+## [0.14.0](https://github.com/e0ipso/faristol/compare/v0.13.0...v0.14.0) (2026-12-09)
+
+### Features
+
+* add Show in File Manager and Export as Markdown note actions ([#58](https://github.com/e0ipso/faristol/issues/58)) ([864115c](https://github.com/e0ipso/faristol/commit/864115c4caed9f4c00d733b533307dab0efee027))
+
 ## [0.13.0](https://github.com/e0ipso/faristol/compare/v0.12.0...v0.13.0) (2026-12-09)
 
 ### Features
