@@ -971,6 +971,20 @@ public:
         return path;
     }
 
+    // Creates a disposable, completely empty folder next to the sync folders, with no .sync
+    // folder and no info.json, for starting a new library. The other sync folder helpers
+    // accept it. Returns the folder's absolute path.
+    Q_INVOKABLE QString makeEmptyFolder()
+    {
+        if (!syncFolders.isValid())
+            qFatal("Could not create disposable sync folders");
+        QDir root(syncFolders.path());
+        const auto name = u"sync-"_s + QString::number(++syncFolderCount);
+        if (!root.mkdir(name))
+            qFatal("Could not create a disposable empty folder");
+        return root.filePath(name);
+    }
+
     // Replaces a file in a folder that makeSyncFolder created.
     Q_INVOKABLE void writeSyncFile(const QString &folder, const QString &name, const QString &text)
     {

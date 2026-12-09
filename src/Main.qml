@@ -608,7 +608,11 @@ C.ApplicationWindow {
     // leaves an empty library with the reason. JOPL-0101 loads the folder's notebooks and notes.
     function openSyncFolder(folder) {
         leaveScratchpad()
-        const reason = library.openSyncFolder(folder)
+        return applySyncFolderResult(folder, library.openSyncFolder(folder))
+    }
+    // Sets the state after the library tried to open a sync folder. `reason` is empty when the
+    // folder opened, which remembers it, or why it did not, which leaves an empty library.
+    function applySyncFolderResult(folder, reason) {
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
         librarySource = reason ? "none" : "folder"
@@ -656,6 +660,26 @@ C.ApplicationWindow {
             return false
         }
         return openSyncFolder(path)
+    }
+    // Opens the folder dialog for a new library.
+    function showNewLibraryDialog() {
+        if (pending)
+            return
+        newLibraryDialog.open()
+    }
+    // Starts a new library in the folder chosen in the new-library dialog. The library
+    // initializes the empty folder and opens it. A refused folder shows its reason in the
+    // first-run state, as in chooseSyncFolder.
+    function createSyncFolder(folderUrl) {
+        if (pending)
+            return false
+        const path = localFolderPath(folderUrl)
+        if (!path) {
+            problem = qsTr("Choose a folder on this computer.")
+            return false
+        }
+        leaveScratchpad()
+        return applySyncFolderResult(path, library.createSyncFolder(path))
     }
     function emoji(b) {
         if (!b) return ""
@@ -4057,6 +4081,7 @@ C.ApplicationWindow {
             problem:win.problem
             busy:win.pending
             onChooseFolder:win.showSyncFolderDialog()
+            onStartLibrary:win.showNewLibraryDialog()
             onConnectService:connection.open()
             onOpenScratchpad:win.openScratchpad()
         }
@@ -5557,6 +5582,15 @@ C.ApplicationWindow {
         objectName:"syncFolderDialog"
         title:qsTr("Choose the Joplin sync folder")
         onAccepted:win.chooseSyncFolder(selectedFolder)
+        onRejected:win.restoreFocus("view")
+    }
+    // The folder dialog for a new library, kept apart from syncFolderDialog so that dialog still
+    // refuses an empty folder.
+    D.FolderDialog {
+        id:newLibraryDialog
+        objectName:"newLibraryDialog"
+        title:qsTr("Choose an empty folder for the new library")
+        onAccepted:win.createSyncFolder(selectedFolder)
         onRejected:win.restoreFocus("view")
     }
     // Cover actions shared by shelf cards and the open notebook's sidebar.

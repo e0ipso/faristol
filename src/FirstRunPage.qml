@@ -13,6 +13,7 @@ C.ScrollView {
     // While a library opens or a connection runs, the actions wait.
     property bool busy: false
     signal chooseFolder()
+    signal startLibrary()
     signal connectService()
     signal openScratchpad()
 
@@ -95,6 +96,16 @@ C.ScrollView {
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     onClicked: page.chooseFolder()
+                }
+                C.Button {
+                    objectName: "startNewLibrary"
+                    text: qsTr("Start a new library…")
+                    icon.name: "folder-new"
+                    enabled: !page.busy
+                    Accessible.description: qsTr("Choose an empty folder. Faristol makes it a Joplin sync folder and opens it.")
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    onClicked: page.startLibrary()
                 }
                 C.Button {
                     objectName: "connectServiceAction"
