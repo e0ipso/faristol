@@ -1,3 +1,14 @@
+## [0.17.0](https://github.com/e0ipso/faristol/compare/v0.16.0...v0.17.0) (2026-12-09)
+
+### Features
+
+* **api:** list registered clients as rows instead of a dropdown ([#63](https://github.com/e0ipso/faristol/issues/63)) ([413ee75](https://github.com/e0ipso/faristol/commit/413ee75b1a39315cb48ba2714f0631146fe57bba))
+* tint the sidebar and top bar with the accent and a paper grain ([#67](https://github.com/e0ipso/faristol/issues/67)) ([6d878fa](https://github.com/e0ipso/faristol/commit/6d878fa62dd08d018ac51b6936963d9206fda1bc)), closes [#4a6b82](https://github.com/e0ipso/faristol/issues/4a6b82)
+
+### Bug Fixes
+
+* keep the long-note scroll bar off for short notes and raw mode ([#65](https://github.com/e0ipso/faristol/issues/65)) ([be33e50](https://github.com/e0ipso/faristol/commit/be33e50db3e4997e5ba9be041193813ee0746eb9)), closes [#64](https://github.com/e0ipso/faristol/issues/64)
+
 ## [0.16.0](https://github.com/e0ipso/faristol/compare/v0.15.1...v0.16.0) (2026-12-09)
 
 ### Features
