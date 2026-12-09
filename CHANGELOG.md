@@ -1,3 +1,20 @@
+## [0.13.0](https://github.com/e0ipso/faristol/compare/v0.12.0...v0.13.0) (2026-12-09)
+
+### Features
+
+* keep Faristol running in the background with a status icon ([#51](https://github.com/e0ipso/faristol/issues/51)) ([10847b4](https://github.com/e0ipso/faristol/commit/10847b4f55c92f6eab6cf9e052f496dab8731271)), closes [#40](https://github.com/e0ipso/faristol/issues/40)
+* remember the API server and restart it at launch ([#55](https://github.com/e0ipso/faristol/issues/55)) ([b3d462f](https://github.com/e0ipso/faristol/commit/b3d462f4054e0e24de4336d5e09646253775a104)), closes [#41](https://github.com/e0ipso/faristol/issues/41)
+* toggle between WYSIWYG and raw Markdown editing ([#57](https://github.com/e0ipso/faristol/issues/57)) ([463bb94](https://github.com/e0ipso/faristol/commit/463bb9483ff4fb0ba49060bb2a47fd0888be5b2f)), closes [#44](https://github.com/e0ipso/faristol/issues/44)
+
+### Bug Fixes
+
+* attach files dropped into the Flatpak editor ([#56](https://github.com/e0ipso/faristol/issues/56)) ([8a2ecf2](https://github.com/e0ipso/faristol/commit/8a2ecf27a11ed584a949c46402d2ad94fac6bf65)), closes [#43](https://github.com/e0ipso/faristol/issues/43)
+* **sync-folder:** report the full item count when the scan ends ([fb0fd9f](https://github.com/e0ipso/faristol/commit/fb0fd9ffa913945dada8fc9e144e3db9593bde3b))
+
+### Performance Improvements
+
+* **editor:** load a note body in a document of its own ([64bf913](https://github.com/e0ipso/faristol/commit/64bf9132c963f5a87d31fef82f08c216bb687fe9))
+
 ## [0.12.0](https://github.com/e0ipso/faristol/compare/v0.11.0...v0.12.0) (2026-12-08)
 
 ### Features
