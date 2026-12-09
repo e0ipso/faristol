@@ -25,7 +25,7 @@ commit and every anchor together.
   looks for changed items.
   [file-api-driver-local.ts#L71-L75](https://github.com/laurent22/joplin/blob/dc3d14ada27f/packages/lib/file-api-driver-local.ts#L71-L75),
   [fs-driver-node.ts#L115-L117](https://github.com/laurent22/joplin/blob/dc3d14ada27f/packages/lib/fs-driver-node.ts#L115-L117)
-- `info.json` holds `version`, `e2ee`, `activeMasterKeyId` and `masterKeys`
+- `info.json` holds `version`, `e2ee`, `activeMasterKeyId`, `masterKeys` and `ppk`
   ([services/synchronizer/syncInfoUtils.ts#L101-L104](https://github.com/laurent22/joplin/blob/dc3d14ada27f/packages/lib/services/synchronizer/syncInfoUtils.ts#L101-L104)),
   and `appMinVersion`
   ([#L206-L207](https://github.com/laurent22/joplin/blob/dc3d14ada27f/packages/lib/services/synchronizer/syncInfoUtils.ts#L206-L207)).
@@ -363,6 +363,13 @@ never reads `temp/` as items, because it lists only the folder root.
   no note links it (JOPL-0194). Faristol then removes `<id>.md` first and
   `.resource/<id>` second, so no client reads a resource item whose file is
   already gone, and Joplin deletes the resource on its next sync.
+- Initialize a target only when it is completely empty, hidden files included.
+  Write `info.json` through `temp/` with a rename that never overwrites an
+  existing file. Faristol writes `version` 3, `e2ee` off, an empty
+  `activeMasterKeyId`, an empty `masterKeys` list, a null `ppk` and
+  `appMinVersion` `3.7.0`, each setting with `updatedTime` 0. A Joplin profile
+  with encryption on wins the timestamp-0 `e2ee` merge. The folder then has
+  `e2ee` on, and Faristol opens it read-only.
 - Refuse to write when `info.json` has `e2ee` on, when `version` is not 3, or
   when `appMinVersion` is newer than the Joplin version that Faristol is
   validated against.
