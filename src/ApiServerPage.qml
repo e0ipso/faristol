@@ -191,6 +191,31 @@ C.Page {
                         }
                     }
                     Controls {
+                        C.CheckBox {
+                            id: startAtLaunch
+                            objectName: "apiStartAtLaunch"
+                            text: qsTr("Start the API server when Faristol opens")
+                            enabled: page.host?.listenerStored ?? false
+                            checked: page.host?.startAtLaunch ?? false
+                            Accessible.description: startAtLaunchDetails.text
+                            onToggled: {
+                                page.actionMessage = ""
+                                page.host.startAtLaunch = checked
+                                checked = Qt.binding(() => page.host?.startAtLaunch ?? false)
+                            }
+                        }
+                    }
+                    Details {
+                        id: startAtLaunchDetails
+                        objectName: "apiStartAtLaunchDetails"
+                        text: !page.host?.listenerStored ? qsTr("Start the API server once to choose this.")
+                            : page.host.storedPort === 0
+                            ? qsTr("Uses %1 on an available port and the library %2, from the last successful start.")
+                                .arg(page.host.storedAddress).arg(page.host.storedLibrary)
+                            : qsTr("Uses %1:%2 and the library %3, from the last successful start.")
+                                .arg(page.host.storedAddress).arg(page.host.storedPort).arg(page.host.storedLibrary)
+                    }
+                    Controls {
                         C.Button {
                             objectName: "apiExportConnection"
                             text: qsTr("Export connection settings…")

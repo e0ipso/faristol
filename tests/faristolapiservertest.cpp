@@ -335,6 +335,8 @@ private Q_SLOTS:
     void startWithLastSettings();
     void startWithLastSettingsRetriesAnInvalidAddress();
     void relaunchRestoresTheServer();
+    void startAtLaunchMigration_data();
+    void startAtLaunchMigration();
     void relaunchRefusals_data();
     void relaunchRefusals();
     void scopedCredentialLifecycle();
@@ -648,8 +650,9 @@ void FaristolApiServerTest::startWithLastSettingsRetriesAnInvalidAddress()
     QVERIFY(fixture.remove());
 }
 
-// A server that the user started runs again after a relaunch on the same library. Quitting and a
-// library switch keep that setting, and only the user's stop turns it off (issue #41).
+// With start at launch on, the server runs again after a relaunch on the same library. Quitting, a
+// library switch and the user's stop keep that setting. Only the setting turns it off (issues #41
+// and #60).
 void FaristolApiServerTest::relaunchRestoresTheServer()
 {
     QTemporaryDir fixture;
@@ -667,16 +670,30 @@ void FaristolApiServerTest::relaunchRestoresTheServer()
         FaristolApiHost server(library, statePaths(root), settings);
         QCOMPARE(server.storedAddress(), u"127.0.0.1"_s);
         QCOMPARE(server.storedPort(), 8443);
+        QVERIFY(!server.listenerStored());
+        QVERIFY(server.storedLibrary().isEmpty());
+        // Without a stored listener, the setting cannot be turned on.
+        server.setStartAtLaunch(true);
+        QVERIFY(!server.startAtLaunch());
+        QVERIFY(!server.errorString().isEmpty());
+        QVERIFY(!QFileInfo::exists(settingsFile) || !fileLines(settingsFile).contains("startAtLaunch=true"));
+
         QVERIFY(selectFixtureLibrary(root, source, library, server));
         QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
         QCOMPARE(server.storedAddress(), u"127.0.0.1"_s);
         QCOMPARE(server.storedPort(), port);
+        QVERIFY(server.listenerStored());
+        QCOMPARE(server.storedLibrary(), server.currentLibrary());
+        // A start stores the listener but does not turn on start at launch.
+        QVERIFY(!server.startAtLaunch());
+        server.setStartAtLaunch(true);
+        QVERIFY(server.startAtLaunch());
         const auto lines = fileLines(settingsFile);
         QVERIFY(lines.contains("[ApiServer]"));
         QVERIFY(lines.contains("address=127.0.0.1"));
         QVERIFY(lines.contains("port=" + QByteArray::number(port)));
         QVERIFY(lines.contains("library=" + source.mutationIdentity().toHex()));
-        QVERIFY(lines.contains("enabled=true"));
+        QVERIFY(lines.contains("startAtLaunch=true"));
 
         // A start that fails writes nothing, so the next launch still uses the stored listener.
         stored = readFile(settingsFile);
@@ -709,11 +726,27 @@ void FaristolApiServerTest::relaunchRestoresTheServer()
         QVERIFY(!server.running());
         QCOMPARE(readFile(settingsFile), stored);
 
+        // The user's stop stops this session only.
         QVERIFY(server.selectCurrentLibrary());
         QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
         server.stop();
         QVERIFY(!server.running());
-        QVERIFY(fileLines(settingsFile).contains("enabled=false"));
+        QVERIFY(server.startAtLaunch());
+        QCOMPARE(readFile(settingsFile), stored);
+    }
+
+    {
+        SyncFolderSource source;
+        LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        FaristolApiHost server(library, statePaths(root), settings);
+        QVERIFY(openFixtureLibrary(root, u"library"_s, source, library));
+        QVERIFY2(server.running(), qPrintable(server.errorString()));
+        server.setStartAtLaunch(false);
+        QVERIFY(!server.startAtLaunch());
+        QVERIFY(server.running());
+        QVERIFY(fileLines(settingsFile).contains("startAtLaunch=false"));
+        server.stopForQuit();
     }
 
     {
@@ -725,6 +758,7 @@ void FaristolApiServerTest::relaunchRestoresTheServer()
         QVERIFY(!server.running());
         QVERIFY(server.errorString().isEmpty());
         QVERIFY(server.selectedLibrary().isEmpty());
+        QVERIFY(!server.startAtLaunch());
         // The status icon's Start uses the stored listener.
         QCOMPARE(server.storedPort(), port);
         QVERIFY(server.selectCurrentLibrary());
@@ -733,6 +767,51 @@ void FaristolApiServerTest::relaunchRestoresTheServer()
         QCOMPARE(server.listeningUrl().port(), port);
         server.stopForQuit();
     }
+    QVERIFY(fixture.remove());
+}
+
+void FaristolApiServerTest::startAtLaunchMigration_data()
+{
+    QTest::addColumn<QVariant>("legacy");
+    QTest::addColumn<QVariant>("current");
+    QTest::addColumn<bool>("expected");
+    QTest::newRow("legacy on") << QVariant(true) << QVariant() << true;
+    QTest::newRow("legacy off") << QVariant(false) << QVariant() << false;
+    QTest::newRow("no setting") << QVariant() << QVariant() << false;
+    QTest::newRow("current setting wins") << QVariant(true) << QVariant(false) << false;
+}
+
+// The pre-#60 key that a start set and a stop cleared becomes the start-at-launch setting once,
+// and is then removed (issue #60).
+void FaristolApiServerTest::startAtLaunchMigration()
+{
+    QFETCH(QVariant, legacy);
+    QFETCH(QVariant, current);
+    QFETCH(bool, expected);
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto settingsFile = root.filePath(u"settings.ini"_s);
+    {
+        QSettings settings(settingsFile, QSettings::IniFormat);
+        settings.setValue(u"ApiServer/address"_s, u"127.0.0.1"_s);
+        settings.setValue(u"ApiServer/port"_s, 9443);
+        settings.setValue(u"ApiServer/library"_s, QString::fromLatin1(QByteArray("folder:/notes").toHex()));
+        if (legacy.isValid())
+            settings.setValue(u"ApiServer/enabled"_s, legacy);
+        if (current.isValid())
+            settings.setValue(u"ApiServer/startAtLaunch"_s, current);
+    }
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    QSettings settings(settingsFile, QSettings::IniFormat);
+    FaristolApiHost server(library, statePaths(root), settings);
+    QCOMPARE(server.startAtLaunch(), expected);
+    QVERIFY(server.listenerStored());
+    QCOMPARE(server.storedLibrary(), u"/notes"_s);
+    QVERIFY(!settings.contains(u"ApiServer/enabled"_s));
+    QVERIFY(!fileLines(settingsFile).contains("enabled=true"));
     QVERIFY(fixture.remove());
 }
 
@@ -770,6 +849,7 @@ void FaristolApiServerTest::relaunchRefusals()
         FaristolApiHost server(operations, statePaths(root), settings);
         QVERIFY(selectFixtureLibrary(root, source, operations, server));
         QVERIFY2(server.start(u"127.0.0.1"_s, port), qPrintable(server.errorString()));
+        server.setStartAtLaunch(true);
         server.stopForQuit();
         // The stored address belonged to a network that this computer has left.
         if (!address.isEmpty()) {
@@ -780,7 +860,7 @@ void FaristolApiServerTest::relaunchRefusals()
         }
     }
     const auto stored = readFile(settingsFile);
-    QVERIFY(fileLines(settingsFile).contains("enabled=true"));
+    QVERIFY(fileLines(settingsFile).contains("startAtLaunch=true"));
 
     QTcpServer occupant;
     if (portInUse)
