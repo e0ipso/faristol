@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as C
 import QtTest
 import org.kde.kirigami as Kirigami
 import com.canpicasoft.faristol.markdown
@@ -17,6 +18,10 @@ TestCase {
     height: 480
 
     readonly property string video: ":/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+    // quicktest.cpp gives the raw Markdown helpers, which the app calls from C++ only.
+    // qmllint disable unqualified
+    readonly property var sourceText: harnessSourceText
+    // qmllint enable unqualified
 
     Faristol.MarkdownFormatBar {
         id: bar
@@ -28,6 +33,12 @@ TestCase {
         anchors.fill: parent
         anchors.topMargin: bar.height
         focus: true
+    }
+    // A plain-text area, as raw Markdown mode shows a body in.
+    C.TextArea {
+        id: plainProbe
+        textFormat: TextEdit.PlainText
+        visible: false
     }
     // The Markdown that the document writes.
     SignalSpy {
@@ -61,8 +72,13 @@ TestCase {
         failOnWarning(/Cannot read resource|Cannot open/)
         editor.resources = null
         resources.entries = {}
+        // Raw Markdown tests leave the editor in raw mode or busy.
+        editor.busy = false
+        editor.mode = "rich"
         editor.text = ""
         editor.forceActiveFocus()
+        // Setting the mode does not move the focus between the two areas; toggleMode() does.
+        editor.textArea.forceActiveFocus()
         editor.textArea.deselect()
     }
 
@@ -124,6 +140,399 @@ TestCase {
         compare(editor.text, data.body)
     }
 
+    function test_plainTextNormalisation_data() {
+        return [
+            {tag: "LF", input: "a\nb\n", expected: "a\nb\n"},
+            {tag: "CRLF", input: "a\r\nb\r\n", expected: "a\nb\n"},
+            {tag: "lone CR", input: "a\rb\r", expected: "a\nb\n"},
+            {tag: "CR before CRLF", input: "a\r\r\nb", expected: "a\n\nb"},
+            {tag: "LF before CR", input: "a\n\rb", expected: "a\n\nb"},
+            {tag: "no-break space", input: "a\u00a0b", expected: "a b"},
+            {tag: "line separator", input: "a\u2028b", expected: "a\nb"},
+            {tag: "paragraph separator", input: "a\u2029b", expected: "a\nb"},
+            {tag: "frame markers", input: "a\ufdd0b\ufdd1c", expected: "a\nb\nc"},
+            {tag: "other spaces and controls", input: "\ta\u202fb\u2007c\u200bd\u000be\u000cf\u0085g\ufeffh\ufffci\u0000j",
+                expected: "\ta\u202fb\u2007c\u200bd\u000be\u000cf\u0085g\ufeffh\ufffci\u0000j"},
+            {tag: "every other character", input: otherCharacters(), expected: otherCharacters()}
+        ]
+    }
+
+    // Each UTF-16 code unit but the surrogates and the ones that test_plainTextNormalisation changes,
+    // and then a surrogate pair.
+    function otherCharacters() {
+        const changed = [0x0a, 0x0d, 0xa0, 0x2028, 0x2029, 0xfdd0, 0xfdd1]
+        const characters = []
+        for (let code = 0; code <= 0xffff; ++code) {
+            if ((code < 0xd800 || code > 0xdfff) && !changed.includes(code))
+                characters.push(String.fromCharCode(code))
+        }
+        return characters.join("") + "\ud83d\ude00"
+    }
+
+    // What a plain-text TextArea gives back for a body. Qt reads CRLF, a lone CR, U+2028 LINE
+    // SEPARATOR, U+2029 PARAGRAPH SEPARATOR and the frame markers U+FDD0 and U+FDD1 as line breaks
+    // and gives back LF for each. It gives back U+00A0 NO-BREAK SPACE as a space. Every other UTF-16
+    // code unit, and a surrogate pair, comes back as it went in. Raw Markdown mode restores these
+    // characters in the lines that the writer did not change (MarkdownSourceText).
+    function test_plainTextNormalisation(data) {
+        plainProbe.text = data.input
+        compare(plainProbe.text, data.expected)
+        compare(sourceText.normalise(data.input), data.expected, "normalise() changes what the area changes")
+    }
+
+    function test_untouchedSourceRestoresByteForByte_data() {
+        return test_untouchedBodiesSaveByteForByte_data()
+    }
+
+    function test_untouchedSourceRestoresByteForByte(data) {
+        const shown = sourceText.normalise(data.body)
+        plainProbe.text = data.body
+        compare(shown, plainProbe.text)
+        compare(sourceText.restoreSource(data.body, shown), data.body)
+    }
+
+    // Every line break that a plain-text area changes, and a no-break space.
+    readonly property string mixedSource: "a\u00a01\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"
+
+    function test_restoredSourceKeepsUntouchedLines_data() {
+        return [
+            {tag: "change a line", original: mixedSource, edited: "a 1\nb\nC\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nb\u2028C\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "change the first line", original: mixedSource, edited: "A 1\nb\nc\nd\ne\nf\ng\nh\n",
+                expected: "A 1\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "change the last line", original: mixedSource, edited: "a 1\nb\nc\nd\ne\nf\ng\nH\n",
+                expected: "a\u00a01\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nH\r\n"},
+            // A new line takes the line break of the line before it.
+            {tag: "insert a line", original: mixedSource, edited: "a 1\nb\nc\nnew\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nb\u2028c\rnew\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "delete a line", original: mixedSource, edited: "a 1\nb\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nb\u2028d\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            // The line break that is left is the one after the second line.
+            {tag: "join two lines", original: mixedSource, edited: "a 1\nbc\nd\ne\nf\ng\nh\n",
+                expected: "a\u00a01\r\nbc\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "split the first line", original: mixedSource, edited: "a\n 1\nb\nc\nd\ne\nf\ng\nh\n",
+                expected: "a\r\n 1\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh\r\n"},
+            {tag: "remove the last line break", original: mixedSource, edited: "a 1\nb\nc\nd\ne\nf\ng\nh",
+                expected: "a\u00a01\r\nb\u2028c\rd\u2029e\ufdd0f\ufdd1g\nh"},
+            {tag: "add a last line", original: mixedSource, edited: "a 1\nb\nc\nd\ne\nf\ng\nh\nend",
+                expected: mixedSource + "end"},
+            {tag: "add a last line break", original: "x\r\ny", edited: "x\ny\n", expected: "x\r\ny\r\n"},
+            {tag: "clear the body", original: mixedSource, edited: "", expected: ""},
+            {tag: "fill an empty body", original: "", edited: "x\ny", expected: "x\ny"},
+            // A CR that LF follows would read as one line break, so the CR becomes CRLF.
+            {tag: "CR before a kept LF", original: "x\ry\n\nz", edited: "x\n\nz", expected: "x\r\n\nz"},
+            {tag: "CR before the same lines at the end", original: "p\na\rb\n\nc", edited: "P\na\n\nc", expected: "P\na\r\n\nc"},
+            // No line occurs once on each side, so the lines align by their longest common run.
+            {tag: "repeated lines", original: "a\u00a0\r\nb\r\nb\r\na\u00a0\r\nX", edited: "Y\na \nb\nb\na ",
+                expected: "Y\r\na\u00a0\r\nb\r\nb\r\na\u00a0"}
+        ]
+    }
+
+    // Lines that an edit did not change keep their bytes and their line breaks. A changed line takes
+    // the line break of the line it replaces.
+    function test_restoredSourceKeepsUntouchedLines(data) {
+        const restored = sourceText.restoreSource(data.original, data.edited)
+        compare(restored, data.expected)
+        compare(sourceText.normalise(restored), data.edited, "the restored source shows as the edited text")
+    }
+
+    // Edits far apart in a long body, and a long pasted run, keep the lines between them.
+    function test_restoredSourceKeepsLinesBetweenEdits() {
+        const lines = []
+        for (let index = 0; index < 20000; ++index)
+            lines.push("Line " + index + "\u00a0end")
+        const original = lines.join("\r\n") + "\r\n"
+        const shown = sourceText.normalise(original)
+        const edited = shown.replace("Line 10 end", "Line ten").replace("Line 19990 end", "Line 19990 changed\nNew line")
+        compare(sourceText.restoreSource(original, edited),
+                original.replace("Line 10\u00a0end", "Line ten").replace("Line 19990\u00a0end", "Line 19990 changed\r\nNew line"))
+        const pasted = []
+        for (let index = 0; index < 5000; ++index)
+            pasted.push("Pasted " + index)
+        const pastedEdit = shown.replace("Line 100 end\n", "Line 100 end\n" + pasted.join("\n") + "\n")
+            .replace("Line 15000 end", "Line 15000")
+        compare(sourceText.restoreSource(original, pastedEdit),
+                original.replace("Line 100\u00a0end\r\n", "Line 100\u00a0end\r\n" + pasted.join("\r\n") + "\r\n")
+                    .replace("Line 15000\u00a0end", "Line 15000"))
+    }
+
+    // The plain-text area of raw Markdown mode (issue #44).
+    function sourceArea() {
+        const found = findChild(editor, "markdownSourceArea")
+        verify(found, "markdownSourceArea")
+        return found
+    }
+
+    // Switches to raw Markdown and back `times` times. Each switch keeps the body byte for byte, and
+    // raw mode shows the Markdown that Save writes, as a plain-text area shows it.
+    function rawRoundTrips(body, times) {
+        for (let round = 1; round <= times; ++round) {
+            editor.toggleMode()
+            verify(editor.rawMode, "round " + round + " shows raw Markdown")
+            compare(sourceArea().text, sourceText.normalise(editor.text), "raw mode shows the Markdown that Save writes")
+            compare(editor.text, body, "round " + round + ": the switch to raw Markdown keeps the body")
+            editor.toggleMode()
+            verify(!editor.rawMode)
+            compare(editor.text, body, "round " + round + ": the switch back keeps the body")
+        }
+    }
+
+    function test_rawModeRoundTripsSaveByteForByte_data() {
+        const rows = test_untouchedBodiesSaveByteForByte_data()
+        rows.push({tag: "lone CR", body: "First\rSecond\r\rThird"},
+                  {tag: "line and paragraph separators", body: "One\u2028two\u2029three\n\nFour\u00a0five"},
+                  {tag: "CRLF and no-break spaces", body: "a\u00a0b\r\n\r\n* item\u00a0one\r\n* two\r\n"})
+        const data = []
+        for (const row of rows) {
+            for (let times = 1; times <= 3; ++times)
+                data.push({tag: row.tag + " x" + times, body: row.body, times: times})
+        }
+        return data
+    }
+
+    // Issue #44: switching to raw Markdown and back, once or more, leaves an untouched body as it was.
+    function test_rawModeRoundTripsSaveByteForByte(data) {
+        editor.text = data.body
+        rawRoundTrips(data.body, data.times)
+        touch(0)
+        compare(editor.text, data.body, "the formatted document still writes the body unchanged")
+    }
+
+    // A raw edit of one line keeps the bytes of every other line, CRLF and U+00A0 included, and
+    // Undo takes the typed text back. Undo starts again after each switch.
+    function test_rawEditKeepsOtherLinesAndUndoes() {
+        const body = "First\u00a0line\r\n\r\nSecond line\r\n\r\n> Third\u00a0line\r\n"
+        editor.text = body
+        editor.textArea.cursorPosition = editor.textArea.length
+        typeText("x")
+        wait(0)
+        verify(editor.textArea.canUndo)
+        editor.textArea.undo()
+        compare(editor.text, body)
+        editor.toggleMode()
+        verify(editor.rawMode)
+        verify(!editor.textArea.canUndo, "raw mode starts with no undo history")
+        verify(editor.textArea.activeFocus, "the raw area takes the focus")
+        const area = editor.textArea
+        area.cursorPosition = area.text.indexOf("Second") + "Second".length
+        for (const character of " new") {
+            keyClick(character)
+            wait(0)
+        }
+        const edited = body.replace("Second line", "Second new line")
+        compare(editor.text, edited, "only the edited line changes")
+        verify(area.canUndo)
+        keyClick(Qt.Key_Z, Qt.ControlModifier)
+        wait(0)
+        verify(editor.text !== edited, "Undo takes back the typed text")
+        for (let step = 0; step < 10 && area.canUndo; ++step)
+            area.undo()
+        compare(editor.text, body, "Undo returns to the body")
+        area.insert(area.text.indexOf("Second"), "The ")
+        const third = body.replace("Second line", "The Second line")
+        compare(editor.text, third)
+        editor.toggleMode()
+        verify(!editor.rawMode)
+        verify(!editor.textArea.canUndo, "the formatted mode starts with no undo history")
+        compare(editor.text, third, "the formatted document loads the raw edit")
+        verify(shown().includes("The Second"))
+        touch(0)
+        compare(editor.text, third)
+    }
+
+    // A raw edit changes only the lines that it touches: a line equal to another line elsewhere
+    // cannot take its place, long runs of equal lines keep their bytes, and a typed no-break space
+    // saves as typed (review of issue #44).
+    function test_rawEditsTouchOnlyTheirLines() {
+        editor.text = "Item\u00a0one\r\nItem one\nTail"
+        editor.toggleMode()
+        const area = editor.textArea
+        area.remove(0, "Item one\n".length)
+        compare(editor.text, "Item one\nTail", "the deleted line is the first one, not its equal")
+
+        const run = "Item\u00a0one\r\n".repeat(520)
+        editor.text = "Head\n" + run + "Foot"
+        area.insert(0, "X")
+        area.insert(area.length, "Y")
+        compare(editor.text, "XHead\n" + run + "FootY", "the lines between the edits keep their bytes")
+
+        editor.text = "one two"
+        editor.savedText = editor.text
+        area.remove(3, 4)
+        area.insert(3, "\u00a0")
+        compare(editor.text, "one\u00a0two", "a typed no-break space saves as typed")
+        verify(editor.differsFromSaved)
+    }
+
+    // Undo starts again after a switch, also when the formatted document does not load again.
+    function test_switchWithoutEditsClearsUndo() {
+        editor.text = "Draft"
+        editor.textArea.cursorPosition = editor.textArea.length
+        typeText(" edit")
+        wait(0)
+        verify(editor.textArea.canUndo)
+        editor.toggleMode()
+        editor.toggleMode()
+        verify(!editor.rawMode)
+        verify(!editor.textArea.canUndo, "the formatted mode starts with no undo history")
+        compare(editor.text, "Draft edit")
+    }
+
+    // A note dropped in raw mode links with its title as literal text.
+    function test_rawNoteLinkEscapesItsTitle() {
+        editor.text = ""
+        editor.toggleMode()
+        const id = "0123456789abcdef0123456789abcdef"
+        verify(editor.insertNoteLink(0, id, "<https://example.test/> *x*"))
+        compare(editor.text, "[\\<https://example.test/\\> \\*x\\*](:/" + id + ")")
+        editor.toggleMode()
+        compare(editor.formatAt(1).link, ":/" + id, "the label is not an autolink")
+    }
+
+    // In raw mode the bar has no formatting commands, the mode button shows the mode, and typed
+    // Markdown stays as typed. Ctrl+Shift+M switches the mode.
+    function test_rawModeFormatBar() {
+        editor.text = "Start"
+        editor.forceActiveFocus()
+        const mode = control("markdownModeButton")
+        verify(mode.enabled)
+        verify(!mode.checked)
+        verify(control("formatBold").enabled)
+        keyClick(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        verify(editor.rawMode, "Ctrl+Shift+M switches to raw Markdown")
+        verify(mode.enabled)
+        verify(mode.checked)
+        for (const name of ["formatHeading", "formatBold", "formatItalic", "formatCode", "formatLink",
+                            "formatBulletList", "formatOrderedList", "formatTaskList", "formatCodeBlock"])
+            verify(!control(name).enabled, name + " is off in raw mode")
+        editor.textArea.cursorPosition = editor.textArea.length
+        for (const character of " [a](b") {
+            keyClick(character)
+            wait(0)
+        }
+        keyClick(")")
+        wait(0)
+        compare(editor.text, "Start [a](b)", "a typed link stays literal")
+        keyClick(Qt.Key_B, Qt.ControlModifier)
+        compare(editor.text, "Start [a](b)", "the bold shortcut does nothing in raw mode")
+        keyClick(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        verify(!editor.rawMode, "Ctrl+Shift+M switches back")
+        verify(!mode.checked)
+        compare(editor.text, "Start [a](b)")
+    }
+
+    // The mode cannot change while a long body loads or while the owner adds files.
+    function test_modeToggleWaitsForLoadingAndBusy() {
+        const mode = control("markdownModeButton")
+        editor.text = "Start\n\n" + longFiller(300 * 1024)
+        verify(editor.loading, "a long body loads in runs")
+        verify(!editor.canToggleMode)
+        verify(!mode.enabled)
+        editor.toggleMode()
+        verify(!editor.rawMode, "the toggle does nothing while the body loads")
+        tryCompare(editor, "loading", false, 30000)
+        verify(editor.canToggleMode)
+        verify(mode.enabled)
+        editor.busy = true
+        verify(!editor.canToggleMode)
+        verify(!mode.enabled)
+        editor.toggleMode()
+        verify(!editor.rawMode, "the toggle does nothing while files are added")
+        editor.busy = false
+        editor.toggleMode()
+        verify(editor.rawMode)
+        editor.busy = true
+        editor.toggleMode()
+        verify(editor.rawMode, "raw mode stays while files are added")
+    }
+
+    // Find in raw mode searches the Markdown source; matches outside a window do not apply there.
+    function test_findInRawMode() {
+        editor.text = "Alpha **beta**\n\nGamma alpha"
+        editor.toggleMode()
+        verify(editor.rawMode)
+        const bar = editor.findBar
+        compare(bar.outside, null)
+        compare(bar.area, editor.textArea)
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        verify(bar.opened)
+        tryCompare(bar.field, "activeFocus", true)
+        typeText("**beta")
+        compare(bar.matches.length, 1, "Find matches the Markdown syntax")
+        compare(editor.textArea.selectedText, "**beta")
+        compare(editor.textArea.selectionStart, "Alpha ".length)
+        keyClick(Qt.Key_Escape)
+        verify(!bar.opened)
+        compare(editor.text, "Alpha **beta**\n\nGamma alpha")
+    }
+
+    // A file dropped on raw Markdown goes in as its link on a line of its own at the drop position:
+    // ![title](:/id) for an image or a video, [title](:/id) for other files. The position follows
+    // text typed while the file is stored.
+    function test_rawModeInsertsAttachmentLinks() {
+        editor.text = "Alpha beta\nGamma"
+        editor.toggleMode()
+        const area = editor.textArea
+        const image = editor.reserveInsertion(area.text.indexOf("beta"))
+        const file = editor.reserveInsertion(area.text.length)
+        const first = editor.reserveInsertion(area.text.indexOf("Gamma"))
+        area.insert(0, "New ")
+        verify(editor.insertResource(image, {id: imageId, title: "whiteboard.png", mime: "image/png"}, whiteboard))
+        compare(editor.text, "New Alpha \n![whiteboard.png](:/" + imageId + ")\nbeta\nGamma")
+        compare(area.cursorPosition, area.text.indexOf("\nbeta"), "the caret goes after the link")
+        verify(editor.insertResource(file, {id: "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3", title: "warranty.pdf", mime: "application/pdf"}, ""))
+        verify(editor.insertResource(first, {id: video.slice(2), title: "tour.webm", mime: "video/webm"}, ""))
+        compare(editor.text, "New Alpha \n![whiteboard.png](:/" + imageId + ")\nbeta\n![tour.webm](" + video
+                + ")\nGamma\n[warranty.pdf](:/c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3)")
+        // A switch ends the reservations of raw mode.
+        const stale = editor.reserveInsertion(0)
+        editor.toggleMode()
+        verify(!editor.insertResource(stale, {id: imageId, title: "x", mime: "image/png"}, ""))
+    }
+
+    // Issue #44: how long a body of more than 1 MB takes to open, to switch in each direction and to
+    // take one key in raw mode. The numbers go to the log; ctest prints them with --output-on-failure
+    // or -V.
+    function test_rawModeLatencyOnALargeBody() {
+        const table = "| Name | Value | Note |\n| - | -: | :-: |\n" + Array.from({length: 20}, (_, row) => "| row " + row + " | " + row * 3 + " | `x` |").join("\n")
+        const parts = []
+        for (let length = 0; length < 1024 * 1024; length += parts[parts.length - 1].length + parts[parts.length - 2].length + 4)
+            parts.push(longFiller(16 * 1024), table)
+        const body = parts.join("\n\n")
+        verify(body.length >= 1024 * 1024)
+
+        let start = Date.now()
+        editor.text = body
+        tryCompare(editor, "loading", false, 60000)
+        const open = Date.now() - start
+        verify(editor.windowed)
+        verify(editor.findBar.outside !== null, "a windowed body finds matches outside the window")
+
+        start = Date.now()
+        editor.toggleMode()
+        wait(0)
+        const toRaw = Date.now() - start
+        verify(editor.rawMode)
+        compare(editor.findBar.outside, null, "raw mode shows the whole body, so nothing is outside")
+        compare(editor.text, body)
+
+        editor.textArea.cursorPosition = 0
+        start = Date.now()
+        keyClick("x")
+        const key = Date.now() - start
+        compare(editor.text, "x" + body)
+
+        start = Date.now()
+        editor.toggleMode()
+        tryCompare(editor, "loading", false, 60000)
+        const toRich = Date.now() - start
+        verify(!editor.rawMode)
+        compare(editor.text, "x" + body)
+
+        console.log("Raw mode latency (ms) for a body of " + body.length + " characters: open " + open
+                    + ", rich to raw " + toRaw + ", one key in raw " + key + ", raw to rich " + toRich)
+    }
+
     function test_loneThematicBreaksShowTheirSource_data() {
         return ["---", "***", "___", "- - -", " *  *  * ", "-----"].map(rule => ({tag: rule, rule: rule}))
     }
@@ -179,6 +588,7 @@ TestCase {
         tryCompare(editor, "text", body, 5000, "a document whose text is unchanged writes the body unchanged")
         touch(editor.textArea.length)
         tryCompare(editor, "text", body)
+        rawRoundTrips(body, 1)
     }
 
     // JOPL-0212: an edit of a long body writes again only what it changed, and Undo takes it back.
@@ -340,6 +750,7 @@ TestCase {
         compare(document.charactersAfter, 0)
         touch(editor.textArea.length)
         tryCompare(editor, "text", body, 5000)
+        rawRoundTrips(body, 1)
     }
 
     // JOPL-0216: scrolling can take the caret's text out of the window. The next key acts at the caret,

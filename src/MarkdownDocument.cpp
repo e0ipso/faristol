@@ -1,6 +1,7 @@
 #include "MarkdownDocument.h"
 #include "MarkdownCodeHighlighter.h"
 #include "MarkdownImport.h"
+#include "MarkdownSourceText.h"
 #include "MarkdownStyle.h"
 #include "MarkdownWriter.h"
 #include <QCoreApplication>
@@ -949,7 +950,13 @@ void MarkdownDocument::setMarkdown(const QString &markdown)
     if (m_markdown == markdown)
         return;
     m_markdown = markdown;
-    load();
+    if (m_sourceMode) {
+        // The formatted document loads the new body when source mode ends.
+        m_sourceStale = true;
+        fillSource();
+    } else {
+        load();
+    }
     Q_EMIT markdownChanged();
     Q_EMIT differsFromSavedChanged();
 }
@@ -1446,6 +1453,12 @@ QVariantMap MarkdownDocument::toggleCodeBlock(int start, int end)
 
 int MarkdownDocument::reserveInsertion(int position)
 {
+    if (QTextDocument *source = m_sourceMode ? plainSource() : nullptr) {
+        QTextCursor cursor(source);
+        cursor.setPosition(std::clamp(position, 0, source->characterCount() - 1));
+        m_sourceInsertions.insert(++m_lastInsertion, cursor);
+        return m_lastInsertion;
+    }
     QTextDocument *target = editableDocument();
     if (!target)
         return 0;
@@ -1458,6 +1471,7 @@ int MarkdownDocument::reserveInsertion(int position)
 void MarkdownDocument::releaseInsertion(int reservation)
 {
     m_insertions.remove(reservation);
+    m_sourceInsertions.remove(reservation);
 }
 
 // Where an attachment in a paragraph of its own goes: at the position, or after the code block,
@@ -1482,6 +1496,8 @@ QTextCursor MarkdownDocument::blockInsertionPoint(QTextCursor cursor) const
 
 QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap &resource, const QUrl &image)
 {
+    if (m_sourceInsertions.contains(reservation))
+        return insertSourceResource(m_sourceInsertions.take(reservation), resource);
     QTextDocument *target = document();
     if (!target || !m_insertions.contains(reservation))
         return {};
@@ -1526,6 +1542,25 @@ QVariantMap MarkdownDocument::insertResource(int reservation, const QVariantMap 
     }
     cursor.endEditBlock();
     return selection(cursor.position(), cursor.position());
+}
+
+// In source mode, an attachment goes in as the Markdown that the formatted document saves for it,
+// ![title](:/id) for an image or a video and [title](:/id) for any other file, on a line of its own.
+QVariantMap MarkdownDocument::insertSourceResource(QTextCursor cursor, const QVariantMap &resource)
+{
+    const auto href = u":/"_s + resource.value(u"id"_s).toString();
+    const auto mime = resource.value(u"mime"_s).toString();
+    const auto label = attachmentLabel(resource.value(u"title"_s).toString());
+    const bool media = mime.startsWith(u"image/"_s) || mime.startsWith(u"video/"_s);
+    const auto link = (media ? u"!["_s : u"["_s) + (label.isEmpty() && !media ? href : label) + u"]("_s + href + u')';
+    const QTextBlock block = cursor.block();
+    const bool before = cursor.position() > block.position();
+    const bool after = cursor.position() < block.position() + block.length() - 1;
+    cursor.beginEditBlock();
+    cursor.insertText((before ? u"\n"_s : QString()) + link + (after ? u"\n"_s : QString()));
+    cursor.endEditBlock();
+    const int end = cursor.position() - (after ? 1 : 0);
+    return selection(end, end);
 }
 
 bool MarkdownDocument::showResourceImage(const QString &id, const QUrl &source)
@@ -1927,7 +1962,9 @@ void MarkdownDocument::scheduleUpdate()
 
 void MarkdownDocument::update()
 {
-    if (m_loading || m_replaying)
+    // In source mode the formatted document is hidden and can be stale: a restyle of it, such as
+    // when the editor is disabled, must not write its Markdown over the source edits.
+    if (m_loading || m_replaying || m_sourceMode)
         return;
     const QString next = serialize();
     if (next == m_markdown)
@@ -2118,6 +2155,102 @@ int MarkdownDocument::charactersBefore() const
 int MarkdownDocument::charactersAfter() const
 {
     return int(m_window.sizeAfter());
+}
+
+QQuickTextDocument *MarkdownDocument::sourceDocument() const
+{
+    return m_sourceDocument;
+}
+
+void MarkdownDocument::setSourceDocument(QQuickTextDocument *sourceDocument)
+{
+    if (m_sourceDocument == sourceDocument)
+        return;
+    if (QTextDocument *previous = plainSource())
+        previous->disconnect(this);
+    m_sourceInsertions.clear();
+    m_sourceDocument = sourceDocument;
+    if (QTextDocument *current = plainSource())
+        connect(current, &QTextDocument::contentsChange, this, &MarkdownDocument::takeSourceEdit);
+    if (m_sourceMode)
+        fillSource();
+    Q_EMIT sourceDocumentChanged();
+}
+
+bool MarkdownDocument::sourceMode() const
+{
+    return m_sourceMode;
+}
+
+void MarkdownDocument::setSourceMode(bool on)
+{
+    if (m_sourceMode == on)
+        return;
+    // An edit of the formatted document that a long body writes on the next turn writes now,
+    // before source mode stops its writes.
+    if (on && m_updatePending)
+        update();
+    m_sourceMode = on;
+    if (on) {
+        m_sourceStale = false;
+        fillSource();
+    } else {
+        // A new body has no place for the attachments that a drop on the source reserved.
+        m_sourceInsertions.clear();
+        if (m_sourceStale) {
+            load();
+        } else if (QTextDocument *target = editableDocument()) {
+            // Undo starts again in each mode, as after a load.
+            target->setUndoRedoEnabled(false);
+            target->setUndoRedoEnabled(true);
+        }
+        m_sourceStale = false;
+    }
+    Q_EMIT sourceModeChanged();
+}
+
+QTextDocument *MarkdownDocument::plainSource() const
+{
+    return m_sourceDocument ? m_sourceDocument->textDocument() : nullptr;
+}
+
+// Shows the body in the source document, with no undo history: Undo stays in one mode.
+void MarkdownDocument::fillSource()
+{
+    m_sourceInsertions.clear();
+    QTextDocument *source = plainSource();
+    if (!source)
+        return;
+    const QScopedValueRollback filling(m_fillingSource, true);
+    source->setUndoRedoEnabled(false);
+    source->setPlainText(m_markdown);
+    source->setUndoRedoEnabled(true);
+    source->setModified(false);
+}
+
+// An edit of the source document sets the body. Only the text that the edit replaced changes: the
+// rest keeps the bytes that the plain text cannot show, such as CRLF and no-break spaces.
+void MarkdownDocument::takeSourceEdit(int position, int removed, int added)
+{
+    QTextDocument *source = plainSource();
+    if (m_fillingSource || !m_sourceMode || !source)
+        return;
+    // A change can count the document's last paragraph separator, which the text does not have.
+    const int excess = std::max(0, position + added - (source->characterCount() - 1));
+    added -= excess;
+    removed = std::max(0, removed - excess);
+    // The inserted text as typed: unlike toPlainText(), the selection keeps no-break spaces.
+    QTextCursor change(source);
+    change.setPosition(position);
+    change.setPosition(position + added, QTextCursor::KeepAnchor);
+    const QString inserted = change.selectedText().replace(QChar::ParagraphSeparator, u'\n');
+    QString markdown = MarkdownSourceText::replaceShown(m_markdown, position, removed, inserted);
+    if (markdown == m_markdown)
+        return;
+    m_markdown = std::move(markdown);
+    m_sourceStale = true;
+    Q_EMIT markdownChanged();
+    Q_EMIT differsFromSavedChanged();
 }
 
 // Links each segment of the window to the one after it in the body, so the window's Markdown keeps the

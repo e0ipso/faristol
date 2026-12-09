@@ -231,6 +231,12 @@ C.ApplicationWindow {
     Settings { id: shelfPrefs; category: "Shelf" }
     // Notebook sidebar preferences, read and written explicitly like connectionPrefs.
     Settings { id: layoutPrefs; category: "Layout" }
+    // The editor's last mode (issue #44), read and written explicitly like connectionPrefs. It is not
+    // one of appPreferences, so Restore defaults keeps it.
+    Settings { id: editorPrefs; category: "Editor" }
+    function storedEditorMode() {
+        return editorPrefs.value("mode", "rich") === "raw" ? "raw" : "rich"
+    }
     // The user's choice to show the sidebar beside a note. The shelf of a notebook with child
     // notebooks always shows it; the choice applies to the reader and the editor.
     property bool sidebarPreferred: true
@@ -1628,6 +1634,8 @@ C.ApplicationWindow {
         if(pending||!book||!canSaveNotes||(!isNew&&!canEdit))return
         longDraftShow.stop()
         openingNote=null
+        // The mode goes first, so a body that opens as raw Markdown does not load as formatted text.
+        bodyInput.mode=storedEditorMode()
         creating=isNew; attachments=[]; titleInput.text=isNew?"":current.title; bodyInput.text=isNew?"":current.body
         draftTitleBaseline=titleInput.text
         draftBodyBaseline=bodyInput.text
@@ -4811,7 +4819,7 @@ C.ApplicationWindow {
                         id:draftTools
                         objectName:"draftTools"
                         Layout.fillWidth:true;spacing:K.Units.mediumSpacing
-                        Caption {id:bodyCaption;text:qsTr("Note text");Layout.alignment:Qt.AlignTop|Qt.AlignLeft;Layout.topMargin:Math.max(0,(formatBar.rowHeight-implicitHeight)/2)}
+                        Caption {id:bodyCaption;text:bodyInput.rawMode ? qsTr("Markdown source") : qsTr("Note text");Layout.alignment:Qt.AlignTop|Qt.AlignLeft;Layout.topMargin:Math.max(0,(formatBar.rowHeight-implicitHeight)/2)}
                         MarkdownFormatBar {
                             id:formatBar;objectName:"formatBar"
                             Layout.fillWidth:true
@@ -4825,6 +4833,9 @@ C.ApplicationWindow {
                     // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).
                     MarkdownEditor {
                         id:bodyInput;objectName:"draftBody";enabled:draftColumn.draftEnabled;hideIcons:win.refreshingIcons
+                        // A switch would lose the links of files that are still being added.
+                        busy:win.attaching
+                        onModeToggled:editorPrefs.setValue("mode", bodyInput.mode)
                         Layout.fillWidth:true;Layout.fillHeight:true
                         font:win.font
                         // Align the text with the column, as in the reader; the padding holds the focus frame.

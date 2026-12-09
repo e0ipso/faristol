@@ -24,7 +24,7 @@ To put a note in another notebook, choose **Move…** next to **Move to Trash**,
 
 ## Write it. See it in full colour.
 
-Press **F2** and edit the note where you read it. Format a heading, make a list, or add a link with the toolbar. **Ctrl+S** saves your work as Markdown in Joplin.
+Press **F2** and edit the note where you read it. Format a heading, make a list, or add a link with the toolbar. Press **Ctrl+Shift+M** to edit the Markdown source instead. **Ctrl+S** saves your work as Markdown in Joplin.
 
 [![Studio notes in the visual editor with an italic blockquote and a CSS code block with a blue left edge. Beside it, the dark reader shows Chromatic study.](docs/media/faristol-editor-reader.webp)](docs/media/faristol-editor-reader.webp)
 
