@@ -704,6 +704,24 @@ TestCase {
         editor.savedText = ""
     }
 
+    // The scroll bar of a long body stays off for a short body and in raw mode. The KDE style shows a
+    // scroll bar from its size and policy, whatever its `visible` binding says, and that bar covered
+    // the bar of the view: a drag moved it and did not scroll the text.
+    function test_noteBarIsOffUnlessWindowed() {
+        const bar = findChild(editor, "markdownEditorNoteBar")
+        let body = ""
+        for (let line = 0; line < 400; ++line)
+            body += "Line " + line + " of a body that is longer than the view.\n\n"
+        editor.text = body
+        tryCompare(editor, "loading", false, 30000)
+        verify(!editor.windowed)
+        verify(bar.size < 1, "the size alone would show the bar in the KDE style")
+        compare(bar.policy, C.ScrollBar.AlwaysOff, "a short body scrolls with the bar of its view")
+        editor.toggleMode()
+        verify(editor.rawMode)
+        compare(bar.policy, C.ScrollBar.AlwaysOff, "raw mode scrolls with the bar of its view")
+    }
+
     // JOPL-0216: a long body is edited in a window of chunks near the view. The window follows the
     // view, Ctrl+Home and Ctrl+End go to the ends of the body, and the text outside the window saves
     // byte for byte.
@@ -720,6 +738,7 @@ TestCase {
         verify(!shown().includes("Last words"))
         const bar = findChild(editor, "markdownEditorNoteBar")
         tryVerify(() => editor.charHeight > 0 && bar.size < 0.25, 5000, "the scroll bar spans the whole body")
+        compare(bar.policy, C.ScrollBar.AsNeeded, "a long body scrolls with the bar of the whole body")
 
         // Scrolling to the end of the window moves the window on, and the text in view stays.
         const flickable = editor.textArea.parent.parent as Flickable

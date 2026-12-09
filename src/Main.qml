@@ -24,6 +24,11 @@ C.ApplicationWindow {
     readonly property real textHeight: desktopMetrics.height
     FontMetrics {id:desktopMetrics;font:win.font}
     property bool refreshingIcons: false
+    // The sidebar and the toolbar take a little of the system accent over the window color, so
+    // the app frame stands apart from the note. Qt gives the Highlight color when the platform
+    // sets no accent; the slate only covers a transparent accent.
+    readonly property color chromeAccent: palette.accent.a > 0 ? palette.accent : "#4a6b82"
+    readonly property color chromeColor: Qt.tint(K.Theme.backgroundColor, Qt.alpha(chromeAccent, 0.08))
 
     function themedIcon(name: string): string {
         return refreshingIcons ? "" : name
@@ -3815,6 +3820,21 @@ C.ApplicationWindow {
     // Page titles and section labels, reachable with screen-reader heading navigation.
     component Heading: Txt {Accessible.role:Accessible.Heading;Accessible.name:text}
     component BigTitle: Heading {font.family:"serif";font.pixelSize:Math.round(win.textHeight*3.4);font.weight:Font.Normal}
+    // A static paper grain over the tinted frame. Its flecks are at most 6/255 opaque.
+    component ChromeGrain: Image {
+        anchors.fill:parent
+        source:"textures/paper-grain.png"
+        fillMode:Image.Tile
+        smooth:false
+        Accessible.ignored:true
+    }
+    // The toolbar's background, from the window's top edge to the rule under the toolbar.
+    Rectangle {
+        objectName:"toolbarSurface"
+        width:parent.width;height:toolbarRule.y
+        color:win.chromeColor
+        ChromeGrain {}
+    }
     ColumnLayout {
         anchors.fill:parent;spacing:0
         GridLayout {
@@ -4027,7 +4047,7 @@ C.ApplicationWindow {
                 }
             }
         }
-        Rule {}
+        Rule {id:toolbarRule}
         Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive&&!win.firstRun;text:win.problem;Layout.fillWidth:true
             actions: [
                 K.Action {
@@ -4128,7 +4148,9 @@ C.ApplicationWindow {
                     height:parent.height
                     K.Theme.colorSet:K.Theme.Window
                     K.Theme.inherit:false
-                    color:K.Theme.backgroundColor
+                    color:win.chromeColor
+                    // First, so the sections, rows, focus rings and dividers paint over it.
+                    ChromeGrain {}
                     C.SplitView {
                         id:sidebarSections
                         objectName:"notebookSidebarSections"

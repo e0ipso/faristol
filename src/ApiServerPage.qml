@@ -14,9 +14,7 @@ C.Page {
     property string address: "127.0.0.1"
     property var addresses: []
     property var clients: []
-    property string clientId: ""
     property string actionMessage: ""
-    readonly property var client: clients.find(entry => entry.id === clientId)
     readonly property real cardWidth: Math.max(0, scroll.availableWidth - 2 * K.Units.largeSpacing)
 
     padding: 0
@@ -26,8 +24,20 @@ C.Page {
 
     function reloadClients() {
         clients = host ? host.registeredClients() : []
-        if (!client)
-            clientId = clients[0]?.id ?? ""
+    }
+
+    function grantSummary(grant) {
+        if (!grant)
+            return qsTr("No access to the selected library")
+        const row = (host?.notebooks ?? []).find(entry => entry.value === grant.root)
+        const scope = grant.root ? qsTr("Notebook subtree %1").arg(row ? row.path : grant.root) : qsTr("All notebooks")
+        const permissions = [qsTr("Read")]
+        if (grant.notesWrite)
+            permissions.push(qsTr("Write notes"))
+        if (grant.notebooksWrite)
+            permissions.push(qsTr("Manage notebooks"))
+        // The path can hold "%1", so no arg() call runs after the path is in.
+        return [scope, permissions.join(qsTr(", "))].join("\n")
     }
 
     function prepare() {
@@ -49,7 +59,6 @@ C.Page {
     }
 
     function showSecret(registration) {
-        clientId = registration.id
         generatedId.text = registration.id
         generatedSecret.text = registration.secret
         secretDialog.open()
@@ -191,6 +200,31 @@ C.Page {
                         }
                     }
                     Controls {
+                        C.CheckBox {
+                            id: startAtLaunch
+                            objectName: "apiStartAtLaunch"
+                            text: qsTr("Start the API server when Faristol opens")
+                            enabled: page.host?.listenerStored ?? false
+                            checked: page.host?.startAtLaunch ?? false
+                            Accessible.description: startAtLaunchDetails.text
+                            onToggled: {
+                                page.actionMessage = ""
+                                page.host.startAtLaunch = checked
+                                checked = Qt.binding(() => page.host?.startAtLaunch ?? false)
+                            }
+                        }
+                    }
+                    Details {
+                        id: startAtLaunchDetails
+                        objectName: "apiStartAtLaunchDetails"
+                        text: !page.host?.listenerStored ? qsTr("Start the API server once to choose this.")
+                            : page.host.storedPort === 0
+                            ? qsTr("Uses %1 on an available port and the library %2, from the last successful start.")
+                                .arg(page.host.storedAddress).arg(page.host.storedLibrary)
+                            : qsTr("Uses %1:%2 and the library %3, from the last successful start.")
+                                .arg(page.host.storedAddress).arg(page.host.storedPort).arg(page.host.storedLibrary)
+                    }
+                    Controls {
                         C.Button {
                             objectName: "apiExportConnection"
                             text: qsTr("Export connection settings…")
@@ -266,66 +300,50 @@ C.Page {
                         visible: page.clients.length === 0
                         text: qsTr("No registered clients")
                     }
-                    Controls {
-                        visible: page.clients.length > 0
-                        C.ComboBox {
-                            id: clientBox
-                            objectName: "apiClient"
+                    Repeater {
+                        model: page.clients
+                        ColumnLayout {
+                            id: clientRow
+                            required property var modelData
+                            required property int index
                             Layout.fillWidth: true
-                            model: page.clients.map(entry => ({id: entry.id, label: qsTr("%1 (%2)").arg(entry.name).arg(entry.id)}))
-                            textRole: "label"
-                            valueRole: "id"
-                            currentIndex: page.clients.findIndex(entry => entry.id === page.clientId)
-                            Accessible.name: qsTr("Registered client")
-                            onActivated: {
-                                page.actionMessage = ""
-                                page.clientId = currentValue
-                                currentIndex = Qt.binding(() => page.clients.findIndex(entry => entry.id === page.clientId))
+                            spacing: 0
+                            FormCard.FormDelegateSeparator { visible: clientRow.index > 0 }
+                            Details {
+                                objectName: "apiClientGrant"
+                                Layout.fillWidth: true
+                                // A name can hold "%2", so arg() does not run after the name is in.
+                                text: qsTr("%1 (%2)").replace("%2", () => clientRow.modelData.id).replace("%1", () => clientRow.modelData.name)
+                                description: page.grantSummary(clientRow.modelData.grant)
+                            }
+                            Controls {
+                                Layout.fillWidth: true
+                                C.Button {
+                                    objectName: "apiEditGrant"
+                                    text: qsTr("Edit grants…")
+                                    icon.name: "document-edit"
+                                    Accessible.name: qsTr("Edit grants for %1").arg(clientRow.modelData.name)
+                                    enabled: !!page.host?.selectedLibrary
+                                    onClicked: grantDialog.showFor(clientRow.modelData)
+                                }
+                                C.Button {
+                                    objectName: "apiRotateClient"
+                                    text: qsTr("Rotate secret…")
+                                    icon.name: "view-refresh"
+                                    Accessible.name: qsTr("Rotate secret for %1").arg(clientRow.modelData.name)
+                                    onClicked: clientAction.showFor(clientRow.modelData, true)
+                                }
+                                C.Button {
+                                    objectName: "apiRevokeClient"
+                                    text: qsTr("Revoke…")
+                                    icon.name: "edit-delete"
+                                    Accessible.name: qsTr("Revoke %1").arg(clientRow.modelData.name)
+                                    onClicked: clientAction.showFor(clientRow.modelData, false)
+                                }
                             }
                         }
                     }
-                    Details {
-                        objectName: "apiClientGrant"
-                        visible: !!page.client
-                        text: qsTr("Library access")
-                        description: {
-                            const grant = page.client?.grant
-                            if (!grant)
-                                return qsTr("No access to the selected library")
-                            const row = (page.host?.notebooks ?? []).find(entry => entry.value === grant.root)
-                            const scope = grant.root ? qsTr("Notebook subtree %1").arg(row ? row.path : grant.root) : qsTr("All notebooks")
-                            const permissions = [qsTr("Read")]
-                            if (grant.notesWrite)
-                                permissions.push(qsTr("Write notes"))
-                            if (grant.notebooksWrite)
-                                permissions.push(qsTr("Manage notebooks"))
-                            // The path can hold "%1", so no arg() call runs after the path is in.
-                            return [scope, permissions.join(qsTr(", "))].join("\n")
-                        }
-                    }
-                    Controls {
-                        visible: !!page.client
-                        C.Button {
-                            objectName: "apiEditGrant"
-                            text: qsTr("Edit grants…")
-                            icon.name: "document-edit"
-                            enabled: !!page.host?.selectedLibrary
-                            onClicked: grantDialog.showFor(page.client)
-                        }
-                        C.Button {
-                            objectName: "apiRotateClient"
-                            text: qsTr("Rotate secret…")
-                            icon.name: "view-refresh"
-                            onClicked: clientAction.showFor(page.client, true)
-                        }
-                        C.Button {
-                            objectName: "apiRevokeClient"
-                            text: qsTr("Revoke…")
-                            icon.name: "edit-delete"
-                            Accessible.name: qsTr("Revoke client")
-                            onClicked: clientAction.showFor(page.client, false)
-                        }
-                    }
+                    FormCard.FormDelegateSeparator { visible: page.clients.length > 0 }
                     Controls {
                         C.Button {
                             objectName: "apiCreateClient"
@@ -502,7 +520,7 @@ C.Page {
         anchors.centerIn: parent
         width: Math.min(page.width, 27 * K.Units.gridUnit)
         property string clientId: ""
-        property string clientName: ""
+            property string clientName: ""
         property bool rotating: false
         title: rotating ? qsTr("Rotate client secret?") : qsTr("Revoke client?")
         standardButtons: C.Dialog.Yes | C.Dialog.Cancel

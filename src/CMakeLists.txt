@@ -198,6 +198,9 @@ qt_add_qml_module(faristol
         NotebookScopePicker.qml
         NotebookTreeRows.js
         StartupProgress.qml
+    # tools/paper-grain.py writes the tile.
+    RESOURCES
+        textures/paper-grain.png
 )
 
 # Without a freedesktop icon theme (macOS), the app carries the Breeze icons that it shows, as the

@@ -56,7 +56,7 @@ shellcheck -x -P SCRIPTDIR docs/tools/design-capture/capture.sh packaging/ci/che
     packaging/macos/*.sh tools/test-check-workflows.sh tools/test-commitlint.sh
 PYTHONPYCACHEPREFIX=$(mktemp -d) python3 -m py_compile docs/tools/design-capture/fixture.py \
     docs/tools/design-capture/references.py docs/tools/design-capture/resize.py \
-    docs/tools/orca-check/atspi.py tools/check-workflows.py skills/faristol-api/scripts/faristol.py \
+    docs/tools/orca-check/atspi.py tools/check-workflows.py tools/paper-grain.py skills/faristol-api/scripts/faristol.py \
     tests/faristol_skill_client_test.py
 end
 

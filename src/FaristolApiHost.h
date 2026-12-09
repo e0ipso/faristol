@@ -18,6 +18,12 @@ class FaristolApiHost final : public QObject
     // The listener of the last successful start, which the next launch uses (issue #41).
     Q_PROPERTY(QString storedAddress READ storedAddress NOTIFY statusChanged)
     Q_PROPERTY(int storedPort READ storedPort NOTIFY statusChanged)
+    // The library of the last successful start, or empty.
+    Q_PROPERTY(QString storedLibrary READ storedLibrary NOTIFY statusChanged)
+    // True after a successful start stored a listener.
+    Q_PROPERTY(bool listenerStored READ listenerStored NOTIFY statusChanged)
+    // Whether the next launch starts the stored listener for the stored library (issue #60).
+    Q_PROPERTY(bool startAtLaunch READ startAtLaunch WRITE setStartAtLaunch NOTIFY statusChanged)
     Q_PROPERTY(bool mcpEnabled READ mcpEnabled WRITE setMcpEnabled NOTIFY statusChanged)
     Q_PROPERTY(QUrl mcpUrl READ mcpUrl NOTIFY statusChanged)
     Q_PROPERTY(bool mcpConsentPending READ mcpConsentPending NOTIFY mcpConsentChanged)
@@ -43,6 +49,11 @@ public:
     // The stored listener address and port, or 127.0.0.1 and 8443 when none is stored.
     QString storedAddress() const;
     int storedPort() const;
+    QString storedLibrary() const;
+    bool listenerStored() const;
+    // False while no listener is stored. Enabling it then is refused with an errorString.
+    bool startAtLaunch() const;
+    void setStartAtLaunch(bool enabled);
     bool mcpEnabled() const;
     void setMcpEnabled(bool enabled);
     QUrl mcpUrl() const;
@@ -62,7 +73,7 @@ public:
     // successful start stored, or with start()'s defaults. The status icon's Start uses it
     // (issues #40 and #41).
     Q_INVOKABLE bool startWithLastSettings();
-    // The user's stop. The next launch does not start the server (issue #41).
+    // Stops the server for this session. The start-at-launch setting does not change (issue #60).
     Q_INVOKABLE void stop();
     Q_INVOKABLE bool copyMcpUrl() const;
     // Decides a public-client consent with the chosen notebook. An empty ID denies. A registered
@@ -82,8 +93,7 @@ public:
     void recordMutation(const FaristolApiMutation &mutation);
 
 public Q_SLOTS:
-    // Stops the server when the application quits. The stored settings do not change, so the
-    // next launch starts the server again (issue #41).
+    // Stops the server when the application quits. The stored settings do not change (issue #41).
     void stopForQuit();
 
 Q_SIGNALS:
@@ -97,6 +107,7 @@ Q_SIGNALS:
 private:
     using Grant = FaristolClientCredentials::Grant;
 
+    static QString libraryName(const QByteArray &identity);
     QByteArray activeLibraryIdentity() const;
     bool librarySelected() const;
     void checkLibrary();

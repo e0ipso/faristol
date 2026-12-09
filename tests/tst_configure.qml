@@ -440,6 +440,41 @@ TestCase {
         verify(!host.running)
     }
 
+    // Start at launch is off and unavailable until a start stores a listener. The user's Stop does
+    // not change it (issue #60).
+    function test_apiStartAtLaunchToggle() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const folder = apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        const page = openApiServerPage(host, folder)
+        const toggle = apiControl(page, "apiStartAtLaunch")
+        const details = apiControl(page, "apiStartAtLaunchDetails")
+        verify(!toggle.enabled)
+        verify(!toggle.checked)
+        compare(details.text, "Start the API server once to choose this.")
+        compare(toggle.Accessible.description, details.text)
+
+        pressApiButton(page, "apiStartStop")
+        tryCompare(host, "running", true)
+        verify(toggle.enabled)
+        verify(!toggle.checked)
+        compare(details.text, "Uses 127.0.0.1 on an available port and the library " + folder
+            + ", from the last successful start.")
+
+        pressApiButton(page, "apiStartAtLaunch")
+        verify(toggle.checked)
+        verify(host.startAtLaunch)
+
+        pressApiButton(page, "apiStartStop")
+        tryCompare(host, "running", false)
+        verify(toggle.checked)
+        verify(host.startAtLaunch)
+
+        pressApiButton(page, "apiStartAtLaunch")
+        verify(!toggle.checked)
+        verify(!host.startAtLaunch)
+    }
+
     // A configured address that is not loopback clears listeningOnLoopback. 192.0.2.1 is a
     // documentation address (RFC 5737), so the listener cannot bind it and nothing is exposed.
     function test_apiNonLoopbackAddressIsNotLoopback() {
@@ -601,9 +636,9 @@ TestCase {
         credentials.close()
         tryCompare(credentials, "opened", false)
         compare(page.clients[0].grant, {root: ids.faristol, notesWrite: false, notebooksWrite: false})
-        const summary = apiControl(page, "apiClientGrant")
-        verify(summary.description.includes("Notebook subtree Work  \u203a  Projects  \u203a  Faristol"),
-               summary.description)
+        // The rows rebuild when the clients reload, so read the summary again after each change.
+        const summary = () => apiControl(page, "apiClientGrant").description
+        verify(summary().includes("Notebook subtree Work  \u203a  Projects  \u203a  Faristol"), summary())
 
         // Editing reveals the stored notebook and pins "All notebooks" first.
         pressApiButton(page, "apiEditGrant")
@@ -627,7 +662,7 @@ TestCase {
         tryVerify(() => Object.values(ids).every(id => picker.isCovered(id)), 5000, "All covers every notebook")
         grant.accept()
         compare(page.clients[0].grant, {root: "", notesWrite: false, notebooksWrite: false})
-        verify(summary.description.startsWith("All notebooks"), summary.description)
+        verify(summary().startsWith("All notebooks"), summary())
 
         // The orphan sits at the top level and can be stored.
         pressApiButton(page, "apiEditGrant")
@@ -642,7 +677,7 @@ TestCase {
         grant.accept()
         compare(page.clients[0].grant, {root: ids.lost, notesWrite: false, notebooksWrite: false})
         // A "%1" in the title stays as it is in the summary.
-        compare(summary.description, "Notebook subtree Lost %1\nRead")
+        compare(summary(), "Notebook subtree Lost %1\nRead")
     }
 
     // GitHub issue #20: a new client can get a library-wide grant in one step. The Create dialog
@@ -681,6 +716,36 @@ TestCase {
         compare(page.clients.length, 1)
         compare(page.clients[0].grant, {root: "", notesWrite: false, notebooksWrite: true})
         verify(apiControl(page, "apiClientGrant").description.startsWith("All notebooks"))
+    }
+
+    // Every registered client has its own row, and each row's actions act on that client only.
+    function test_apiClientsListedAsRows() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const page = openApiServerPage(host, apiNotebooks([{id: "88888888888888888888888888888888", title: "Inbox"}]))
+        verify(host.createClient("First agent", "").secret)
+        verify(host.createClient("Agent %2", "", true).secret)
+        tryCompare(page.clients, "length", 2)
+
+        const row = name => findVisibleItem(page, item => item.objectName === "apiClientGrant" && item.text.startsWith(name))
+        const second = page.clients.find(entry => entry.name === "Agent %2")
+        verify(row("First agent"))
+        compare(row("Agent %2").text, "Agent %2 (" + second.id + ")")
+        compare(row("Agent %2").description, "All notebooks\nRead, Write notes")
+
+        const revoke = findVisibleItem(page, item => item.objectName === "apiRevokeClient"
+                                       && item.Accessible.name === "Revoke Agent %2")
+        verify(revoke)
+        revoke.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(revoke, "activeFocus", true)
+        keyClick(Qt.Key_Space)
+        const clientAction = apiControl(page, "apiClientAction")
+        tryCompare(clientAction, "opened", true)
+        compare(clientAction.clientId, second.id)
+        clientAction.accept()
+        tryCompare(page.clients, "length", 1)
+        compare(page.clients[0].name, "First agent")
+        verify(!row("Agent %2"))
     }
 
     function test_portEditIsStored() {

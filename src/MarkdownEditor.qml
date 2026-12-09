@@ -620,7 +620,12 @@ FocusScope {
         objectName: "markdownEditorNoteBar"
         readonly property Flickable flickable: scroll.contentItem as Flickable
         readonly property real total: noteBar.flickable ? editor.heightBefore + noteBar.flickable.contentHeight + editor.heightAfter : 0
-        visible: editor.windowed && !editor.rawMode && editor.charHeight > 0
+        readonly property bool shown: editor.windowed && !editor.rawMode && editor.charHeight > 0
+        visible: noteBar.shown
+        // The KDE style sets `visible` itself from the size and the policy, which replaces the binding
+        // above. Without this, a short body or raw mode showed this bar over the scroll bar of the
+        // view, and a drag moved this bar and did not scroll the text.
+        policy: noteBar.shown ? C.ScrollBar.AsNeeded : C.ScrollBar.AlwaysOff
         orientation: Qt.Vertical
         anchors.right: scroll.right
         anchors.top: scroll.top
