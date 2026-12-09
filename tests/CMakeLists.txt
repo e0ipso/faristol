@@ -9,6 +9,12 @@ target_link_libraries(faristol-cover-tests PRIVATE Qt6::Gui Qt6::Test faristol-d
 add_test(NAME faristol.headless-covers COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-cover-tests>")
 
+# The local file of a note and the Markdown export of a note body.
+qt_add_executable(faristol-note-file-tests notefiletest.cpp)
+target_link_libraries(faristol-note-file-tests PRIVATE Qt6::Test faristol-desktop-library)
+add_test(NAME faristol.headless-note-files COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-note-file-tests>")
+
 qt_add_executable(faristol-desktop-trash-tests librarytrashtest.cpp)
 target_link_libraries(faristol-desktop-trash-tests PRIVATE Qt6::HttpServer Qt6::Test faristol-desktop-library)
 add_test(NAME faristol.headless-desktop-trash COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY

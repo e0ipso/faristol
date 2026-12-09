@@ -263,6 +263,14 @@ bool ScratchpadSource::editable(const QVariantMap &note) const
     return note.value(u"parent_id"_s) == notebookId && validResourceId(note.value(u"id"_s).toString()) && note.contains(u"body"_s);
 }
 
+QString ScratchpadSource::noteFilePath(const QString &id) const
+{
+    if (!validResourceId(id) || !privateDirectory())
+        return {};
+    const QFileInfo file(notePath(id));
+    return file.isFile() && !file.isSymLink() ? file.filePath() : QString();
+}
+
 void ScratchpadSource::loadResource(QString id)
 {
     if (validResourceId(id) && privateDirectory()) {

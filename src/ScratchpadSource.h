@@ -22,6 +22,8 @@ public:
     void discardCreateDraft() override;
     QString unconfirmedNote() const override;
     bool editable(const QVariantMap &note) const override;
+    // The note's JSON file in the Scratchpad directory, when `id` is a valid ID and the file exists.
+    QString noteFilePath(const QString &id) const override;
     void loadResource(QString id) override;
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
     void deleteUnlinkedResource(QString id, QString earlierNote) override;

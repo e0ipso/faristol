@@ -145,6 +145,17 @@ public:
     // An image is written to a read-only session copy on its first Open (JOPL-0190). Returns
     // false, and opens nothing, while that resource is not loaded or when no copy can be made.
     Q_INVOKABLE bool openResource(const QString &id);
+    // Whether the note `id` of the open library has a local file now: a sync folder note or a
+    // Scratchpad note. Ask the library that shows the note, which is the Scratchpad library for
+    // Scratchpad notes.
+    Q_INVOKABLE bool noteHasFile(const QString &id) const;
+    // Export as Markdown: writes `body` as UTF-8 to the local file `destination` and replaces
+    // that file only when the write is complete. Returns an error message, or an empty string.
+    Q_INVOKABLE QString exportNoteMarkdown(const QString &body, const QUrl &destination);
+    // A file name for the Markdown export of a note titled `title`: characters that file names
+    // cannot hold become "_", leading and trailing spaces and dots go, and ".md" follows.
+    // An empty result falls back to "Note.md".
+    Q_INVOKABLE static QString markdownFileName(const QString &title);
     // Attach file: stores the local file `file`, a dropped file:// URL, as a new resource of the
     // open library. Emits resourceCreated(requestId, {id, title, mime}) or resourceCreateFailed
     // with the same request ID, never before control returns to the event loop. A library that

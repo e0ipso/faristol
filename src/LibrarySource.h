@@ -102,6 +102,9 @@ public:
     bool matchesTrashStep(const QVariantMap &item, const TrashStep &step) const;
     virtual void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done);
     virtual bool supportsApiWrites() const;
+    // The local file that holds the note `id`, or an empty string. Only a source that keeps each
+    // note in its own local file answers, and only while that file exists.
+    virtual QString noteFilePath(const QString &id) const;
     // The persistent backend identity complements the in-process library generation.
     virtual QByteArray mutationIdentity() const;
     enum class CreateKind {

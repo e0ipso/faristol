@@ -615,6 +615,44 @@ bool Library::openResource(const QString &id)
     return url.isLocalFile() && (activeSource() != scratchSource.get() || QFileInfo::exists(url.toLocalFile())) && QDesktopServices::openUrl(url);
 }
 
+bool Library::noteHasFile(const QString &id) const
+{
+    const auto *source = activeSource();
+    return source && !source->noteFilePath(id).isEmpty();
+}
+
+QString Library::exportNoteMarkdown(const QString &body, const QUrl &destination)
+{
+    if (!destination.isLocalFile())
+        return tr("Choose a local file to export the note to.");
+    const auto path = destination.toLocalFile();
+    const auto data = body.toUtf8();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+        return tr("Could not write %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+    return {};
+}
+
+QString Library::markdownFileName(const QString &title)
+{
+    static const QString invalid = u"/\\:*?\"<>|"_s;
+    QString name;
+    name.reserve(title.size());
+    for (const auto character : title)
+        name.append(character.category() == QChar::Other_Control || invalid.contains(character) ? u'_' : character);
+    qsizetype begin = 0;
+    qsizetype end = name.size();
+    const auto trimmed = [](QChar character) {
+        return character.isSpace() || character == u'.';
+    };
+    while (begin < end && trimmed(name.at(begin)))
+        ++begin;
+    while (end > begin && trimmed(name.at(end - 1)))
+        --end;
+    name = name.mid(begin, end - begin);
+    return (name.isEmpty() ? tr("Note") : name) + u".md"_s;
+}
+
 QVariantMap Library::resource(const QString &id)
 {
     if (!activeSource())
