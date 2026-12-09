@@ -1,3 +1,9 @@
+## [0.15.0](https://github.com/e0ipso/faristol/compare/v0.14.0...v0.15.0) (2026-12-09)
+
+### Features
+
+* start a new library in an empty folder ([#59](https://github.com/e0ipso/faristol/issues/59)) ([17d4fb9](https://github.com/e0ipso/faristol/commit/17d4fb9c3c62157c9ee065fe8e3ab94cc436a4e6)), closes [#54](https://github.com/e0ipso/faristol/issues/54)
+
 ## [0.14.0](https://github.com/e0ipso/faristol/compare/v0.13.0...v0.14.0) (2026-12-09)
 
 ### Features
