@@ -219,7 +219,7 @@ Item {
             id: modeButton
             objectName: "markdownModeButton"
             text: qsTr("Markdown source")
-            iconName: "text-x-markdown"
+            iconName: "text-markdown"
             shortcut: modeShortcut
             active: bar.editor.rawMode
             enabled: bar.editor.canToggleMode
