@@ -252,6 +252,28 @@ TestCase {
         compare(start.icon.name, "folder-new")
     }
 
+    // When the actions do not fit in one row, for example with a large font or a longer
+    // translation, they stack inside the content column instead of running past it, because the
+    // page never scrolls sideways.
+    function test_actionsStackWhenTheyDoNotFit() {
+        openFirstRunWindow()
+        win.width = win.minimumWidth
+        const names = ["chooseSyncFolder", "startNewLibrary", "connectServiceAction"]
+        const actions = control(names[0]).parent
+        compare(actions.columns, 3)
+        // A longer label, as a translation could have.
+        control("startNewLibrary").text = "Start a new library in an empty folder on this computer…"
+        tryCompare(actions, "columns", 1)
+        verify(waitForPolish(win))
+        const content = actions.parent
+        for (const name of names) {
+            const action = control(name)
+            const left = action.mapToItem(content, 0, 0).x
+            verify(left >= 0 && left + action.width <= content.width,
+                   name + " spans " + left + " to " + (left + action.width) + " in " + content.width)
+        }
+    }
+
     function test_newLibraryInEmptyFolderOpensAndIsRemembered() {
         openFirstRunWindow()
         const path = fixture.makeEmptyFolder()

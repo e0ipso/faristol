@@ -13,6 +13,8 @@
 #include <QTest>
 #include <QThreadPool>
 #ifdef Q_OS_UNIX
+#include <csignal>
+#include <sys/resource.h>
 #include <unistd.h>
 #endif
 
@@ -77,6 +79,8 @@ private Q_SLOTS:
     void initializeRefusesFolderWithEntries_data();
     void initializeRefusesFolderWithEntries();
     void initializeRefusesReadOnlyFolder();
+    void initializeRefusesUnlistableFolder();
+    void initializeFailureLeavesFolderEmpty();
     void initializeRefusesInvalidPaths();
     void initializeRefusesInitializedFolder();
 };
@@ -240,6 +244,53 @@ void LibraryTest::initializeRefusesReadOnlyFolder()
     QVERIFY(!QFileInfo::exists(QDir(fixture.path()).filePath(u"info.json"_s)));
 }
 
+void LibraryTest::initializeRefusesUnlistableFolder()
+{
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0)
+        QSKIP("Permissions do not stop root.");
+#endif
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    QVERIFY(writeFile(QDir(fixture.path()).filePath(u"notes.txt"_s), "text"));
+    const auto before = folderSnapshot(fixture.path());
+    const auto permissions = QFile::permissions(fixture.path());
+    // Writable and searchable, but its entries cannot be listed, so it would look empty.
+    QVERIFY(QFile::setPermissions(fixture.path(), QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+
+    const auto problem = SyncTarget::initialize(fixture.path());
+
+    QVERIFY(QFile::setPermissions(fixture.path(), permissions));
+    QVERIFY(problem.contains(QDir::toNativeSeparators(fixture.path())));
+    QCOMPARE(folderSnapshot(fixture.path()), before);
+}
+
+void LibraryTest::initializeFailureLeavesFolderEmpty()
+{
+#ifdef Q_OS_UNIX
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    // A zero file size limit makes every write fail with EFBIG instead of raising SIGXFSZ.
+    rlimit limit{};
+    QCOMPARE(::getrlimit(RLIMIT_FSIZE, &limit), 0);
+    const auto previousHandler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit zero = limit;
+    zero.rlim_cur = 0;
+    QCOMPARE(::setrlimit(RLIMIT_FSIZE, &zero), 0);
+
+    const auto problem = SyncTarget::initialize(fixture.path());
+
+    QCOMPARE(::setrlimit(RLIMIT_FSIZE, &limit), 0);
+    std::signal(SIGXFSZ, previousHandler);
+    QVERIFY(problem.contains(QDir::toNativeSeparators(fixture.path())));
+    QVERIFY(QDir(fixture.path()).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot));
+    // The user can try again in the same folder.
+    QCOMPARE(SyncTarget::initialize(fixture.path()), QString());
+#else
+    QSKIP("Needs a POSIX file size limit.");
+#endif
+}
+
 void LibraryTest::initializeRefusesInvalidPaths()
 {
     QTemporaryDir fixture;
@@ -249,7 +300,7 @@ void LibraryTest::initializeRefusesInvalidPaths()
     QVERIFY(writeFile(file, "text"));
 
     QVERIFY(!SyncTarget::initialize(QString()).isEmpty());
-    QVERIFY(!SyncTarget::initialize(u"relative/library"_s).isEmpty());
+    QVERIFY(SyncTarget::initialize(u"relative/library"_s).contains(QDir::toNativeSeparators(u"relative/library"_s)));
     QVERIFY(!SyncTarget::initialize(root.filePath(u"missing"_s)).isEmpty());
     QVERIFY(!QFileInfo::exists(root.filePath(u"missing"_s)));
     QVERIFY(!SyncTarget::initialize(file).isEmpty());
