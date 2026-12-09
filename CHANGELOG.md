@@ -1,3 +1,9 @@
+## [0.16.0](https://github.com/e0ipso/faristol/compare/v0.15.1...v0.16.0) (2026-12-09)
+
+### Features
+
+* **api:** add a setting to start the API server when Faristol opens ([#61](https://github.com/e0ipso/faristol/issues/61)) ([719e8ba](https://github.com/e0ipso/faristol/commit/719e8bac2bad62deade2a175ff92e7bfa7388d72)), closes [#60](https://github.com/e0ipso/faristol/issues/60)
+
 ## [0.15.1](https://github.com/e0ipso/faristol/compare/v0.15.0...v0.15.1) (2026-12-09)
 
 ### Bug Fixes
