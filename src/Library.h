@@ -163,7 +163,9 @@ public:
     // systems, it opens the file's folder with the default application.
     void setFileManagerOpener(FileManagerOpener opener);
     // Export as Markdown: writes `body` as UTF-8 to the local file `destination` and replaces
-    // that file only when the write is complete. Returns an error message, or an empty string.
+    // that file only when the write is complete. A destination in the open sync folder or the
+    // Scratchpad folder is refused, so an export never replaces or adds a library file. Returns an
+    // error message, or an empty string.
     Q_INVOKABLE QString exportNoteMarkdown(const QString &body, const QUrl &destination);
     // A file name for the Markdown export of a note titled `title`: characters that file names
     // cannot hold become "_", leading and trailing spaces and dots go, and ".md" follows.
@@ -220,6 +222,8 @@ private:
     // The absolute path of the imported cover `id`: an "image:" prefix, a canonical UUID, and a
     // regular file in the cover folder that is not a symlink. Empty for any other ID.
     QString coverImagePath(const QString &id) const;
+    // Whether the file `path` is in the open sync folder or the Scratchpad folder, or below one.
+    bool insideLibraryFolder(const QString &path) const;
 
     Api *service = nullptr;
     // Empty asks the FileTransfer portal.

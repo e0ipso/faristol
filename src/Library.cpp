@@ -707,11 +707,30 @@ QString Library::exportNoteMarkdown(const QString &body, const QUrl &destination
     if (!destination.isLocalFile())
         return tr("Choose a local file to export the note to.");
     const auto path = destination.toLocalFile();
+    if (insideLibraryFolder(path))
+        return tr("Choose a folder outside the library to export the note to.");
     const auto data = body.toUtf8();
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
         return tr("Could not write %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
     return {};
+}
+
+bool Library::insideLibraryFolder(const QString &path) const
+{
+    // The Scratchpad library asks the library that owns it, which knows both folders.
+    const auto *owner = scratchSource ? qobject_cast<const Library *>(parent()) : this;
+    if (!owner)
+        return false;
+    const auto folder = QFileInfo(QFileInfo(path).absolutePath()).canonicalFilePath();
+    if (folder.isEmpty())
+        return false;
+    for (const auto &libraryFolder : {owner->syncFolder, owner->scratchDirectory}) {
+        const auto canonical = libraryFolder.isEmpty() ? QString() : QFileInfo(libraryFolder).canonicalFilePath();
+        if (!canonical.isEmpty() && (folder == canonical || folder.startsWith(canonical + u'/')))
+            return true;
+    }
+    return false;
 }
 
 QString Library::markdownFileName(const QString &title)

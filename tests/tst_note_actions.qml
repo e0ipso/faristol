@@ -238,6 +238,29 @@ TestCase {
         verifyExportNotice("Tickets")
         compare(win.current.id, packing, "The reader keeps its note")
         compare(fixture.fileManagerRequests().length, 1, "Export never shows the file manager")
+
+        // A row export that is still loading is dropped by a newer export, so its late note never
+        // replaces the note in the open dialog.
+        win.exportNote(win.notes.get(tickets))
+        verify(win.exportRequestId !== 0, "The row's note loads")
+        win.exportNote(win.current)
+        compare(win.exportRequestId, 0)
+        const dialog = windowObject("exportMarkdownDialog")
+        tryCompare(dialog, "visible", true)
+        wait(200)
+        compare(dialog.body, packingBody)
+        compare(dialog.noteTitle, "Packing: list")
+        compare(exportTo(out, "latest.md"), packingBody)
+
+        // A note file that goes away after the menu opened is reported, not opened.
+        const late = openToolbarMenu()
+        const show = menuItem(late, "toolbarShowInFileManager")
+        verify(show.enabled)
+        fixture.removeSyncFile(path, packing + ".md")
+        clickMenuItem(late, show)
+        tryVerify(() => control("trashError").visible)
+        verify(win.trashProblem.indexOf("This note has no file on this computer.") >= 0, win.trashProblem)
+        compare(fixture.fileManagerRequests().length, 1, "A missing file is not opened")
     }
 
     // While a draft is open, the toolbar More actions menu hides, the note menu shows no new

@@ -52,6 +52,7 @@ private Q_SLOTS:
     void showInFileManager();
     void exportWritesBody();
     void exportRefusesBadDestinations();
+    void exportRefusesLibraryFolders();
     void markdownFileName_data();
     void markdownFileName();
 };
@@ -210,6 +211,44 @@ void NoteFileTest::exportRefusesBadDestinations()
     QVERIFY(!error.isEmpty());
     QVERIFY2(error.contains(missing), qPrintable(error));
     QVERIFY(!QFileInfo::exists(missing));
+}
+
+// An export never writes into the open sync folder or the Scratchpad folder: replacing a note's
+// own file with its body would break the item.
+void NoteFileTest::exportRefusesLibraryFolders()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QDir dir(root.path());
+    const auto notePath = writeSyncFolder(dir, u"sync"_s);
+    QVERIFY(!notePath.isEmpty());
+    const auto original = readFile(notePath);
+
+    Library library(nullptr, nullptr, dir.filePath(u"index"_s));
+    QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+    QCOMPARE(library.openSyncFolder(dir.filePath(u"sync"_s)), QString());
+    QTRY_COMPARE(finished.count(), 1);
+
+    QVERIFY(!library.exportNoteMarkdown(u"Body"_s, QUrl::fromLocalFile(notePath)).isEmpty());
+    QCOMPARE(readFile(notePath), original);
+    QVERIFY(dir.mkpath(u"sync/nested"_s));
+    const auto nested = dir.filePath(u"sync/nested/note.md"_s);
+    QVERIFY(!library.exportNoteMarkdown(u"Body"_s, QUrl::fromLocalFile(nested)).isEmpty());
+    QVERIFY(!QFileInfo::exists(nested));
+
+    // The Scratchpad library refuses its own folder and the sync folder of the library that owns it.
+    auto *scratchpad = library.scratchpad();
+    QCOMPARE(scratchpad->openScratchpad(), QString());
+    const auto scratchFile = QDir(dir.filePath(u"index/scratchpad"_s)).filePath(u"export.md"_s);
+    QVERIFY(!scratchpad->exportNoteMarkdown(u"Body"_s, QUrl::fromLocalFile(scratchFile)).isEmpty());
+    QVERIFY(!QFileInfo::exists(scratchFile));
+    QVERIFY(!scratchpad->exportNoteMarkdown(u"Body"_s, QUrl::fromLocalFile(nested)).isEmpty());
+
+    // A sibling folder whose name starts with the sync folder's name is outside it.
+    QVERIFY(dir.mkdir(u"sync-copy"_s));
+    const auto sibling = dir.filePath(u"sync-copy/note.md"_s);
+    QCOMPARE(library.exportNoteMarkdown(u"Body"_s, QUrl::fromLocalFile(sibling)), QString());
+    QCOMPARE(readFile(sibling), QByteArray("Body"));
 }
 
 void NoteFileTest::markdownFileName_data()

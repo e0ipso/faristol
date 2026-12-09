@@ -2586,11 +2586,17 @@ C.ApplicationWindow {
         return serviceLibrary ? qsTr("Joplin keeps the notes of its Web Clipper service in its database, not in files.")
             : qsTr("This note has no file on this computer.")
     }
+    // The menus do not learn that a note file went away, so the file is checked again here and a
+    // missing one is reported.
     function showNoteInFileManager(note) {
-        if (!note?.id || noteFileReason(note))
+        if (!note?.id)
             return
-        if (!win.viewLibrary.showInFileManager(note.id))
-            showTrashProblem(qsTr("Faristol could not show “%1” in a file manager.").arg(note.title || qsTr("Untitled note")))
+        const title = note.title || qsTr("Untitled note")
+        const reason = noteFileReason(note)
+        if (reason)
+            showTrashProblem(qsTr("Faristol could not show “%1” in a file manager. %2").arg(title).arg(reason))
+        else if (!win.viewLibrary.showInFileManager(note.id))
+            showTrashProblem(qsTr("Faristol could not show “%1” in a file manager.").arg(title))
     }
     // Why the note row `note` cannot be exported as Markdown, or "" when it can. A row has no body;
     // the note that it loads may still have none (finishExportLoad).
@@ -2608,10 +2614,12 @@ C.ApplicationWindow {
     property int exportRequestId: 0
     property string exportRequestTitle: ""
     // Export as Markdown… for the note row `note`. A note with its body, as the reader's note, opens
-    // the save dialog now. A list row has no body, so its note loads first.
+    // the save dialog now. A list row has no body, so its note loads first. A new export drops the
+    // load of an earlier one, so a late load never replaces the note in an open dialog.
     function exportNote(note) {
         if (!note?.id || editing || noteExportReason(note))
             return
+        exportRequestId = 0
         if (typeof note.body === "string") {
             exportMarkdownDialog.choose(note)
             return
