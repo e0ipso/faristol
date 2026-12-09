@@ -25,6 +25,20 @@ QByteArray readFile(const QString &path)
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
+
+// Makes the sync folder `name` in `dir` with one notebook and the note `noteId`. Returns the
+// note's file path, or an empty string when a write fails.
+QString writeSyncFolder(const QDir &dir, const QString &name)
+{
+    if (!dir.mkdir(name))
+        return {};
+    const QDir sync(dir.filePath(name));
+    const auto notePath = sync.filePath(noteId + u".md"_s);
+    const auto written = writeFile(sync.filePath(u"info.json"_s), R"({"version":3})")
+        && writeFile(sync.filePath(folderId + u".md"_s), "Fixture notebook\n\nid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent_id: \ntype_: 2")
+        && writeFile(notePath, SyncFolderSource::newNoteContent(noteId, folderId, u"Fixture note"_s, u"Body"_s, 1700000000000));
+    return written ? notePath : QString();
+}
 }
 
 // The local file of a note (Show in File Manager) and the Markdown export of a note body.
@@ -35,6 +49,7 @@ class NoteFileTest : public QObject
 private Q_SLOTS:
     void syncFolderNoteFile();
     void scratchpadNoteFile();
+    void showInFileManager();
     void exportWritesBody();
     void exportRefusesBadDestinations();
     void markdownFileName_data();
@@ -46,12 +61,9 @@ void NoteFileTest::syncFolderNoteFile()
     QTemporaryDir root;
     QVERIFY(root.isValid());
     const QDir dir(root.path());
-    QVERIFY(dir.mkdir(u"sync"_s));
+    const auto notePath = writeSyncFolder(dir, u"sync"_s);
+    QVERIFY(!notePath.isEmpty());
     const QDir sync(dir.filePath(u"sync"_s));
-    QVERIFY(writeFile(sync.filePath(u"info.json"_s), R"({"version":3})"));
-    QVERIFY(writeFile(sync.filePath(folderId + u".md"_s), "Fixture notebook\n\nid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent_id: \ntype_: 2"));
-    const auto notePath = sync.filePath(noteId + u".md"_s);
-    QVERIFY(writeFile(notePath, SyncFolderSource::newNoteContent(noteId, folderId, u"Fixture note"_s, u"Body"_s, 1700000000000)));
 
     SyncFolderSource source;
     QVERIFY(source.noteFilePath(noteId).isEmpty());
@@ -109,6 +121,66 @@ void NoteFileTest::scratchpadNoteFile()
     const auto scratchId = scratchSaved.first().first().toMap().value(u"id"_s).toString();
     QVERIFY(scratchpad->noteHasFile(scratchId));
     QVERIFY(!library.noteHasFile(scratchId));
+}
+
+// Show in File Manager hands the note file of the library that shows the note to the opener. The
+// Scratchpad library uses the opener of the library that owns it, set before or after it exists.
+void NoteFileTest::showInFileManager()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QDir dir(root.path());
+    const auto notePath = writeSyncFolder(dir, u"sync"_s);
+    QVERIFY(!notePath.isEmpty());
+
+    Library library(nullptr, nullptr, dir.filePath(u"index"_s));
+    QStringList opened;
+    bool started = true;
+    library.setFileManagerOpener([&](const QString &path) {
+        opened.append(path);
+        return started;
+    });
+    QVERIFY(!library.showInFileManager(noteId));
+    QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+    QCOMPARE(library.openSyncFolder(dir.filePath(u"sync"_s)), QString());
+    QTRY_COMPARE(finished.count(), 1);
+
+    QVERIFY(library.showInFileManager(noteId));
+    QCOMPARE(opened, QStringList{notePath});
+    QVERIFY(!library.showInFileManager(missingId));
+    QVERIFY(!library.showInFileManager(QString()));
+    QCOMPARE(opened.size(), 1);
+    started = false;
+    QVERIFY(!library.showInFileManager(noteId));
+    QCOMPARE(opened.size(), 2);
+
+    // The Scratchpad library, made after the opener was set.
+    started = true;
+    opened.clear();
+    auto *scratchpad = library.scratchpad();
+    QCOMPARE(scratchpad->openScratchpad(), QString());
+    QSignalSpy saved(scratchpad, &Library::saved);
+    scratchpad->saveNote(u"scratchpad"_s, {}, {{u"title"_s, u"Draft"_s}, {u"body"_s, u"Text"_s}});
+    QCOMPARE(saved.count(), 1);
+    const auto scratchId = saved.first().first().toMap().value(u"id"_s).toString();
+    QVERIFY(scratchpad->showInFileManager(scratchId));
+    QCOMPARE(opened.size(), 1);
+    const QFileInfo scratchFile(opened.constFirst());
+    QCOMPARE(scratchFile.absolutePath(), QFileInfo(dir.filePath(u"index/scratchpad"_s)).absoluteFilePath());
+    QCOMPARE(scratchFile.fileName(), u"note-"_s + scratchId + u".json"_s);
+    QVERIFY(!scratchpad->showInFileManager(missingId));
+    QVERIFY(!library.showInFileManager(scratchId));
+    QCOMPARE(opened.size(), 1);
+
+    // An opener set after the Scratchpad library exists reaches it too.
+    QStringList later;
+    library.setFileManagerOpener([&](const QString &path) {
+        later.append(path);
+        return true;
+    });
+    QVERIFY(scratchpad->showInFileManager(scratchId));
+    QCOMPARE(later, QStringList{opened.constFirst()});
+    QCOMPARE(opened.size(), 1);
 }
 
 void NoteFileTest::exportWritesBody()

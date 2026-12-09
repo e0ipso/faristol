@@ -25,6 +25,11 @@
 #if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
+#endif
+
+#ifdef Q_OS_MACOS
+#include <QProcess>
 #endif
 
 #ifdef Q_OS_LINUX
@@ -119,6 +124,62 @@ QStringList retrieveTransferredFiles(const QString &key)
 #endif
 }
 
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+const auto desktopPortalService = u"org.freedesktop.portal.Desktop"_s;
+const auto desktopPortalPath = u"/org/freedesktop/portal/desktop"_s;
+const auto openUriInterface = u"org.freedesktop.portal.OpenURI"_s;
+const auto fileManagerService = u"org.freedesktop.FileManager1"_s;
+const auto fileManagerPath = u"/org/freedesktop/FileManager1"_s;
+// Show in File Manager blocks the GUI thread too, so a service that hangs must not hold the window
+// for long.
+constexpr int fileManagerTimeoutMs = 3000;
+
+// Asks the OpenURI portal to open the folder of the file `path`. In the Flatpak sandbox a document
+// portal path does not exist on the host, so the portal gets a file descriptor instead of a path.
+bool openPortalDirectory(const QDBusConnection &bus, const QString &path)
+{
+    if (!bus.connectionCapabilities().testFlag(QDBusConnection::UnixFileDescriptorPassing))
+        return false;
+    const int fd = open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    // The descriptor object keeps its own duplicate of fd.
+    const QDBusUnixFileDescriptor descriptor(fd);
+    close(fd);
+    auto request = QDBusMessage::createMethodCall(desktopPortalService, desktopPortalPath, openUriInterface, u"OpenDirectory"_s);
+    request << QString() << QVariant::fromValue(descriptor) << QVariant::fromValue(QVariantMap());
+    return bus.call(request, QDBus::Block, fileManagerTimeoutMs).type() == QDBusMessage::ReplyMessage;
+}
+
+// Asks the FileManager1 service to show the folder of the file `path` with the file selected.
+bool showFileManagerItem(const QDBusConnection &bus, const QString &path)
+{
+    auto request = QDBusMessage::createMethodCall(fileManagerService, fileManagerPath, fileManagerService, u"ShowItems"_s);
+    request << QStringList{QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)} << QString();
+    return bus.call(request, QDBus::Block, fileManagerTimeoutMs).type() == QDBusMessage::ReplyMessage;
+}
+#endif
+
+// The default FileManagerOpener: shows the file `path` in the desktop's file manager. When the
+// D-Bus call fails, and on systems with no route that selects a file, it opens the file's folder
+// with the default application.
+bool openInFileManager(const QString &path)
+{
+#ifdef Q_OS_MACOS
+    return QProcess::startDetached(u"/usr/bin/open"_s, {u"-R"_s, path});
+#else
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+    const auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        const bool sandboxed = !qEnvironmentVariableIsEmpty("FLATPAK_ID");
+        if (sandboxed ? openPortalDirectory(bus, path) : showFileManagerItem(bus, path))
+            return true;
+    }
+#endif
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+#endif
+}
+
 // The drag's text names the transfer. Some drag sources end it with a NUL.
 QString transferKey(QString text)
 {
@@ -168,8 +229,11 @@ Library *Library::scratchpad()
 {
     if (scratchSource)
         return nullptr;
-    if (!scratchLibrary)
+    if (!scratchLibrary) {
         scratchLibrary.reset(new Library(scratchDirectory, this));
+        // Show in File Manager uses the same opener for Scratchpad notes.
+        scratchLibrary->setFileManagerOpener(fileManagerOpener);
+    }
     return scratchLibrary.get();
 }
 
@@ -619,6 +683,23 @@ bool Library::noteHasFile(const QString &id) const
 {
     const auto *source = activeSource();
     return source && !source->noteFilePath(id).isEmpty();
+}
+
+bool Library::showInFileManager(const QString &noteId) const
+{
+    const auto *source = activeSource();
+    const auto file = source ? source->noteFilePath(noteId) : QString();
+    if (file.isEmpty())
+        return false;
+    const auto path = QFileInfo(file).absoluteFilePath();
+    return fileManagerOpener ? fileManagerOpener(path) : openInFileManager(path);
+}
+
+void Library::setFileManagerOpener(FileManagerOpener opener)
+{
+    if (scratchLibrary)
+        scratchLibrary->setFileManagerOpener(opener);
+    fileManagerOpener = std::move(opener);
 }
 
 QString Library::exportNoteMarkdown(const QString &body, const QUrl &destination)

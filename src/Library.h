@@ -149,6 +149,19 @@ public:
     // Scratchpad note. Ask the library that shows the note, which is the Scratchpad library for
     // Scratchpad notes.
     Q_INVOKABLE bool noteHasFile(const QString &id) const;
+    // Shows the local file `path`, an absolute path, in a file manager. Returns whether a request
+    // started.
+    using FileManagerOpener = std::function<bool(const QString &path)>;
+    // Show in File Manager: hands the local file of the note `noteId` of the open library to the
+    // file manager opener. Ask the library that shows the note, as for noteHasFile. Returns false,
+    // and opens nothing, when the note has no local file; otherwise what the opener returns.
+    Q_INVOKABLE bool showInFileManager(const QString &noteId) const;
+    // Replaces the opener that showInFileManager uses, in this library and its Scratchpad library.
+    // An empty opener restores the default. In the Flatpak sandbox it opens the file and gives the
+    // descriptor to the OpenURI portal's OpenDirectory. On Linux it asks the FileManager1 service
+    // to select the file. On macOS it runs `open -R`. When the D-Bus call fails, and on other
+    // systems, it opens the file's folder with the default application.
+    void setFileManagerOpener(FileManagerOpener opener);
     // Export as Markdown: writes `body` as UTF-8 to the local file `destination` and replaces
     // that file only when the write is complete. Returns an error message, or an empty string.
     Q_INVOKABLE QString exportNoteMarkdown(const QString &body, const QUrl &destination);
@@ -211,6 +224,8 @@ private:
     Api *service = nullptr;
     // Empty asks the FileTransfer portal.
     DroppedFileResolver droppedFileResolver;
+    // Empty uses the default opener (see setFileManagerOpener).
+    FileManagerOpener fileManagerOpener;
     LibraryRows allNotes{notes(), LibraryRows::Filter::None, this};
     LibraryRows allNotebooks{notebooks(), LibraryRows::Filter::None, this};
     LibraryRows shelf{notebooks(), LibraryRows::Filter::Shelf, this};
