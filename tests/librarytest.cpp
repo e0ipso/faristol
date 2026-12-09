@@ -4,12 +4,17 @@
 #include "SyncTarget.h"
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -44,6 +49,22 @@ bool writeFile(const QString &path, const QByteArray &content)
     QFile file(path);
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(content) == content.size() && file.flush();
 }
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Every entry name, hidden ones included, with the content of each file.
+QMap<QString, QByteArray> folderSnapshot(const QString &path)
+{
+    QMap<QString, QByteArray> snapshot;
+    const QDir dir(path);
+    for (const auto &name : dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+        snapshot.insert(name, readFile(dir.filePath(name)));
+    return snapshot;
+}
 }
 
 class LibraryTest : public QObject
@@ -52,6 +73,12 @@ class LibraryTest : public QObject
 
 private Q_SLOTS:
     void browseSearchAndEdit();
+    void initializeEmptyFolder();
+    void initializeRefusesFolderWithEntries_data();
+    void initializeRefusesFolderWithEntries();
+    void initializeRefusesReadOnlyFolder();
+    void initializeRefusesInvalidPaths();
+    void initializeRefusesInitializedFolder();
 };
 
 void LibraryTest::browseSearchAndEdit()
@@ -149,6 +176,97 @@ void LibraryTest::browseSearchAndEdit()
     QVERIFY(!listener.socket.isListening());
     QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
     QVERIFY(fixture.remove());
+}
+
+void LibraryTest::initializeEmptyFolder()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+
+    QCOMPARE(SyncTarget::initialize(fixture.path()), QString());
+
+    const auto status = SyncTarget::inspect(fixture.path());
+    QCOMPARE(status.problem, QString());
+    QVERIFY(!status.encrypted);
+    QJsonParseError error;
+    const auto info = QJsonDocument::fromJson(readFile(QDir(fixture.path()).filePath(u"info.json"_s)), &error).object();
+    QCOMPARE(error.error, QJsonParseError::NoError);
+    QCOMPARE(info.keys(), QStringList({u"activeMasterKeyId"_s, u"appMinVersion"_s, u"e2ee"_s, u"masterKeys"_s, u"ppk"_s, u"version"_s}));
+    QCOMPARE(info[u"version"_s].toInt(), SyncTarget::supportedVersion);
+    QCOMPARE(info[u"appMinVersion"_s].toString(), u"3.7.0"_s);
+    QCOMPARE(info[u"e2ee"_s].toObject()[u"value"_s].toBool(true), false);
+    // Only info.json and Joplin's temp/ folder, which holds no leftover temporary file.
+    QCOMPARE(QDir(fixture.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot), QStringList({u"info.json"_s, u"temp"_s}));
+    QVERIFY(QDir(QDir(fixture.path()).filePath(u"temp"_s)).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot));
+}
+
+void LibraryTest::initializeRefusesFolderWithEntries_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::newRow("visible file") << u"notes.txt"_s;
+    QTest::newRow("hidden file") << u".directory"_s;
+}
+
+void LibraryTest::initializeRefusesFolderWithEntries()
+{
+    QFETCH(QString, name);
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    QVERIFY(writeFile(QDir(fixture.path()).filePath(name), "[Desktop Entry]\nprivate text"));
+    const auto before = folderSnapshot(fixture.path());
+
+    const auto problem = SyncTarget::initialize(fixture.path());
+
+    QVERIFY(problem.contains(QDir::toNativeSeparators(fixture.path())));
+    QVERIFY(!problem.contains(u"private text"_s));
+    QCOMPARE(folderSnapshot(fixture.path()), before);
+}
+
+void LibraryTest::initializeRefusesReadOnlyFolder()
+{
+#ifdef Q_OS_UNIX
+    if (::geteuid() == 0)
+        QSKIP("Permissions do not stop root.");
+#endif
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const auto permissions = QFile::permissions(fixture.path());
+    QVERIFY(QFile::setPermissions(fixture.path(), QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+
+    const auto problem = SyncTarget::initialize(fixture.path());
+
+    QVERIFY(QFile::setPermissions(fixture.path(), permissions));
+    QVERIFY(problem.contains(QDir::toNativeSeparators(fixture.path())));
+    QVERIFY(!QFileInfo::exists(QDir(fixture.path()).filePath(u"info.json"_s)));
+}
+
+void LibraryTest::initializeRefusesInvalidPaths()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto file = root.filePath(u"file.txt"_s);
+    QVERIFY(writeFile(file, "text"));
+
+    QVERIFY(!SyncTarget::initialize(QString()).isEmpty());
+    QVERIFY(!SyncTarget::initialize(u"relative/library"_s).isEmpty());
+    QVERIFY(!SyncTarget::initialize(root.filePath(u"missing"_s)).isEmpty());
+    QVERIFY(!QFileInfo::exists(root.filePath(u"missing"_s)));
+    QVERIFY(!SyncTarget::initialize(file).isEmpty());
+    QCOMPARE(readFile(file), "text");
+    QCOMPARE(root.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot), QStringList({u"file.txt"_s}));
+}
+
+void LibraryTest::initializeRefusesInitializedFolder()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    QCOMPARE(SyncTarget::initialize(fixture.path()), QString());
+    const auto before = folderSnapshot(fixture.path());
+
+    QVERIFY(!SyncTarget::initialize(fixture.path()).isEmpty());
+
+    QCOMPARE(folderSnapshot(fixture.path()), before);
 }
 
 QTEST_GUILESS_MAIN(LibraryTest)

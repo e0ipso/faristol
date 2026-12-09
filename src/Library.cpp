@@ -957,6 +957,12 @@ QString Library::openSyncFolder(const QString &path)
     return status.problem;
 }
 
+QString Library::createSyncFolder(const QString &path)
+{
+    const auto problem = SyncTarget::initialize(path);
+    return problem.isEmpty() ? openSyncFolder(path) : problem;
+}
+
 void Library::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId)
 {
     // Report target problems while the folder is still opening. Once active, the

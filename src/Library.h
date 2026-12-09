@@ -95,6 +95,9 @@ public:
     // Returns why Faristol cannot open it, or an empty string. The folder is checked again before
     // every save.
     Q_INVOKABLE QString openSyncFolder(const QString &path);
+    // Makes the empty folder a new Joplin sync target, then opens it like openSyncFolder. Returns
+    // why Faristol cannot create or open it, or an empty string.
+    Q_INVOKABLE QString createSyncFolder(const QString &path);
 
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0) override;
     Q_INVOKABLE QString createChildNotebook(const QString &parentId, const QString &title, const QString &retryId);
