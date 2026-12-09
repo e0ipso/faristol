@@ -67,6 +67,7 @@ remove-link
 search
 sidebar-collapse-left-symbolic
 sidebar-expand-left-symbolic
+system-file-manager
 text-markdown
 text-x-generic
 unknown

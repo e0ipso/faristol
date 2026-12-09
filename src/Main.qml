@@ -2575,6 +2575,78 @@ C.ApplicationWindow {
             return
         focusAfterTrash(operation.focus)
     }
+    // Show in File Manager and Export as Markdown… (issue #45). They change nothing, so they show
+    // in every library, read-only ones included. They hide while a draft is open, so an export
+    // holds the saved note. The note menu and the toolbar menu share these functions.
+    // Why the note row `note` has no file to show, or "" when it has one. The library that shows
+    // the note answers: for a Scratchpad note, the Scratchpad library.
+    function noteFileReason(note) {
+        if (!note?.id || win.viewLibrary.noteHasFile(note.id))
+            return ""
+        return serviceLibrary ? qsTr("Joplin keeps the notes of its Web Clipper service in its database, not in files.")
+            : qsTr("This note has no file on this computer.")
+    }
+    function showNoteInFileManager(note) {
+        if (!note?.id || noteFileReason(note))
+            return
+        if (!win.viewLibrary.showInFileManager(note.id))
+            showTrashProblem(qsTr("Faristol could not show “%1” in a file manager.").arg(note.title || qsTr("Untitled note")))
+    }
+    // Why the note row `note` cannot be exported as Markdown, or "" when it can. A row has no body;
+    // the note that it loads may still have none (finishExportLoad).
+    function noteExportReason(note) {
+        if (!note)
+            return ""
+        if (note.read_only_reason === "encrypted" || Number(note.encryption_applied) || Number(note.is_locked))
+            return readOnlyMessage("encrypted")
+        if (Number(note.markup_language ?? 1) !== 1 || note.read_only_reason === "format" || note.read_only_reason === "html")
+            return qsTr("Faristol exports only Markdown notes.")
+        return ""
+    }
+    // The request ID of the note that Export as Markdown… loads, or 0, and that note's title.
+    // onNoteReady gives this ID to finishExportLoad, never to the reader.
+    property int exportRequestId: 0
+    property string exportRequestTitle: ""
+    // Export as Markdown… for the note row `note`. A note with its body, as the reader's note, opens
+    // the save dialog now. A list row has no body, so its note loads first.
+    function exportNote(note) {
+        if (!note?.id || editing || noteExportReason(note))
+            return
+        if (typeof note.body === "string") {
+            exportMarkdownDialog.choose(note)
+            return
+        }
+        exportRequestTitle = note.title || qsTr("Untitled note")
+        // The reader's counter, so this ID is never that of an open or a reload.
+        exportRequestId = ++noteOpenRequestId
+        win.viewLibrary.loadNote(note.id, exportRequestId)
+    }
+    function finishExportLoad(note) {
+        exportRequestId = 0
+        const reason = noteExportReason(note) || (typeof note.body === "string" ? "" : qsTr("Faristol exports only Markdown notes."))
+        if (reason)
+            showExportProblem(note.title || exportRequestTitle, reason)
+        else
+            exportMarkdownDialog.choose(note)
+    }
+    function failExportLoad(reason) {
+        exportRequestId = 0
+        showExportProblem(exportRequestTitle, reason)
+    }
+    function showExportProblem(title, reason) {
+        showTrashProblem(qsTr("Faristol could not export “%1”. %2").arg(title).arg(reason))
+    }
+    // Writes `body`, the note titled `title`, to the local file URL `file` that the save dialog
+    // returned. The Undo message, without Undo, says that it worked; an alert says why it did not.
+    function writeExport(body, title, file) {
+        const error = win.viewLibrary.exportNoteMarkdown(body, file)
+        if (error) {
+            showExportProblem(title, error)
+            return
+        }
+        const text = qsTr("Exported “%1” as Markdown").arg(title)
+        showTrashNotice({text: text, spoken: text, undoable: false})
+    }
     // The guards refuse the close and call close() again when they finish: the discard dialog and
     // finishClosing. Only the final pass hides the window or quits (issue #40).
     onClosing: event=>{
@@ -2685,6 +2757,11 @@ C.ApplicationWindow {
             win.searchPreviewError = reason
         }
         function onNoteReady(requestId, note) {
+            // A note that Export as Markdown… loaded goes to the save dialog, not to the reader.
+            if (requestId === win.exportRequestId && win.exportRequestId) {
+                win.finishExportLoad(note)
+                return
+            }
             if (requestId === win.reloadRequestId && win.reloadRequestId) {
                 win.finishReload(note)
                 return
@@ -2719,6 +2796,10 @@ C.ApplicationWindow {
             win.finishNoteOpen(win.openingNote.details, reason)
         }
         function onNoteOpenFailed(requestId, reason) {
+            if (requestId === win.exportRequestId && win.exportRequestId) {
+                win.failExportLoad(reason)
+                return
+            }
             if (requestId === win.reloadRequestId && win.reloadRequestId) {
                 // Keep the conflict, so Reload stays offered.
                 win.reloadRequestId = 0
@@ -3841,12 +3922,13 @@ C.ApplicationWindow {
                 }
                 Action {objectName:"cancelDraft";visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");icon.name:win.themedIcon("dialog-cancel");onClicked:win.cancelEdit()}
                 Button {id:saveAction;objectName:"saveDraft";shortcut:saveShortcut;visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
-                // More actions for the open note (issue #18). The Scratchpad has no Trash and keeps
-                // Delete note…, so the menu is hidden there.
+                // More actions for the open note (issues #18 and #45). Every library shows it for
+                // Show in File Manager and Export as Markdown…; Move… and Move to Trash show only
+                // where notes can move to the Trash.
                 Action {
                     id:toolbarOverflow
                     objectName:"toolbarOverflow"
-                    visible:win.canTrash && !!win.current && !win.editing
+                    visible:!!win.current && !win.editing
                     display:C.AbstractButton.IconOnly
                     text:qsTr("More")
                     icon.name:win.themedIcon("overflow-menu")
@@ -3859,6 +3941,31 @@ C.ApplicationWindow {
                     DeferredMenu {
                         id:toolbarMenu
                         objectName:"toolbarOverflowMenu"
+                        ReasonMenuItem {
+                            objectName:"toolbarShowInFileManager"
+                            text:qsTr("Show in File Manager")
+                            icon.name:win.themedIcon("system-file-manager")
+                            visible:!win.editing
+                            reason:win.noteFileReason(win.current)
+                            enabled:!reason
+                            onTriggered: {
+                                const target = win.current
+                                toolbarMenu.afterClose(() => win.showNoteInFileManager(target))
+                            }
+                        }
+                        ReasonMenuItem {
+                            objectName:"toolbarExportMarkdown"
+                            text:qsTr("Export as Markdown…")
+                            icon.name:win.themedIcon("document-export")
+                            visible:!win.editing
+                            reason:win.noteExportReason(win.current)
+                            enabled:!reason
+                            onTriggered: {
+                                const target = win.current
+                                toolbarMenu.afterClose(() => win.exportNote(target))
+                            }
+                        }
+                        C.MenuSeparator {visible:!win.editing && win.canTrash}
                         ReasonMenuItem {
                             objectName:"toolbarMoveNote"
                             text:qsTr("Move…")
@@ -5583,10 +5690,12 @@ C.ApplicationWindow {
         id:noteMenu
         objectName:"noteMenu"
         property var note:null
-        // Opens the menu for `note` at (x, y) in `item`, when it has an action to show: Open in
-        // Joplin, or Move… and Move to Trash, which canTrash shows together.
+        // Opens the menu for `note` at (x, y) in `item`, when it has an action to show. Show in
+        // File Manager and Export as Markdown… show for every note while no draft is open (issue
+        // #45). While one is open, only Open in Joplin, or Move… and Move to Trash, which canTrash
+        // shows together, can show.
         function show(target, item, x, y) {
-            if (!target?.id || !(win.canOpenInJoplin || win.canTrash))
+            if (!target?.id || (win.editing && !win.canOpenInJoplin && !win.canTrash))
                 return false
             note = target
             popup(item, x, y)
@@ -5599,8 +5708,35 @@ C.ApplicationWindow {
             visible:win.canOpenInJoplin
             onTriggered:win.openInJoplin(noteMenu.note.id)
         }
-        C.MenuSeparator {visible:win.canOpenInJoplin && win.canTrash}
-        // Move… shows exactly where Move to Trash shows (issue #19), so the gate in show() covers it.
+        // A separator shows only between two groups that show: Open in Joplin, the file actions,
+        // and Move… with Move to Trash.
+        C.MenuSeparator {visible:win.canOpenInJoplin && (!win.editing || win.canTrash)}
+        ReasonMenuItem {
+            objectName:"noteMenuShowInFileManager"
+            text:qsTr("Show in File Manager")
+            icon.name:win.themedIcon("system-file-manager")
+            visible:!win.editing
+            reason:win.noteFileReason(noteMenu.note)
+            enabled:!reason
+            onTriggered: {
+                const target = noteMenu.note
+                noteMenu.afterClose(() => win.showNoteInFileManager(target))
+            }
+        }
+        ReasonMenuItem {
+            objectName:"noteMenuExportMarkdown"
+            text:qsTr("Export as Markdown…")
+            icon.name:win.themedIcon("document-export")
+            visible:!win.editing
+            reason:win.noteExportReason(noteMenu.note)
+            enabled:!reason
+            onTriggered: {
+                const target = noteMenu.note
+                noteMenu.afterClose(() => win.exportNote(target))
+            }
+        }
+        C.MenuSeparator {visible:!win.editing && win.canTrash}
+        // Move… shows exactly where Move to Trash shows (issue #19).
         ReasonMenuItem {
             objectName:"noteMenuMove"
             text:qsTr("Move…")
@@ -5625,6 +5761,30 @@ C.ApplicationWindow {
                 noteMenu.afterClose(() => win.trashNote(target))
             }
         }
+    }
+    // Export as Markdown… (issue #45) writes the note body as it is: the text only. Attachments
+    // are not copied, and links to them keep their form.
+    D.FileDialog {
+        id:exportMarkdownDialog
+        objectName:"exportMarkdownDialog"
+        // The note that an accepted dialog exports.
+        property string body
+        property string noteTitle
+        title:qsTr("Export as Markdown (text only: attachments are not included, and links to them stay as they are)")
+        fileMode:D.FileDialog.SaveFile
+        defaultSuffix:"md"
+        nameFilters:[qsTr("Markdown files (*.md)")]
+        // Opens the dialog for `note`, which has its body, with a file named after its title in
+        // the documents folder.
+        function choose(note) {
+            body = note.body
+            noteTitle = note.title || qsTr("Untitled note")
+            const folder = StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+            currentFolder = folder
+            selectedFile = folder.toString() + "/" + encodeURIComponent(win.viewLibrary.markdownFileName(note.title ?? ""))
+            open()
+        }
+        onAccepted:win.writeExport(body, noteTitle, selectedFile)
     }
     C.Dialog {
         id:coverPicker;objectName:"coverPicker"

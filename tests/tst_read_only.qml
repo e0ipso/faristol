@@ -144,33 +144,70 @@ TestCase {
     function syncItem(title, props) {
         return [title, ""].concat(Object.keys(props).map(key => key + ": " + props[key])).join("\n")
     }
-    // Checks that no trash or Move… item shows for the open note and notebook.
+    function menuItems(menu) {
+        return Array.from({length: menu.count}, (_, index) => menu.itemAt(index))
+    }
+    // A separator shows only between two shown items: never first, last or next to another one.
+    // A menu item reads as visible only while its menu is open.
+    function verifySeparators(menu) {
+        const shown = menuItems(menu).filter(item => item?.visible)
+        const names = shown.map(item => item instanceof Controls.MenuSeparator ? "|" : item.objectName).join(" ")
+        shown.forEach((item, index) => {
+            if (item instanceof Controls.MenuSeparator)
+                verify(index > 0 && index < shown.length - 1 && !(shown[index + 1] instanceof Controls.MenuSeparator), names)
+        })
+    }
+    // Opens the toolbar More actions menu for the open note.
+    function openToolbarMenu() {
+        const overflow = control("toolbarOverflow")
+        verify(overflow.visible, "More actions shows for the open note")
+        const menu = findChild(overflow, "toolbarOverflowMenu")
+        verify(menu, "Missing menu: toolbarOverflowMenu")
+        overflow.clicked()
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    function openNoteMenu() {
+        const menu = windowObject("noteMenu")
+        verify(menu.show(win.current, control("readerScroll"), 0, 0), "The note menu opens for the note actions")
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    function closeMenu(menu) {
+        menu.close()
+        tryCompare(menu, "visible", false)
+    }
+    // Checks that no trash or Move… item shows for the open note and notebook. More actions and
+    // the note menu still open for the actions that change nothing.
     function verifyTrashHidden() {
         verify(!win.canTrash)
-        verify(!control("toolbarOverflow").visible, "The toolbar has no Move to Trash")
         verify(!win.trashNoteFromKey(win.current), "Delete does not trash a note")
         verify(!win.trashNotebookFromKey(win.book), "Delete does not trash a notebook")
         win.chooseNoteMove(win.current)
         verify(!windowObject("moveNoteDialog").visible, "A note cannot move")
-        // A menu item reads as visible only while its menu is open.
         const covers = windowObject("coverMenu")
         covers.show(win.book, control("readerScroll"), 0, 0)
         tryCompare(covers, "opened", true)
         verify(menuItem(covers, "changeCover").visible)
         verify(!menuItem(covers, "trashNotebookCover").visible)
-        covers.close()
-        tryCompare(covers, "visible", false)
+        closeMenu(covers)
         const tree = control("notebookTree")
         verify(!tree.canTrash)
-        const notes = windowObject("noteMenu")
-        if (notes.show(win.current, control("readerScroll"), 0, 0)) {
-            tryCompare(notes, "opened", true)
-            verify(menuItem(notes, "noteMenuOpenInJoplin").visible)
-            verify(!menuItem(notes, "noteMenuTrash").visible)
-            verify(!menuItem(notes, "noteMenuMove").visible, "Move… hides with Move to Trash")
-            notes.close()
-            tryCompare(notes, "visible", false)
-        }
+        const toolbar = openToolbarMenu()
+        verify(!menuItem(toolbar, "toolbarMoveNote").visible, "The toolbar has no Move…")
+        verify(!menuItem(toolbar, "toolbarTrashNote").visible, "The toolbar has no Move to Trash")
+        verify(menuItem(toolbar, "toolbarShowInFileManager").visible)
+        verify(menuItem(toolbar, "toolbarExportMarkdown").visible)
+        verifySeparators(toolbar)
+        closeMenu(toolbar)
+        const notes = openNoteMenu()
+        compare(menuItem(notes, "noteMenuOpenInJoplin").visible, win.canOpenInJoplin)
+        verify(!menuItem(notes, "noteMenuTrash").visible)
+        verify(!menuItem(notes, "noteMenuMove").visible, "Move… hides with Move to Trash")
+        verify(menuItem(notes, "noteMenuShowInFileManager").visible)
+        verify(menuItem(notes, "noteMenuExportMarkdown").visible)
+        verifySeparators(notes)
+        closeMenu(notes)
     }
 
     function test_readOnlySyncFolderHidesTrash() {
@@ -188,9 +225,14 @@ TestCase {
         verify(win.viewLibrary.syncFolderReadOnly)
         win.openNoteInNotebook(win.notes.get(noteId))
         tryVerify(() => win.current?.id === noteId && !win.pending, 10000)
-        verifyTrashHidden()
         // The note menu still offers Open in Joplin.
-        verify(windowObject("noteMenu").show(win.current, control("readerScroll"), 0, 0))
+        verify(win.canOpenInJoplin)
+        verifyTrashHidden()
+        // A read-only folder still shows and exports its notes.
+        const notes = openNoteMenu()
+        verify(menuItem(notes, "noteMenuShowInFileManager").enabled)
+        verify(menuItem(notes, "noteMenuExportMarkdown").enabled)
+        closeMenu(notes)
     }
 
     function test_sampleLibraryHidesTrash() {
@@ -199,8 +241,8 @@ TestCase {
         const first = win.notes.rows()[0]
         win.openNoteInNotebook(first)
         tryVerify(() => win.current?.id === first.id && !win.pending)
+        verify(!win.canOpenInJoplin)
         verifyTrashHidden()
-        verify(!windowObject("noteMenu").show(win.current, control("readerScroll"), 0, 0), "No note action to show")
     }
 
     // The Web Clipper service moves notes to the Trash, but refuses notebooks, so the notebook
@@ -238,6 +280,17 @@ TestCase {
         verify(!move.enabled)
         compare(move.Accessible.description, moveReason)
         compare(move.Controls.ToolTip.text, moveReason)
+        // The service keeps notes in Joplin's database, and an HTML note is not Markdown.
+        const file = menuItem(notes, "noteMenuShowInFileManager")
+        verify(file.visible)
+        verify(!file.enabled)
+        compare(file.Accessible.description, "Joplin keeps the notes of its Web Clipper service in its database, not in files.")
+        compare(file.Controls.ToolTip.text, file.Accessible.description)
+        const exporter = menuItem(notes, "noteMenuExportMarkdown")
+        verify(exporter.visible)
+        verify(!exporter.enabled)
+        compare(exporter.Accessible.description, "Faristol exports only Markdown notes.")
+        verifySeparators(notes)
         notes.close()
         verify(control("toolbarOverflow").visible)
         verify(!win.trashNoteFromKey(win.current))

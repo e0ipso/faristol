@@ -811,8 +811,9 @@ TestCase {
         tryVerify(() => !!win.current && win.current.id !== tickets && !win.pending)
     }
 
-    // The Scratchpad keeps Delete note… and has no overflow Move to Trash.
-    function test_toolbarOverflowHiddenInScratchpad() {
+    // The Scratchpad keeps Delete note…. Its More actions menu and note menu open for the other
+    // note actions, without Move… and Move to Trash.
+    function test_scratchpadMenusHaveNoTrash() {
         openWindow(folder())
         openNote(packing)
         verify(control("toolbarOverflow").visible)
@@ -829,8 +830,26 @@ TestCase {
         tryVerify(() => !win.editing && win.current?.title === "Scratch", 5000, win.problem)
         verify(!win.canTrash)
         verify(control("deleteScratchNote").visible)
-        verify(!control("toolbarOverflow").visible)
-        compare(windowObject("noteMenu").show(win.current, control("readerScroll"), 0, 0), false)
+        // A menu item reads as visible only while its menu is open.
+        const overflow = control("toolbarOverflow")
+        verify(overflow.visible)
+        const toolbar = findChild(overflow, "toolbarOverflowMenu")
+        verify(toolbar)
+        verify(waitForPolish(win))
+        mouseClick(overflow)
+        tryCompare(toolbar, "opened", true)
+        verify(!menuItem(toolbar, "toolbarMoveNote").visible)
+        verify(!menuItem(toolbar, "toolbarTrashNote").visible)
+        toolbar.close()
+        tryCompare(toolbar, "visible", false)
+        const menu = windowObject("noteMenu")
+        verify(menu.show(win.current, control("readerScroll"), 0, 0))
+        tryCompare(menu, "opened", true)
+        verify(!menuItem(menu, "noteMenuOpenInJoplin").visible)
+        verify(!menuItem(menu, "noteMenuMove").visible)
+        verify(!menuItem(menu, "noteMenuTrash").visible)
+        menu.close()
+        tryCompare(menu, "visible", false)
     }
 
     // Delete in the sidebar, the tree and the shelf.
