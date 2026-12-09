@@ -9,7 +9,7 @@ import org.kde.kirigami as K
 // links, bulleted, numbered and task lists, and code blocks. Each button shows whether the selection
 // has its format. The shortcuts work while the editor or the bar has the focus. The buttons wrap to
 // more rows when the bar is narrow. The last button switches the editor to raw Markdown and back
-// (issue #44); raw Markdown takes no formatting commands.
+// (issue #44); raw Markdown takes no formatting commands. The attach button works in both modes.
 Item {
     id: bar
     required property MarkdownEditor editor
@@ -19,6 +19,8 @@ Item {
     property bool searchesNotes: false
     readonly property string noteQuery: bar.searchesNotes && linkDialog.visible ? noteSearchField.text.trim() : ""
     property var noteMatches: []
+    // The user asked to attach files at the caret. The owner asks for the files and stores them.
+    signal attachRequested()
     // Main clears icon names for a moment to reload them after a theme change.
     property bool hideIcons: false
     // A menu or dialog of the bar is open, so Escape belongs to it.
@@ -210,6 +212,15 @@ Item {
             active: !!bar.current.codeBlock
             enabled: bar.blockAllowed
             onClicked: bar.editor.toggleCodeBlock()
+        }
+        FormatButton {
+            objectName: "formatAttach"
+            text: qsTr("Attach files…")
+            iconName: "mail-attachment"
+            // A command, not a format of the selection.
+            Accessible.checkable: false
+            enabled: bar.enabled && bar.editor.enabled && !bar.editor.loading
+            onClicked: bar.attachRequested()
         }
         K.Separator {
             height: headingButton.implicitHeight

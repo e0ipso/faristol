@@ -490,6 +490,73 @@ TestCase {
         verify(!editor.insertResource(stale, {id: imageId, title: "x", mime: "image/png"}, ""))
     }
 
+    // A pasted image is attached at the caret, in place of the selection, in both modes. A text
+    // paste, and an image with text such as a spreadsheet copy, stay text.
+    SignalSpy {
+        id: pastes
+        target: editor
+        signalName: "filesPasted"
+    }
+    function test_pasteAttachesImages() {
+        pastes.clear()
+        editor.text = "Alpha beta gamma"
+        editor.forceActiveFocus()
+        const area = editor.textArea
+        area.select(area.text.indexOf("beta"), area.text.indexOf("gamma"))
+        sourceText.setClipboardImage("")
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 1, "the image paste is taken")
+        const pasted = pastes.signalArguments[0]
+        compare(pasted[0].length, 1)
+        verify(String(pasted[0][0]).endsWith(".png"), String(pasted[0][0]))
+        verify(sourceText.isFile(pasted[0][0]), "the image is written to a file")
+        compare(pasted[1], area.text.indexOf("Alpha ") + "Alpha ".length)
+        compare(editor.text, "Alpha gamma", "the selection is replaced")
+
+        sourceText.setClipboardImage("A1 B1")
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 1, "an image with text pastes the text")
+        compare(editor.text, "Alpha A1 B1gamma")
+
+        sourceText.setClipboardUrls([whiteboard])
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 2, "copied image files are taken")
+        compare(pastes.signalArguments[1][0], [whiteboard])
+
+        sourceText.setClipboardUrls([Qt.resolvedUrl("data/attachments/warranty.pdf")])
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 2, "other copied files paste as text")
+
+        editor.toggleMode()
+        verify(editor.rawMode)
+        sourceText.setClipboardImage("")
+        editor.textArea.cursorPosition = 0
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 3, "raw mode takes the image paste too")
+        compare(pastes.signalArguments[2][1], 0)
+        sourceText.setClipboardText("")
+    }
+
+    // The attach button asks the owner for files in both modes.
+    SignalSpy {
+        id: attachRequests
+        target: bar
+        signalName: "attachRequested"
+    }
+    function test_attachButton() {
+        attachRequests.clear()
+        editor.text = "Start"
+        const attach = control("formatAttach")
+        const asked = attachRequests
+        verify(attach.enabled)
+        attach.click()
+        compare(asked.count, 1)
+        editor.toggleMode()
+        verify(attach.enabled, "raw mode can attach")
+        attach.click()
+        compare(asked.count, 2)
+    }
+
     // Issue #44: how long a body of more than 1 MB takes to open, to switch in each direction and to
     // take one key in raw mode. The numbers go to the log; ctest prints them with --output-on-failure
     // or -V.

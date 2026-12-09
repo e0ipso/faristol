@@ -111,6 +111,7 @@ qt_add_qml_module(faristol-markdown
         MarkdownWindow.cpp MarkdownWindow.h
         MarkdownWriter.cpp MarkdownWriter.h
         NoteChunks.cpp NoteChunks.h
+        PastedFiles.cpp PastedFiles.h
         WordFile.cpp WordFile.h
 )
 target_include_directories(faristol-markdown PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
