@@ -557,6 +557,59 @@ TestCase {
         compare(asked.count, 2)
     }
 
+    // A bar too narrow for one row moves its last formatting buttons into the overflow menu, which
+    // shows their state and runs them. The mode button stays in the row. The test window is not
+    // shown, so the test reads which buttons moved rather than their visibility; tst_connected.qml
+    // checks the bar in a window.
+    function test_overflowMenu() {
+        attachRequests.clear()
+        editor.text = "Start"
+        const attach = control("formatAttach")
+        const codeBlock = control("formatCodeBlock")
+        const menu = control("formatOverflowMenu")
+        const mode = control("markdownModeButton")
+        const moved = () => bar.overflowed.map(button => button.objectName)
+
+        try {
+            bar.width = 3 * test.width
+            compare(moved(), [], "a wide bar has no overflow menu")
+            // One button narrower than the full row: the overflow button takes a slot, so two move.
+            verify(waitForPolish(bar))
+            bar.width = mode.x + mode.width - attach.width
+            compare(moved(), ["formatCodeBlock", "formatAttach"], "the last buttons move into the menu")
+            bar.width = 1
+            verify(!bar.collapsible.some(button => bar.overflowed.indexOf(button) < 0), "every button can move")
+            verify(bar.overflowed.indexOf(mode) < 0, "the mode button stays")
+            bar.width = mode.x + mode.width - attach.width
+
+            menu.open()
+            tryCompare(menu, "opened", true)
+            const attachItem = findChild(menu.contentItem, "formatAttachItem")
+            const codeBlockItem = findChild(menu.contentItem, "formatCodeBlockItem")
+            verify(attachItem && codeBlockItem, "the menu has the moved buttons")
+            verify(!findChild(menu.contentItem, "formatTaskListItem"), "the menu has only the moved buttons")
+            verify(!attachItem.checkable, "attach is a command")
+            verify(codeBlockItem.checkable && !codeBlockItem.checked)
+            attachItem.triggered()
+            compare(attachRequests.count, 1, "the menu item runs the button")
+
+            editor.textArea.cursorPosition = 0
+            codeBlockItem.triggered()
+            verify(codeBlock.active, "the code block applies")
+            tryCompare(codeBlockItem, "checked", true)
+            codeBlockItem.triggered()
+            verify(!codeBlock.active, "the code block is removed")
+            tryCompare(codeBlockItem, "checked", false)
+            menu.close()
+            tryCompare(menu, "visible", false)
+
+            bar.width = 3 * test.width
+            compare(moved(), [], "a wide bar shows every button again")
+        } finally {
+            bar.width = Qt.binding(() => test.width)
+        }
+    }
+
     // Issue #44: how long a body of more than 1 MB takes to open, to switch in each direction and to
     // take one key in raw mode. The numbers go to the log; ctest prints them with --output-on-failure
     // or -V.
