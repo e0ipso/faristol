@@ -5,9 +5,11 @@
 # pkg_extra: the payload paths the distribution adds, as an ERE.
 pkg_extra() { echo '^\.(BUILDINFO|MTREE|PKGINFO)$'; }
 
-# pkg_build SOURCE VERSION STYLED FILENAME JOBS
+# pkg_build SOURCE VERSION STYLED FILENAME JOBS TESTS
 pkg_build() {
     local source=$1 version=$2 styled=$3 filename=$4 jobs=$5 work
+    local -a check=()
+    [ "$6" = yes ] || check=(--nocheck)
     work=$(dirname -- "$source")/arch
     mkdir -p "$work"
     cp -- "$source/packaging/arch/PKGBUILD" "$work/"
@@ -15,7 +17,7 @@ pkg_build() {
         -czf "$work/faristol.tar.gz" "$(basename -- "$source")" || return
     (cd "$work" && FARISTOL_VERSION=$version FARISTOL_PKGVER=$styled \
         FARISTOL_SOURCE_SHA256=$(sha256sum faristol.tar.gz | cut -d' ' -f1) \
-        CMAKE_BUILD_PARALLEL_LEVEL=$jobs PKGDEST=$(dirname -- "$source") makepkg --noconfirm) || return
+        CMAKE_BUILD_PARALLEL_LEVEL=$jobs PKGDEST=$(dirname -- "$source") makepkg --noconfirm "${check[@]}") || return
     [ -f "$(dirname -- "$source")/$filename" ]
 }
 

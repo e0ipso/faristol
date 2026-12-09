@@ -5,14 +5,16 @@
 # pkg_extra: the payload paths the distribution adds, as an ERE.
 pkg_extra() { echo '^usr/lib/\.build-id/'; }
 
-# pkg_build SOURCE VERSION STYLED FILENAME JOBS
+# pkg_build SOURCE VERSION STYLED FILENAME JOBS TESTS
 pkg_build() {
     local source=$1 version=$2 styled=$3 filename=$4 jobs=$5 top
+    local -a check=()
+    [ "$6" = yes ] || check=(--nocheck)
     top=$(dirname -- "$source")/rpmbuild
     mkdir -p "$top/SOURCES"
     tar -C "$(dirname -- "$source")" --transform "s|^$(basename -- "$source")|faristol-$styled|" \
         -czf "$top/SOURCES/faristol-$styled.tar.gz" "$(basename -- "$source")" || return
-    rpmbuild -bb --define "_topdir $top" --define "_smp_ncpus_max $jobs" \
+    rpmbuild -bb "${check[@]}" --define "_topdir $top" --define "_smp_ncpus_max $jobs" \
         --define "faristol_version $version" --define "faristol_rpm_version $styled" \
         "$source/packaging/rpm/faristol.spec" || return
     mv -- "$top/RPMS/x86_64/$filename" "$(dirname -- "$source")/$filename"

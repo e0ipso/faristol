@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Builds one native package inside the "build" stage of its format's image. As the unprivileged
 # user "builder", the distribution's own tool (dpkg-buildpackage, rpmbuild or makepkg)
-# configures and builds Faristol with the release version, runs the full ctest in its check step,
-# installs it into its staging directory and packs the package from there.
+# configures and builds Faristol with the release version, runs the full ctest in its check step
+# (unless --skip-tests), installs it into its staging directory and packs the package from there.
 #
 #   build-package.sh --format <id> --version <semver> --source <dir> --output <dir> --probe <file>
+#                    [--skip-tests]
 #
 # SOURCE is a read-only tree of the tracked files; OUTPUT receives the package named by the
 # format's filename template, owned like OUTPUT itself. PROBE receives the QML import checker
@@ -15,9 +16,10 @@
 # pkg-<family>.sh is the adapter of each package family. Sourcing it defines
 #   pkg_extra                 prints an ERE of payload paths the distribution adds (documentation,
 #                             metadata), allowed beyond packaging/installed-files.txt
-#   pkg_build SOURCE VERSION STYLED FILENAME JOBS
-#                             builds and tests SOURCE (a writable copy) and leaves FILENAME
-#                             next to it; STYLED is VERSION in the format's version style
+#   pkg_build SOURCE VERSION STYLED FILENAME JOBS TESTS
+#                             builds SOURCE (a writable copy), tests it when TESTS is "yes"
+#                             (not when "no") and leaves FILENAME next to it; STYLED is VERSION
+#                             in the format's version style
 #   pkg_identity FILE         prints NAME|NATIVE-VERSION|ARCHITECTURE from the package itself
 #   pkg_files FILE            prints the payload's files and links, without the leading /
 #   pkg_install FILE          installs FILE and its dependencies, as root
@@ -26,8 +28,8 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$here/formats.sh"
 
-usage() { echo "usage: $0 --format <id> --version <semver> --source <dir> --output <dir> --probe <file>"; }
-format='' version='' source_dir='' output='' probe=''
+usage() { echo "usage: $0 --format <id> --version <semver> --source <dir> --output <dir> --probe <file> [--skip-tests]"; }
+format='' version='' source_dir='' output='' probe='' tests=yes
 while [ $# -gt 0 ]; do
     case "$1" in
         --format|--version|--source|--output|--probe)
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
                 --source) source_dir=$2 ;; --output) output=$2 ;; --probe) probe=$2 ;;
             esac
             shift 2 ;;
+        --skip-tests) tests=no; shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -71,7 +74,11 @@ fi
 as_builder=(setpriv --reuid=builder --regid=builder "${builder_groups[@]}"
     env HOME="$(getent passwd builder | cut -d: -f6)")
 export FARISTOL_COMPILER_CACHE_FORMAT="$format"
-echo "== $format: build, test and package $version as $styled"
+if [ "$tests" = yes ]; then
+    echo "== $format: build, test and package $version as $styled"
+else
+    echo "== $format: build and package $version as $styled, without the tests"
+fi
 # shellcheck disable=SC2016 # the inner shell expands its own arguments
 "${as_builder[@]}" bash -euc '
     source "$1/compiler-cache.sh"
@@ -81,7 +88,7 @@ echo "== $format: build, test and package $version as $styled"
     trap faristol_report_compiler_cache EXIT
     pkg_build "${@:3}"
 ' bash "$here" "$family" \
-    "$work/faristol" "$version" "$styled" "$filename" "$jobs"
+    "$work/faristol" "$version" "$styled" "$filename" "$jobs" "$tests"
 "${as_builder[@]}" cmake -S "$source_dir/packaging/smoke" -B "$work/probe" -DCMAKE_BUILD_TYPE=Release
 "${as_builder[@]}" cmake --build "$work/probe" --parallel "$jobs"
 cp -- "$work/probe/qml-import-check" "$probe"

@@ -164,8 +164,9 @@ jobs:
           matrix="$(packaging/scripts/formats.sh matrix)"
           printf 'matrix=%s\nversion=%s\npublish=%s\n' "$matrix" "$version" "$publish" >> "$GITHUB_OUTPUT"
 
-  # Builds the native package in a container of its distribution, runs the full ctest there,
-  # and installs and starts the package in a clean container (packaging/scripts/container-check.sh).
+  # Builds the native package in a container of its distribution and installs and starts it in a
+  # clean container (packaging/scripts/container-check.sh). The test job already runs the full
+  # ctest, so the package builds skip it.
   package:
     name: package (${{ matrix.target }})
     needs: select
@@ -215,13 +216,12 @@ jobs:
           restore-keys: |
             compiler-v1-${{ matrix.format }}-${{ runner.arch }}-${{ steps.images.outputs.id }}-
 
-      - name: Build, test, package and check
+      - name: Build, package and check
         env:
           FARISTOL_COMPILER_CACHE: ${{ runner.temp }}/compiler-cache
-          CTEST_PARALLEL_LEVEL: '2'
         run: >-
           packaging/scripts/container-check.sh --format "$FORMAT" --version "$VERSION"
-          --output "$RUNNER_TEMP/packages"
+          --output "$RUNNER_TEMP/packages" --skip-tests
 
       - name: Save the package images
         if: steps.restore-images.outputs.cache-hit != 'true'
