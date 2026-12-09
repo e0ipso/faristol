@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="4 6 56 56">
+  <title>Faristol menu bar icon</title>
+  <!-- The macOS menu bar icon: a template image, so only the alpha counts. It is the outline of
+       com.canpicasoft.faristol.svg, the lectern with the open book cut out of its board. -->
+  <path fill-rule="evenodd" d="M12.8 7.5h38.4a3 3 0 0 1 3 2.5l4.4 30.2a2 2 0 0 1-2 2.3H7.4a2 2 0 0 1-2-2.3L9.8 10a3 3 0 0 1 3-2.5z
+    M30 15.4C25.4 12.6 20.2 12 15.4 13.3L12.9 36.6C18.6 35.5 24.6 36 30 38z
+    M34 15.4C38.6 12.6 43.8 12 48.6 13.3L51.1 36.6C45.4 35.5 39.4 36 34 38z"/>
+  <rect x="4.5" y="40" width="55" height="5.4" rx="2.4"/>
+  <path d="M27.8 45h8.4l1.7 8.6h-11.8z"/>
+  <path d="M20.5 53.6h23a2 2 0 0 1 1.8 1.2l1.4 3a1.2 1.2 0 0 1-1.1 1.7H18.4a1.2 1.2 0 0 1-1.1-1.7l1.4-3a2 2 0 0 1 1.8-1.2z"/>
+</svg>

@@ -2,20 +2,18 @@
 #
 # Script mode only, run at build time by the faristol target on macOS:
 #   cmake -DSVG=<app.svg> -DOUTPUT=<faristol.icns> -DWORK_DIR=<dir>
-#         -DSIPS=<sips> -DICONUTIL=<iconutil> [-DRSVG_CONVERT=<rsvg-convert>] [-DQLMANAGE=<qlmanage>]
+#         -DSIPS=<sips> -DICONUTIL=<iconutil> -DRENDER_SVG=<faristol-render-svg>
 #         -P FaristolMacIcon.cmake
 #
-# Renders the SVG to a 1024 px PNG with rsvg-convert, or with qlmanage when rsvg-convert is not
-# given, scales it to every size of an .iconset with sips, and packs the set with iconutil.
+# Renders the SVG to a 1024 px PNG with faristol-render-svg (src/RenderSvg.cpp), scales it to every
+# size of an .iconset with sips, and packs the set with iconutil. qlmanage is not used: it draws the
+# SVG at its own 64 px size in the corner of the 1024 px image.
 
-foreach(required SVG OUTPUT WORK_DIR SIPS ICONUTIL)
+foreach(required SVG OUTPUT WORK_DIR SIPS ICONUTIL RENDER_SVG)
     if("${${required}}" STREQUAL "")
         message(FATAL_ERROR "FaristolMacIcon.cmake needs -D${required}=<value>.")
     endif()
 endforeach()
-if("${RSVG_CONVERT}" STREQUAL "" AND "${QLMANAGE}" STREQUAL "")
-    message(FATAL_ERROR "FaristolMacIcon.cmake needs -DRSVG_CONVERT=<path> or -DQLMANAGE=<path> to render the SVG.")
-endif()
 
 # Runs a command and stops the build when it fails.
 function(faristol_icon_run)
@@ -32,14 +30,7 @@ file(REMOVE_RECURSE "${render_dir}" "${iconset}")
 file(MAKE_DIRECTORY "${render_dir}" "${iconset}")
 
 set(master "${render_dir}/icon-1024.png")
-if(NOT "${RSVG_CONVERT}" STREQUAL "")
-    faristol_icon_run("${RSVG_CONVERT}" --width 1024 --height 1024 --keep-aspect-ratio --output "${master}" "${SVG}")
-else()
-    # qlmanage writes <input file name>.png into the output directory.
-    faristol_icon_run("${QLMANAGE}" -t -s 1024 -o "${render_dir}" "${SVG}")
-    get_filename_component(svg_name "${SVG}" NAME)
-    file(RENAME "${render_dir}/${svg_name}.png" "${master}")
-endif()
+faristol_icon_run("${RENDER_SVG}" "${SVG}" "${master}" 1024)
 if(NOT EXISTS "${master}")
     message(FATAL_ERROR "Making the macOS icon failed: ${SVG} was not rendered to ${master}.")
 endif()

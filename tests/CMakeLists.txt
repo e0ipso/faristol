@@ -181,3 +181,11 @@ if(PYTHON3)
     # The faristol-api skill client: settings from an export or FARISTOL_* variables, and TLS trust.
     add_test(NAME faristol.skill-client COMMAND "${PYTHON3}" -I "${CMAKE_CURRENT_SOURCE_DIR}/faristol_skill_client_test.py")
 endif()
+
+# The macOS .icns and menu bar icon are drawn from SVGs. Each must fill its image, not sit at its
+# own small size in a corner as qlmanage drew the app icon.
+if(TARGET faristol-render-svg)
+    add_test(NAME faristol.render-svg COMMAND "${CMAKE_COMMAND}" -DRENDER_SVG=$<TARGET_FILE:faristol-render-svg>
+        -DFARISTOL_SOURCE_DIR=${PROJECT_SOURCE_DIR} -DFARISTOL_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/faristol-render-svg
+        -P "${PROJECT_SOURCE_DIR}/cmake/FaristolRenderSvgTest.cmake")
+endif()

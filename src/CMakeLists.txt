@@ -73,6 +73,12 @@ qt_add_library(faristol-desktop-library STATIC
 )
 # DesktopShell's status icon is a QSystemTrayIcon with a QMenu, and on Linux it watches the status
 # notifier host on the session bus (issue #40).
+# The macOS menu bar icon (DesktopShell.cpp), a template image drawn from the app icon.
+qt_add_resources(faristol-desktop-library "faristol_menubar_icon"
+    PREFIX "/faristol/icons"
+    BASE "${PROJECT_SOURCE_DIR}/data/macos"
+    FILES "${PROJECT_SOURCE_DIR}/data/macos/faristol-menubar.svg"
+)
 target_link_libraries(faristol-desktop-library PUBLIC faristol-library PRIVATE Qt6::Quick Qt6::Widgets)
 faristol_link_dbus(faristol-desktop-library)
 if(APPLE)
@@ -124,6 +130,12 @@ function(faristol_add_sample_attachments target)
             "${PROJECT_SOURCE_DIR}/tests/data/attachments/inventory.odt"
     )
 endfunction()
+
+# Renders an SVG to a PNG with Qt SVG: the macOS build makes the .icns with it, and a test checks it.
+if(TARGET Qt6::Svg)
+    qt_add_executable(faristol-render-svg RenderSvg.cpp)
+    target_link_libraries(faristol-render-svg PRIVATE Qt6::Gui Qt6::Svg)
+endif()
 
 target_link_libraries(faristol PRIVATE
     Qt6::Widgets Qt6::Quick Qt6::QuickControls2 KF6::Kirigami faristol-desktop-library faristol-markdownplugin

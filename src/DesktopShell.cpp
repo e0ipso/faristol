@@ -42,8 +42,8 @@ QIcon statusIcon()
 {
 #ifdef Q_OS_MACOS
     // The menu bar shows a template image: macOS uses only its alpha and tints it for the light or
-    // dark menu bar (issue #40). The icon is one of the bundled Breeze icons.
-    auto icon = QIcon::fromTheme(u"view-pim-notes-symbolic"_s);
+    // dark menu bar (issue #40). The image is the outline of the app icon.
+    QIcon icon(u":/faristol/icons/faristol-menubar.svg"_s);
     icon.setIsMask(true);
     return icon;
 #else

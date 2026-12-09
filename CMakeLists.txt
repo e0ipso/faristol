@@ -41,6 +41,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 else()
     find_package(Qt6 6.10 QUIET OPTIONAL_COMPONENTS DBus)
 endif()
+# Qt SVG renders the macOS .icns at build time (src/RenderSvg.cpp). Other builds use it only for its test.
+if(APPLE)
+    find_package(Qt6 6.10 REQUIRED COMPONENTS Svg)
+else()
+    find_package(Qt6 6.10 QUIET OPTIONAL_COMPONENTS Svg)
+endif()
 # Links Qt6::DBus into a target and defines FARISTOL_DBUS for its D-Bus code, when D-Bus was found.
 function(faristol_link_dbus target)
     if(TARGET Qt6::DBus)
@@ -99,15 +105,6 @@ if(APPLE)
     # The .icns is made at build time from the app SVG, so no binary icon is committed.
     find_program(FARISTOL_SIPS sips REQUIRED)
     find_program(FARISTOL_ICONUTIL iconutil REQUIRED)
-    find_program(FARISTOL_RSVG_CONVERT rsvg-convert)
-    find_program(FARISTOL_QLMANAGE qlmanage)
-    if(NOT FARISTOL_RSVG_CONVERT AND NOT FARISTOL_QLMANAGE)
-        message(FATAL_ERROR "The macOS icon needs rsvg-convert or qlmanage to render ${faristol_id}.svg.")
-    endif()
-    set(faristol_icon_renderer "-DRSVG_CONVERT=${FARISTOL_RSVG_CONVERT}")
-    if(NOT FARISTOL_RSVG_CONVERT)
-        set(faristol_icon_renderer "-DQLMANAGE=${FARISTOL_QLMANAGE}")
-    endif()
     add_custom_command(OUTPUT "${faristol_icns}"
         COMMAND "${CMAKE_COMMAND}"
             "-DSVG=${PROJECT_SOURCE_DIR}/data/${faristol_id}.svg"
@@ -115,9 +112,10 @@ if(APPLE)
             "-DWORK_DIR=${PROJECT_BINARY_DIR}/data/macos/icon"
             "-DSIPS=${FARISTOL_SIPS}"
             "-DICONUTIL=${FARISTOL_ICONUTIL}"
-            "${faristol_icon_renderer}"
+            "-DRENDER_SVG=$<TARGET_FILE:faristol-render-svg>"
             -P "${PROJECT_SOURCE_DIR}/cmake/FaristolMacIcon.cmake"
         DEPENDS "${PROJECT_SOURCE_DIR}/data/${faristol_id}.svg" "${PROJECT_SOURCE_DIR}/cmake/FaristolMacIcon.cmake"
+            faristol-render-svg
         COMMENT "Making faristol.icns from ${faristol_id}.svg"
         VERBATIM)
     # The rule lives in this directory and faristol in src/, so a target here runs it.
