@@ -995,7 +995,7 @@ QString Library::createChildNotebook(const QString &parentId, const QString &tit
         requestId.toLatin1(),
         {LibrarySource::CreateKind::Notebook, parentId, title.trimmed(), {}, {}, {}, {}},
         [this, libraryId, parentId](const QString &) {
-            return libraryId == mutationLibraryId() && !syncFolderReadOnly() && !parentId.isEmpty() && notebooks()->has(parentId);
+            return libraryId == mutationLibraryId() && !syncFolderReadOnly() && (parentId.isEmpty() || notebooks()->has(parentId));
         },
         finished);
     return requestId;

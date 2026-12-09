@@ -1610,6 +1610,68 @@ TestCase {
         compare(win.books.count, bookCount + 1)
     }
 
+    function topLevelItemFile(path, title) {
+        let book
+        tryVerify(() => !!(book = win.books.rows().find(row => row.title === title)), 5000, title)
+        compare(book.parent_id, "")
+        const text = fixture.readSyncFile(path, book.id + ".md")
+        verify(text.startsWith(title + "\n\nid: " + book.id + "\n"), text)
+        compare(property(text, "type_"), "2")
+        compare(property(text, "parent_id"), "")
+        return book.id
+    }
+
+    // A library made from an empty folder has no notebooks, so its empty state offers the first
+    // one. The new notebook is at the top level, and a note can then be made in it.
+    function test_newEmptyLibraryCreatesATopLevelNotebook() {
+        fixture.clearSettings()
+        win = faristol.createObject(test)
+        verify(win)
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        const path = fixture.makeEmptyFolder()
+        verify(win.createSyncFolder("file://" + path), win.problem)
+        compare(win.librarySource, "folder")
+        tryVerify(() => !win.pending)
+        compare(win.books.count, 0)
+
+        mouseClick(visibleControl("emptyNewNotebook"))
+        const dialog = newNotebookDialog("")
+        compare(findChild(dialog.contentItem, "newNotebookParent").text, "Create at the top level")
+        nameNewNotebook(dialog, "First notebook")
+        keyClick(Qt.Key_Return)
+        tryCompare(dialog, "visible", false)
+        compare(dialog.problem, "")
+        const bookId = topLevelItemFile(path, "First notebook")
+
+        lib.saveNote(bookId, {}, {title: "First note", body: "In the first notebook."})
+        compare(failures.count, 0, failures.count ? failures.signalArguments[0][0] : "")
+        compare(saves.count, 1)
+        const created = saves.signalArguments[0][0]
+        compare(created.parent_id, bookId)
+        compare(property(fixture.readSyncFile(path, created.id + ".md"), "parent_id"), bookId)
+        fixture.clearSettings()
+    }
+
+    // The shelf root offers a top-level notebook next to the existing ones; inside an open
+    // notebook the same action still makes a child of it.
+    function test_shelfRootCreatesATopLevelNotebook() {
+        const path = richFolder()
+        openFolderWindow(path)
+        tryVerify(() => !win.pending)
+        verify(!win.book)
+        verify(!findVisibleItem(win.contentItem, child => child.objectName === "emptyNewNotebook"),
+               "A library with notebooks shows no empty state")
+        mouseClick(visibleControl("newNotebookAction"))
+        const dialog = newNotebookDialog("")
+        nameNewNotebook(dialog, "Root notebook")
+        keyClick(Qt.Key_Return)
+        tryCompare(dialog, "visible", false)
+        topLevelItemFile(path, "Root notebook")
+        compare(win.book, null)
+        fixture.clearSettings()
+    }
+
     // JOPL-0154: a writable sync folder library edits a note, creates one and offers Reload on a
     // conflict, all through the window. Each save is read back from the item file on disk.
     function test_folderEditCreateAndConflictThroughTheWindow() {

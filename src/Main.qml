@@ -3924,11 +3924,12 @@ C.ApplicationWindow {
                 Action {
                     id:newNotebookAction
                     objectName:"newNotebookAction"
-                    visible:!!win.book && !win.editing && win.canCreateNotebooks
+                    // Inside a notebook it makes a child; at the shelf root, a top-level notebook.
+                    visible:!win.editing && win.canCreateNotebooks
                     enabled:!win.pending
                     text:qsTr("New notebook")
                     icon.name:win.themedIcon("folder-new")
-                    onClicked:notebookCreate.choose(win.book.id, newNotebookAction)
+                    onClicked:notebookCreate.choose(win.book ? win.book.id : "", newNotebookAction)
                 }
                 Action {objectName:"importAction";shortcut:importShortcut;visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
                 Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
@@ -4599,6 +4600,16 @@ C.ApplicationWindow {
                             visible:!win.shelfRows.count
                             Layout.leftMargin:shelfList.margin;Layout.rightMargin:shelfList.margin
                             text:qsTr("This library has no notebooks.")
+                        }
+                        Button {
+                            id:emptyNewNotebook
+                            objectName:"emptyNewNotebook"
+                            visible:!win.book && !win.shelfRows.count && !win.editing && win.canCreateNotebooks
+                            enabled:!win.pending
+                            Layout.leftMargin:shelfList.margin
+                            text:qsTr("New notebook")
+                            icon.name:win.themedIcon("folder-new")
+                            onClicked:notebookCreate.choose("", emptyNewNotebook)
                         }
                     }
                     // Each line holds a row of covers, the notes heading and a note, and shows one of
@@ -5609,7 +5620,8 @@ C.ApplicationWindow {
         property Item returnFocus
 
         function choose(notebookId, focusTarget) {
-            if (!win.canCreateNotebooks || win.pending || win.editing || !win.hasBook(notebookId))
+            // An empty ID is the top level of the library.
+            if (!win.canCreateNotebooks || win.pending || win.editing || (notebookId && !win.hasBook(notebookId)))
                 return
             parentId = notebookId
             returnFocus = focusTarget
@@ -5639,7 +5651,8 @@ C.ApplicationWindow {
                     notebookName.forceActiveFocus()
                 return
             }
-            notebookNavigation.setBranchExpanded(parentId, true)
+            if (parentId)
+                notebookNavigation.setBranchExpanded(parentId, true)
             close()
             win.confirm(qsTr("Notebook created"))
         }
@@ -5651,8 +5664,10 @@ C.ApplicationWindow {
 
         contentItem:ColumnLayout {
             C.Label {
+                objectName:"newNotebookParent"
                 Layout.fillWidth:true
-                text:qsTr("Create in %1").arg(win.path(win.bookById(notebookCreate.parentId)))
+                text:notebookCreate.parentId ? qsTr("Create in %1").arg(win.path(win.bookById(notebookCreate.parentId)))
+                                             : qsTr("Create at the top level")
                 textFormat:Text.PlainText
                 wrapMode:Text.Wrap
             }
