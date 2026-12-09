@@ -5001,6 +5001,7 @@ C.ApplicationWindow {
                             searchesNotes:true
                             noteMatches:win.linkMatches
                             onNoteQueryChanged:win.runLinkSearch()
+                            onAttachRequested:attachFileDialog.choose(bodyInput.activeArea.cursorPosition)
                         }
                     }
                     // Shows the note formatted as the reader shows it and saves Markdown (JOPL-0132).
@@ -5020,6 +5021,8 @@ C.ApplicationWindow {
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         // Drag a file into the editor to attach it (JOPL-0133).
                         onFilesDropped:(urls, position)=>win.attachFiles(urls, position)
+                        // Paste an image to attach it.
+                        onFilesPasted:(urls, position)=>win.attachFiles(urls, position)
                         // Files dropped in the Flatpak come through the FileTransfer portal (issue #43).
                         dropResolver:win.viewLibrary
                         // Resource images show as images (JOPL-0185).
@@ -5840,6 +5843,25 @@ C.ApplicationWindow {
                 noteMenu.afterClose(() => win.trashNote(target))
             }
         }
+    }
+    // The format bar's Attach files… button: the chosen files are attached at the caret, as
+    // dropped files are.
+    D.FileDialog {
+        id:attachFileDialog
+        objectName:"attachFileDialog"
+        // The text position where the chosen files go.
+        property int position:0
+        title:qsTr("Attach files")
+        fileMode:D.FileDialog.OpenFiles
+        function choose(caret) {
+            position = caret
+            open()
+        }
+        onAccepted:{
+            win.attachFiles(Array.from(selectedFiles), position)
+            bodyInput.forceActiveFocus()
+        }
+        onRejected:bodyInput.forceActiveFocus()
     }
     // Export as Markdown… (issue #45) writes the note body as it is: the text only. Attachments
     // are not copied, and links to them keep their form.

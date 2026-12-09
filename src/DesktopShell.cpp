@@ -85,7 +85,7 @@ DesktopShell::DesktopShell(QSettings &preferences, FaristolApiHost *apiHost, std
     , m_apiHost(apiHost)
     , m_trayProbe(trayProbe ? std::move(trayProbe) : &defaultTrayProbe)
     , m_menu(std::make_unique<QMenu>())
-    , m_runInBackground(preferences.value(runInBackgroundKey, false).toBool())
+    , m_runInBackground(preferences.value(runInBackgroundKey, true).toBool())
 {
     // The actions are children of the shell, and the menu only lists them.
     m_showAction = new QAction(tr("Show Faristol"), this);

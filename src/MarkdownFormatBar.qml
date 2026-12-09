@@ -7,9 +7,11 @@ import org.kde.kirigami as K
 
 // The formatting commands of a MarkdownEditor (JOPL-0046): headings, bold, italic, inline code,
 // links, bulleted, numbered and task lists, and code blocks. Each button shows whether the selection
-// has its format. The shortcuts work while the editor or the bar has the focus. The buttons wrap to
-// more rows when the bar is narrow. The last button switches the editor to raw Markdown and back
-// (issue #44); raw Markdown takes no formatting commands.
+// has its format. The shortcuts work while the editor or the bar has the focus. When one row is too
+// narrow, the last formatting buttons move into an overflow menu, attach first; the controls wrap
+// to more rows only when even that does not fit. The last button switches the editor to raw
+// Markdown and back (issue #44); raw Markdown takes no formatting commands. The attach button works
+// in both modes.
 Item {
     id: bar
     required property MarkdownEditor editor
@@ -19,10 +21,12 @@ Item {
     property bool searchesNotes: false
     readonly property string noteQuery: bar.searchesNotes && linkDialog.visible ? noteSearchField.text.trim() : ""
     property var noteMatches: []
+    // The user asked to attach files at the caret. The owner asks for the files and stores them.
+    signal attachRequested()
     // Main clears icon names for a moment to reload them after a theme change.
     property bool hideIcons: false
     // A menu or dialog of the bar is open, so Escape belongs to it.
-    readonly property bool popupOpen: headingMenu.visible || linkDialog.visible
+    readonly property bool popupOpen: headingMenu.visible || overflowMenu.visible || linkDialog.visible
     // The first control, for keyboard navigation into the bar, and the height of one row of controls.
     readonly property Item firstControl: headingButton
     readonly property real rowHeight: headingButton.implicitHeight
@@ -58,6 +62,25 @@ Item {
     function headingName(level: int): string {
         return level > 0 ? qsTr("Heading %1").arg(level) : qsTr("Normal text")
     }
+    // The buttons that can move into the overflow menu, in the order they show. The last ones move first.
+    readonly property var collapsible: [boldButton, italicButton, codeButton, linkButton, bulletButton,
+        orderedButton, taskButton, codeBlockButton, attachButton]
+    // How many collapsible buttons show in the row: all of them when one row holds every control,
+    // otherwise as many as fit next to the overflow button.
+    readonly property int shownCount: {
+        const gap = controls.spacing
+        const fixed = headingButton.implicitWidth + gap + separator.width + gap + modeButton.implicitWidth
+        const widths = bar.collapsible.map(button => gap + button.implicitWidth)
+        if (widths.reduce((sum, width) => sum + width, fixed) <= bar.width)
+            return widths.length
+        let used = fixed + gap + overflowButton.implicitWidth
+        let count = 0
+        for (; count < widths.length && used + widths[count] <= bar.width; ++count)
+            used += widths[count]
+        return count
+    }
+    readonly property var overflowed: bar.collapsible.slice(bar.shownCount)
+
     function openLinkDialog() {
         linkField.text = bar.current.link ?? ""
         noteSearchField.text = ""
@@ -83,11 +106,14 @@ Item {
         property Shortcut shortcut: null
         property string iconName
         property bool active: false
+        // A command, such as attach, rather than a format of the selection.
+        property bool command: false
+        visible: bar.overflowed.indexOf(button) < 0
         display: C.AbstractButton.IconOnly
         focusPolicy: Qt.StrongFocus
         icon.name: bar.iconFor(button.iconName)
         checked: button.active
-        Accessible.checkable: true
+        Accessible.checkable: !button.command
         Accessible.checked: button.active
         C.ToolTip.text: bar.withShortcut(button.text, button.shortcut)
         C.ToolTip.visible: button.hovered || button.visualFocus
@@ -140,6 +166,7 @@ Item {
         }
 
         FormatButton {
+            id: boldButton
             objectName: "formatBold"
             text: qsTr("Bold")
             iconName: "format-text-bold"
@@ -149,6 +176,7 @@ Item {
             onClicked: bar.editor.toggleFormat("bold", qsTr("bold text"))
         }
         FormatButton {
+            id: italicButton
             objectName: "formatItalic"
             text: qsTr("Italic")
             iconName: "format-text-italic"
@@ -158,6 +186,7 @@ Item {
             onClicked: bar.editor.toggleFormat("italic", qsTr("italic text"))
         }
         FormatButton {
+            id: codeButton
             objectName: "formatCode"
             text: qsTr("Inline code")
             iconName: "format-text-code"
@@ -167,6 +196,7 @@ Item {
             onClicked: bar.editor.toggleFormat("code", qsTr("code"))
         }
         FormatButton {
+            id: linkButton
             objectName: "formatLink"
             text: qsTr("Link…")
             iconName: "insert-link"
@@ -176,6 +206,7 @@ Item {
             onClicked: bar.openLinkDialog()
         }
         FormatButton {
+            id: bulletButton
             objectName: "formatBulletList"
             text: qsTr("Bulleted list")
             iconName: "format-list-unordered"
@@ -185,6 +216,7 @@ Item {
             onClicked: bar.editor.toggleList("bullet")
         }
         FormatButton {
+            id: orderedButton
             objectName: "formatOrderedList"
             text: qsTr("Numbered list")
             iconName: "format-list-ordered"
@@ -194,6 +226,7 @@ Item {
             onClicked: bar.editor.toggleList("ordered")
         }
         FormatButton {
+            id: taskButton
             objectName: "formatTaskList"
             text: qsTr("Checklist")
             iconName: "checkbox"
@@ -203,6 +236,7 @@ Item {
             onClicked: bar.editor.toggleList("task")
         }
         FormatButton {
+            id: codeBlockButton
             objectName: "formatCodeBlock"
             text: qsTr("Code block")
             iconName: "code-context"
@@ -211,7 +245,58 @@ Item {
             enabled: bar.blockAllowed
             onClicked: bar.editor.toggleCodeBlock()
         }
+        FormatButton {
+            id: attachButton
+            objectName: "formatAttach"
+            text: qsTr("Attach files…")
+            iconName: "mail-attachment"
+            command: true
+            enabled: bar.enabled && bar.editor.enabled && !bar.editor.loading
+            onClicked: bar.attachRequested()
+        }
+        // Shows the buttons that do not fit in the row.
+        C.ToolButton {
+            id: overflowButton
+            objectName: "formatOverflow"
+            text: qsTr("More formatting")
+            display: C.AbstractButton.IconOnly
+            icon.name: bar.iconFor("overflow-menu")
+            focusPolicy: Qt.StrongFocus
+            visible: bar.overflowed.length > 0
+            Accessible.name: text
+            C.ToolTip.text: text
+            C.ToolTip.visible: overflowButton.hovered || overflowButton.visualFocus
+            C.ToolTip.delay: K.Units.toolTipDelay
+            onClicked: overflowMenu.popup(overflowButton, 0, overflowButton.height)
+        }
+        C.Menu {
+            id: overflowMenu
+            objectName: "formatOverflowMenu"
+            onClosed: {
+                if (!bar.editor.activeFocus)
+                    overflowButton.forceActiveFocus()
+            }
+            Repeater {
+                model: bar.overflowed
+                C.MenuItem {
+                    id: overflowItem
+                    required property FormatButton modelData
+                    objectName: modelData.objectName + "Item"
+                    text: bar.withShortcut(modelData.text, modelData.shortcut)
+                    icon.name: modelData.icon.name
+                    enabled: modelData.enabled
+                    checkable: !modelData.command
+                    checked: modelData.active
+                    onTriggered: {
+                        overflowItem.modelData.clicked()
+                        // A checkable item toggles itself; the button's state stays the truth.
+                        overflowItem.checked = Qt.binding(() => overflowItem.modelData.active)
+                    }
+                }
+            }
+        }
         K.Separator {
+            id: separator
             height: headingButton.implicitHeight
             width: 1
         }

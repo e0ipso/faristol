@@ -105,7 +105,7 @@ private:
     QAction *m_stateAction = nullptr;
     QAction *m_startStopAction = nullptr;
     QAction *m_quitAction = nullptr;
-    bool m_runInBackground = false;
+    bool m_runInBackground = true;
     bool m_trayAvailable = false;
     bool m_quitRequested = false;
     bool m_hideOnClose = false;

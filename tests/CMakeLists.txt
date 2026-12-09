@@ -44,8 +44,9 @@ add_test(NAME faristol.headless-api-create COMMAND "${CMAKE_COMMAND}" -E env --u
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-api-create-tests>")
 
 qt_add_executable(faristol-qml-tests quicktest.cpp)
-# The runner also gives the editor test the C++ helpers of raw Markdown mode (MarkdownSourceText).
-target_link_libraries(faristol-qml-tests PRIVATE Qt6::Qml Qt6::QuickTest faristol-markdownplugin faristol-markdown)
+# The runner also gives the editor test the C++ helpers of raw Markdown mode (MarkdownSourceText)
+# and fills the clipboard for its paste tests.
+target_link_libraries(faristol-qml-tests PRIVATE Qt6::Gui Qt6::Qml Qt6::QuickTest faristol-markdownplugin faristol-markdown)
 add_test(NAME faristol.fixture COMMAND faristol-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_fixture.qml")
 add_test(NAME faristol.markdown-sections COMMAND faristol-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_markdown_sections.qml")
 add_test(NAME faristol.artwork-catalog COMMAND faristol-qml-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_artwork_catalog.qml")

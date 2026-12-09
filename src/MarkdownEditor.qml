@@ -279,6 +279,17 @@ FocusScope {
     property var dropResolver: null
     // A note dragged into the editor was linked where it was dropped.
     signal noteDropped()
+    // Images pasted into the editor: the local file URLs to attach and the text position of the
+    // paste. A selection is removed first, as a text paste replaces it. The receiver stores each
+    // file and inserts its link with insertResource(), as for filesDropped.
+    signal filesPasted(var urls, int position)
+    function pasteFiles(urls: var) {
+        const target = editor.activeArea
+        const start = target.selectionStart
+        if (target.selectionEnd > start)
+            target.remove(start, target.selectionEnd)
+        editor.filesPasted(urls, start)
+    }
     // A file or a note is being dragged over the editor.
     readonly property bool dropActive: dropArea.containsDrag
     // The text position where a dragged note goes, or -1 when no note is dragged over the editor.
@@ -643,6 +654,18 @@ FocusScope {
     }
     // Takes files from the file manager, and notes from Faristol's note lists (NoteDragSource), which
     // become links. Text and other data keep the text area's own handling.
+    // A paste of an image attaches it, in either mode. Any other paste stays text.
+    PastedFiles {
+        target: area
+        enabled: !editor.rawMode && !editor.loading
+        onPasted: files => editor.pasteFiles(files)
+    }
+    PastedFiles {
+        target: sourceArea
+        enabled: editor.rawMode
+        onPasted: files => editor.pasteFiles(files)
+    }
+
     DropArea {
         id: dropArea
         objectName: "markdownEditorDrop"

@@ -147,14 +147,16 @@ void DesktopShellTest::settingRoundTripsThroughQSettings()
     const bool tray = true;
     {
         DesktopShell shell(*m_settings, nullptr, trayProbe(tray));
-        QVERIFY(!shell.runInBackground());
-        QSignalSpy changed(&shell, &DesktopShell::runInBackgroundChanged);
-        shell.setRunInBackground(true);
+        // On by default, before anything is stored.
+        QVERIFY(!m_settings->contains(settingKey));
         QVERIFY(shell.runInBackground());
+        QSignalSpy changed(&shell, &DesktopShell::runInBackgroundChanged);
+        shell.setRunInBackground(false);
+        QVERIFY(!shell.runInBackground());
         QCOMPARE(changed.count(), 1);
-        shell.setRunInBackground(true);
+        shell.setRunInBackground(false);
         QCOMPARE(changed.count(), 1);
-        QCOMPARE(m_settings->value(settingKey), QVariant(true));
+        QCOMPARE(m_settings->value(settingKey), QVariant(false));
     }
 
     // A new settings object on the same file, as the next start of Faristol reads it.
@@ -163,12 +165,12 @@ void DesktopShellTest::settingRoundTripsThroughQSettings()
     QSettings reread(file, QSettings::IniFormat);
     {
         DesktopShell shell(reread, nullptr, trayProbe(tray));
-        QVERIFY(shell.runInBackground());
-        shell.setRunInBackground(false);
         QVERIFY(!shell.runInBackground());
+        shell.setRunInBackground(true);
+        QVERIFY(shell.runInBackground());
     }
     QSettings last(file, QSettings::IniFormat);
-    QCOMPARE(last.value(settingKey).toBool(), false);
+    QCOMPARE(last.value(settingKey).toBool(), true);
 }
 
 void DesktopShellTest::noTrayKeepsCloseToQuit()
@@ -192,6 +194,7 @@ void DesktopShellTest::noTrayKeepsCloseToQuit()
 
 void DesktopShellTest::trayAndSettingHideOnClose()
 {
+    m_settings->setValue(settingKey, false);
     const bool tray = true;
     {
         DesktopShell shell(*m_settings, nullptr, trayProbe(tray));

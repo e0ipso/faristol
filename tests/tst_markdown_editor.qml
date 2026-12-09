@@ -490,6 +490,126 @@ TestCase {
         verify(!editor.insertResource(stale, {id: imageId, title: "x", mime: "image/png"}, ""))
     }
 
+    // A pasted image is attached at the caret, in place of the selection, in both modes. A text
+    // paste, and an image with text such as a spreadsheet copy, stay text.
+    SignalSpy {
+        id: pastes
+        target: editor
+        signalName: "filesPasted"
+    }
+    function test_pasteAttachesImages() {
+        pastes.clear()
+        editor.text = "Alpha beta gamma"
+        editor.forceActiveFocus()
+        const area = editor.textArea
+        area.select(area.text.indexOf("beta"), area.text.indexOf("gamma"))
+        sourceText.setClipboardImage("")
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 1, "the image paste is taken")
+        const pasted = pastes.signalArguments[0]
+        compare(pasted[0].length, 1)
+        verify(String(pasted[0][0]).endsWith(".png"), String(pasted[0][0]))
+        verify(sourceText.isFile(pasted[0][0]), "the image is written to a file")
+        compare(pasted[1], area.text.indexOf("Alpha ") + "Alpha ".length)
+        compare(editor.text, "Alpha gamma", "the selection is replaced")
+
+        sourceText.setClipboardImage("A1 B1")
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 1, "an image with text pastes the text")
+        compare(editor.text, "Alpha A1 B1gamma")
+
+        sourceText.setClipboardUrls([whiteboard])
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 2, "copied image files are taken")
+        compare(pastes.signalArguments[1][0], [whiteboard])
+
+        sourceText.setClipboardUrls([Qt.resolvedUrl("data/attachments/warranty.pdf")])
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 2, "other copied files paste as text")
+
+        editor.toggleMode()
+        verify(editor.rawMode)
+        sourceText.setClipboardImage("")
+        editor.textArea.cursorPosition = 0
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(pastes.count, 3, "raw mode takes the image paste too")
+        compare(pastes.signalArguments[2][1], 0)
+        sourceText.setClipboardText("")
+    }
+
+    // The attach button asks the owner for files in both modes.
+    SignalSpy {
+        id: attachRequests
+        target: bar
+        signalName: "attachRequested"
+    }
+    function test_attachButton() {
+        attachRequests.clear()
+        editor.text = "Start"
+        const attach = control("formatAttach")
+        const asked = attachRequests
+        verify(attach.enabled)
+        attach.click()
+        compare(asked.count, 1)
+        editor.toggleMode()
+        verify(attach.enabled, "raw mode can attach")
+        attach.click()
+        compare(asked.count, 2)
+    }
+
+    // A bar too narrow for one row moves its last formatting buttons into the overflow menu, which
+    // shows their state and runs them. The mode button stays in the row. The test window is not
+    // shown, so the test reads which buttons moved rather than their visibility; tst_connected.qml
+    // checks the bar in a window.
+    function test_overflowMenu() {
+        attachRequests.clear()
+        editor.text = "Start"
+        const attach = control("formatAttach")
+        const codeBlock = control("formatCodeBlock")
+        const menu = control("formatOverflowMenu")
+        const mode = control("markdownModeButton")
+        const moved = () => bar.overflowed.map(button => button.objectName)
+
+        try {
+            bar.width = 3 * test.width
+            compare(moved(), [], "a wide bar has no overflow menu")
+            // One button narrower than the full row: the overflow button takes a slot, so two move.
+            verify(waitForPolish(bar))
+            bar.width = mode.x + mode.width - attach.width
+            compare(moved(), ["formatCodeBlock", "formatAttach"], "the last buttons move into the menu")
+            bar.width = 1
+            verify(!bar.collapsible.some(button => bar.overflowed.indexOf(button) < 0), "every button can move")
+            verify(bar.overflowed.indexOf(mode) < 0, "the mode button stays")
+            bar.width = mode.x + mode.width - attach.width
+
+            menu.open()
+            tryCompare(menu, "opened", true)
+            const attachItem = findChild(menu.contentItem, "formatAttachItem")
+            const codeBlockItem = findChild(menu.contentItem, "formatCodeBlockItem")
+            verify(attachItem && codeBlockItem, "the menu has the moved buttons")
+            verify(!findChild(menu.contentItem, "formatTaskListItem"), "the menu has only the moved buttons")
+            verify(!attachItem.checkable, "attach is a command")
+            verify(codeBlockItem.checkable && !codeBlockItem.checked)
+            attachItem.triggered()
+            compare(attachRequests.count, 1, "the menu item runs the button")
+
+            editor.textArea.cursorPosition = 0
+            codeBlockItem.triggered()
+            verify(codeBlock.active, "the code block applies")
+            tryCompare(codeBlockItem, "checked", true)
+            codeBlockItem.triggered()
+            verify(!codeBlock.active, "the code block is removed")
+            tryCompare(codeBlockItem, "checked", false)
+            menu.close()
+            tryCompare(menu, "visible", false)
+
+            bar.width = 3 * test.width
+            compare(moved(), [], "a wide bar shows every button again")
+        } finally {
+            bar.width = Qt.binding(() => test.width)
+        }
+    }
+
     // Issue #44: how long a body of more than 1 MB takes to open, to switch in each direction and to
     // take one key in raw mode. The numbers go to the log; ctest prints them with --output-on-failure
     // or -V.
