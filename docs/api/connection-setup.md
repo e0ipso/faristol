@@ -1,6 +1,6 @@
 # Set up a Faristol API connection
 
-Faristol serves its automation API over HTTPS while the desktop app is running and the API server is started. Faristol remembers a started server and restarts it at the next launch (see [Restart at launch](#restart-at-launch)). To keep the server running after you close the window, turn on **Keep running in the background when the window is closed** in Configure Faristol. The window then hides and the status icon stays. Its menu has **Show Faristol**, **Start API server** or **Stop API server**, and **Quit Faristol**. Quit stops the server. Without a status icon area, the setting is disabled and closing the window quits Faristol.
+Faristol serves its automation API over HTTPS while the desktop app is running and the API server is started. Faristol remembers a started server and restarts it at the next launch (see [Restart at launch](#restart-at-launch)). The server keeps running after you close the window because **Keep running in the background when the window is closed** in Configure Faristol is on by default. The window then hides and the status icon stays. Its menu has **Show Faristol**, **Start API server** or **Stop API server**, and **Quit Faristol**. Quit stops the server. Without a status icon area, the setting is disabled and closing the window quits Faristol.
 
 ## Start the server and export its connection settings
 
