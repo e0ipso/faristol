@@ -145,6 +145,32 @@ public:
     // An image is written to a read-only session copy on its first Open (JOPL-0190). Returns
     // false, and opens nothing, while that resource is not loaded or when no copy can be made.
     Q_INVOKABLE bool openResource(const QString &id);
+    // Whether the note `id` of the open library has a local file now: a sync folder note or a
+    // Scratchpad note. Ask the library that shows the note, which is the Scratchpad library for
+    // Scratchpad notes.
+    Q_INVOKABLE bool noteHasFile(const QString &id) const;
+    // Shows the local file `path`, an absolute path, in a file manager. Returns whether a request
+    // started.
+    using FileManagerOpener = std::function<bool(const QString &path)>;
+    // Show in File Manager: hands the local file of the note `noteId` of the open library to the
+    // file manager opener. Ask the library that shows the note, as for noteHasFile. Returns false,
+    // and opens nothing, when the note has no local file; otherwise what the opener returns.
+    Q_INVOKABLE bool showInFileManager(const QString &noteId) const;
+    // Replaces the opener that showInFileManager uses, in this library and its Scratchpad library.
+    // An empty opener restores the default. In the Flatpak sandbox it opens the file and gives the
+    // descriptor to the OpenURI portal's OpenDirectory. On Linux it asks the FileManager1 service
+    // to select the file. On macOS it runs `open -R`. When the D-Bus call fails, and on other
+    // systems, it opens the file's folder with the default application.
+    void setFileManagerOpener(FileManagerOpener opener);
+    // Export as Markdown: writes `body` as UTF-8 to the local file `destination` and replaces
+    // that file only when the write is complete. A destination in the open sync folder or the
+    // Scratchpad folder is refused, so an export never replaces or adds a library file. Returns an
+    // error message, or an empty string.
+    Q_INVOKABLE QString exportNoteMarkdown(const QString &body, const QUrl &destination);
+    // A file name for the Markdown export of a note titled `title`: characters that file names
+    // cannot hold become "_", leading and trailing spaces and dots go, and ".md" follows.
+    // An empty result falls back to "Note.md".
+    Q_INVOKABLE static QString markdownFileName(const QString &title);
     // Attach file: stores the local file `file`, a dropped file:// URL, as a new resource of the
     // open library. Emits resourceCreated(requestId, {id, title, mime}) or resourceCreateFailed
     // with the same request ID, never before control returns to the event loop. A library that
@@ -196,10 +222,14 @@ private:
     // The absolute path of the imported cover `id`: an "image:" prefix, a canonical UUID, and a
     // regular file in the cover folder that is not a symlink. Empty for any other ID.
     QString coverImagePath(const QString &id) const;
+    // Whether the file `path` is in the open sync folder or the Scratchpad folder, or below one.
+    bool insideLibraryFolder(const QString &path) const;
 
     Api *service = nullptr;
     // Empty asks the FileTransfer portal.
     DroppedFileResolver droppedFileResolver;
+    // Empty uses the default opener (see setFileManagerOpener).
+    FileManagerOpener fileManagerOpener;
     LibraryRows allNotes{notes(), LibraryRows::Filter::None, this};
     LibraryRows allNotebooks{notebooks(), LibraryRows::Filter::None, this};
     LibraryRows shelf{notebooks(), LibraryRows::Filter::Shelf, this};

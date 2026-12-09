@@ -88,6 +88,11 @@ bool LibrarySource::supportsApiWrites() const
     return false;
 }
 
+QString LibrarySource::noteFilePath(const QString &) const
+{
+    return {};
+}
+
 QByteArray LibrarySource::mutationIdentity() const
 {
     return {};

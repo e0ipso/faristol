@@ -9,6 +9,12 @@ target_link_libraries(faristol-cover-tests PRIVATE Qt6::Gui Qt6::Test faristol-d
 add_test(NAME faristol.headless-covers COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-cover-tests>")
 
+# The local file of a note and the Markdown export of a note body.
+qt_add_executable(faristol-note-file-tests notefiletest.cpp)
+target_link_libraries(faristol-note-file-tests PRIVATE Qt6::Test faristol-desktop-library)
+add_test(NAME faristol.headless-note-files COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-note-file-tests>")
+
 qt_add_executable(faristol-desktop-trash-tests librarytrashtest.cpp)
 target_link_libraries(faristol-desktop-trash-tests PRIVATE Qt6::HttpServer Qt6::Test faristol-desktop-library)
 add_test(NAME faristol.headless-desktop-trash COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
@@ -91,19 +97,20 @@ add_test(NAME faristol.import COMMAND faristol-connected-tests -input "${CMAKE_C
 add_test(NAME faristol.formcard COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_formcard.qml")
 add_test(NAME faristol.startup COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_startup.qml")
 add_test(NAME faristol.background COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_background.qml")
+add_test(NAME faristol.note-actions COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_note_actions.qml")
 # The style that the app sets when none is given (main.cpp).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(faristol_test_style org.kde.desktop)
 else()
     set(faristol_test_style Fusion)
 endif()
-set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup faristol.background PROPERTIES
+set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup faristol.background faristol.note-actions PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${faristol_test_style}")
 # These suites open Main.qml. A binding loop there may show while a test file loads, before
 # QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
 set_tests_properties(faristol.connected-reader faristol.notebook-navigation faristol.search faristol.connection-actions
     faristol.connection-preferences faristol.window-state faristol.sync-folder faristol.trash faristol.move faristol.announcements faristol.read-only
-    faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup faristol.background PROPERTIES
+    faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup faristol.background faristol.note-actions PROPERTIES
     FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 qt_add_executable(faristol-scratchpad-storage-tests scratchpadstoragetest.cpp)

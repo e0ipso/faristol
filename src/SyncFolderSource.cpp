@@ -921,6 +921,14 @@ bool SyncFolderSource::supportsApiWrites() const
     return true;
 }
 
+QString SyncFolderSource::noteFilePath(const QString &id) const
+{
+    if (path.isEmpty() || !itemId().match(id).hasMatch())
+        return {};
+    const QFileInfo file(QDir(path).filePath(id + u".md"_s));
+    return file.isFile() ? file.filePath() : QString();
+}
+
 QByteArray SyncFolderSource::mutationIdentity() const
 {
     const auto folder = path.isEmpty() ? QString() : QFileInfo(path).canonicalFilePath();

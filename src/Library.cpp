@@ -25,6 +25,11 @@
 #if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusUnixFileDescriptor>
+#endif
+
+#ifdef Q_OS_MACOS
+#include <QProcess>
 #endif
 
 #ifdef Q_OS_LINUX
@@ -119,6 +124,62 @@ QStringList retrieveTransferredFiles(const QString &key)
 #endif
 }
 
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+const auto desktopPortalService = u"org.freedesktop.portal.Desktop"_s;
+const auto desktopPortalPath = u"/org/freedesktop/portal/desktop"_s;
+const auto openUriInterface = u"org.freedesktop.portal.OpenURI"_s;
+const auto fileManagerService = u"org.freedesktop.FileManager1"_s;
+const auto fileManagerPath = u"/org/freedesktop/FileManager1"_s;
+// Show in File Manager blocks the GUI thread too, so a service that hangs must not hold the window
+// for long.
+constexpr int fileManagerTimeoutMs = 3000;
+
+// Asks the OpenURI portal to open the folder of the file `path`. In the Flatpak sandbox a document
+// portal path does not exist on the host, so the portal gets a file descriptor instead of a path.
+bool openPortalDirectory(const QDBusConnection &bus, const QString &path)
+{
+    if (!bus.connectionCapabilities().testFlag(QDBusConnection::UnixFileDescriptorPassing))
+        return false;
+    const int fd = open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    // The descriptor object keeps its own duplicate of fd.
+    const QDBusUnixFileDescriptor descriptor(fd);
+    close(fd);
+    auto request = QDBusMessage::createMethodCall(desktopPortalService, desktopPortalPath, openUriInterface, u"OpenDirectory"_s);
+    request << QString() << QVariant::fromValue(descriptor) << QVariant::fromValue(QVariantMap());
+    return bus.call(request, QDBus::Block, fileManagerTimeoutMs).type() == QDBusMessage::ReplyMessage;
+}
+
+// Asks the FileManager1 service to show the folder of the file `path` with the file selected.
+bool showFileManagerItem(const QDBusConnection &bus, const QString &path)
+{
+    auto request = QDBusMessage::createMethodCall(fileManagerService, fileManagerPath, fileManagerService, u"ShowItems"_s);
+    request << QStringList{QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)} << QString();
+    return bus.call(request, QDBus::Block, fileManagerTimeoutMs).type() == QDBusMessage::ReplyMessage;
+}
+#endif
+
+// The default FileManagerOpener: shows the file `path` in the desktop's file manager. When the
+// D-Bus call fails, and on systems with no route that selects a file, it opens the file's folder
+// with the default application.
+bool openInFileManager(const QString &path)
+{
+#ifdef Q_OS_MACOS
+    return QProcess::startDetached(u"/usr/bin/open"_s, {u"-R"_s, path});
+#else
+#if defined(FARISTOL_DBUS) && defined(Q_OS_LINUX)
+    const auto bus = QDBusConnection::sessionBus();
+    if (bus.isConnected()) {
+        const bool sandboxed = !qEnvironmentVariableIsEmpty("FLATPAK_ID");
+        if (sandboxed ? openPortalDirectory(bus, path) : showFileManagerItem(bus, path))
+            return true;
+    }
+#endif
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+#endif
+}
+
 // The drag's text names the transfer. Some drag sources end it with a NUL.
 QString transferKey(QString text)
 {
@@ -168,8 +229,11 @@ Library *Library::scratchpad()
 {
     if (scratchSource)
         return nullptr;
-    if (!scratchLibrary)
+    if (!scratchLibrary) {
         scratchLibrary.reset(new Library(scratchDirectory, this));
+        // Show in File Manager uses the same opener for Scratchpad notes.
+        scratchLibrary->setFileManagerOpener(fileManagerOpener);
+    }
     return scratchLibrary.get();
 }
 
@@ -613,6 +677,80 @@ bool Library::openResource(const QString &id)
     }
     const QUrl url(entry.value(entry.contains(u"copy"_s) ? u"copy"_s : u"source"_s).toString());
     return url.isLocalFile() && (activeSource() != scratchSource.get() || QFileInfo::exists(url.toLocalFile())) && QDesktopServices::openUrl(url);
+}
+
+bool Library::noteHasFile(const QString &id) const
+{
+    const auto *source = activeSource();
+    return source && !source->noteFilePath(id).isEmpty();
+}
+
+bool Library::showInFileManager(const QString &noteId) const
+{
+    const auto *source = activeSource();
+    const auto file = source ? source->noteFilePath(noteId) : QString();
+    if (file.isEmpty())
+        return false;
+    const auto path = QFileInfo(file).absoluteFilePath();
+    return fileManagerOpener ? fileManagerOpener(path) : openInFileManager(path);
+}
+
+void Library::setFileManagerOpener(FileManagerOpener opener)
+{
+    if (scratchLibrary)
+        scratchLibrary->setFileManagerOpener(opener);
+    fileManagerOpener = std::move(opener);
+}
+
+QString Library::exportNoteMarkdown(const QString &body, const QUrl &destination)
+{
+    if (!destination.isLocalFile())
+        return tr("Choose a local file to export the note to.");
+    const auto path = destination.toLocalFile();
+    if (insideLibraryFolder(path))
+        return tr("Choose a folder outside the library to export the note to.");
+    const auto data = body.toUtf8();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+        return tr("Could not write %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+    return {};
+}
+
+bool Library::insideLibraryFolder(const QString &path) const
+{
+    // The Scratchpad library asks the library that owns it, which knows both folders.
+    const auto *owner = scratchSource ? qobject_cast<const Library *>(parent()) : this;
+    if (!owner)
+        return false;
+    const auto folder = QFileInfo(QFileInfo(path).absolutePath()).canonicalFilePath();
+    if (folder.isEmpty())
+        return false;
+    for (const auto &libraryFolder : {owner->syncFolder, owner->scratchDirectory}) {
+        const auto canonical = libraryFolder.isEmpty() ? QString() : QFileInfo(libraryFolder).canonicalFilePath();
+        if (!canonical.isEmpty() && (folder == canonical || folder.startsWith(canonical + u'/')))
+            return true;
+    }
+    return false;
+}
+
+QString Library::markdownFileName(const QString &title)
+{
+    static const QString invalid = u"/\\:*?\"<>|"_s;
+    QString name;
+    name.reserve(title.size());
+    for (const auto character : title)
+        name.append(character.category() == QChar::Other_Control || invalid.contains(character) ? u'_' : character);
+    qsizetype begin = 0;
+    qsizetype end = name.size();
+    const auto trimmed = [](QChar character) {
+        return character.isSpace() || character == u'.';
+    };
+    while (begin < end && trimmed(name.at(begin)))
+        ++begin;
+    while (end > begin && trimmed(name.at(end - 1)))
+        --end;
+    name = name.mid(begin, end - begin);
+    return (name.isEmpty() ? tr("Note") : name) + u".md"_s;
 }
 
 QVariantMap Library::resource(const QString &id)

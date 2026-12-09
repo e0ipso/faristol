@@ -62,6 +62,8 @@ public:
     WriteStatus trashWriteStatus() const override;
     void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
+    // <folder>/<id>.md, when `id` is a Joplin item ID and that file exists.
+    QString noteFilePath(const QString &id) const override;
     QByteArray mutationIdentity() const override;
     void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
     void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done) override;

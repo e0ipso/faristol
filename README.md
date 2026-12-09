@@ -18,6 +18,8 @@ Done with a note or a notebook? Move it to Joplin’s Trash. Right-click a note 
 
 To put a note in another notebook, choose **Move…** next to **Move to Trash**, pick the notebook, and click **Move**. You can also drag the note from the Notes list onto a notebook in the notebook tree. An open note stays open in its new notebook. Save or cancel your draft first. Shared, encrypted, and locked notebooks don’t take notes.
 
+Right-click a note or open **More actions** in the toolbar to choose **Show in File Manager**, which isn’t available with Joplin’s Web Clipper service, or **Export as Markdown…**, which saves the note’s text without its attachments.
+
 | Choose artwork for Motion lab | Find it again by its cover |
 | --- | --- |
 | ![Cover picker with patterned covers and the Import image button](docs/screenshots/notebook-cover-picker.png) | ![Motion lab on the shelf with the imported iridescent knot as its cover](docs/screenshots/notebook-custom-cover.png) |

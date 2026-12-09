@@ -680,6 +680,25 @@ public:
         portalLibrary(library)->setDroppedFileResolver({});
     }
 
+    // Replaces the file manager opener of `library` and its Scratchpad library (issue #45): Show in
+    // File Manager records the file path and never starts the desktop file manager. Clears the
+    // recorded paths. fileManagerRequests returns them.
+    Q_INVOKABLE void recordFileManagerRequests(QObject *library)
+    {
+        fileManagerPaths.clear();
+        portalLibrary(library)->setFileManagerOpener([self = QPointer<ConnectedFixture>(this)](const QString &path) {
+            if (self)
+                self->fileManagerPaths.append(path);
+            return true;
+        });
+    }
+
+    // The file paths that the opener of recordFileManagerRequests got, in order.
+    Q_INVOKABLE QStringList fileManagerRequests() const
+    {
+        return fileManagerPaths;
+    }
+
     // Makes Faristol run as in the Flatpak sandbox, which sets FLATPAK_ID, or, with `sandboxed`
     // false, as a native app.
     Q_INVOKABLE void setFlatpakId(bool sandboxed)
@@ -1874,6 +1893,7 @@ private:
     int deleteReply = 200;
     std::unique_ptr<QMimeData> dragData;
     int portalRequests = 0;
+    QStringList fileManagerPaths;
     // Large attachments for JOPL-0184, kept apart from the fixture manifest.
     QTemporaryDir largeFiles;
     QMap<QString, QJsonObject> largeAttachments;
