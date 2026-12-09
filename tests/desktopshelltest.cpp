@@ -336,8 +336,8 @@ void DesktopShellTest::statusMenuFollowsTheApiServer()
     QVERIFY(fixture.remove());
 }
 
-// The status icon's Stop is a user stop, so the next launch does not start the server. Its Start
-// after a relaunch uses the stored address and port (issue #41).
+// The status icon's Stop stops this session only, so the next launch follows the start-at-launch
+// setting. Its Start after a relaunch uses the stored address and port (issues #41 and #60).
 void DesktopShellTest::statusMenuUsesTheStoredListener()
 {
     QTemporaryDir fixture;
@@ -354,7 +354,7 @@ void DesktopShellTest::statusMenuUsesTheStoredListener()
     }
     QVERIFY(port > 0 && port != 8443);
     const auto storedEnabled = [&settingsFile] {
-        return QSettings(settingsFile, QSettings::IniFormat).value(u"ApiServer/enabled"_s).toString();
+        return QSettings(settingsFile, QSettings::IniFormat).value(u"ApiServer/startAtLaunch"_s).toString();
     };
     const bool tray = true;
 
@@ -372,11 +372,15 @@ void DesktopShellTest::statusMenuUsesTheStoredListener()
         }));
         QVERIFY(host.selectCurrentLibrary());
         QVERIFY2(host.start(u"127.0.0.1"_s, port), qPrintable(host.errorString()));
+        QCOMPARE(storedEnabled(), QString());
+        host.setStartAtLaunch(true);
         QCOMPARE(storedEnabled(), u"true"_s);
 
         startStop->trigger();
         QVERIFY(!host.running());
-        QCOMPARE(storedEnabled(), u"false"_s);
+        QCOMPARE(storedEnabled(), u"true"_s);
+        // Turned off here, so the next launch checks the status icon's Start on a stopped server.
+        host.setStartAtLaunch(false);
         host.stopForQuit();
         QCOMPARE(storedEnabled(), u"false"_s);
     }
@@ -393,7 +397,7 @@ void DesktopShellTest::statusMenuUsesTheStoredListener()
         QVERIFY(QTest::qWaitFor([&library] {
             return library.apiMetadataReady();
         }));
-        // The user stopped the server, so the launch leaves it stopped.
+        // Start at launch is off, so the launch leaves the server stopped.
         QVERIFY(!host.running());
         QVERIFY(host.selectCurrentLibrary());
         QCOMPARE(startStop->text(), u"Start API server"_s);
@@ -402,7 +406,7 @@ void DesktopShellTest::statusMenuUsesTheStoredListener()
         QVERIFY2(host.running(), qPrintable(host.errorString()));
         QCOMPARE(host.listeningUrl().host(), u"127.0.0.1"_s);
         QCOMPARE(host.listeningUrl().port(), int(port));
-        QCOMPARE(storedEnabled(), u"true"_s);
+        QCOMPARE(storedEnabled(), u"false"_s);
         host.stopForQuit();
     }
     QVERIFY(fixture.remove());

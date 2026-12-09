@@ -440,6 +440,41 @@ TestCase {
         verify(!host.running)
     }
 
+    // Start at launch is off and unavailable until a start stores a listener. The user's Stop does
+    // not change it (issue #60).
+    function test_apiStartAtLaunchToggle() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        const folder = apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        const page = openApiServerPage(host, folder)
+        const toggle = apiControl(page, "apiStartAtLaunch")
+        const details = apiControl(page, "apiStartAtLaunchDetails")
+        verify(!toggle.enabled)
+        verify(!toggle.checked)
+        compare(details.text, "Start the API server once to choose this.")
+        compare(toggle.Accessible.description, details.text)
+
+        pressApiButton(page, "apiStartStop")
+        tryCompare(host, "running", true)
+        verify(toggle.enabled)
+        verify(!toggle.checked)
+        compare(details.text, "Uses 127.0.0.1 on an available port and the library " + folder
+            + ", from the last successful start.")
+
+        pressApiButton(page, "apiStartAtLaunch")
+        verify(toggle.checked)
+        verify(host.startAtLaunch)
+
+        pressApiButton(page, "apiStartStop")
+        tryCompare(host, "running", false)
+        verify(toggle.checked)
+        verify(host.startAtLaunch)
+
+        pressApiButton(page, "apiStartAtLaunch")
+        verify(!toggle.checked)
+        verify(!host.startAtLaunch)
+    }
+
     // A configured address that is not loopback clears listeningOnLoopback. 192.0.2.1 is a
     // documentation address (RFC 5737), so the listener cannot bind it and nothing is exposed.
     function test_apiNonLoopbackAddressIsNotLoopback() {

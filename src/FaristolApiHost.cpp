@@ -22,11 +22,14 @@ namespace
 {
 const auto lastExportKey = u"ApiServer/lastConnectionExport"_s;
 const auto mcpEnabledKey = u"ApiServer/mcpEnabled"_s;
-// The listener of the last successful start and whether the next launch starts it (issue #41).
+// The listener of the last successful start (issue #41).
 const auto addressKey = u"ApiServer/address"_s;
 const auto portKey = u"ApiServer/port"_s;
 const auto libraryKey = u"ApiServer/library"_s;
-const auto enabledKey = u"ApiServer/enabled"_s;
+// The user's choice to start that listener at launch (issue #60).
+const auto startAtLaunchKey = u"ApiServer/startAtLaunch"_s;
+// Before issue #60, a successful start set this key and the user's stop cleared it.
+const auto legacyEnabledKey = u"ApiServer/enabled"_s;
 const auto defaultAddress = u"127.0.0.1"_s;
 constexpr int defaultPort = 8443;
 constexpr qsizetype maxActivityEntries = 20;
@@ -35,6 +38,17 @@ struct StoredListener {
     QString host;
     quint16 port = 0;
 };
+
+// Moves the pre-#60 start-at-launch state to its own key, so an upgrade keeps the behavior.
+void migrateStartAtLaunch(QSettings &preferences)
+{
+    if (!preferences.contains(legacyEnabledKey))
+        return;
+    if (!preferences.contains(startAtLaunchKey))
+        preferences.setValue(startAtLaunchKey, preferences.value(legacyEnabledKey).toBool());
+    preferences.remove(legacyEnabledKey);
+    preferences.sync();
+}
 
 // The stored listener, or none when its keys are missing or the port is not valid.
 std::optional<StoredListener> storedListener(const QSettings &preferences)
@@ -202,6 +216,7 @@ FaristolApiHost::FaristolApiHost(LibraryOperations &library, FaristolServerPaths
     , m_preferences(preferences)
     , m_mcpEnabled(preferences.value(mcpEnabledKey, false).toBool())
 {
+    migrateStartAtLaunch(preferences);
     m_listener.setMcpEnabled(m_mcpEnabled);
     // startWithLastSettings() and the next start at launch use the stored listener. The selection
     // and m_requestedAddress stay empty until a library is listed and a start is requested.
@@ -209,7 +224,7 @@ FaristolApiHost::FaristolApiHost(LibraryOperations &library, FaristolServerPaths
         m_requestedHost = listener->host;
         m_requestedPort = listener->port;
         m_startRequested = true;
-        if (preferences.value(enabledKey, false).toBool())
+        if (preferences.value(startAtLaunchKey, false).toBool())
             m_autoStartIdentity = QByteArray::fromHex(preferences.value(libraryKey).toString().toLatin1());
     }
     m_mcpConsentTimer.setSingleShot(true);
@@ -249,6 +264,33 @@ int FaristolApiHost::storedPort() const
 {
     const auto listener = storedListener(m_preferences);
     return listener ? listener->port : defaultPort;
+}
+
+bool FaristolApiHost::listenerStored() const
+{
+    return storedListener(m_preferences).has_value();
+}
+
+bool FaristolApiHost::startAtLaunch() const
+{
+    return listenerStored() && m_preferences.value(startAtLaunchKey, false).toBool();
+}
+
+void FaristolApiHost::setStartAtLaunch(bool enabled)
+{
+    if (enabled && !listenerStored()) {
+        m_error = tr("Start the API server once before choosing to start it when Faristol opens.");
+        Q_EMIT statusChanged();
+        return;
+    }
+    if (startAtLaunch() == enabled)
+        return;
+    m_preferences.setValue(startAtLaunchKey, enabled);
+    if (!enabled)
+        m_autoStartIdentity.clear();
+    m_error.clear();
+    saveListenerSettings();
+    Q_EMIT statusChanged();
 }
 
 bool FaristolApiHost::mcpEnabled() const
@@ -397,14 +439,24 @@ bool FaristolApiHost::librarySelected() const
     return !m_selectedIdentity.isEmpty() && activeLibraryIdentity() == m_selectedIdentity;
 }
 
+QString FaristolApiHost::libraryName(const QByteArray &identity)
+{
+    if (identity.startsWith("folder:"))
+        return QFile::decodeName(identity.sliced(7));
+    return tr("Joplin Web Clipper library");
+}
+
 QString FaristolApiHost::currentLibrary() const
 {
     if (!m_library.apiMetadataReady())
         return {};
-    const auto identity = activeLibraryIdentity();
-    if (identity.startsWith("folder:"))
-        return QFile::decodeName(identity.sliced(7));
-    return tr("Joplin Web Clipper library");
+    return libraryName(activeLibraryIdentity());
+}
+
+QString FaristolApiHost::storedLibrary() const
+{
+    const auto identity = QByteArray::fromHex(m_preferences.value(libraryKey).toString().toLatin1());
+    return identity.isEmpty() ? QString() : libraryName(identity);
 }
 
 QString FaristolApiHost::selectedLibrary() const
@@ -416,7 +468,7 @@ void FaristolApiHost::checkLibrary()
 {
     if (!m_selectedIdentity.isEmpty() && !librarySelected()) {
         m_selectedIdentity.clear();
-        // A library switch is not the user's stop, so the next launch still starts the server.
+        // A library switch writes no settings.
         stopServer();
         Q_EMIT statusChanged();
         Q_EMIT clientsChanged();
@@ -551,13 +603,13 @@ void FaristolApiHost::startStoredListener()
     Q_EMIT statusChanged();
 }
 
-// Called only after a successful start. The next launch starts the same listener for the same library.
+// Called only after a successful start. If start at launch is on, the next launch starts the same
+// listener for the same library.
 void FaristolApiHost::rememberListener()
 {
     m_preferences.setValue(addressKey, m_requestedHost);
     m_preferences.setValue(portKey, static_cast<int>(m_requestedPort));
     m_preferences.setValue(libraryKey, QString::fromLatin1(m_selectedIdentity.toHex()));
-    m_preferences.setValue(enabledKey, true);
     saveListenerSettings();
 }
 
@@ -571,8 +623,6 @@ void FaristolApiHost::saveListenerSettings()
 void FaristolApiHost::stop()
 {
     stopServer();
-    m_preferences.setValue(enabledKey, false);
-    saveListenerSettings();
     Q_EMIT statusChanged();
 }
 
