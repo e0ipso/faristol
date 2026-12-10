@@ -1,3 +1,14 @@
+## [0.19.0](https://github.com/e0ipso/faristol/compare/v0.18.0...v0.19.0) (2026-12-10)
+
+### Features
+
+* **editor:** edit tables in place and style them in the reader ([30292c4](https://github.com/e0ipso/faristol/commit/30292c491dbd343f2408e8f1ba05e1e9b18224bf))
+
+### Bug Fixes
+
+* **macos:** bundle the insert-table icon ([05e1e36](https://github.com/e0ipso/faristol/commit/05e1e36152ddcb6d844e873464996639ff813575))
+* **sidebar:** keep rows clear of the scroll bar and close the focus ring gap ([ac195e9](https://github.com/e0ipso/faristol/commit/ac195e9bd116e81d6f5959ed02dd3795a2062f04))
+
 ## [0.18.0](https://github.com/e0ipso/faristol/compare/v0.17.0...v0.18.0) (2026-12-09)
 
 ### Features
