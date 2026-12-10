@@ -221,6 +221,7 @@ C.ApplicationWindow {
     readonly property var appPreferences: [
         {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value},
         {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value},
+        {settings: displayPrefs, key: "textSize", defaultValue: "normal", apply: value => win.textSize = value},
         {settings: shelfPrefs, key: "notebookOrder", defaultValue: "title-asc", apply: value => win.setSortOrder("notebookOrder", value)},
         {settings: shelfPrefs, key: "noteOrder", defaultValue: "updated-desc", apply: value => win.setSortOrder("noteOrder", value)},
         {settings: layoutPrefs, key: "showSidebar", defaultValue: true, apply: value => win.sidebarPreferred = value},
@@ -234,6 +235,9 @@ C.ApplicationWindow {
     }
     // Shelf display preferences, read and written explicitly like connectionPrefs.
     Settings { id: shelfPrefs; category: "Shelf" }
+    // Display preferences such as the text size (issue #71), read and written explicitly like
+    // connectionPrefs.
+    Settings { id: displayPrefs; category: "Display" }
     // Notebook sidebar preferences, read and written explicitly like connectionPrefs.
     Settings { id: layoutPrefs; category: "Layout" }
     // The editor's last mode (issue #44), read and written explicitly like connectionPrefs. It is not
@@ -450,6 +454,26 @@ C.ApplicationWindow {
         shelfPrefs.setValue("cardSize", size)
         cardSize = size
     }
+    // Text size steps (issue #71). Normal is the desktop font; the others multiply it. The setting
+    // stores the step name, so a factor can change without migrating stored values.
+    readonly property var textSizes: ({
+        verySmall: .8,
+        small: .9,
+        normal: 1,
+        big: 1.15,
+        veryBig: 1.3
+    })
+    property string textSize: "normal"
+    readonly property real textScale: textSizes[textSize] ?? 1
+    function validTextSize(size) {
+        return typeof size === "string" && Object.keys(textSizes).includes(size)
+    }
+    function setTextSizePreference(size) {
+        if (!validTextSize(size))
+            return
+        displayPrefs.setValue("textSize", size)
+        textSize = size
+    }
     // Notebook and note sort orders (JOPL-0135), as "<key>-<direction>". Every library source uses
     // the same order. The defaults keep the earlier order: notebooks by title, notes newest first.
     readonly property var sortKeys: ({title: "title", updated: "updated_time", created: "created_time"})
@@ -593,6 +617,8 @@ C.ApplicationWindow {
         connectedPort = validPort(port) ? Number(port) : 41184
         const size = shelfPrefs.value("cardSize")
         cardSize = validCardSize(size) ? size : "medium"
+        const textStep = displayPrefs.value("textSize")
+        textSize = validTextSize(textStep) ? textStep : "normal"
         for (const name of ["notebookOrder", "noteOrder"]) {
             const order = shelfPrefs.value(name)
             if (validSortOrder(order))
@@ -6115,6 +6141,7 @@ C.ApplicationWindow {
             id:configurePage
             port:win.connectedPort
             cardSize:win.cardSize
+            textSize:win.textSize
             cardDimensions:win.cardDimensions
             notebookOrder:win.notebookOrder
             noteOrder:win.noteOrder
@@ -6136,6 +6163,7 @@ C.ApplicationWindow {
                 : win.pending ? qsTr("Wait until Faristol finishes loading or saving.") : ""
             onPortEdited: port => win.setPortPreference(port)
             onCardSizeEdited: size => win.setCardSizePreference(size)
+            onTextSizeEdited: size => win.setTextSizePreference(size)
             onNotebookOrderEdited: order => win.setSortPreference("notebookOrder", order)
             onNoteOrderEdited: order => win.setSortPreference("noteOrder", order)
             onChooseSyncFolder:{

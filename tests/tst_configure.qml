@@ -1014,7 +1014,18 @@ TestCase {
         compare(win.noteOrder, "created-asc", "The note order persists across restarts")
     }
 
-    // The dialog fits the narrow 720 px window with a 16 pt font.
+    // Scrolls the Configure Faristol page so that item shows at the top of its viewport, or as
+    // near the top as the page allows.
+    function scrollIntoView(item) {
+        const viewport = scrollingAncestor(item)
+        verify(viewport, item.objectName + " is in a scrolling page")
+        const top = item.mapToItem(viewport.contentItem, 0, 0).y
+        viewport.contentY = Math.max(0, Math.min(top, viewport.contentHeight - viewport.height))
+        verify(waitForPolish(win))
+    }
+
+    // The dialog fits the narrow 720 px window with a 16 pt font. A page taller than the window
+    // scrolls, and every control shows whole once scrolled to (issue #71).
     function test_dialogFitsTheNarrowWindow() {
         fixture.setSetting("Window/width", 720)
         fixture.setSetting("Window/height", 600)
@@ -1025,15 +1036,19 @@ TestCase {
         verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
         verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
         for (const name of ["syncFolderPreference", "chooseSyncFolderPreference", "portPreference",
-                "cardSizePreference", "notebookOrderPreference", "noteOrderPreference", "restoreDefaultsScope"]) {
+                "cardSizePreference", "textSizeChoice", "notebookOrderPreference", "noteOrderPreference",
+                "restoreDefaultsScope", "aboutButton"]) {
             const control = findChild(dialog.contentItem, name)
+            scrollIntoView(control)
             const corner = control.mapToItem(dialog.contentItem, 0, 0)
+            verify(corner.y >= -0.5, name + " starts inside the dialog")
             verify(corner.y + control.height <= dialog.contentItem.height + 0.5, name + " is inside the dialog")
             verify(corner.x + control.width <= dialog.contentItem.width + 0.5, name + " fits the dialog width")
         }
         // The card size sample shows scaled, so its drawn corners must fit at every size (JOPL-0173).
         const cardSize = findChild(dialog.contentItem, "cardSizePreference")
         const sample = findChild(dialog.contentItem, "cardSizeSample")
+        scrollIntoView(sample.parent)
         cardSize.forceActiveFocus(Qt.TabFocusReason)
         for (const key of [Qt.Key_Home, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down]) {
             keyClick(key)
