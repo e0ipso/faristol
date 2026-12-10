@@ -1,3 +1,13 @@
+## [0.20.0](https://github.com/e0ipso/faristol/compare/v0.19.0...v0.20.0) (2026-12-10)
+
+### Features
+
+* add a text size setting ([#73](https://github.com/e0ipso/faristol/issues/73)) ([57170bd](https://github.com/e0ipso/faristol/commit/57170bdb0592d3fca1b13d8ca55e5656c0b8f512))
+
+### Bug Fixes
+
+* **test:** measure text size line heights against the drawn font size ([da94eb4](https://github.com/e0ipso/faristol/commit/da94eb463725060bf813a3e43823f1301326cb5a))
+
 ## [0.19.0](https://github.com/e0ipso/faristol/compare/v0.18.0...v0.19.0) (2026-12-10)
 
 ### Features
