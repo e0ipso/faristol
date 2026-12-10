@@ -209,6 +209,7 @@ K.Page {
             clip: true
             ColumnLayout {
                 id: form
+                objectName: "configureForm"
                 width: viewport.width
                 spacing: 0
                 // A new text size changes the row heights and moves the focused control, so show
