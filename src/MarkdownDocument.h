@@ -164,6 +164,27 @@ public:
     Q_INVOKABLE QVariantMap toggleList(const QString &kind, int start, int end);
     // Makes the blocks one fenced code block, or paragraphs when all of them already are code.
     Q_INVOKABLE QVariantMap toggleCodeBlock(int start, int end);
+    // Inserts a GFM table with a header row, `rows` body rows and `columns` columns, all empty, as
+    // one undo step. It goes after the block at the position, or after the table, code block or
+    // source text that holds it, out of any list, and the caret goes to its first cell. Returns
+    // {start, end} of the caret, or an empty map when it inserted nothing.
+    Q_INVOKABLE QVariantMap insertTable(int position, int rows, int columns);
+    // Changes the table that holds the text from start to end, as one undo step, or moves the caret
+    // in it. The rows and columns are the ones that the text touches. Actions:
+    // "rowAbove", "rowBelow", "columnBefore", "columnAfter" add an empty row or column; a row never
+    // goes above the header row.
+    // "removeRows", "removeColumns" remove the rows or columns, and the table with the last of them.
+    // "removeTable" removes the table.
+    // "alignLeft", "alignCenter", "alignRight", "alignDefault" align the columns (:--, :-:, --:, ---).
+    // "nextCell", "previousCell" select the next or previous cell's text; "nextCell" in the last cell
+    // adds a row first. "cellBelow" puts the caret at the end of the cell below, after adding a row
+    // in the last row.
+    // Returns the selection to show afterwards, {start, end}, or an empty map when it changed nothing.
+    Q_INVOKABLE QVariantMap editTable(const QString &action, int start, int end);
+    // The table cells that the text from start to end touches: {rows, columns, firstRow, lastRow,
+    // firstColumn, lastColumn, alignment}, where alignment is "left", "center", "right" or "" when
+    // the columns share it and "mixed" when they do not. An empty map when start is not in a table.
+    Q_INVOKABLE QVariantMap tableAt(int start, int end) const;
 
     // Attachments dropped on the editor (JOPL-0133). A drop reserves its text position before the
     // library stores the file; the position follows later edits until the reservation ends.

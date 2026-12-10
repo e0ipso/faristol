@@ -126,6 +126,8 @@ FocusScope {
             return true
         }
         editor.restoreCaret()
+        if (editor.tableKey(key, modifiers))
+            return true
         if (text === ")")
             Qt.callLater(editor.linkTypedSyntax)
         return area.selectionStart === area.selectionEnd && !area.overwriteMode
@@ -269,6 +271,33 @@ FocusScope {
     // Makes the blocks a fenced code block, or paragraphs again.
     function toggleCodeBlock() {
         editor.showResult(markdownDocument.toggleCodeBlock(area.selectionStart, area.selectionEnd))
+    }
+    // Inserts an empty table with a header row and the body rows and columns after the block at the
+    // caret, and puts the caret in its first cell.
+    function insertTable(rows: int, columns: int) {
+        editor.showResult(markdownDocument.insertTable(area.cursorPosition, rows, columns))
+    }
+    // Changes the table at the selection, or moves in it; see MarkdownDocument.editTable().
+    function editTable(action: string) {
+        editor.showResult(markdownDocument.editTable(action, area.selectionStart, area.selectionEnd))
+    }
+    // The table cells at the selection; see MarkdownDocument.tableAt().
+    function tableAt(): var {
+        return markdownDocument.tableAt(area.selectionStart, area.selectionEnd)
+    }
+    // In a table cell, Tab and Shift+Tab go to the next and previous cell, and Return goes to the cell
+    // below: a GFM table cell holds one line. Returns whether the key was a table key.
+    function tableKey(key: int, modifiers: int): bool {
+        const action = key === Qt.Key_Backtab || (key === Qt.Key_Tab && modifiers === Qt.ShiftModifier) ? "previousCell"
+            : key === Qt.Key_Tab && modifiers === Qt.NoModifier ? "nextCell"
+            : (key === Qt.Key_Return || key === Qt.Key_Enter) && !(modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) ? "cellBelow"
+            : ""
+        if (!action || editor.rawMode || !markdownDocument.formatAt(area.cursorPosition).table)
+            return false
+        const done = markdownDocument.editTable(action, area.selectionStart, area.selectionEnd)
+        if (done.start !== undefined)
+            area.select(done.start, done.end)
+        return true
     }
     // Files dropped on the editor (JOPL-0133): the local file URLs and the text position under the
     // drop. The receiver stores each file and inserts its link with insertResource().
@@ -557,6 +586,11 @@ FocusScope {
                     height: codeFrame.last.y + codeFrame.last.height + codeFrame.noteStyle.codeInsetY - codeFrame.y
                     Accessible.ignored: true
                 }
+            }
+            // Table outlines, header fills, stripes and row rules, behind the text, as in the reader.
+            NoteTableFrames {
+                area: area
+                noteStyle: editor.noteStyle
             }
             // The find matches near the view, in the theme's selection color, behind the text. The
             // current match is the selection. A match that wraps is marked on its first line.

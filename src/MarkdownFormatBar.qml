@@ -26,7 +26,7 @@ Item {
     // Main clears icon names for a moment to reload them after a theme change.
     property bool hideIcons: false
     // A menu or dialog of the bar is open, so Escape belongs to it.
-    readonly property bool popupOpen: headingMenu.visible || overflowMenu.visible || linkDialog.visible
+    readonly property bool popupOpen: headingMenu.visible || overflowMenu.visible || linkDialog.visible || tableMenu.visible
     // The first control, for keyboard navigation into the bar, and the height of one row of controls.
     readonly property Item firstControl: headingButton
     readonly property real rowHeight: headingButton.implicitHeight
@@ -64,7 +64,7 @@ Item {
     }
     // The buttons that can move into the overflow menu, in the order they show. The last ones move first.
     readonly property var collapsible: [boldButton, italicButton, codeButton, linkButton, bulletButton,
-        orderedButton, taskButton, codeBlockButton, attachButton]
+        orderedButton, taskButton, codeBlockButton, tableButton, attachButton]
     // How many collapsible buttons show in the row: all of them when one row holds every control,
     // otherwise as many as fit next to the overflow button.
     readonly property int shownCount: {
@@ -80,6 +80,19 @@ Item {
         return count
     }
     readonly property var overflowed: bar.collapsible.slice(bar.shownCount)
+
+    // Outside a table, inserts one with a header row, two body rows and three columns. In a table,
+    // opens the table menu under the table button, or under the overflow button when the table
+    // button is in the overflow menu.
+    function tableCommand() {
+        if (!bar.current.table) {
+            bar.editor.insertTable(2, 3)
+            return
+        }
+        tableMenu.cells = bar.editor.tableAt()
+        const anchor = tableButton.visible ? tableButton : overflowButton
+        tableMenu.popup(anchor, 0, anchor.height)
+    }
 
     function openLinkDialog() {
         linkField.text = bar.current.link ?? ""
@@ -244,6 +257,89 @@ Item {
             active: !!bar.current.codeBlock
             enabled: bar.blockAllowed
             onClicked: bar.editor.toggleCodeBlock()
+        }
+        FormatButton {
+            id: tableButton
+            objectName: "formatTable"
+            text: bar.current.table ? qsTr("Table…") : qsTr("Insert table")
+            iconName: "insert-table"
+            active: !!bar.current.table
+            // A table goes at the top level: not in a table, a code block or a quote.
+            enabled: bar.richCommands && !bar.current.source && !bar.current.codeBlock
+                && (!!bar.current.table || !bar.current.quote)
+            onClicked: bar.tableCommand()
+        }
+        // The rows, columns and alignment of the table at the selection.
+        C.Menu {
+            id: tableMenu
+            objectName: "formatTableMenu"
+            // The cells at the selection when the menu opened; see MarkdownEditor.tableAt().
+            property var cells: ({})
+            readonly property bool severalRows: (tableMenu.cells.lastRow ?? 0) > (tableMenu.cells.firstRow ?? 0)
+            readonly property bool severalColumns: (tableMenu.cells.lastColumn ?? 0) > (tableMenu.cells.firstColumn ?? 0)
+            onClosed: {
+                if (!bar.editor.activeFocus)
+                    (tableButton.visible ? tableButton : overflowButton).forceActiveFocus()
+            }
+            C.MenuItem {
+                objectName: "formatTableRowAbove"
+                text: qsTr("Insert row above")
+                // The header row stays the first row.
+                enabled: (tableMenu.cells.firstRow ?? 0) > 0
+                onTriggered: bar.editor.editTable("rowAbove")
+            }
+            C.MenuItem {
+                objectName: "formatTableRowBelow"
+                text: qsTr("Insert row below")
+                onTriggered: bar.editor.editTable("rowBelow")
+            }
+            C.MenuItem {
+                objectName: "formatTableColumnBefore"
+                text: qsTr("Insert column before")
+                onTriggered: bar.editor.editTable("columnBefore")
+            }
+            C.MenuItem {
+                objectName: "formatTableColumnAfter"
+                text: qsTr("Insert column after")
+                onTriggered: bar.editor.editTable("columnAfter")
+            }
+            C.MenuSeparator {}
+            Repeater {
+                model: [
+                    {action: "alignDefault", name: "", text: qsTr("Default alignment")},
+                    {action: "alignLeft", name: "left", text: qsTr("Align left")},
+                    {action: "alignCenter", name: "center", text: qsTr("Align center")},
+                    {action: "alignRight", name: "right", text: qsTr("Align right")}
+                ]
+                C.MenuItem {
+                    id: alignItem
+                    required property var modelData
+                    objectName: "formatTable" + modelData.action.charAt(0).toUpperCase() + modelData.action.slice(1)
+                    text: modelData.text
+                    checkable: true
+                    checked: tableMenu.cells.alignment === modelData.name
+                    onTriggered: {
+                        bar.editor.editTable(alignItem.modelData.action)
+                        alignItem.checked = Qt.binding(() => tableMenu.cells.alignment === alignItem.modelData.name)
+                    }
+                }
+            }
+            C.MenuSeparator {}
+            C.MenuItem {
+                objectName: "formatTableRemoveRows"
+                text: tableMenu.severalRows ? qsTr("Delete rows") : qsTr("Delete row")
+                onTriggered: bar.editor.editTable("removeRows")
+            }
+            C.MenuItem {
+                objectName: "formatTableRemoveColumns"
+                text: tableMenu.severalColumns ? qsTr("Delete columns") : qsTr("Delete column")
+                onTriggered: bar.editor.editTable("removeColumns")
+            }
+            C.MenuItem {
+                objectName: "formatTableRemove"
+                text: qsTr("Delete table")
+                onTriggered: bar.editor.editTable("removeTable")
+            }
         }
         FormatButton {
             id: attachButton

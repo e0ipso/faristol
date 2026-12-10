@@ -186,6 +186,7 @@ qt_add_qml_module(faristol
         MarkdownFormatBar.qml
         NoteAttachment.qml
         NoteCodeFrame.qml
+        NoteTableFrames.qml
         NoteDragSource.qml
         NoteStyle.qml
         NoteVideo.qml

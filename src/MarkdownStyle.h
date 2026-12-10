@@ -3,8 +3,12 @@
 #include <QFont>
 #include <QQuickItem>
 #include <QQuickTextDocument>
+#include <QTextFormat>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
+#include <tuple>
+
+class QTextTable;
 
 class QTextDocument;
 
@@ -30,7 +34,7 @@ class MarkdownStyle : public QQuickItem
     Q_PROPERTY(QColor codeBackground MEMBER m_codeBackground NOTIFY styleChanged)
     Q_PROPERTY(QColor codeAccentColor MEMBER m_codeAccentColor NOTIFY styleChanged)
     Q_PROPERTY(QColor codeLabelColor MEMBER m_codeLabelColor NOTIFY styleChanged)
-    // The colour of table borders.
+    // The colour of table outlines and row rules.
     Q_PROPERTY(QColor ruleColor MEMBER m_ruleColor NOTIFY styleChanged)
     // The font of code blocks, inline code and source text, and of a code block's language label.
     Q_PROPERTY(QFont fixedFont MEMBER m_fixedFont NOTIFY styleChanged)
@@ -45,8 +49,14 @@ class MarkdownStyle : public QQuickItem
     // The indent of each list level and each quote level.
     Q_PROPERTY(qreal listIndent MEMBER m_listIndent NOTIFY styleChanged)
     Q_PROPERTY(qreal quoteIndent MEMBER m_quoteIndent NOTIFY styleChanged)
-    // The space between a table cell's border and its text.
+    // The fill of a table's header row, and of every other body row.
+    Q_PROPERTY(QColor tableHeaderBackground MEMBER m_tableHeaderBackground NOTIFY styleChanged)
+    Q_PROPERTY(QColor tableStripeBackground MEMBER m_tableStripeBackground NOTIFY styleChanged)
+    // The colour of the rule under a table's header row.
+    Q_PROPERTY(QColor tableHeaderRuleColor MEMBER m_tableHeaderRuleColor NOTIFY styleChanged)
+    // The space between a table cell's border and its text: above and below, and at the sides.
     Q_PROPERTY(qreal tableCellPadding MEMBER m_tableCellPadding NOTIFY styleChanged)
+    Q_PROPERTY(qreal tableCellSidePadding MEMBER m_tableCellSidePadding NOTIFY styleChanged)
     // The space between a code block's fill and its code: left, right, and above and below.
     Q_PROPERTY(qreal codeInsetLeft MEMBER m_codeInsetLeft NOTIFY styleChanged)
     Q_PROPERTY(qreal codeInsetRight MEMBER m_codeInsetRight NOTIFY styleChanged)
@@ -76,8 +86,11 @@ public:
 
     // The presentation of the first character of the first occurrence of `text`, for tests that
     // compare views: the block's margins, its list indent, the character's font family and colour,
-    // and its table's borders. Empty when the document does not contain `text`.
+    // and its table's border, and its table cell's padding and vertical alignment. Empty when the document does not contain `text`.
     Q_INVOKABLE QVariantMap presentationOf(QQuickTextDocument *document, const QString &text) const;
+    // The tables of the document as laid out, in document coordinates, for the table chrome that
+    // Qt Quick cannot draw: {x, y, width, height, rows: [{y, height}]} per table, in document order.
+    Q_INVOKABLE QVariantList tableFrames(QQuickTextDocument *document) const;
 
 Q_SIGNALS:
     void styleChanged();
@@ -85,11 +98,16 @@ Q_SIGNALS:
     void restyleRequested();
 
 private:
+    void styleCells(QTextTable *table, QList<std::tuple<QTextTable *, int, int, QTextTableCellFormat>> &changes) const;
+
     QColor m_linkColor = QColor(0x29, 0x80, 0xb9);
     QColor m_codeBackground = QColor(0xf7, 0xf7, 0xf7);
     QColor m_codeAccentColor = QColor(0x3d, 0xae, 0xe9);
     QColor m_codeLabelColor = QColor(0x70, 0x7d, 0x8a);
     QColor m_ruleColor = QColor(0xbd, 0xc3, 0xc7);
+    QColor m_tableHeaderBackground = QColor(0xef, 0xf0, 0xf1);
+    QColor m_tableStripeBackground = QColor(0xf7, 0xf7, 0xf7);
+    QColor m_tableHeaderRuleColor = QColor(0x7f, 0x8c, 0x8d);
     QFont m_fixedFont;
     QFont m_codeLabelFont;
     qreal m_paragraphSpacing = 8;
@@ -98,6 +116,7 @@ private:
     qreal m_listIndent = 36;
     qreal m_quoteIndent = 18;
     qreal m_tableCellPadding = 4;
+    qreal m_tableCellSidePadding = 12;
     qreal m_codeInsetLeft = 16;
     qreal m_codeInsetRight = 8;
     qreal m_codeInsetY = 12;

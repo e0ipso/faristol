@@ -25,7 +25,13 @@ MarkdownStyle {
     sectionSpacing: K.Units.gridUnit
     listIndent: 2 * K.Units.gridUnit
     quoteIndent: K.Units.gridUnit
-    tableCellPadding: K.Units.smallSpacing
+    // Tables: a filled header row over a stronger rule, faint stripes on every other body row, and
+    // rules between rows only, as KDE list views draw rows.
+    tableHeaderBackground: K.Theme.alternateBackgroundColor
+    tableStripeBackground: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.alternateBackgroundColor, 0.5)
+    tableHeaderRuleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, 0.4)
+    tableCellPadding: K.Units.smallSpacing + K.Units.smallSpacing / 2
+    tableCellSidePadding: K.Units.largeSpacing + K.Units.smallSpacing
 
     codeInsetLeft: 2 * K.Units.largeSpacing
     codeInsetRight: K.Units.largeSpacing

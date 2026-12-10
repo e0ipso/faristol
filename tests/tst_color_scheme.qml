@@ -214,19 +214,25 @@ TestCase {
         // The presentation of `text` in the first of `documents` that shows it.
         const presentation = (documents, text) => documents.map(document => style.presentationOf(document, text))
             .find(found => Object.keys(found).length) ?? {}
-        const look = (documents, frame) => ({
+        // The table's header fill and outline are drawn behind the text (NoteTableFrames.qml).
+        const tableColors = scope => {
+            const header = findVisibleItem(scope, item => item.objectName === "tableHeaderFill")
+            const outline = findVisibleItem(scope, item => item.objectName === "tableOutline")
+            return header && outline ? String(header.color) + " " + String(outline.border.color) : ""
+        }
+        const look = (documents, frame, scope) => ({
             link: presentation(documents, "link").foreground,
-            table: presentation(documents, "1").tableBorderColor,
+            table: tableColors(scope),
             fill: String(frame.color)
         })
         const readerDocuments = bodies.map(body => body.textDocument)
-        const light = look(readerDocuments, readerFrame)
+        const light = look(readerDocuments, readerFrame, scroll)
         verify(!isDark(light.fill), "light code fill " + light.fill)
         verify(light.link && light.table, "the reader shows the link and the table")
         setScheme("BreezeDark", Qt.ColorScheme.Dark)
         let dark = null
         tryVerify(() => {
-            dark = look(readerDocuments, readerFrame)
+            dark = look(readerDocuments, readerFrame, scroll)
             return isDark(dark.fill) && dark.link !== light.link && dark.table !== light.table
         }, 5000, "the reader restyles in dark")
         verify(Qt.colorEqual(dark.link, style.linkColor))
@@ -236,9 +242,9 @@ TestCase {
         tryVerify(() => win.editing && !!findVisibleItem(editor, item => item.objectName === "codeBlock"))
         const editorFrame = findVisibleItem(editor, item => item.objectName === "codeBlock")
         const editorDocuments = [editor.textArea.textDocument]
-        compare(JSON.stringify(look(editorDocuments, editorFrame)), JSON.stringify(dark), "the editor shows the reader's dark style")
+        compare(JSON.stringify(look(editorDocuments, editorFrame, editor)), JSON.stringify(dark), "the editor shows the reader's dark style")
         setScheme("BreezeLight", Qt.ColorScheme.Light)
-        tryVerify(() => JSON.stringify(look(editorDocuments, editorFrame)) === JSON.stringify(light), 5000,
+        tryVerify(() => JSON.stringify(look(editorDocuments, editorFrame, editor)) === JSON.stringify(light), 5000,
                   "the editor restyles in light")
         compare(editor.text, markdown, "restyling changes no Markdown")
     }

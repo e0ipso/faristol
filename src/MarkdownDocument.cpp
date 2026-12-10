@@ -25,6 +25,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <optional>
 
@@ -1449,6 +1450,235 @@ QVariantMap MarkdownDocument::toggleCodeBlock(int start, int end)
             setPlainChars(cursor, block);
         }
     });
+}
+
+namespace
+{
+// The selection of a cell's text.
+QVariantMap cellSelection(const QTextTableCell &cell)
+{
+    return selection(cell.firstCursorPosition().position(), cell.lastCursorPosition().position());
+}
+
+// The caret at the end of a cell's text.
+QVariantMap cellEnd(const QTextTableCell &cell)
+{
+    const int end = cell.lastCursorPosition().position();
+    return selection(end, end);
+}
+
+// Gives each block of the cells in the column the alignment, or no alignment for 0.
+void alignColumn(QTextTable *table, int column, Qt::Alignment alignment)
+{
+    for (int row = 0; row < table->rows(); ++row) {
+        const QTextTableCell cell = table->cellAt(row, column);
+        for (auto it = cell.begin(); !it.atEnd(); ++it) {
+            const QTextBlock block = it.currentBlock();
+            if (!block.isValid())
+                continue;
+            QTextBlockFormat format = block.blockFormat();
+            if (alignment)
+                format.setAlignment(alignment);
+            else
+                format.clearProperty(QTextFormat::BlockAlignment);
+            QTextCursor(block).setBlockFormat(format);
+        }
+    }
+}
+
+// Shows the header row bold, as a loaded table shows it, and gives the empty cells of the other rows
+// plain text, so text typed in a new cell has the weight of its row. The writer saves header text
+// without bold markers.
+void styleHeaderRow(QTextTable *table)
+{
+    QTextCharFormat bold;
+    bold.setFontWeight(QFont::Bold);
+    for (int row = 0; row < table->rows(); ++row) {
+        for (int column = 0; column < table->columns(); ++column) {
+            const QTextTableCell cell = table->cellAt(row, column);
+            QTextCursor cursor = cell.firstCursorPosition();
+            if (row == 0) {
+                cursor.setPosition(cell.lastCursorPosition().position(), QTextCursor::KeepAnchor);
+                cursor.mergeCharFormat(bold);
+                cursor.mergeBlockCharFormat(bold);
+            } else if (cursor == cell.lastCursorPosition()) {
+                cursor.setBlockCharFormat(QTextCharFormat());
+            }
+        }
+    }
+}
+
+// The alignment that a column gets for an align action, or none for "alignDefault".
+std::optional<Qt::Alignment> alignmentFor(const QString &action)
+{
+    if (action == u"alignLeft"_s)
+        return Qt::AlignLeft;
+    if (action == u"alignCenter"_s)
+        return Qt::AlignHCenter;
+    if (action == u"alignRight"_s)
+        return Qt::AlignRight;
+    if (action == u"alignDefault"_s)
+        return Qt::Alignment();
+    return std::nullopt;
+}
+
+// The rows and columns of the table's cells from the cell at `position` to the cell at `end`, or
+// to the cell at `position` alone when `end` is outside the table: {firstRow, lastRow,
+// firstColumn, lastColumn}.
+std::array<int, 4> cellSpan(QTextTable *table, int position, int end)
+{
+    const QTextTableCell first = table->cellAt(position);
+    const QTextTableCell final = end >= table->firstPosition() && end <= table->lastPosition() ? table->cellAt(end) : first;
+    return {std::min(first.row(), final.row()),
+            std::max(first.row(), final.row()),
+            std::min(first.column(), final.column()),
+            std::max(first.column(), final.column())};
+}
+
+// The name of a column's alignment, as the writer saves it from the header cell.
+QString alignmentName(QTextTable *table, int column)
+{
+    const QTextBlockFormat format = table->cellAt(0, column).firstCursorPosition().blockFormat();
+    if (!format.hasProperty(QTextFormat::BlockAlignment))
+        return {};
+    const Qt::Alignment alignment = format.alignment() & Qt::AlignHorizontal_Mask;
+    return alignment == Qt::AlignHCenter ? u"center"_s : alignment & Qt::AlignRight ? u"right"_s : alignment & Qt::AlignLeft ? u"left"_s : QString();
+}
+}
+
+QVariantMap MarkdownDocument::tableAt(int start, int end) const
+{
+    QTextDocument *source = document();
+    if (!source)
+        return {};
+    const int last = source->characterCount() - 1;
+    QTextCursor cursor(source);
+    cursor.setPosition(std::clamp(std::min(start, end), 0, last));
+    QTextTable *table = cursor.currentTable();
+    if (!table)
+        return {};
+    const auto [row0, row1, column0, column1] = cellSpan(table, cursor.position(), std::clamp(std::max(start, end), 0, last));
+    QString alignment = alignmentName(table, column0);
+    for (int column = column0 + 1; column <= column1; ++column) {
+        if (alignmentName(table, column) != alignment)
+            alignment = u"mixed"_s;
+    }
+    return {
+        {u"rows"_s, table->rows()},
+        {u"columns"_s, table->columns()},
+        {u"firstRow"_s, row0},
+        {u"lastRow"_s, row1},
+        {u"firstColumn"_s, column0},
+        {u"lastColumn"_s, column1},
+        {u"alignment"_s, alignment},
+    };
+}
+
+QVariantMap MarkdownDocument::insertTable(int position, int rows, int columns)
+{
+    QTextDocument *target = editableDocument();
+    if (!target || position < 0 || position >= target->characterCount() || rows < 1 || columns < 1)
+        return {};
+    // GFM has no tables in tables, and the writer writes a table only at the top level.
+    QTextCursor cursor(target);
+    cursor.setPosition(position);
+    if (cursor.currentTable() || cursor.block().blockFormat().intProperty(QTextFormat::BlockQuoteLevel) > 0)
+        return {};
+    rows = std::min(rows, 100);
+    columns = std::min(columns, 20);
+    const QScopedValueRollback commanding(m_commanding, true);
+    cursor.beginEditBlock();
+    // An empty paragraph of its own after the block, without the format of the text around it.
+    cursor = blockInsertionPoint(cursor);
+    const QTextBlock block = cursor.block();
+    if (!block.text().isEmpty() || !takesInlineFormat(block) || cursor.currentTable()) {
+        cursor.movePosition(QTextCursor::EndOfBlock);
+        cursor.insertBlock();
+    }
+    if (QTextList *list = cursor.block().textList())
+        list->remove(cursor.block());
+    makeParagraph(cursor);
+    cursor.setCharFormat(QTextCharFormat());
+    QTextTableFormat format;
+    format.setHeaderRowCount(1);
+    QTextTable *table = cursor.insertTable(rows + 1, columns, format);
+    styleHeaderRow(table);
+    cursor.endEditBlock();
+    return cellEnd(table->cellAt(0, 0));
+}
+
+QVariantMap MarkdownDocument::editTable(const QString &action, int start, int end)
+{
+    QTextDocument *target = editableDocument();
+    if (!target)
+        return {};
+    const int last = target->characterCount() - 1;
+    QTextCursor cursor(target);
+    cursor.setPosition(std::clamp(std::min(start, end), 0, last));
+    QTextTable *table = cursor.currentTable();
+    if (!table)
+        return {};
+    const auto [row0, row1, column0, column1] = cellSpan(table, cursor.position(), std::max(start, end));
+
+    // Moves that change nothing need no undo step.
+    if (action == u"previousCell"_s) {
+        if (row0 == 0 && column0 == 0)
+            return {};
+        return column0 > 0 ? cellSelection(table->cellAt(row0, column0 - 1)) : cellSelection(table->cellAt(row0 - 1, table->columns() - 1));
+    }
+    const bool lastCell = row1 == table->rows() - 1 && column1 == table->columns() - 1;
+    if (action == u"nextCell"_s && !lastCell) {
+        return column1 < table->columns() - 1 ? cellSelection(table->cellAt(row1, column1 + 1)) : cellSelection(table->cellAt(row1 + 1, 0));
+    }
+    if (action == u"cellBelow"_s && row1 < table->rows() - 1)
+        return cellEnd(table->cellAt(row1 + 1, column0));
+
+    const std::optional<Qt::Alignment> alignment = alignmentFor(action);
+    QVariantMap result;
+    const QScopedValueRollback commanding(m_commanding, true);
+    cursor.beginEditBlock();
+    if (action == u"nextCell"_s || action == u"cellBelow"_s) {
+        table->appendRows(1);
+        const int row = table->rows() - 1;
+        styleHeaderRow(table);
+        result = action == u"nextCell"_s ? cellSelection(table->cellAt(row, 0)) : cellEnd(table->cellAt(row, column0));
+    } else if (action == u"rowAbove"_s) {
+        const int row = std::max(row0, 1);
+        table->insertRows(row, 1);
+        styleHeaderRow(table);
+        result = cellEnd(table->cellAt(row, column0));
+    } else if (action == u"rowBelow"_s) {
+        table->insertRows(row1 + 1, 1);
+        styleHeaderRow(table);
+        result = cellEnd(table->cellAt(row1 + 1, column0));
+    } else if (action == u"columnBefore"_s || action == u"columnAfter"_s) {
+        const int column = action == u"columnBefore"_s ? column0 : column1 + 1;
+        // A new column takes the alignment of no column, so it saves as ---.
+        table->insertColumns(column, 1);
+        alignColumn(table, column, {});
+        styleHeaderRow(table);
+        result = cellEnd(table->cellAt(row0, column));
+    } else if ((action == u"removeRows"_s && row1 - row0 + 1 < table->rows()) || (action == u"removeColumns"_s && column1 - column0 + 1 < table->columns())) {
+        if (action == u"removeRows"_s)
+            table->removeRows(row0, row1 - row0 + 1);
+        else
+            table->removeColumns(column0, column1 - column0 + 1);
+        styleHeaderRow(table);
+        result = cellEnd(table->cellAt(std::min(row0, table->rows() - 1), std::min(column0, table->columns() - 1)));
+    } else if (action == u"removeRows"_s || action == u"removeColumns"_s || action == u"removeTable"_s) {
+        // The table goes with the frame characters around it; the caret goes where it was.
+        const int at = table->firstPosition() - 1;
+        cursor.setPosition(at);
+        cursor.setPosition(table->lastPosition() + 1, QTextCursor::KeepAnchor);
+        cursor.removeSelectedText();
+        result = selection(cursor.position(), cursor.position());
+    } else if (alignment) {
+        for (int column = column0; column <= column1; ++column)
+            alignColumn(table, column, *alignment);
+        result = selection(std::min(start, end), std::max(start, end));
+    }
+    cursor.endEditBlock();
+    return result;
 }
 
 int MarkdownDocument::reserveInsertion(int position)

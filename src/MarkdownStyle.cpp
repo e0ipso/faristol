@@ -1,5 +1,6 @@
 #include "MarkdownStyle.h"
 #include "MarkdownWriter.h"
+#include <QAbstractTextDocumentLayout>
 #include <QSet>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -116,6 +117,12 @@ public:
         m_changed = true;
     }
 
+    void setCell(QTextTable *table, int row, int column, const QTextTableCellFormat &format)
+    {
+        table->cellAt(row, column).setFormat(format);
+        m_changed = true;
+    }
+
     bool changed() const
     {
         return m_changed;
@@ -125,6 +132,28 @@ private:
     QTextCursor m_cursor;
     bool m_changed = false;
 };
+}
+
+// Collects the cell formats that the table's cells need: padding, and text in the middle of the
+// row, so a short cell lines up with a tall one. Qt Quick draws no cell borders or cell fills, so
+// NoteTableFrames.qml draws the header fill, stripes and rules behind the text from tableFrames().
+void MarkdownStyle::styleCells(QTextTable *table, QList<std::tuple<QTextTable *, int, int, QTextTableCellFormat>> &changes) const
+{
+    for (int row = 0; row < table->rows(); ++row) {
+        for (int column = 0; column < table->columns(); ++column) {
+            const QTextTableCell cell = table->cellAt(row, column);
+            if (cell.row() != row || cell.column() != column)
+                continue;
+            QTextTableCellFormat format = cell.format().toTableCellFormat();
+            bool changed = setIfDifferent(format, QTextFormat::TextVerticalAlignment, int(QTextCharFormat::AlignMiddle));
+            changed |= setIfDifferent(format, QTextFormat::TableCellTopPadding, m_tableCellPadding);
+            changed |= setIfDifferent(format, QTextFormat::TableCellBottomPadding, m_tableCellPadding);
+            changed |= setIfDifferent(format, QTextFormat::TableCellLeftPadding, m_tableCellSidePadding);
+            changed |= setIfDifferent(format, QTextFormat::TableCellRightPadding, m_tableCellSidePadding);
+            if (changed)
+                changes.append({table, row, column, format});
+        }
+    }
 }
 
 MarkdownStyle::MarkdownStyle(QQuickItem *parent)
@@ -162,6 +191,7 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
     QList<std::pair<QTextBlock, QTextBlockFormat>> blockChanges;
     QList<std::tuple<int, int, QTextCharFormat>> charChanges;
     QList<std::pair<QTextTable *, QTextTableFormat>> tableChanges;
+    QList<std::tuple<QTextTable *, int, int, QTextTableCellFormat>> cellChanges;
     QSet<QTextTable *> tables;
     const QStringList fixedFamilies = m_fixedFont.families().isEmpty() ? QStringList{m_fixedFont.family()} : m_fixedFont.families();
 
@@ -197,9 +227,10 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
             if (!tables.contains(table)) {
                 tables.insert(table);
                 QTextTableFormat tableFormat = table->format();
-                bool tableChanged = setIfDifferent(tableFormat, QTextFormat::FrameBorder, 1.0);
-                tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameBorderBrush, QBrush(m_ruleColor));
-                tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameBorderStyle, int(QTextFrameFormat::BorderStyle_Solid));
+                // Qt Quick draws a table's border as a full grid in one colour. The table has none;
+                // NoteTableFrames.qml draws the outline, fills and row rules instead.
+                bool tableChanged = setIfDifferent(tableFormat, QTextFormat::FrameBorder, 0.0);
+                tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameBorderStyle, int(QTextFrameFormat::BorderStyle_None));
                 tableChanged |= setIfDifferent(tableFormat, QTextFormat::TableCellPadding, m_tableCellPadding);
                 tableChanged |= setIfDifferent(tableFormat, QTextFormat::TableCellSpacing, 0.0);
                 tableChanged |= setIfDifferent(tableFormat, QTextFormat::TableBorderCollapse, true);
@@ -207,6 +238,7 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
                 tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameBottomMargin, m_paragraphSpacing);
                 if (tableChanged)
                     tableChanges.append({table, tableFormat});
+                styleCells(table, cellChanges);
             }
         } else if (code) {
             // The code block's fill, label and accent come from NoteCodeFrame, drawn in the space
@@ -268,7 +300,7 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
         }
     }
 
-    if (blockChanges.isEmpty() && charChanges.isEmpty() && tableChanges.isEmpty())
+    if (blockChanges.isEmpty() && charChanges.isEmpty() && tableChanges.isEmpty() && cellChanges.isEmpty())
         return false;
     Editor editor(document, joinPrevious);
     for (const auto &[block, format] : std::as_const(blockChanges))
@@ -277,6 +309,8 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
         editor.mergeChars(start, end, format);
     for (const auto &[table, format] : std::as_const(tableChanges))
         editor.setTable(table, format);
+    for (const auto &[table, row, column, format] : std::as_const(cellChanges))
+        editor.setCell(table, row, column, format);
     return editor.changed();
 }
 
@@ -314,9 +348,57 @@ QVariantMap MarkdownStyle::presentationOf(QQuickTextDocument *quickDocument, con
     if (const QTextTable *table = cursor.currentTable()) {
         const QTextTableFormat tableFormat = table->format();
         out.insert(u"tableBorder"_s, tableFormat.border());
-        out.insert(u"tableBorderColor"_s, tableFormat.borderBrush().color().name(QColor::HexArgb));
         out.insert(u"tableCellPadding"_s, tableFormat.cellPadding());
         out.insert(u"tableBottomMargin"_s, tableFormat.bottomMargin());
+        const QTextTableCell cell = table->cellAt(cursor.position());
+        const QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
+        out.insert(u"tableRow"_s, cell.row());
+        out.insert(u"cellTopPadding"_s, cellFormat.topPadding());
+        out.insert(u"cellLeftPadding"_s, cellFormat.leftPadding());
+        out.insert(u"cellVerticalAlignment"_s, int(cellFormat.verticalAlignment()));
+    }
+    return out;
+}
+
+QVariantList MarkdownStyle::tableFrames(QQuickTextDocument *quickDocument) const
+{
+    QTextDocument *document = quickDocument ? quickDocument->textDocument() : nullptr;
+    QAbstractTextDocumentLayout *layout = document ? document->documentLayout() : nullptr;
+    QVariantList out;
+    if (!layout)
+        return out;
+    QSet<QTextTable *> seen;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        QTextTable *table = QTextCursor(block).currentTable();
+        if (!table || seen.contains(table))
+            continue;
+        seen.insert(table);
+        // A cell's blocks are as wide as its column, inside the cell's padding. A row reaches from
+        // the top of its highest cell text to the bottom of its lowest, with the padding around them.
+        const auto cellRect = [&](int row, int column) {
+            const QTextTableCell cell = table->cellAt(row, column);
+            const QTextTableCellFormat format = cell.format().toTableCellFormat();
+            const QRectF first = layout->blockBoundingRect(cell.firstCursorPosition().block());
+            const QRectF last = layout->blockBoundingRect(cell.lastCursorPosition().block());
+            return QRectF(QPointF(first.left() - format.leftPadding(), first.top() - format.topPadding()),
+                          QPointF(first.right() + format.rightPadding(), last.bottom() + format.bottomPadding()));
+        };
+        QVariantList rows;
+        QRectF bounds;
+        for (int row = 0; row < table->rows(); ++row) {
+            QRectF rowRect;
+            for (int column = 0; column < table->columns(); ++column)
+                rowRect |= cellRect(row, column);
+            bounds |= rowRect;
+            rows.append(QVariantMap{{u"y"_s, rowRect.top()}, {u"height"_s, rowRect.height()}});
+        }
+        out.append(QVariantMap{
+            {u"x"_s, bounds.x()},
+            {u"y"_s, bounds.y()},
+            {u"width"_s, bounds.width()},
+            {u"height"_s, bounds.height()},
+            {u"rows"_s, rows},
+        });
     }
     return out;
 }

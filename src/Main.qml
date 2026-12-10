@@ -3128,6 +3128,11 @@ C.ApplicationWindow {
             textDocument:noteText.textDocument
             style:noteText.noteStyle
         }
+        // Table outlines, header fills, stripes and row rules, as in the editor.
+        NoteTableFrames {
+            area:noteText
+            noteStyle:noteText.noteStyle
+        }
 
         // Resource images inside prose and in HTML notes load through the library's session cache,
         // like NoteImage (JOPL-0160, JOPL-0161). The text draws again when one of them settles.

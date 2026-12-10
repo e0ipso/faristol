@@ -403,7 +403,7 @@ TestCase {
         verify(mode.enabled)
         verify(mode.checked)
         for (const name of ["formatHeading", "formatBold", "formatItalic", "formatCode", "formatLink",
-                            "formatBulletList", "formatOrderedList", "formatTaskList", "formatCodeBlock"])
+                            "formatBulletList", "formatOrderedList", "formatTaskList", "formatCodeBlock", "formatTable"])
             verify(!control(name).enabled, name + " is off in raw mode")
         editor.textArea.cursorPosition = editor.textArea.length
         for (const character of " [a](b") {
@@ -575,12 +575,12 @@ TestCase {
             compare(moved(), [], "a wide bar has no overflow menu")
             // One button narrower than the full row: the overflow button takes a slot, so two move.
             verify(waitForPolish(bar))
-            bar.width = mode.x + mode.width - attach.width
-            compare(moved(), ["formatCodeBlock", "formatAttach"], "the last buttons move into the menu")
+            bar.width = mode.x + mode.width - attach.width - control("formatTable").width
+            compare(moved(), ["formatCodeBlock", "formatTable", "formatAttach"], "the last buttons move into the menu")
             bar.width = 1
             verify(!bar.collapsible.some(button => bar.overflowed.indexOf(button) < 0), "every button can move")
             verify(bar.overflowed.indexOf(mode) < 0, "the mode button stays")
-            bar.width = mode.x + mode.width - attach.width
+            bar.width = mode.x + mode.width - attach.width - control("formatTable").width
 
             menu.open()
             tryCompare(menu, "opened", true)
@@ -1156,6 +1156,223 @@ TestCase {
         editor.textArea.insert(positionOf("ls") + 2, " -l")
         compare(editor.text, "| A | B |\n| - | - |\n| 1 | 2 |\n\n```sh\nls -l\n```\n\nSee <b>bold</b> here.",
                 "an edit elsewhere keeps the table as written")
+    }
+
+    // Tables (issue: table editing): insert, change and move in a GFM table from the editor.
+    function test_insertTable() {
+        editor.text = "Intro"
+        editor.textArea.cursorPosition = positionOf("Intro") + 2
+        editor.insertTable(2, 3)
+        verify(editor.formatAt(editor.textArea.cursorPosition).table, "the caret is in the new table")
+        compare(editor.tableAt().rows, 3)
+        compare(editor.tableAt().columns, 3)
+        compare(editor.tableAt().firstRow, 0)
+        typeText("Name")
+        verify(editor.formatAt(positionOf("Name")).bold, "the header row shows bold, as a loaded one does")
+        keyClick(Qt.Key_Tab)
+        typeText("Qty")
+        keyClick(Qt.Key_Tab)
+        typeText("Note")
+        keyClick(Qt.Key_Tab)
+        typeText("pen")
+        keyClick(Qt.Key_Tab)
+        typeText("2")
+        compare(editor.text, "Intro\n\n| Name | Qty | Note |\n| --- | --- | --- |\n| pen | 2 |  |\n|  |  |  |")
+        // A saved table loads again as the same table.
+        const saved = editor.text
+        editor.text = saved
+        editor.textArea.cursorPosition = positionOf("pen")
+        compare(editor.tableAt().rows, 3)
+        touch(positionOf("pen"))
+        compare(editor.text, saved)
+    }
+
+    function test_insertTableRefusedInTableAndQuote() {
+        editor.text = "| A | B |\n| - | - |\n| 1 | 2 |\n\n> quoted"
+        editor.textArea.cursorPosition = positionOf("1")
+        editor.insertTable(1, 1)
+        compare(editor.text, "| A | B |\n| - | - |\n| 1 | 2 |\n\n> quoted")
+        editor.textArea.cursorPosition = positionOf("quoted")
+        editor.insertTable(1, 1)
+        compare(editor.text, "| A | B |\n| - | - |\n| 1 | 2 |\n\n> quoted")
+    }
+
+    function test_insertTableLeavesAList() {
+        editor.text = "- item"
+        editor.textArea.cursorPosition = positionOf("item") + 4
+        editor.insertTable(1, 2)
+        typeText("A")
+        compare(editor.text, "- item\n\n| A |  |\n| --- | --- |\n|  |  |")
+    }
+
+    function test_tableRowsAndColumns() {
+        editor.text = "| A | B |\n| - | - |\n| 1 | 2 |"
+        editor.textArea.cursorPosition = positionOf("1")
+        editor.editTable("rowBelow")
+        typeText("3")
+        verify(!editor.formatAt(positionOf("3")).bold, "a body row shows plain text")
+        compare(editor.text, "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 |  |")
+        editor.textArea.cursorPosition = positionOf("A")
+        editor.editTable("rowAbove")
+        compare(editor.tableAt().firstRow, 1, "no row goes above the header row")
+        editor.textArea.cursorPosition = positionOf("B")
+        editor.editTable("columnAfter")
+        typeText("C")
+        editor.textArea.cursorPosition = positionOf("A")
+        editor.editTable("columnBefore")
+        compare(editor.text, "|  | A | B | C |\n| --- | --- | --- | --- |\n|  |  |  |  |\n|  | 1 | 2 |  |\n|  | 3 |  |  |")
+        verify(editor.formatAt(positionOf("C")).bold, "a new column's header shows bold")
+        editor.textArea.select(positionOf("1"), positionOf("3") + 1)
+        editor.editTable("removeRows")
+        editor.textArea.cursorPosition = positionOf("C")
+        editor.editTable("removeColumns")
+        compare(editor.text, "|  | A | B |\n| --- | --- | --- |\n|  |  |  |")
+        editor.editTable("undefinedAction")
+        compare(editor.text, "|  | A | B |\n| --- | --- | --- |\n|  |  |  |")
+        editor.textArea.cursorPosition = positionOf("A")
+        editor.editTable("removeTable")
+        compare(editor.text, "")
+        verify(!editor.formatAt(editor.textArea.cursorPosition).table)
+    }
+
+    function test_removeLastRowRemovesTable() {
+        editor.text = "Before\n\n| A |\n| - |\n| 1 |\n\nAfter"
+        editor.textArea.select(positionOf("A"), positionOf("1") + 1)
+        editor.editTable("removeRows")
+        compare(editor.text, "Before\n\nAfter")
+        editor.textArea.undo()
+        compare(editor.text, "Before\n\n| A |\n| - |\n| 1 |\n\nAfter", "one Undo brings the table back")
+    }
+
+    function test_tableColumnAlignment() {
+        editor.text = "| A | B | C |\n| - | - | - |\n| 1 | 2 | 3 |"
+        editor.textArea.cursorPosition = positionOf("1")
+        editor.editTable("alignRight")
+        compare(editor.tableAt().alignment, "right")
+        editor.textArea.select(positionOf("B"), positionOf("3"))
+        editor.editTable("alignCenter")
+        compare(editor.tableAt().alignment, "center")
+        editor.textArea.select(positionOf("A"), positionOf("3"))
+        compare(editor.tableAt().alignment, "mixed")
+        compare(editor.text, "| A | B | C |\n| --: | :-: | :-: |\n| 1 | 2 | 3 |")
+        editor.textArea.cursorPosition = positionOf("C")
+        editor.editTable("alignDefault")
+        editor.textArea.cursorPosition = positionOf("A")
+        editor.editTable("alignLeft")
+        compare(editor.text, "| A | B | C |\n| :-- | :-: | --- |\n| 1 | 2 | 3 |")
+    }
+
+    function test_tableKeys() {
+        editor.text = "| A | B |\n| - | - |\n| 1 | 2 |\n\nAfter"
+        editor.textArea.cursorPosition = positionOf("A") + 1
+        keyClick(Qt.Key_Tab)
+        compare(editor.textArea.selectedText, "B", "Tab selects the next cell")
+        keyClick(Qt.Key_Tab)
+        compare(editor.textArea.selectedText, "1", "Tab goes on to the next row")
+        keyClick(Qt.Key_Tab, Qt.ShiftModifier)
+        compare(editor.textArea.selectedText, "B", "Shift+Tab goes back")
+        editor.textArea.cursorPosition = positionOf("2") + 1
+        keyClick(Qt.Key_Tab)
+        compare(editor.tableAt().rows, 3, "Tab in the last cell adds a row")
+        compare(editor.tableAt().firstColumn, 0)
+        typeText("x")
+        keyClick(Qt.Key_Return)
+        typeText("y")
+        compare(editor.text, "| A | B |\n| --- | --- |\n| 1 | 2 |\n| x |  |\n| y |  |\n\nAfter",
+                "Return goes to the cell below and adds a row in the last row")
+        // Out of a table, Tab and Return do what they did.
+        editor.textArea.cursorPosition = positionOf("After") + 5
+        keyClick(Qt.Key_Return)
+        verify(!editor.formatAt(editor.textArea.cursorPosition).table)
+    }
+
+    // The table button inserts a table outside one and opens the table menu in one.
+    function test_tableButtonAndMenu() {
+        editor.text = "Intro"
+        editor.textArea.cursorPosition = 2
+        const button = control("formatTable")
+        const menu = control("formatTableMenu")
+        verify(button.enabled && !button.checked)
+        button.clicked()
+        verify(editor.formatAt(editor.textArea.cursorPosition).table, "the button inserted a table")
+        compare(editor.text, "Intro\n\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |")
+        tryCompare(button, "checked", true)
+        button.clicked()
+        tryCompare(menu, "opened", true)
+        verify(!findChild(menu.contentItem, "formatTableRowAbove").enabled, "no row goes above the header row")
+        verify(findChild(menu.contentItem, "formatTableAlignDefault").checked)
+        findChild(menu.contentItem, "formatTableAlignCenter").triggered()
+        menu.close()
+        tryCompare(menu, "visible", false)
+        compare(editor.text, "Intro\n\n|  |  |  |\n| :-: | --- | --- |\n|  |  |  |\n|  |  |  |")
+        button.clicked()
+        tryCompare(menu, "opened", true)
+        verify(findChild(menu.contentItem, "formatTableAlignCenter").checked, "the menu shows the column's alignment")
+        findChild(menu.contentItem, "formatTableRemove").triggered()
+        menu.close()
+        tryCompare(menu, "visible", false)
+        compare(editor.text, "Intro")
+        // No table goes in a quote or a code block.
+        editor.text = "> quoted\n\n```\ncode\n```"
+        editor.textArea.cursorPosition = positionOf("quoted")
+        tryCompare(button, "enabled", false)
+        editor.textArea.cursorPosition = positionOf("code")
+        tryCompare(button, "enabled", false)
+    }
+
+    // The items with the object name under the item. The test window is not shown, so no item is visible.
+    function framesIn(item, name, found = []) {
+        if (item.objectName === name)
+            found.push(item)
+        for (const child of item.children)
+            framesIn(child, name, found)
+        return found
+    }
+
+    // Qt Quick draws a table as a one-colour grid, so the table has no border of its own and
+    // NoteTableFrames draws the outline, the header fill and rule, stripes and row rules behind the
+    // text, where the cells are.
+    function test_tableFrames() {
+        const style = editor.noteStyle
+        editor.text = "Intro\n\n| Head | Other |\n| --- | --- |\n| one | 1 |\n| two | 2 |\n| three | 3 |"
+        const area = editor.textArea
+        let tables = []
+        tryVerify(() => (tables = framesIn(area, "tableFrame")).length === 1, 5000, "one table frame")
+        const table = tables[0]
+        compare(style.presentationOf(area.textDocument, "one").tableBorder, 0, "Qt Quick draws no grid")
+        // QTextCharFormat::AlignMiddle
+        compare(style.presentationOf(area.textDocument, "one").cellVerticalAlignment, 3, "cell text is in the middle of its row")
+        compare(table.modelData.rows.length, 4)
+        // The frame holds every cell's text, inside the cell padding.
+        for (const text of ["Head", "Other", "one", "3"]) {
+            const box = area.positionToRectangle(positionOf(text))
+            const inFrame = table.mapFromItem(area, box.x, box.y)
+            verify(inFrame.x >= style.tableCellSidePadding - 1 && inFrame.x < table.width, text + " is inside the table: " + inFrame.x)
+            verify(inFrame.y >= 0 && inFrame.y + box.height <= table.height, text + " is inside the table: " + inFrame.y)
+        }
+        // Each row holds its own text.
+        const rows = table.modelData.rows
+        for (const [index, text] of ["Head", "one", "two", "three"].entries()) {
+            const box = area.positionToRectangle(positionOf(text))
+            const top = box.y - area.topPadding
+            verify(top >= rows[index].y && top + box.height <= rows[index].y + rows[index].height,
+                   text + " is in row " + index)
+        }
+        const header = framesIn(table, "tableHeaderFill")
+        compare(header.length, 1)
+        verify(Qt.colorEqual(header[0].color, style.tableHeaderBackground))
+        const fills = framesIn(table, "tableRow").map(row => row.color)
+        verify(Qt.colorEqual(fills[0], "transparent") && Qt.colorEqual(fills[1], style.tableStripeBackground)
+               && Qt.colorEqual(fills[2], "transparent"), "every other body row is striped, from the second")
+        compare(framesIn(table, "tableHeaderRule").length, 1)
+        compare(framesIn(table, "tableRowRule").length, 2, "a rule between body rows, none under the last")
+        compare(framesIn(table, "tableOutline").length, 1)
+        // The frame follows an edit that adds a row.
+        area.cursorPosition = positionOf("three")
+        editor.editTable("rowBelow")
+        tryVerify(() => framesIn(area, "tableFrame")[0]?.modelData.rows.length === 5, 5000, "the frame follows a new row")
+        compare(editor.text, "Intro\n\n| Head | Other |\n| --- | --- |\n| one | 1 |\n| two | 2 |\n| three | 3 |\n|  |  |",
+                "the table chrome adds nothing to the Markdown")
     }
 
     function test_formattingShows() {

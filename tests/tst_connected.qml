@@ -710,7 +710,8 @@ TestCase {
         verify(reader["first bullet"].listIndent > 0, "lists are indented")
         verify(reader["first bullet"].bottomMargin < reader["last bullet"].bottomMargin, "list items sit closer than blocks")
         verify(reader.quote.leftMargin > 0, "quotes are indented")
-        verify(reader["table cell"].tableBorder > 0 && reader["table cell"].tableCellPadding > 0, "tables have borders and padding")
+        verify(reader["table cell"].tableCellPadding > 0, "table cells have padding")
+        compare(reader["table cell"].tableBorder, 0, "Qt Quick draws no table grid; NoteTableFrames draws the table")
         const editorCode = codeTreatment(editor, frame => {
             const area = editor.textArea
             const position = area.text.indexOf("print(")
