@@ -35,6 +35,7 @@ TestCase {
     TextMetrics { id: metrics }
     // Reports the pixel size that a font renders at, for a point-sized or a pixel-sized font.
     Text { id: fontProbe; visible: false; text: "M" }
+    FontMetrics { id: bodyMetrics }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
     function init() {
@@ -769,6 +770,21 @@ TestCase {
         }
     }
 
+    // How the reader lays out its prose, for a failure message: the item's font, the font the
+    // platform picks for it, its metrics, and the format of the measured text.
+    function readerBodyReport() {
+        const reader = findChild(win.contentItem, "readerScroll")
+        const body = findVisibleItem(reader, item => item.objectName === "noteBody"
+                                     && item.getText(0, item.length).includes("Opening paragraph"))
+        fontProbe.font = body.font
+        bodyMetrics.font = body.font
+        const format = body.noteStyle.presentationOf(body.textDocument, "Opening paragraph")
+        return `font ${body.font.family} ${body.font.pointSize} pt, shown at ${fontProbe.fontInfo.family} `
+            + `${fontProbe.fontInfo.pointSize} pt ${fontProbe.fontInfo.pixelSize} px, metrics height `
+            + `${bodyMetrics.height} line ${bodyMetrics.lineSpacing}, text format ${format.fontPointSize} pt `
+            + `${format.fontPixelSize} px, line ${textHeight(body, "Opening paragraph")}`
+    }
+
     function editorSizes() {
         keyClick(Qt.Key_F2)
         const editor = findChild(win.contentItem, "draftBody")
@@ -820,8 +836,10 @@ TestCase {
         compare(normal.fixedPoints, K.Theme.fixedWidthFont.pointSize)
         compare(normal.code, K.Theme.fixedWidthFont.pointSize)
 
+        const normalReport = readerBodyReport()
         win.setTextSizePreference("veryBig")
         const big = textSizes()
+        const bigReport = readerBodyReport()
         // Font sizes scale exactly; line heights round to whole pixels.
         expectScaled({bodyPoints: big.bodyPoints, fixedPoints: big.fixedPoints, code: big.code},
                      {bodyPoints: normal.bodyPoints, fixedPoints: normal.fixedPoints, code: normal.code},
@@ -831,7 +849,7 @@ TestCase {
         fuzzyCompare(big.status, K.Theme.smallFont.pointSize * 1.3, 0.01)
         expectScaled({textHeight: big.textHeight, body: big.body, windowPixels: big.windowPixels},
                      {textHeight: normal.textHeight, body: normal.body, windowPixels: normal.windowPixels},
-                     1.3, 0.1, "Very big")
+                     1.3, 0.1, "Very big (Normal: " + normalReport + "; Very big: " + bigReport + ")")
         if (data.pixelSize)
             compare(big.windowPixels, Math.round(data.pixelSize * 1.3), "A pixel font grows by the step too")
         expectScaled(editorSizes(), normalEditor, 1.3, 0.1, "Very big editor")
