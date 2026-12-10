@@ -200,7 +200,7 @@ Set `FARISTOL_COMPILER_CACHE` to a host directory to reuse C++ compilation resul
 local package builds. The build logs report cache hits. GitHub Actions caches compiler
 results for the desktop and each package format, and runs two CTest entries at a time.
 
-Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Faristol in a clean container. Set `FARISTOL_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FARISTOL_PACKAGE_JOBS=2` to limit local resource use.
+Add `--format kubuntu-deb`, `--format fedora-rpm` or `--format arch-pkg` to check one format. Each format runs CTest during the build and installs and starts Faristol in a clean container. Add `--skip-tests` to leave out CTest; GitHub Actions does this, because its test job already runs the suite. Set `FARISTOL_CONTAINER_LIMITS="--cpus 2 --memory 3g"` and `FARISTOL_PACKAGE_JOBS=2` to limit local resource use.
 
 ### Build the macOS disk image
 

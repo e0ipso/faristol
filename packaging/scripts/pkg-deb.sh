@@ -5,14 +5,19 @@
 # pkg_extra: the payload paths the distribution adds, as an ERE.
 pkg_extra() { echo '^usr/share/doc/faristol/'; }
 
-# pkg_build SOURCE VERSION STYLED FILENAME JOBS
+# pkg_build SOURCE VERSION STYLED FILENAME JOBS TESTS
 pkg_build() {
-    local source=$1 version=$2 styled=$3 filename=$4 jobs=$5 date
+    local source=$1 version=$2 styled=$3 filename=$4 jobs=$5 options date
+    local -a profiles=()
+    options="parallel=$jobs"
+    # Without the tests, the nocheck option and build profile skip override_dh_auto_test and
+    # the <!nocheck> build dependencies.
+    [ "$6" = yes ] || { options+=' nocheck'; profiles=(-Pnocheck); }
     cp -r -- "$source/packaging/debian" "$source/debian"
     date=$(date -R -u ${SOURCE_DATE_EPOCH:+-d "@$SOURCE_DATE_EPOCH"})
     printf '%s\n' "faristol ($styled) unstable; urgency=medium" '' "  * Release $version." '' \
         " -- Faristol contributors <contributors@example.invalid>  $date" > "$source/debian/changelog"
-    (cd "$source" && FARISTOL_VERSION=$version DEB_BUILD_OPTIONS="parallel=$jobs" dpkg-buildpackage -b -us -uc) || return
+    (cd "$source" && FARISTOL_VERSION=$version DEB_BUILD_OPTIONS=$options dpkg-buildpackage -b -us -uc "${profiles[@]}") || return
     mv -- "$source/../faristol_${styled}_amd64.deb" "$source/../$filename"
 }
 

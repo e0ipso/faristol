@@ -2,13 +2,14 @@
 # Builds, tests and checks the native packages in throwaway containers, so the host's packages
 # are never touched. The CI workflow runs it once per format.
 #
-#   container-check.sh --version <semver> --output <dir> [--format <id>|all]
+#   container-check.sh --version <semver> --output <dir> [--format <id>|all] [--skip-tests]
 #
 # packaging/formats.tsv lists the formats; the default is all of them. Per format:
 #   images  build the "target" and "build" stages of its Dockerfile, unless images with the
 #           identity of image-id.sh already exist (for example, loaded from the CI cache)
 #   build   build-package.sh in the build image: the distribution's build, the full ctest, the
-#           staging install and the package, from the files Git tracks
+#           staging install and the package, from the files Git tracks. --skip-tests leaves out
+#           the ctest; the CI runs the suite once, in its Kubuntu job, instead of once per format
 #   check   check-package.sh in a clean target container: identity, payload, install,
 #           metadata, run-time modules, an offscreen start and an HTTPS OAuth exchange
 # A later stage of a format runs only after the earlier ones passed. OUTPUT receives the
@@ -26,14 +27,15 @@ packaging=$(dirname -- "$here")
 root=$(dirname -- "$packaging")
 source "$here/formats.sh"
 
-usage() { echo "usage: $0 --version <semver> --output <dir> [--format $(format_ids | paste -sd '|' -)|all]"; }
-version='' output='' selected=all
+usage() { echo "usage: $0 --version <semver> --output <dir> [--format $(format_ids | paste -sd '|' -)|all] [--skip-tests]"; }
+version='' output='' selected=all tests=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --version|--output|--format)
             [ $# -ge 2 ] || { usage >&2; exit 2; }
             case "$1" in --version) version=$2 ;; --output) output=$2 ;; --format) selected=$2 ;; esac
             shift 2 ;;
+        --skip-tests) tests=(--skip-tests); shift ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -119,7 +121,8 @@ stage_build() {
     fi
     run "$format-build" -v "$work/source:/src:ro" -v "$output:/out" -v "$work/probe:/probe" \
         "${environment[@]}" "${cache_args[@]}" "$image:$format-build" /src/packaging/scripts/build-package.sh \
-        --format "$format" --version "$version" --source /src --output /out --probe /probe/qml-import-check
+        --format "$format" --version "$version" --source /src --output /out --probe /probe/qml-import-check \
+        "${tests[@]}"
 }
 
 stage_check() {
