@@ -225,7 +225,9 @@ TestCase {
     function test_requestsStayWithinTheLimit() {
         fixture.useLargeLibrary(10, 3000)
         connectFixture()
-        fixture.delayReplies(50)
+        // Each reply waits long enough for all maxRequests requests to arrive first, also on a busy
+        // runner. With a short wait, the first reply can go before the last request arrives.
+        fixture.delayReplies(500)
         for (let index = 0; index < 12; ++index)
             service.loadNote(fixture.largeNoteId(index), index + 1)
         tryCompare(opened, "count", 12, 20000)
