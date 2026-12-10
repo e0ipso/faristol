@@ -358,7 +358,10 @@ C.ScrollView {
                     // The notebook that a dragged note moves to on a drop, drawn under the label.
                     Rectangle {
                         objectName: "notebookTreeDropHighlight"
-                        anchors.fill: parent
+                        x: entry.leftInset
+                        y: entry.topInset
+                        width: entry.width - entry.leftInset - entry.rightInset
+                        height: entry.height - entry.topInset - entry.bottomInset
                         z: -1
                         visible: row.noteDropTarget
                         color: Qt.alpha(K.Theme.highlightColor, 0.25)
@@ -367,7 +370,11 @@ C.ScrollView {
                         border.width: Math.max(1, K.Units.smallSpacing / 2)
                     }
                     Rectangle {
-                        anchors.fill: parent
+                        // The style insets its background from the row; the ring follows it.
+                        x: entry.leftInset
+                        y: entry.topInset
+                        width: entry.width - entry.leftInset - entry.rightInset
+                        height: entry.height - entry.topInset - entry.bottomInset
                         visible: view.activeFocus && row.index === view.currentIndex
                         color: "transparent"
                         radius: K.Units.cornerRadius

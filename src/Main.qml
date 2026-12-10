@@ -4295,7 +4295,10 @@ C.ApplicationWindow {
                                 reuseItems:true
                                 // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
                                 acceptedButtons:Qt.NoButton
-                                C.ScrollBar.vertical:C.ScrollBar {}
+                                C.ScrollBar.vertical:C.ScrollBar {id:tocBar;objectName:"sidebarScrollBar"}
+                                // The KDE style draws the scroll bar over the list, so the rows stop
+                                // before it and their highlights, rules and forward cues stay clear.
+                                readonly property real scrollGutter:tocBar.visible ? tocBar.width : 0
                                 delegate:FocusScope {
                                     // {heading}, {folder} or {note}; see SidebarRows.
                                     required property var entry
@@ -4303,7 +4306,7 @@ C.ApplicationWindow {
                                     id:sidebarRow
                                     // The row's notebook or note control, or null for a heading.
                                     readonly property var item:entry.heading ? null : rowEntry
-                                    width:ListView.view.width
+                                    width:ListView.view.width-toc.scrollGutter
                                     // A row waiting for reuse is only culled, so it is hidden from focus and
                                     // assistive technology until the list shows it again.
                                     ListView.onPooled:visible = false
@@ -4439,9 +4442,13 @@ C.ApplicationWindow {
                                         }
                                         // The style draws a selected row in the highlight color, which hides its
                                         // own focus tint, so keyboard focus gets a ring in the focus color.
+                                        // The ring follows the style's background, which the style insets
+                                        // from the row, so no gap shows between the ring and the highlight.
                                         Rectangle {
                                             objectName:"sidebarFocus"
-                                            anchors.fill:parent
+                                            x:rowEntry.leftInset;y:rowEntry.topInset
+                                            width:rowEntry.width-rowEntry.leftInset-rowEntry.rightInset
+                                            height:rowEntry.height-rowEntry.topInset-rowEntry.bottomInset
                                             visible:rowEntry.visualFocus || (rowEntry.activeFocus && rowEntry.focusReason === Qt.OtherFocusReason)
                                             color:"transparent"
                                             radius:K.Units.cornerRadius

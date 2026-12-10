@@ -428,6 +428,15 @@ TestCase {
         verify(ring, description + ": the focused row shows a focus ring")
         verify(ring.border.width > 0, description)
         verify(Qt.colorEqual(ring.border.color, row.K.Theme.focusColor), description + ": the ring uses the focus color")
+        // The style insets the row's background; the ring traces it with no gap.
+        compare(Qt.rect(ring.x, ring.y, ring.width, ring.height),
+                Qt.rect(row.background.x, row.background.y, row.background.width, row.background.height),
+                description + ": the ring traces the row's background")
+        // The KDE scroll bar is drawn over the list, so a row stops before it.
+        const bar = findChild(list, "sidebarScrollBar")
+        verify(bar, description + ": the list has a scroll bar")
+        if (bar.visible)
+            verify(row.mapToItem(bar, row.width, 0).x <= 0, description + ": the row stops before the scroll bar")
         return row
     }
 
@@ -667,6 +676,12 @@ TestCase {
         compare(rows.size, 42, "Tab reached every sidebar row")
         verify(shelf.contentY > shelf.originY, "The shelf scrolled")
         verify(list.contentY > list.originY, "The sidebar scrolled")
+        // The KDE style draws the scroll bar over the list; rows, their forward cues and heading
+        // rules stop before it.
+        const bar = findChild(list, "sidebarScrollBar")
+        tryVerify(() => bar.visible, 5000, "The long sidebar shows its scroll bar")
+        for (const item of list.contentItem.children.filter(item => item.entry !== undefined && item.visible))
+            verify(item.mapToItem(bar, item.width, 0).x <= 0, "Sidebar row " + item.index + " stops before the scroll bar")
     }
 
     function test_coverFocusRing_data() {
