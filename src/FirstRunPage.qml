@@ -57,7 +57,7 @@ C.ScrollView {
                 Layout.preferredHeight: K.Units.iconSizes.huge
                 Accessible.ignored: true
             }
-            K.Heading {
+            ScaledHeading {
                 objectName: "firstRunTitle"
                 text: qsTr("Open your Joplin notes")
                 level: 1

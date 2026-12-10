@@ -7,7 +7,6 @@ import QtQuick.Dialogs as D
 import QtCore
 import org.kde.kirigami as K
 import com.canpicasoft.faristol.markdown
-import "FontScale.js" as FontScale
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
 import "SearchText.js" as SearchText
@@ -22,12 +21,13 @@ C.ApplicationWindow {
     color: K.Theme.backgroundColor
     // The desktop font. The window font is this font at the chosen text size (issue #71), and
     // textHeight follows the window font, so nothing here may read textHeight or u. Set baseFont,
-    // not font, for another base font: a font set directly drops the text size.
-    property font baseFont: K.Theme.defaultFont
-    font: FontScale.scaled(baseFont, textScale)
+    // not font, for another base font: a font set directly drops the text size. The Kirigami
+    // default font can include the text size, so this is the font from before TextScale scaled it.
+    property font baseFont: TextScale.desktopFont
+    font: TextScale.scaled(baseFont, textScale)
     // The desktop small and fixed-width fonts at the chosen text size (issue #71).
-    readonly property font smallFont: FontScale.scaled(K.Theme.smallFont, textScale)
-    readonly property font fixedFont: FontScale.scaled(K.Theme.fixedWidthFont, textScale)
+    readonly property font smallFont: TextScale.scaled(K.Theme.smallFont, textScale)
+    readonly property font fixedFont: TextScale.scaled(K.Theme.fixedWidthFont, textScale)
     readonly property real u: K.Units.gridUnit
     readonly property real textHeight: desktopMetrics.height
     FontMetrics {id:desktopMetrics;font:win.font}
@@ -472,7 +472,15 @@ C.ApplicationWindow {
         veryBig: 1.3
     })
     property string textSize: "normal"
-    readonly property real textScale: textSizes[textSize] ?? 1
+    // TextScale also scales the application fonts, which the KDE desktop style draws button and
+    // list text with. It changes them before it reports the new factor, so they are ready when the
+    // window font is.
+    readonly property real textScale: TextScale.factor
+    Binding {
+        target: TextScale
+        property: "factor"
+        value: win.textSizes[win.textSize] ?? 1
+    }
     function validTextSize(size) {
         return typeof size === "string" && Object.keys(textSizes).includes(size)
     }

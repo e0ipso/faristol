@@ -1,7 +1,6 @@
 import QtQuick
 import org.kde.kirigami as K
 import com.canpicasoft.faristol.markdown
-import "FontScale.js" as FontScale
 
 // The values of the one note-content stylesheet (JOPL-0165), from the KDE theme and units. The
 // reader, the search preview and the editor each place one in their view, so the colours follow
@@ -19,7 +18,7 @@ MarkdownStyle {
     codeLabelColor: K.Theme.disabledTextColor
     // The colour of K.Separator.
     ruleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, K.Theme.frameContrast)
-    fixedFont: FontScale.scaled(K.Theme.fixedWidthFont, textScale)
+    fixedFont: TextScale.scaled(K.Theme.fixedWidthFont, textScale)
     // The label font lives on labelMetrics: every style property shares one change signal, so a
     // FontMetrics bound to style.codeLabelFont would loop through codeHeaderHeight (JOPL-0182).
     codeLabelFont: labelMetrics.font

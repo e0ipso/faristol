@@ -4,7 +4,6 @@ import QtTest
 import org.kde.kirigami as Kirigami
 import com.canpicasoft.faristol.markdown
 import "../src" as Faristol
-import "../src/FontScale.js" as FontScale
 import "../src/MarkdownSections.js" as MarkdownSections
 import "../src/NoteLink.js" as NoteLink
 
@@ -2108,7 +2107,7 @@ TestCase {
             fuzzyCompare(code().fontPointSize, 16.5, 0.01)
         } finally {
             // Other tests use the style's own binding.
-            style.fixedFont = Qt.binding(() => FontScale.scaled(Kirigami.Theme.fixedWidthFont, style.textScale))
+            style.fixedFont = Qt.binding(() => TextScale.scaled(Kirigami.Theme.fixedWidthFont, style.textScale))
         }
     }
 
