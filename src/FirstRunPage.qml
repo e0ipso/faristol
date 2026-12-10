@@ -12,6 +12,9 @@ C.ScrollView {
     required property string problem
     // While a library opens or a connection runs, the actions wait.
     property bool busy: false
+    // The font of secondary text. Main gives the small font at the chosen text size (issue #71). The
+    // page is part of the window, so it also follows the size that startup reads from the settings.
+    property font smallFont: K.Theme.smallFont
     signal chooseFolder()
     signal startLibrary()
     signal connectService()
@@ -150,7 +153,7 @@ C.ScrollView {
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
                 // Secondary text in the theme's small font, as in Main's footer.
-                font: K.Theme.smallFont
+                font: page.smallFont
                 color: K.Theme.disabledTextColor
                 Layout.fillWidth: true
                 Accessible.role: Accessible.StaticText

@@ -7,6 +7,7 @@ import QtQuick.Dialogs as D
 import QtCore
 import org.kde.kirigami as K
 import com.canpicasoft.faristol.markdown
+import "FontScale.js" as FontScale
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
 import "SearchText.js" as SearchText
@@ -19,7 +20,14 @@ C.ApplicationWindow {
     title: (current?.title ?? book?.title ?? qsTr("Notebooks")) + " — Faristol"
     K.Theme.colorSet: K.Theme.Window
     color: K.Theme.backgroundColor
-    font: K.Theme.defaultFont
+    // The desktop font. The window font is this font at the chosen text size (issue #71), and
+    // textHeight follows the window font, so nothing here may read textHeight or u. Set baseFont,
+    // not font, for another base font: a font set directly drops the text size.
+    property font baseFont: K.Theme.defaultFont
+    font: FontScale.scaled(baseFont, textScale)
+    // The desktop small and fixed-width fonts at the chosen text size (issue #71).
+    readonly property font smallFont: FontScale.scaled(K.Theme.smallFont, textScale)
+    readonly property font fixedFont: FontScale.scaled(K.Theme.fixedWidthFont, textScale)
     readonly property real u: K.Units.gridUnit
     readonly property real textHeight: desktopMetrics.height
     FontMetrics {id:desktopMetrics;font:win.font}
@@ -3014,7 +3022,8 @@ C.ApplicationWindow {
         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
         textFormat:Text.PlainText
     }
-    // Secondary text, such as paths, that scales with the window font.
+    // Secondary text, such as paths, that scales with the window font. QML gives the size of a
+    // pixel-sized font in points as well, so this also works for a pixel-sized window font (issue #71).
     component Caption: Txt {
         font.pointSize:win.font.pointSize*.85
         color:K.Theme.disabledTextColor
@@ -3338,7 +3347,7 @@ C.ApplicationWindow {
         visible:inParts ? chunks.count > 0 : whole.sections.length > 0
         Layout.fillWidth:true
         spacing:noteStyle.sectionSpacing
-        NoteStyle {id:noteStyle}
+        NoteStyle {id:noteStyle;textScale:win.textScale}
         FontMetrics {id:bodyMetrics;font:win.font}
         NoteChunks {
             id:chunks
@@ -3833,7 +3842,7 @@ C.ApplicationWindow {
         property string offName
         property string address
         visible:!!win.faristolApiHost
-        font:K.Theme.smallFont
+        font:win.smallFont
         // As tall as its content, so the status bar keeps the height of its text.
         topPadding:0;bottomPadding:0;topInset:0;bottomInset:0
         implicitHeight:implicitContentHeight
@@ -4132,6 +4141,7 @@ C.ApplicationWindow {
             Layout.fillHeight:true;Layout.fillWidth:true
             problem:win.problem
             busy:win.pending
+            smallFont:win.smallFont
             onChooseFolder:win.showSyncFolderDialog()
             onStartLibrary:win.showNewLibraryDialog()
             onConnectService:connection.open()
@@ -5035,6 +5045,7 @@ C.ApplicationWindow {
                             id:formatBar;objectName:"formatBar"
                             Layout.fillWidth:true
                             editor:bodyInput;enabled:draftColumn.draftEnabled;hideIcons:win.refreshingIcons
+                            smallFont:win.smallFont
                             // The link picker finds notes as the main search does (JOPL-0189).
                             searchesNotes:true
                             noteMatches:win.linkMatches
@@ -5050,6 +5061,7 @@ C.ApplicationWindow {
                         onModeToggled:editorPrefs.setValue("mode", bodyInput.mode)
                         Layout.fillWidth:true;Layout.fillHeight:true
                         font:win.font
+                        textScale:win.textScale
                         // Align the text with the column, as in the reader; the padding holds the focus frame.
                         leftPadding:2*K.Units.largeSpacing;rightPadding:leftPadding
                         Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
@@ -5528,7 +5540,7 @@ C.ApplicationWindow {
                     Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
                     Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
                     K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
-                    Txt {text:win.sourceName;font:K.Theme.smallFont}
+                    Txt {text:win.sourceName;font:win.smallFont}
                     Item {Layout.fillWidth:true}
                     // The API server and MCP endpoint state (issue #22). The on and off icons have
                     // different shapes, so the state does not depend on colour alone.
@@ -5548,7 +5560,7 @@ C.ApplicationWindow {
                         offName:qsTr("MCP server off")
                         address:serverOn ? String(win.faristolApiHost.mcpUrl) : ""
                     }
-                    Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
+                    Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:win.smallFont}
                 }
             }
         }
@@ -6328,7 +6340,7 @@ C.ApplicationWindow {
                     objectName: "mcpClientId"
                     label: qsTr("Client ID")
                     text: mcpConsent.shown.clientId ?? ""
-                    font: K.Theme.fixedWidthFont
+                    font: win.fixedFont
                 }
                 C.Label {
                     text: qsTr("Notebook scope")

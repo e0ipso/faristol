@@ -75,6 +75,8 @@ TestCase {
         // Raw Markdown tests leave the editor in raw mode or busy.
         editor.busy = false
         editor.mode = "rich"
+        // A failed text size test can leave a scale behind (issue #71).
+        editor.textScale = 1
         editor.text = ""
         editor.forceActiveFocus()
         // Setting the mode does not move the focus between the two areas; toggleMode() does.
@@ -2066,6 +2068,25 @@ TestCase {
         compare(madeCode.leftMargin, loadedCode.leftMargin)
         compare(madeCode.fontPointSize, loadedCode.fontPointSize)
         compare(editor.text, "## Loaded\n\n## Made\n\n```\nloaded code\n```\n\n```\nmade code\n```")
+    }
+
+    // The text size setting (issue #71) resizes the code of an open note: the code block text and
+    // the code label grow with the scale and go back at Normal.
+    function test_textScaleResizesOpenCode() {
+        editor.text = "Text\n\n```\nsome code\n```"
+        const style = editor.noteStyle
+        const document = editor.textArea.textDocument
+        const codeSize = () => style.presentationOf(document, "some code").fontPointSize
+        const fixedSize = Kirigami.Theme.fixedWidthFont.pointSize
+        const labelSize = Kirigami.Theme.smallFont.pointSize
+        fuzzyCompare(codeSize(), fixedSize, 0.01, "Normal is the desktop fixed-width font")
+        fuzzyCompare(style.codeLabelFont.pointSize, labelSize, 0.01, "Normal is the desktop small font")
+        editor.textScale = 1.3
+        tryVerify(() => Math.abs(codeSize() - fixedSize * 1.3) < 0.01, 5000, "the code block restyles at the new size")
+        fuzzyCompare(style.codeLabelFont.pointSize, labelSize * 1.3, 0.01)
+        verify(style.codeLabelFont.bold)
+        editor.textScale = 1
+        tryVerify(() => Math.abs(codeSize() - fixedSize) < 0.01, 5000, "the code block goes back at Normal")
     }
 
     // The shortcuts act only while the editor or the bar has the focus.

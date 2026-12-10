@@ -191,6 +191,7 @@ qt_add_qml_module(faristol
         NoteStyle.qml
         NoteVideo.qml
         AnnouncementQueue.js
+        FontScale.js
         MarkdownSections.js
         NoteLink.js
         SearchText.js

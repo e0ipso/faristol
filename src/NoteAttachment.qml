@@ -57,7 +57,8 @@ Rectangle {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
-                font.pointSize: K.Theme.smallFont.pointSize
+                // The small font at the note style's text size (issue #71).
+                font.pointSize: K.Theme.smallFont.pointSize * card.noteStyle.textScale
                 color: card.noteStyle.attachmentSecondaryText
                 text: card.details
             }
