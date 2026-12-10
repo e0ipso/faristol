@@ -847,12 +847,21 @@ TestCase {
         // The status bar uses the small font. The offscreen platform's small font sets no size of its
         // own, so at Normal the label takes the window font's size; compare the step to the small font.
         fuzzyCompare(big.status, K.Theme.smallFont.pointSize * 1.3, 0.01)
-        expectScaled({textHeight: big.textHeight, body: big.body, windowPixels: big.windowPixels},
-                     {textHeight: normal.textHeight, body: normal.body, windowPixels: normal.windowPixels},
-                     1.3, 0.1, "Very big (Normal: " + normalReport + "; Very big: " + bigReport + ")")
+        // Some platforms (macOS) draw a font at a whole pixel size, so the drawn size is within one
+        // pixel of the requested size, and line heights follow the drawn size.
+        const report = " (Normal: " + normalReport + "; Very big: " + bigReport + ")"
+        verify(Math.abs(big.windowPixels - normal.windowPixels * 1.3) <= 1,
+               "Very big draws the window font at " + big.windowPixels + " px" + report)
+        const drawnStep = big.windowPixels / normal.windowPixels
+        expectScaled({textHeight: big.textHeight, body: big.body}, {textHeight: normal.textHeight, body: normal.body},
+                     drawnStep, 0.1, "Very big" + report)
         if (data.pixelSize)
             compare(big.windowPixels, Math.round(data.pixelSize * 1.3), "A pixel font grows by the step too")
-        expectScaled(editorSizes(), normalEditor, 1.3, 0.1, "Very big editor")
+        const bigEditor = editorSizes()
+        expectScaled({editorPoints: bigEditor.editorPoints, editorCode: bigEditor.editorCode},
+                     {editorPoints: normalEditor.editorPoints, editorCode: normalEditor.editorCode},
+                     1.3, 0.01, "Very big editor")
+        expectScaled({editor: bigEditor.editor}, {editor: normalEditor.editor}, drawnStep, 0.1, "Very big editor")
 
         win.setTextSizePreference("normal")
         const restored = textSizes()
