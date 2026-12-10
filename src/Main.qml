@@ -19,7 +19,15 @@ C.ApplicationWindow {
     title: (current?.title ?? book?.title ?? qsTr("Notebooks")) + " — Faristol"
     K.Theme.colorSet: K.Theme.Window
     color: K.Theme.backgroundColor
-    font: K.Theme.defaultFont
+    // The desktop font. The window font is this font at the chosen text size (issue #71), and
+    // textHeight follows the window font, so nothing here may read textHeight or u. Set baseFont,
+    // not font, for another base font: a font set directly drops the text size. The Kirigami
+    // default font can include the text size, so this is the font from before TextScale scaled it.
+    property font baseFont: TextScale.desktopFont
+    font: TextScale.scaled(baseFont, textScale)
+    // The desktop small and fixed-width fonts at the chosen text size (issue #71).
+    readonly property font smallFont: TextScale.scaled(K.Theme.smallFont, textScale)
+    readonly property font fixedFont: TextScale.scaled(K.Theme.fixedWidthFont, textScale)
     readonly property real u: K.Units.gridUnit
     readonly property real textHeight: desktopMetrics.height
     FontMetrics {id:desktopMetrics;font:win.font}
@@ -221,6 +229,7 @@ C.ApplicationWindow {
     readonly property var appPreferences: [
         {settings: connectionPrefs, key: "port", defaultValue: 41184, apply: value => win.connectedPort = value},
         {settings: shelfPrefs, key: "cardSize", defaultValue: "medium", apply: value => win.cardSize = value},
+        {settings: displayPrefs, key: "textSize", defaultValue: "normal", apply: value => win.textSize = value},
         {settings: shelfPrefs, key: "notebookOrder", defaultValue: "title-asc", apply: value => win.setSortOrder("notebookOrder", value)},
         {settings: shelfPrefs, key: "noteOrder", defaultValue: "updated-desc", apply: value => win.setSortOrder("noteOrder", value)},
         {settings: layoutPrefs, key: "showSidebar", defaultValue: true, apply: value => win.sidebarPreferred = value},
@@ -234,6 +243,9 @@ C.ApplicationWindow {
     }
     // Shelf display preferences, read and written explicitly like connectionPrefs.
     Settings { id: shelfPrefs; category: "Shelf" }
+    // Display preferences such as the text size (issue #71), read and written explicitly like
+    // connectionPrefs.
+    Settings { id: displayPrefs; category: "Display" }
     // Notebook sidebar preferences, read and written explicitly like connectionPrefs.
     Settings { id: layoutPrefs; category: "Layout" }
     // The editor's last mode (issue #44), read and written explicitly like connectionPrefs. It is not
@@ -450,6 +462,34 @@ C.ApplicationWindow {
         shelfPrefs.setValue("cardSize", size)
         cardSize = size
     }
+    // Text size steps (issue #71). Normal is the desktop font; the others multiply it. The setting
+    // stores the step name, so a factor can change without migrating stored values.
+    readonly property var textSizes: ({
+        verySmall: .8,
+        small: .9,
+        normal: 1,
+        big: 1.15,
+        veryBig: 1.3
+    })
+    property string textSize: "normal"
+    // TextScale also scales the application fonts, which the KDE desktop style draws button and
+    // list text with. It changes them before it reports the new factor, so they are ready when the
+    // window font is.
+    readonly property real textScale: TextScale.factor
+    Binding {
+        target: TextScale
+        property: "factor"
+        value: win.textSizes[win.textSize] ?? 1
+    }
+    function validTextSize(size) {
+        return typeof size === "string" && Object.keys(textSizes).includes(size)
+    }
+    function setTextSizePreference(size) {
+        if (!validTextSize(size))
+            return
+        displayPrefs.setValue("textSize", size)
+        textSize = size
+    }
     // Notebook and note sort orders (JOPL-0135), as "<key>-<direction>". Every library source uses
     // the same order. The defaults keep the earlier order: notebooks by title, notes newest first.
     readonly property var sortKeys: ({title: "title", updated: "updated_time", created: "created_time"})
@@ -593,6 +633,8 @@ C.ApplicationWindow {
         connectedPort = validPort(port) ? Number(port) : 41184
         const size = shelfPrefs.value("cardSize")
         cardSize = validCardSize(size) ? size : "medium"
+        const textStep = displayPrefs.value("textSize")
+        textSize = validTextSize(textStep) ? textStep : "normal"
         for (const name of ["notebookOrder", "noteOrder"]) {
             const order = shelfPrefs.value(name)
             if (validSortOrder(order))
@@ -2988,7 +3030,8 @@ C.ApplicationWindow {
         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
         textFormat:Text.PlainText
     }
-    // Secondary text, such as paths, that scales with the window font.
+    // Secondary text, such as paths, that scales with the window font. QML gives the size of a
+    // pixel-sized font in points as well, so this also works for a pixel-sized window font (issue #71).
     component Caption: Txt {
         font.pointSize:win.font.pointSize*.85
         color:K.Theme.disabledTextColor
@@ -3312,7 +3355,7 @@ C.ApplicationWindow {
         visible:inParts ? chunks.count > 0 : whole.sections.length > 0
         Layout.fillWidth:true
         spacing:noteStyle.sectionSpacing
-        NoteStyle {id:noteStyle}
+        NoteStyle {id:noteStyle;textScale:win.textScale}
         FontMetrics {id:bodyMetrics;font:win.font}
         NoteChunks {
             id:chunks
@@ -3807,7 +3850,7 @@ C.ApplicationWindow {
         property string offName
         property string address
         visible:!!win.faristolApiHost
-        font:K.Theme.smallFont
+        font:win.smallFont
         // As tall as its content, so the status bar keeps the height of its text.
         topPadding:0;bottomPadding:0;topInset:0;bottomInset:0
         implicitHeight:implicitContentHeight
@@ -4106,6 +4149,7 @@ C.ApplicationWindow {
             Layout.fillHeight:true;Layout.fillWidth:true
             problem:win.problem
             busy:win.pending
+            smallFont:win.smallFont
             onChooseFolder:win.showSyncFolderDialog()
             onStartLibrary:win.showNewLibraryDialog()
             onConnectService:connection.open()
@@ -5009,6 +5053,7 @@ C.ApplicationWindow {
                             id:formatBar;objectName:"formatBar"
                             Layout.fillWidth:true
                             editor:bodyInput;enabled:draftColumn.draftEnabled;hideIcons:win.refreshingIcons
+                            smallFont:win.smallFont
                             // The link picker finds notes as the main search does (JOPL-0189).
                             searchesNotes:true
                             noteMatches:win.linkMatches
@@ -5024,6 +5069,7 @@ C.ApplicationWindow {
                         onModeToggled:editorPrefs.setValue("mode", bodyInput.mode)
                         Layout.fillWidth:true;Layout.fillHeight:true
                         font:win.font
+                        textScale:win.textScale
                         // Align the text with the column, as in the reader; the padding holds the focus frame.
                         leftPadding:2*K.Units.largeSpacing;rightPadding:leftPadding
                         Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
@@ -5502,7 +5548,7 @@ C.ApplicationWindow {
                     Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
                     Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
                     K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
-                    Txt {text:win.sourceName;font:K.Theme.smallFont}
+                    Txt {text:win.sourceName;font:win.smallFont}
                     Item {Layout.fillWidth:true}
                     // The API server and MCP endpoint state (issue #22). The on and off icons have
                     // different shapes, so the state does not depend on colour alone.
@@ -5522,7 +5568,7 @@ C.ApplicationWindow {
                         offName:qsTr("MCP server off")
                         address:serverOn ? String(win.faristolApiHost.mcpUrl) : ""
                     }
-                    Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:K.Theme.smallFont}
+                    Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:win.smallFont}
                 }
             }
         }
@@ -6115,6 +6161,7 @@ C.ApplicationWindow {
             id:configurePage
             port:win.connectedPort
             cardSize:win.cardSize
+            textSize:win.textSize
             cardDimensions:win.cardDimensions
             notebookOrder:win.notebookOrder
             noteOrder:win.noteOrder
@@ -6136,6 +6183,7 @@ C.ApplicationWindow {
                 : win.pending ? qsTr("Wait until Faristol finishes loading or saving.") : ""
             onPortEdited: port => win.setPortPreference(port)
             onCardSizeEdited: size => win.setCardSizePreference(size)
+            onTextSizeEdited: size => win.setTextSizePreference(size)
             onNotebookOrderEdited: order => win.setSortPreference("notebookOrder", order)
             onNoteOrderEdited: order => win.setSortPreference("noteOrder", order)
             onChooseSyncFolder:{
@@ -6300,7 +6348,7 @@ C.ApplicationWindow {
                     objectName: "mcpClientId"
                     label: qsTr("Client ID")
                     text: mcpConsent.shown.clientId ?? ""
-                    font: K.Theme.fixedWidthFont
+                    font: win.fixedFont
                 }
                 C.Label {
                     text: qsTr("Notebook scope")

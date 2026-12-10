@@ -289,7 +289,7 @@ C.Dialog {
         Keys.onReturnPressed: wizard.next()
         Keys.onEnterPressed: wizard.next()
 
-        K.Heading {
+        ScaledHeading {
             objectName: "importStep"
             Layout.fillWidth: true
             level: 2
@@ -635,7 +635,7 @@ C.Dialog {
                 type: K.MessageType.Warning
                 text: qsTr("Faristol skipped %n image(s) in this Word document because they are not image files that it can attach.", "", wizard.skippedImages)
             }
-            K.Heading {
+            ScaledHeading {
                 objectName: "importPreviewHeading"
                 Layout.fillWidth: true
                 level: 4

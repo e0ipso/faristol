@@ -8,6 +8,9 @@ import com.canpicasoft.faristol.markdown
 MarkdownStyle {
     id: style
     visible: false
+    // The text size factor (issue #71). Each view binds it to the window's factor; a style with no
+    // window, as in the editor test, keeps the desktop sizes.
+    property real textScale: 1
 
     linkColor: K.Theme.linkColor
     codeBackground: K.Theme.alternateBackgroundColor
@@ -15,7 +18,7 @@ MarkdownStyle {
     codeLabelColor: K.Theme.disabledTextColor
     // The colour of K.Separator.
     ruleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, K.Theme.frameContrast)
-    fixedFont: K.Theme.fixedWidthFont
+    fixedFont: TextScale.scaled(K.Theme.fixedWidthFont, textScale)
     // The label font lives on labelMetrics: every style property shares one change signal, so a
     // FontMetrics bound to style.codeLabelFont would loop through codeHeaderHeight (JOPL-0182).
     codeLabelFont: labelMetrics.font
@@ -53,7 +56,13 @@ MarkdownStyle {
 
     FontMetrics {
         id: labelMetrics
-        font: Qt.font({pointSize: K.Theme.smallFont.pointSize, bold: true})
+        // The small font's size at the text size, in bold. Qt.font() cuts a point size down to whole
+        // points, so the size is set after.
+        font: {
+            const label = Qt.font({bold: true})
+            label.pointSize = K.Theme.smallFont.pointSize * style.textScale
+            return label
+        }
     }
     NoteCodeFrame.CopyButton {
         id: copyProbe

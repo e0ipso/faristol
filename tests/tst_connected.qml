@@ -33,6 +33,9 @@ TestCase {
 
     Component { id: faristol; Faristol.Main {} }
     TextMetrics { id: metrics }
+    // Reports the pixel size that a font renders at, for a point-sized or a pixel-sized font.
+    Text { id: fontProbe; visible: false; text: "M" }
+    FontMetrics { id: bodyMetrics }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
     function init() {
@@ -47,6 +50,7 @@ TestCase {
             const body = findChild(win.contentItem, "draftBody")
             if (body)
                 body.mode = "rich"
+            win.setTextSizePreference("normal")
             win.destroy()
         }
         fixture.setSetting("Editor/mode", "rich")
@@ -740,6 +744,120 @@ TestCase {
         const resized = findVisibleItem(findChild(win.contentItem, "readerScroll"), item => item.objectName === "noteBody")
         tryVerify(() => textHeight(resized, "Section heading") > readerHeading, 5000, "the reader follows the font size")
         win.font = defaultFont
+    }
+
+    // The rendered sizes of the text that the text size changes (issue #71): the window font, the
+    // reader's prose and code, the status bar and, after F2, the editor.
+    function textSizes() {
+        verify(waitForPolish(win))
+        const reader = findChild(win.contentItem, "readerScroll")
+        let body, code
+        tryVerify(() => !!(body = findVisibleItem(reader, item => item.objectName === "noteBody"
+                                                  && item.getText(0, item.length).includes("Opening paragraph")))
+                  && !!(code = findVisibleText(reader, "print(\"ready\")")), 5000, "the reader shows the note")
+        const status = findVisibleItem(findChild(win.contentItem, "statusBar"), item =>
+            item.text === win.sourceName && item.font !== undefined)
+        verify(status, "the status bar shows the library name")
+        fontProbe.font = win.font
+        return {
+            textHeight: win.textHeight,
+            windowPixels: fontProbe.fontInfo.pixelSize,
+            body: textHeight(body, "Opening paragraph"),
+            bodyPoints: body.font.pointSize,
+            fixedPoints: body.noteStyle.fixedFont.pointSize,
+            code: code.font.pointSize,
+            status: status.font.pointSize
+        }
+    }
+
+    // How the reader lays out its prose, for a failure message: the item's font, the font the
+    // platform picks for it, its metrics, and the format of the measured text.
+    function readerBodyReport() {
+        const reader = findChild(win.contentItem, "readerScroll")
+        const body = findVisibleItem(reader, item => item.objectName === "noteBody"
+                                     && item.getText(0, item.length).includes("Opening paragraph"))
+        fontProbe.font = body.font
+        bodyMetrics.font = body.font
+        const format = body.noteStyle.presentationOf(body.textDocument, "Opening paragraph")
+        return `font ${body.font.family} ${body.font.pointSize} pt, shown at ${fontProbe.fontInfo.family} `
+            + `${fontProbe.fontInfo.pointSize} pt ${fontProbe.fontInfo.pixelSize} px, metrics height `
+            + `${bodyMetrics.height} line ${bodyMetrics.lineSpacing}, text format ${format.fontPointSize} pt `
+            + `${format.fontPixelSize} px, line ${textHeight(body, "Opening paragraph")}`
+    }
+
+    function editorSizes() {
+        keyClick(Qt.Key_F2)
+        const editor = findChild(win.contentItem, "draftBody")
+        tryCompare(editor, "activeFocus", true)
+        verify(waitForPolish(win))
+        const sizes = {
+            editorPoints: editor.font.pointSize,
+            editor: textHeight(editor.textArea, "Opening paragraph"),
+            editorCode: editorPresentation("print(").fontPointSize
+        }
+        keyClick(Qt.Key_Escape)
+        tryCompare(win, "editing", false)
+        return sizes
+    }
+
+    function expectScaled(scaled, normal, factor, tolerance, description) {
+        for (const key of Object.keys(normal)) {
+            const ratio = scaled[key] / normal[key]
+            verify(Math.abs(ratio - factor) <= tolerance,
+                   description + " " + key + ": " + normal[key] + " to " + scaled[key] + " is " + ratio)
+        }
+    }
+
+    function test_textSizeScalesAllText_data() {
+        return [{tag: "desktop font"}, {tag: "pixel font", pixelSize: 20}]
+    }
+
+    // Very big makes all text 1.3 times the Normal size at once, and Normal is the desktop font,
+    // a pixel-sized one included (issue #71).
+    function test_textSizeScalesAllText(data) {
+        resetFixture("Opening paragraph with plain words.\n\n```py\nprint(\"ready\")\n```\n")
+        connectFixture()
+        if (data.pixelSize)
+            win.baseFont = Qt.font({family: win.baseFont.family, pixelSize: data.pixelSize})
+        openFixtureNotebook()
+        compare(win.textSize, "normal")
+
+        const normal = textSizes()
+        const normalEditor = editorSizes()
+        if (data.pixelSize) {
+            compare(win.font.pixelSize, data.pixelSize, "Normal keeps the pixel size")
+            compare(normal.windowPixels, data.pixelSize)
+        } else {
+            compare(win.font.family, K.Theme.defaultFont.family, "Normal is the desktop font")
+            compare(win.font.pointSize, K.Theme.defaultFont.pointSize, "Normal is the desktop font size")
+            compare(normal.bodyPoints, K.Theme.defaultFont.pointSize)
+            compare(normalEditor.editorPoints, K.Theme.defaultFont.pointSize)
+        }
+        compare(normal.fixedPoints, K.Theme.fixedWidthFont.pointSize)
+        compare(normal.code, K.Theme.fixedWidthFont.pointSize)
+
+        const normalReport = readerBodyReport()
+        win.setTextSizePreference("veryBig")
+        const big = textSizes()
+        const bigReport = readerBodyReport()
+        // Font sizes scale exactly; line heights round to whole pixels.
+        expectScaled({bodyPoints: big.bodyPoints, fixedPoints: big.fixedPoints, code: big.code},
+                     {bodyPoints: normal.bodyPoints, fixedPoints: normal.fixedPoints, code: normal.code},
+                     1.3, 0.01, "Very big")
+        // The status bar uses the small font. The offscreen platform's small font sets no size of its
+        // own, so at Normal the label takes the window font's size; compare the step to the small font.
+        fuzzyCompare(big.status, K.Theme.smallFont.pointSize * 1.3, 0.01)
+        expectScaled({textHeight: big.textHeight, body: big.body, windowPixels: big.windowPixels},
+                     {textHeight: normal.textHeight, body: normal.body, windowPixels: normal.windowPixels},
+                     1.3, 0.1, "Very big (Normal: " + normalReport + "; Very big: " + bigReport + ")")
+        if (data.pixelSize)
+            compare(big.windowPixels, Math.round(data.pixelSize * 1.3), "A pixel font grows by the step too")
+        expectScaled(editorSizes(), normalEditor, 1.3, 0.1, "Very big editor")
+
+        win.setTextSizePreference("normal")
+        const restored = textSizes()
+        for (const key of Object.keys(normal))
+            compare(restored[key], normal[key], "Normal again: " + key)
     }
 
     function clickNoteLink(label) {

@@ -70,12 +70,14 @@ TestCase {
         return {configure, about, button}
     }
 
-    // The child of the page's form layout that holds `item`.
+    // The child of the page's form layout that holds `item`. The form is inside the page's scroll
+    // view, so it is found by name.
     function formChildOf(item, page) {
+        const form = control(page, "configureForm")
         let child = item
-        while (child && child.parent && child.parent.parent !== page)
+        while (child && child.parent !== form)
             child = child.parent
-        return child?.parent ? child : null
+        return child
     }
 
     function test_aboutOpensFromConfigure() {
@@ -97,6 +99,27 @@ TestCase {
         compare(libraries.count, names.length)
         for (let i = 0; i < names.length; ++i)
             compare(libraries.itemAt(i).text, names[i])
+    }
+
+    // The heading follows the text size (issue #71), at once and from the stored setting. Kirigami
+    // sizes headings from the theme font, which only the KDE desktop style scales.
+    function test_headingFollowsTextSize() {
+        const {about} = openAbout()
+        const heading = control(about.contentItem, "aboutName")
+        const normal = heading.font.pointSize
+        verify(normal > win.font.pointSize, "A level 1 heading is bigger than the text")
+        win.setTextSizePreference("veryBig")
+        fuzzyCompare(heading.font.pointSize, normal * 1.3, 0.01)
+        win.setTextSizePreference("verySmall")
+        fuzzyCompare(heading.font.pointSize, normal * .8, 0.01)
+        win.setTextSizePreference("normal")
+        compare(heading.font.pointSize, normal)
+
+        win.destroy()
+        win = null
+        fixture.setSetting("Display/textSize", "big")
+        const reopened = openAbout()
+        fuzzyCompare(control(reopened.about.contentItem, "aboutName").font.pointSize, normal * 1.15, 0.01)
     }
 
     function test_licenseText() {

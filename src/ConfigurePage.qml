@@ -15,6 +15,8 @@ K.Page {
     required property string syncFolder
     // The notebook card size on the shelf, including "none" for cards without artwork.
     required property string cardSize
+    // The text size step, such as "normal" (issue #71).
+    required property string textSize
     // The shelf card's width and height for each card size, as Main's cardDimensions (JOPL-0173).
     property var cardDimensions: ({})
     // The notebook and note sort orders, as "<key>-<direction>" (JOPL-0135).
@@ -37,6 +39,7 @@ K.Page {
     signal openAbout()
     signal portEdited(int port)
     signal cardSizeEdited(string size)
+    signal textSizeEdited(string size)
     signal notebookOrderEdited(string order)
     signal noteOrderEdited(string order)
     // The user asks to choose another sync folder (JOPL-0104). Main opens the folder dialog.
@@ -123,7 +126,7 @@ K.Page {
     implicitHeight: form.implicitHeight + topPadding + bottomPadding
     implicitWidth: form.implicitWidth + leftPadding + rightPadding
     // The cards fill the dialog, with a margin that shows their rounded edges.
-    readonly property real cardWidth: width - 2 * K.Units.largeSpacing
+    readonly property real cardWidth: Math.max(0, scroll.availableWidth - 2 * K.Units.largeSpacing)
 
     // Whether text names a port from 1 to 65535.
     function validPort(text: string): bool {
@@ -167,284 +170,347 @@ K.Page {
 
     onPortChanged: showStoredPort()
 
-    ColumnLayout {
-        id: form
-        anchors.fill: parent
-        spacing: 0
+    // Scrolls the page so the keyboard's focused control shows, if it is on the page.
+    function revealFocus() {
+        if (!page.visible || !page.Window.window)
+            return
+        const focus = page.Window.window.activeFocusItem
+        let ancestor = focus
+        while (ancestor && ancestor !== form)
+            ancestor = ancestor.parent
+        if (ancestor !== form)
+            return
+        const top = focus.mapToItem(form, 0, 0).y
+        const bottom = top + focus.height
+        if (top < viewport.contentY)
+            viewport.contentY = top
+        else if (bottom > viewport.contentY + viewport.height)
+            viewport.contentY = bottom - viewport.height
+    }
 
-        FormCard.FormHeader {
-            title: qsTr("Library")
-            topPadding: K.Units.smallSpacing
-            maximumWidth: page.cardWidth
+    // Keep the keyboard's focused control in view as Tab moves between rows, as on the API Server
+    // page. The page scrolls when the window is too short for it (issue #71).
+    Connections {
+        target: page.Window.window
+        function onActiveFocusItemChanged() {
+            page.revealFocus()
         }
-        FormCard.FormCard {
-            maximumWidth: page.cardWidth
-            Setting {
-                id: syncFolderSetting
-                label: qsTr("Sync folder")
-                description: !page.syncFolderEditable && page.lockedReason ? page.lockedReason
-                    : qsTr("Faristol reads and saves notes here.")
-                C.Label {
-                    id: syncFolderPath
-                    objectName: "syncFolderPreference"
-                    Layout.maximumWidth: 10 * K.Units.gridUnit
-                    text: page.syncFolder || qsTr("None")
-                    textFormat: Text.PlainText
-                    elide: Text.ElideMiddle
-                    color: page.syncFolder ? K.Theme.textColor : K.Theme.disabledTextColor
-                    Accessible.name: qsTr("Sync folder: %1").arg(text)
-                    // The path is shortened in the middle, so hovering shows all of it.
-                    property alias pathToolTip: pathToolTip
-                    HoverHandler { id: syncFolderHover }
-                    C.ToolTip {
-                        id: pathToolTip
-                        visible: syncFolderHover.hovered && page.syncFolder !== ""
-                        text: page.syncFolder
-                        delay: K.Units.toolTipDelay
-                    }
-                }
-                C.Button {
-                    objectName: "chooseSyncFolderPreference"
-                    text: qsTr("Choose…")
-                    icon.name: "document-open-folder"
-                    enabled: page.syncFolderEditable
-                    Accessible.name: qsTr("Choose sync folder")
-                    Accessible.description: syncFolderSetting.description
-                    onClicked: page.chooseSyncFolder()
-                }
-            }
-            FormCard.FormDelegateSeparator {}
-            Setting {
-                id: portSetting
-                label: qsTr("Web Clipper port")
-                description: !page.portEditable && page.lockedReason ? page.lockedReason
-                    : qsTr("Where Joplin's Web Clipper listens.")
-                C.SpinBox {
-                    id: portBox
-                    objectName: "portPreference"
-                    from: 1
-                    to: 65535
-                    editable: true
-                    enabled: page.portEditable
-                    value: page.port
-                    // A port shows as typed, without digit grouping.
-                    textFromValue: (value, locale) => String(value)
-                    valueFromText: (text, locale) => Number(text)
-                    Accessible.name: qsTr("Web Clipper port")
-                    Accessible.description: portStatus.visible ? portStatus.text : portSetting.description
-                    // The desktop style sets the value from each typed valid prefix and reports it
-                    // as modified before the field reports its new text. The arrow keys and the spin
-                    // buttons change the value, and so the text, before they report it. So a
-                    // modified value that the last reported text already shows is a step and is
-                    // stored at once; a typed value waits for commitPort (JOPL-0193).
-                    // Not a binding: it must not follow a typed value before the text does.
-                    property string shownText
-                    Component.onCompleted: shownText = (contentItem as TextInput).text
-                    onValueModified: {
-                        if (Number(shownText) === value)
-                            page.portEdited(value)
-                    }
-                    Connections {
-                        target: portBox.contentItem as TextInput
-                        function onTextChanged() {
-                            portBox.shownText = (portBox.contentItem as TextInput).text
-                        }
-                        function onEditingFinished() {
-                            page.commitPort()
-                        }
-                    }
-                }
-            }
-            K.InlineMessage {
-                id: portStatus
-                objectName: "portStatus"
-                Layout.fillWidth: true
-                Layout.margins: K.Units.smallSpacing
-                type: K.MessageType.Error
-                // The spin box keeps its last valid value until the typed text is a port.
-                visible: page.portEditable && !page.validPort((portBox.contentItem as TextInput)?.text ?? "")
-                text: qsTr("Enter a port from 1 to 65535.")
-            }
-        }
+    }
 
-        FormCard.FormCard {
-            visible: page.apiServerAvailable
-            Layout.topMargin: K.Units.largeSpacing
-            maximumWidth: page.cardWidth
-            FormCard.FormButtonDelegate {
-                id: apiServerSettings
-                objectName: "apiServerSettings"
-                text: qsTr("API Server")
-                icon.name: "network-server"
-                Accessible.name: text
-                onClicked: page.openApiServer()
-            }
-        }
+    contentItem: C.ScrollView {
+        id: scroll
+        contentWidth: availableWidth
+        C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
 
-        FormCard.FormCard {
-            visible: page.backgroundModeAvailable
-            Layout.topMargin: K.Units.largeSpacing
-            maximumWidth: page.cardWidth
-            Setting {
-                id: backgroundSetting
-                label: qsTr("Keep running in the background when the window is closed")
-                description: page.trayAvailable
-                    ? qsTr("Closing the window hides it, the API server keeps running, and the status icon brings the window back or quits Faristol.")
-                    : qsTr("This desktop has no status icon area, so closing the window quits Faristol.")
-                C.Switch {
-                    id: backgroundSwitch
-                    objectName: "runInBackgroundPreference"
-                    enabled: page.trayAvailable
-                    // Without a status icon area, closing quits whatever the stored setting says.
-                    checked: page.runInBackground && page.trayAvailable
-                    Accessible.name: backgroundSetting.label
-                    Accessible.description: backgroundSetting.description
-                    // A toggle replaces the checked binding, so restore it: the stored setting and
-                    // the status icon area can change later.
-                    onToggled: {
-                        page.runInBackgroundEdited(checked)
-                        checked = Qt.binding(() => page.runInBackground && page.trayAvailable)
-                    }
+        Flickable {
+            id: viewport
+            contentHeight: form.implicitHeight
+            // A Flickable does not clip, so scrolled cards would draw over the dialog title.
+            clip: true
+            ColumnLayout {
+                id: form
+                objectName: "configureForm"
+                width: viewport.width
+                spacing: 0
+                // A new text size changes the row heights and moves the focused control, so show
+                // it again once the layout settles (issue #71).
+                onHeightChanged: Qt.callLater(page.revealFocus)
+
+                FormCard.FormHeader {
+                    title: qsTr("Library")
+                    topPadding: K.Units.smallSpacing
+                    maximumWidth: page.cardWidth
                 }
-            }
-        }
-
-        FormCard.FormHeader {
-            title: qsTr("Display")
-            topPadding: K.Units.largeSpacing
-            maximumWidth: page.cardWidth
-        }
-        FormCard.FormCard {
-            maximumWidth: page.cardWidth
-            Setting {
-                id: cardSizeSetting
-                label: qsTr("Notebook card size")
-                description: qsTr("Choose a cover size or show just the title panel.")
-                // A sample notebook card with the shelf's cover and the shelf card's dimensions for
-                // the chosen size (JOPL-0173). It shows at one fixed scale, so the sizes keep their
-                // proportions and the largest fits the row without making it taller.
-                Item {
-                    id: cardSample
-                    readonly property size largest: Object.keys(page.cardDimensions).reduce((big, size) =>
-                        Qt.size(Math.max(big.width, page.cardDimensions[size].width),
-                                Math.max(big.height, page.cardDimensions[size].height)), Qt.size(0, 0))
-                    readonly property real previewScale: largest.width > 0 && largest.height > 0
-                        ? Math.min(8 * K.Units.gridUnit / largest.width, 3 * K.Units.gridUnit / largest.height) : 0
-                    visible: previewScale > 0
-                    Layout.preferredWidth: largest.width * previewScale
-                    Layout.preferredHeight: largest.height * previewScale
-                    Accessible.ignored: true
-                    Rectangle {
-                        id: sampleCard
-                        objectName: "cardSizeSample"
-                        readonly property size dimensions: page.cardDimensions[page.cardSize] ?? Qt.size(0, 0)
-                        readonly property bool showArtwork: page.cardSize !== "none"
-                        // The default scheme argument reads the colour scheme, so the binding follows
-                        // it, as the shelf's artworkFor() does.
-                        readonly property var artwork: NotebookArtwork.forMotif(0)
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: dimensions.width
-                        height: dimensions.height
-                        scale: cardSample.previewScale
-                        transformOrigin: Item.Left
-                        color: artwork.paper
-                        // The shelf card's artwork and spine.
-                        Jacket {
-                            visible: sampleCard.showArtwork
-                            x: K.Units.smallSpacing + K.Units.mediumSpacing
-                            y: K.Units.smallSpacing
-                            width: parent.width - x - K.Units.smallSpacing
-                            height: Math.round(parent.height * .52)
-                            paper: sampleCard.artwork.paper
-                            ink: sampleCard.artwork.ink
-                            spot: sampleCard.artwork.spot
-                            motif: sampleCard.artwork.motif
-                        }
-                        Rectangle {
-                            visible: sampleCard.showArtwork
-                            x: 2 * K.Units.smallSpacing
-                            y: K.Units.smallSpacing
-                            width: 1
-                            height: parent.height - 2 * K.Units.smallSpacing
-                            color: sampleCard.artwork.ink
-                            opacity: .24
-                        }
+                FormCard.FormCard {
+                    maximumWidth: page.cardWidth
+                    Setting {
+                        id: syncFolderSetting
+                        label: qsTr("Sync folder")
+                        description: !page.syncFolderEditable && page.lockedReason ? page.lockedReason
+                            : qsTr("Faristol reads and saves notes here.")
                         C.Label {
-                            visible: !sampleCard.showArtwork
-                            anchors.centerIn: parent
-                            width: Math.max(0, parent.width - 4 * K.Units.largeSpacing)
-                            text: qsTr("Notebook")
-                            color: sampleCard.artwork.ink
-                            font.family: "serif"
-                            font.bold: true
-                            font.pixelSize: Math.round(K.Units.gridUnit * 1.5)
-                            elide: Text.ElideRight
+                            id: syncFolderPath
+                            objectName: "syncFolderPreference"
+                            Layout.maximumWidth: 10 * K.Units.gridUnit
+                            text: page.syncFolder || qsTr("None")
                             textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
+                            color: page.syncFolder ? K.Theme.textColor : K.Theme.disabledTextColor
+                            Accessible.name: qsTr("Sync folder: %1").arg(text)
+                            // The path is shortened in the middle, so hovering shows all of it.
+                            property alias pathToolTip: pathToolTip
+                            HoverHandler { id: syncFolderHover }
+                            C.ToolTip {
+                                id: pathToolTip
+                                visible: syncFolderHover.hovered && page.syncFolder !== ""
+                                text: page.syncFolder
+                                delay: K.Units.toolTipDelay
+                            }
+                        }
+                        C.Button {
+                            objectName: "chooseSyncFolderPreference"
+                            text: qsTr("Choose…")
+                            icon.name: "document-open-folder"
+                            enabled: page.syncFolderEditable
+                            Accessible.name: qsTr("Choose sync folder")
+                            Accessible.description: syncFolderSetting.description
+                            onClicked: page.chooseSyncFolder()
+                        }
+                    }
+                    FormCard.FormDelegateSeparator {}
+                    Setting {
+                        id: portSetting
+                        label: qsTr("Web Clipper port")
+                        description: !page.portEditable && page.lockedReason ? page.lockedReason
+                            : qsTr("Where Joplin's Web Clipper listens.")
+                        C.SpinBox {
+                            id: portBox
+                            objectName: "portPreference"
+                            from: 1
+                            to: 65535
+                            editable: true
+                            enabled: page.portEditable
+                            value: page.port
+                            // A port shows as typed, without digit grouping.
+                            textFromValue: (value, locale) => String(value)
+                            valueFromText: (text, locale) => Number(text)
+                            Accessible.name: qsTr("Web Clipper port")
+                            Accessible.description: portStatus.visible ? portStatus.text : portSetting.description
+                            // The desktop style sets the value from each typed valid prefix and reports it
+                            // as modified before the field reports its new text. The arrow keys and the spin
+                            // buttons change the value, and so the text, before they report it. So a
+                            // modified value that the last reported text already shows is a step and is
+                            // stored at once; a typed value waits for commitPort (JOPL-0193).
+                            // Not a binding: it must not follow a typed value before the text does.
+                            property string shownText
+                            Component.onCompleted: shownText = (contentItem as TextInput).text
+                            onValueModified: {
+                                if (Number(shownText) === value)
+                                    page.portEdited(value)
+                            }
+                            Connections {
+                                target: portBox.contentItem as TextInput
+                                function onTextChanged() {
+                                    portBox.shownText = (portBox.contentItem as TextInput).text
+                                }
+                                function onEditingFinished() {
+                                    page.commitPort()
+                                }
+                            }
+                        }
+                    }
+                    K.InlineMessage {
+                        id: portStatus
+                        objectName: "portStatus"
+                        Layout.fillWidth: true
+                        Layout.margins: K.Units.smallSpacing
+                        type: K.MessageType.Error
+                        // The spin box keeps its last valid value until the typed text is a port.
+                        visible: page.portEditable && !page.validPort((portBox.contentItem as TextInput)?.text ?? "")
+                        text: qsTr("Enter a port from 1 to 65535.")
+                    }
+                }
+
+                FormCard.FormCard {
+                    visible: page.apiServerAvailable
+                    Layout.topMargin: K.Units.largeSpacing
+                    maximumWidth: page.cardWidth
+                    FormCard.FormButtonDelegate {
+                        id: apiServerSettings
+                        objectName: "apiServerSettings"
+                        text: qsTr("API Server")
+                        icon.name: "network-server"
+                        Accessible.name: text
+                        onClicked: page.openApiServer()
+                    }
+                }
+
+                FormCard.FormCard {
+                    visible: page.backgroundModeAvailable
+                    Layout.topMargin: K.Units.largeSpacing
+                    maximumWidth: page.cardWidth
+                    Setting {
+                        id: backgroundSetting
+                        label: qsTr("Keep running in the background when the window is closed")
+                        description: page.trayAvailable
+                            ? qsTr("Closing the window hides it, the API server keeps running, and the status icon brings the window back or quits Faristol.")
+                            : qsTr("This desktop has no status icon area, so closing the window quits Faristol.")
+                        C.Switch {
+                            id: backgroundSwitch
+                            objectName: "runInBackgroundPreference"
+                            enabled: page.trayAvailable
+                            // Without a status icon area, closing quits whatever the stored setting says.
+                            checked: page.runInBackground && page.trayAvailable
+                            Accessible.name: backgroundSetting.label
+                            Accessible.description: backgroundSetting.description
+                            // A toggle replaces the checked binding, so restore it: the stored setting and
+                            // the status icon area can change later.
+                            onToggled: {
+                                page.runInBackgroundEdited(checked)
+                                checked = Qt.binding(() => page.runInBackground && page.trayAvailable)
+                            }
                         }
                     }
                 }
-                Choice {
-                    objectName: "cardSizePreference"
-                    model: [
-                        {value: "none", text: qsTr("None")},
-                        {value: "small", text: qsTr("Small")},
-                        {value: "medium", text: qsTr("Medium")},
-                        {value: "large", text: qsTr("Large")}
-                    ]
-                    chosen: page.cardSize
-                    Accessible.name: qsTr("Notebook card size")
-                    Accessible.description: cardSizeSetting.description
-                    onChosenEdited: value => page.cardSizeEdited(value)
-                }
-            }
-            FormCard.FormDelegateSeparator {}
-            Setting {
-                id: notebookOrderSetting
-                label: qsTr("Sort notebooks by")
-                description: qsTr("The order of notebooks on the shelf.")
-                Choice {
-                    objectName: "notebookOrderPreference"
-                    model: page.sortOrders
-                    chosen: page.notebookOrder
-                    Accessible.name: qsTr("Sort notebooks by")
-                    Accessible.description: notebookOrderSetting.description
-                    onChosenEdited: value => page.notebookOrderEdited(value)
-                }
-            }
-            FormCard.FormDelegateSeparator {}
-            Setting {
-                id: noteOrderSetting
-                label: qsTr("Sort notes by")
-                description: qsTr("The order of notes in a notebook.")
-                Choice {
-                    objectName: "noteOrderPreference"
-                    model: page.sortOrders
-                    chosen: page.noteOrder
-                    Accessible.name: qsTr("Sort notes by")
-                    Accessible.description: noteOrderSetting.description
-                    onChosenEdited: value => page.noteOrderEdited(value)
-                }
-            }
-        }
 
-        // The scope of the dialog's Restore Defaults button, whose label depends on the style.
-        FormCard.FormSectionText {
-            objectName: "restoreDefaultsScope"
-            Layout.maximumWidth: page.cardWidth
-            text: qsTr("Defaults reset the port, card size, sort orders and sidebar.")
-        }
+                FormCard.FormHeader {
+                    title: qsTr("Display")
+                    topPadding: K.Units.largeSpacing
+                    maximumWidth: page.cardWidth
+                }
+                FormCard.FormCard {
+                    maximumWidth: page.cardWidth
+                    Setting {
+                        id: cardSizeSetting
+                        label: qsTr("Notebook card size")
+                        description: qsTr("Choose a cover size or show just the title panel.")
+                        // A sample notebook card with the shelf's cover and the shelf card's dimensions for
+                        // the chosen size (JOPL-0173). It shows at one fixed scale, so the sizes keep their
+                        // proportions and the largest fits the row without making it taller.
+                        Item {
+                            id: cardSample
+                            readonly property size largest: Object.keys(page.cardDimensions).reduce((big, size) =>
+                                Qt.size(Math.max(big.width, page.cardDimensions[size].width),
+                                        Math.max(big.height, page.cardDimensions[size].height)), Qt.size(0, 0))
+                            readonly property real previewScale: largest.width > 0 && largest.height > 0
+                                ? Math.min(8 * K.Units.gridUnit / largest.width, 3 * K.Units.gridUnit / largest.height) : 0
+                            visible: previewScale > 0
+                            Layout.preferredWidth: largest.width * previewScale
+                            Layout.preferredHeight: largest.height * previewScale
+                            Accessible.ignored: true
+                            Rectangle {
+                                id: sampleCard
+                                objectName: "cardSizeSample"
+                                readonly property size dimensions: page.cardDimensions[page.cardSize] ?? Qt.size(0, 0)
+                                readonly property bool showArtwork: page.cardSize !== "none"
+                                // The default scheme argument reads the colour scheme, so the binding follows
+                                // it, as the shelf's artworkFor() does.
+                                readonly property var artwork: NotebookArtwork.forMotif(0)
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: dimensions.width
+                                height: dimensions.height
+                                scale: cardSample.previewScale
+                                transformOrigin: Item.Left
+                                color: artwork.paper
+                                // The shelf card's artwork and spine.
+                                Jacket {
+                                    visible: sampleCard.showArtwork
+                                    x: K.Units.smallSpacing + K.Units.mediumSpacing
+                                    y: K.Units.smallSpacing
+                                    width: parent.width - x - K.Units.smallSpacing
+                                    height: Math.round(parent.height * .52)
+                                    paper: sampleCard.artwork.paper
+                                    ink: sampleCard.artwork.ink
+                                    spot: sampleCard.artwork.spot
+                                    motif: sampleCard.artwork.motif
+                                }
+                                Rectangle {
+                                    visible: sampleCard.showArtwork
+                                    x: 2 * K.Units.smallSpacing
+                                    y: K.Units.smallSpacing
+                                    width: 1
+                                    height: parent.height - 2 * K.Units.smallSpacing
+                                    color: sampleCard.artwork.ink
+                                    opacity: .24
+                                }
+                                C.Label {
+                                    visible: !sampleCard.showArtwork
+                                    anchors.centerIn: parent
+                                    width: Math.max(0, parent.width - 4 * K.Units.largeSpacing)
+                                    text: qsTr("Notebook")
+                                    color: sampleCard.artwork.ink
+                                    font.family: "serif"
+                                    font.bold: true
+                                    font.pixelSize: Math.round(K.Units.gridUnit * 1.5)
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                        }
+                        Choice {
+                            objectName: "cardSizePreference"
+                            model: [
+                                {value: "none", text: qsTr("None")},
+                                {value: "small", text: qsTr("Small")},
+                                {value: "medium", text: qsTr("Medium")},
+                                {value: "large", text: qsTr("Large")}
+                            ]
+                            chosen: page.cardSize
+                            Accessible.name: qsTr("Notebook card size")
+                            Accessible.description: cardSizeSetting.description
+                            onChosenEdited: value => page.cardSizeEdited(value)
+                        }
+                    }
+                    FormCard.FormDelegateSeparator {}
+                    Setting {
+                        id: textSizeSetting
+                        label: qsTr("Text size")
+                        description: qsTr("Make text in Faristol smaller or bigger.")
+                        Choice {
+                            objectName: "textSizeChoice"
+                            model: [
+                                {value: "verySmall", text: qsTr("Very small")},
+                                {value: "small", text: qsTr("Small")},
+                                {value: "normal", text: qsTr("Normal")},
+                                {value: "big", text: qsTr("Big")},
+                                {value: "veryBig", text: qsTr("Very big")}
+                            ]
+                            chosen: page.textSize
+                            Accessible.name: qsTr("Text size")
+                            Accessible.description: textSizeSetting.description
+                            onChosenEdited: value => page.textSizeEdited(value)
+                        }
+                    }
+                    FormCard.FormDelegateSeparator {}
+                    Setting {
+                        id: notebookOrderSetting
+                        label: qsTr("Sort notebooks by")
+                        description: qsTr("The order of notebooks on the shelf.")
+                        Choice {
+                            objectName: "notebookOrderPreference"
+                            model: page.sortOrders
+                            chosen: page.notebookOrder
+                            Accessible.name: qsTr("Sort notebooks by")
+                            Accessible.description: notebookOrderSetting.description
+                            onChosenEdited: value => page.notebookOrderEdited(value)
+                        }
+                    }
+                    FormCard.FormDelegateSeparator {}
+                    Setting {
+                        id: noteOrderSetting
+                        label: qsTr("Sort notes by")
+                        description: qsTr("The order of notes in a notebook.")
+                        Choice {
+                            objectName: "noteOrderPreference"
+                            model: page.sortOrders
+                            chosen: page.noteOrder
+                            Accessible.name: qsTr("Sort notes by")
+                            Accessible.description: noteOrderSetting.description
+                            onChosenEdited: value => page.noteOrderEdited(value)
+                        }
+                    }
+                }
 
-        FormCard.FormCard {
-            Layout.topMargin: K.Units.largeSpacing
-            maximumWidth: page.cardWidth
-            FormCard.FormButtonDelegate {
-                id: aboutButton
-                objectName: "aboutButton"
-                text: qsTr("About Faristol")
-                icon.name: "help-about"
-                Accessible.name: text
-                onClicked: page.openAbout()
+                // The scope of the dialog's Restore Defaults button, whose label depends on the style.
+                FormCard.FormSectionText {
+                    objectName: "restoreDefaultsScope"
+                    Layout.maximumWidth: page.cardWidth
+                    text: qsTr("Defaults reset the text size, port, card size, sort orders and sidebar.")
+                }
+
+                FormCard.FormCard {
+                    Layout.topMargin: K.Units.largeSpacing
+                    maximumWidth: page.cardWidth
+                    FormCard.FormButtonDelegate {
+                        id: aboutButton
+                        objectName: "aboutButton"
+                        text: qsTr("About Faristol")
+                        icon.name: "help-about"
+                        Accessible.name: text
+                        onClicked: page.openAbout()
+                    }
+                }
             }
         }
     }

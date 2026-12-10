@@ -26,8 +26,10 @@ TestCase {
 
     function cleanup() {
         fixture.recordAnnouncements(false)
-        if (win)
+        if (win) {
+            win.setTextSizePreference("normal")
             win.destroy()
+        }
         win = null
         verify(apiFixture.removeApiSettingsFixture())
     }
@@ -963,6 +965,60 @@ TestCase {
         compare(findChild(configureDialog().contentItem, "cardSizePreference").currentValue, "none")
     }
 
+    // The text size choice stores the step by name, the window font follows it at once, Restore
+    // defaults sets Normal again, and a new window reads the stored step. A stored value that
+    // names no step gives Normal (issue #71).
+    function test_textSizeChoiceIsStored() {
+        fixture.setSetting("Window/width", 800)
+        fixture.setSetting("Window/height", 700)
+        openWindow()
+        compare(win.textSize, "normal")
+        const base = win.baseFont.pointSize
+        compare(win.font.pointSize, base)
+        const dialog = openWithShortcut()
+        const textSize = findChild(dialog.contentItem, "textSizeChoice")
+        compare(textSize.currentValue, "normal")
+        compare(textSize.model.map(entry => entry.value), ["verySmall", "small", "normal", "big", "veryBig"])
+        textSize.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_End)
+        compare(textSize.currentValue, "veryBig")
+        compare(win.textSize, "veryBig")
+        compare(fixture.settingsValues()["Display/textSize"], "veryBig")
+        fuzzyCompare(win.font.pointSize, base * 1.3, 0.01)
+        keyClick(Qt.Key_Up)
+        compare(win.textSize, "big")
+        compare(fixture.settingsValues()["Display/textSize"], "big")
+        keyClick(Qt.Key_Home)
+        compare(win.textSize, "verySmall")
+        compare(fixture.settingsValues()["Display/textSize"], "verySmall")
+        fuzzyCompare(win.font.pointSize, base * .8, 0.01)
+        dialog.reset()
+        compare(fixture.settingsValues()["Display/textSize"], "normal")
+        compare(win.textSize, "normal")
+        compare(textSize.currentValue, "normal", "Restore defaults updates a control the user changed")
+        compare(textSize.currentText, "Normal")
+        compare(win.font.pointSize, base)
+        keyClick(Qt.Key_End)
+        compare(win.textSize, "veryBig")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+
+        win.destroy()
+        win = null
+        openWindow()
+        compare(win.textSize, "veryBig", "The choice persists across restarts")
+        fuzzyCompare(win.font.pointSize, base * 1.3, 0.01)
+        openWithShortcut()
+        compare(findChild(configureDialog().contentItem, "textSizeChoice").currentValue, "veryBig")
+
+        win.destroy()
+        win = null
+        fixture.setSetting("Display/textSize", "huge")
+        openWindow()
+        compare(win.textSize, "normal", "A stored value that names no step gives Normal")
+        compare(win.font.pointSize, base)
+    }
+
     // A sample card next to the card size choice has the shelf card's dimensions for each size and
     // draws the shelf's cover (JOPL-0173).
     function test_cardSizeSampleFollowsTheChoice() {
@@ -1014,26 +1070,50 @@ TestCase {
         compare(win.noteOrder, "created-asc", "The note order persists across restarts")
     }
 
-    // The dialog fits the narrow 720 px window with a 16 pt font.
-    function test_dialogFitsTheNarrowWindow() {
+    // Scrolls the Configure Faristol page so that item shows at the top of its viewport, or as
+    // near the top as the page allows.
+    function scrollIntoView(item) {
+        const viewport = scrollingAncestor(item)
+        verify(viewport, item.objectName + " is in a scrolling page")
+        const top = item.mapToItem(viewport.contentItem, 0, 0).y
+        viewport.contentY = Math.max(0, Math.min(top, viewport.contentHeight - viewport.height))
+        verify(waitForPolish(win))
+    }
+
+    // The dialog fits the narrow 720 px window with a 16 pt font, also at the Very big text size.
+    // A page taller than the window scrolls, and every control shows whole once scrolled to
+    // (issue #71).
+    function test_dialogFitsTheNarrowWindow_data() {
+        return [{tag: "normal", textSize: "normal"}, {tag: "very big", textSize: "veryBig"}]
+    }
+
+    function test_dialogFitsTheNarrowWindow(data) {
         fixture.setSetting("Window/width", 720)
         fixture.setSetting("Window/height", 600)
-        win = faristol.createObject(test, {font: Qt.font({pointSize: 16})})
+        fixture.setSetting("Display/textSize", data.textSize)
+        // The base font, not the window font, so the text size applies to it.
+        win = faristol.createObject(test, {baseFont: Qt.font({pointSize: 16})})
         verify(win)
         verify(waitForPolish(win))
+        compare(win.textSize, data.textSize)
+        compare(win.font.pointSize, 16 * win.textScale)
         const dialog = openWithShortcut()
         verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
         verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
         for (const name of ["syncFolderPreference", "chooseSyncFolderPreference", "portPreference",
-                "cardSizePreference", "notebookOrderPreference", "noteOrderPreference", "restoreDefaultsScope"]) {
+                "cardSizePreference", "textSizeChoice", "notebookOrderPreference", "noteOrderPreference",
+                "restoreDefaultsScope", "aboutButton"]) {
             const control = findChild(dialog.contentItem, name)
+            scrollIntoView(control)
             const corner = control.mapToItem(dialog.contentItem, 0, 0)
+            verify(corner.y >= -0.5, name + " starts inside the dialog")
             verify(corner.y + control.height <= dialog.contentItem.height + 0.5, name + " is inside the dialog")
             verify(corner.x + control.width <= dialog.contentItem.width + 0.5, name + " fits the dialog width")
         }
         // The card size sample shows scaled, so its drawn corners must fit at every size (JOPL-0173).
         const cardSize = findChild(dialog.contentItem, "cardSizePreference")
         const sample = findChild(dialog.contentItem, "cardSizeSample")
+        scrollIntoView(sample.parent)
         cardSize.forceActiveFocus(Qt.TabFocusReason)
         for (const key of [Qt.Key_Home, Qt.Key_Down, Qt.Key_Down, Qt.Key_Down]) {
             keyClick(key)
@@ -1052,6 +1132,29 @@ TestCase {
                 return ancestor
         }
         return null
+    }
+
+    // Choosing a bigger text size makes the rows taller, and the focused choice stays in view
+    // (issue #71).
+    function test_textSizeChoiceStaysInViewWhenRowsGrow() {
+        fixture.setSetting("Window/width", 720)
+        fixture.setSetting("Window/height", 510)
+        win = faristol.createObject(test, {baseFont: Qt.font({pointSize: 16})})
+        verify(win)
+        verify(waitForPolish(win))
+        const dialog = openWithShortcut()
+        const textSize = findChild(dialog.contentItem, "textSizeChoice")
+        const viewport = scrollingAncestor(textSize)
+        textSize.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_End)
+        compare(win.textSize, "veryBig")
+        verify(textSize.activeFocus)
+        const inView = () => {
+            const top = textSize.mapToItem(viewport, 0, 0).y
+            return top >= -0.5 && top + textSize.height <= viewport.height + 0.5
+        }
+        tryVerify(inView, 2000, "The focused choice is inside the viewport: "
+                  + textSize.mapToItem(viewport, 0, 0).y + " of " + viewport.height)
     }
 
     // Scrolled API Server content stays inside the scroll viewport, not over the title (issue #7).

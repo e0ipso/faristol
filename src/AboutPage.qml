@@ -84,7 +84,8 @@ C.Page {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: K.Units.smallSpacing
-                                K.Heading {
+                                ScaledHeading {
+                                    objectName: "aboutName"
                                     Layout.fillWidth: true
                                     level: 1
                                     text: qsTr("Faristol")

@@ -211,6 +211,9 @@ FocusScope {
     readonly property bool loading: markdownDocument.loading
     // The note style that the reader also uses (JOPL-0165).
     readonly property alias noteStyle: noteStyle
+    // The text size factor of the note style (issue #71): code blocks and raw Markdown use it. The
+    // body font comes from `font`.
+    property real textScale: 1
     // Find in the draft (JOPL-0048). Ctrl+F opens the bar; Escape closes it.
     readonly property alias findBar: findBar
     readonly property bool findOpen: findBar.opened
@@ -420,6 +423,7 @@ FocusScope {
 
     NoteStyle {
         id: noteStyle
+        textScale: editor.textScale
     }
     Shortcut {
         objectName: "findShortcut"

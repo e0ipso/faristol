@@ -25,6 +25,9 @@ Item {
     signal attachRequested()
     // Main clears icon names for a moment to reload them after a theme change.
     property bool hideIcons: false
+    // The font of secondary text, such as note paths in the link picker. Main gives the small font
+    // at the chosen text size (issue #71).
+    property font smallFont: K.Theme.smallFont
     // A menu or dialog of the bar is open, so Escape belongs to it.
     readonly property bool popupOpen: headingMenu.visible || overflowMenu.visible || linkDialog.visible || tableMenu.visible
     // The first control, for keyboard navigation into the bar, and the height of one row of controls.
@@ -581,7 +584,7 @@ Item {
                             visible: !!noteResult.modelData.path
                             text: noteResult.modelData.path ?? ""
                             elide: Text.ElideMiddle
-                            font: K.Theme.smallFont
+                            font: bar.smallFont
                             color: noteResult.highlighted ? K.Theme.highlightedTextColor : K.Theme.disabledTextColor
                         }
                     }

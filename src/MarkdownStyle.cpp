@@ -111,6 +111,15 @@ public:
         m_changed = true;
     }
 
+    // Replaces the format, for a change that must remove a property, which merging cannot do.
+    void setChars(int start, int end, const QTextCharFormat &format)
+    {
+        m_cursor.setPosition(start);
+        m_cursor.setPosition(end, QTextCursor::KeepAnchor);
+        m_cursor.setCharFormat(format);
+        m_changed = true;
+    }
+
     void setTable(QTextTable *table, const QTextTableFormat &format)
     {
         table->setFormat(format);
@@ -189,7 +198,9 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
 
     // Collect the changes first: a new format can merge or split the fragments being read.
     QList<std::pair<QTextBlock, QTextBlockFormat>> blockChanges;
-    QList<std::tuple<int, int, QTextCharFormat>> charChanges;
+    // Each character change has a fragment's range, its new format and whether that format
+    // replaces the fragment's format instead of merging into it.
+    QList<std::tuple<int, int, QTextCharFormat, bool>> charChanges;
     QList<std::pair<QTextTable *, QTextTableFormat>> tableChanges;
     QList<std::tuple<QTextTable *, int, int, QTextTableCellFormat>> cellChanges;
     QSet<QTextTable *> tables;
@@ -282,21 +293,32 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
             if (chars.isImageFormat())
                 continue;
             QTextCharFormat wanted;
+            bool dropPixelSize = false;
             const bool fixed = code || source || chars.fontFixedPitch() || chars.boolProperty(MarkdownWriter::RawTextProperty);
             if (fixed && chars.fontFamilies().toStringList() != fixedFamilies)
                 wanted.setFontFamilies(fixedFamilies);
             // Code blocks show at the fixed font's size; inline code keeps the size of its text.
             if (code && !table) {
-                if (m_fixedFont.pointSizeF() > 0 && chars.fontPointSize() != m_fixedFont.pointSizeF())
-                    wanted.setFontPointSize(m_fixedFont.pointSizeF());
-                else if (m_fixedFont.pointSizeF() <= 0 && m_fixedFont.pixelSize() > 0
-                         && chars.intProperty(QTextFormat::FontPixelSize) != m_fixedFont.pixelSize())
+                if (m_fixedFont.pointSizeF() > 0) {
+                    if (chars.fontPointSize() != m_fixedFont.pointSizeF())
+                        wanted.setFontPointSize(m_fixedFont.pointSizeF());
+                    // A pixel size wins over a point size. The text size setting (issue #71) can
+                    // follow a pixel-sized fixed-width font with a point-sized one.
+                    dropPixelSize = chars.hasProperty(QTextFormat::FontPixelSize);
+                } else if (m_fixedFont.pixelSize() > 0 && chars.intProperty(QTextFormat::FontPixelSize) != m_fixedFont.pixelSize()) {
                     wanted.setProperty(QTextFormat::FontPixelSize, m_fixedFont.pixelSize());
+                }
             }
             if (chars.isAnchor() && !chars.anchorHref().isEmpty() && chars.foreground() != QBrush(m_linkColor))
                 wanted.setForeground(m_linkColor);
-            if (!wanted.properties().isEmpty())
-                charChanges.append({fragment.position(), fragment.position() + fragment.length(), wanted});
+            if (dropPixelSize) {
+                QTextCharFormat replaced = chars;
+                replaced.clearProperty(QTextFormat::FontPixelSize);
+                replaced.merge(wanted);
+                charChanges.append({fragment.position(), fragment.position() + fragment.length(), replaced, true});
+            } else if (!wanted.properties().isEmpty()) {
+                charChanges.append({fragment.position(), fragment.position() + fragment.length(), wanted, false});
+            }
         }
     }
 
@@ -305,8 +327,12 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
     Editor editor(document, joinPrevious);
     for (const auto &[block, format] : std::as_const(blockChanges))
         editor.mergeBlock(block, format);
-    for (const auto &[start, end, format] : std::as_const(charChanges))
-        editor.mergeChars(start, end, format);
+    for (const auto &[start, end, format, replace] : std::as_const(charChanges)) {
+        if (replace)
+            editor.setChars(start, end, format);
+        else
+            editor.mergeChars(start, end, format);
+    }
     for (const auto &[table, format] : std::as_const(tableChanges))
         editor.setTable(table, format);
     for (const auto &[table, row, column, format] : std::as_const(cellChanges))
@@ -342,6 +368,7 @@ QVariantMap MarkdownStyle::presentationOf(QQuickTextDocument *quickDocument, con
         {u"listIndent"_s, list ? list->format().indent() * document->indentWidth() : 0.0},
         {u"fontFamilies"_s, chars.fontFamilies().toStringList().join(u',')},
         {u"fontPointSize"_s, chars.fontPointSize()},
+        {u"fontPixelSize"_s, chars.intProperty(QTextFormat::FontPixelSize)},
         {u"foreground"_s, chars.foreground().style() == Qt::NoBrush ? QString() : chars.foreground().color().name(QColor::HexArgb)},
         {u"codeBlock"_s, isCodeBlock(block)},
     };

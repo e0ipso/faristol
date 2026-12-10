@@ -43,6 +43,12 @@ target_link_libraries(faristol-api-create-tests PRIVATE Qt6::Test Qt6::HttpServe
 add_test(NAME faristol.headless-api-create COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-api-create-tests>")
 
+# The text size factor on the application fonts (issue #71).
+qt_add_executable(faristol-text-scale-tests textscaletest.cpp)
+target_link_libraries(faristol-text-scale-tests PRIVATE Qt6::Test Qt6::Widgets faristol-markdown)
+add_test(NAME faristol.text-scale COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION QT_QPA_PLATFORM=offscreen "$<TARGET_FILE:faristol-text-scale-tests>")
+
 qt_add_executable(faristol-qml-tests quicktest.cpp)
 # The runner also gives the editor test the C++ helpers of raw Markdown mode (MarkdownSourceText)
 # and fills the clipboard for its paste tests.

@@ -112,10 +112,11 @@ qt_add_qml_module(faristol-markdown
         MarkdownWriter.cpp MarkdownWriter.h
         NoteChunks.cpp NoteChunks.h
         PastedFiles.cpp PastedFiles.h
+        TextScale.cpp TextScale.h
         WordFile.cpp WordFile.h
 )
 target_include_directories(faristol-markdown PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(faristol-markdown PRIVATE Qt6::Gui Qt6::Quick KF6::SyntaxHighlighting)
+target_link_libraries(faristol-markdown PRIVATE Qt6::Gui Qt6::Quick Qt6::Widgets KF6::SyntaxHighlighting)
 
 # The fixture library's attachments (JOPL-0126), which FixtureSource reads from :/faristol/attachments.
 # Only the connected tests compile them in; the app never opens the fixture library (JOPL-0105).
@@ -189,6 +190,7 @@ qt_add_qml_module(faristol
         NoteTableFrames.qml
         NoteDragSource.qml
         NoteStyle.qml
+        ScaledHeading.qml
         NoteVideo.qml
         AnnouncementQueue.js
         MarkdownSections.js
