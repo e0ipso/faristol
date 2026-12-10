@@ -170,25 +170,30 @@ K.Page {
 
     onPortChanged: showStoredPort()
 
+    // Scrolls the page so the keyboard's focused control shows, if it is on the page.
+    function revealFocus() {
+        if (!page.visible || !page.Window.window)
+            return
+        const focus = page.Window.window.activeFocusItem
+        let ancestor = focus
+        while (ancestor && ancestor !== form)
+            ancestor = ancestor.parent
+        if (ancestor !== form)
+            return
+        const top = focus.mapToItem(form, 0, 0).y
+        const bottom = top + focus.height
+        if (top < viewport.contentY)
+            viewport.contentY = top
+        else if (bottom > viewport.contentY + viewport.height)
+            viewport.contentY = bottom - viewport.height
+    }
+
     // Keep the keyboard's focused control in view as Tab moves between rows, as on the API Server
     // page. The page scrolls when the window is too short for it (issue #71).
     Connections {
         target: page.Window.window
         function onActiveFocusItemChanged() {
-            if (!page.visible)
-                return
-            const focus = page.Window.window.activeFocusItem
-            let ancestor = focus
-            while (ancestor && ancestor !== form)
-                ancestor = ancestor.parent
-            if (ancestor !== form)
-                return
-            const top = focus.mapToItem(form, 0, 0).y
-            const bottom = top + focus.height
-            if (top < viewport.contentY)
-                viewport.contentY = top
-            else if (bottom > viewport.contentY + viewport.height)
-                viewport.contentY = bottom - viewport.height
+            page.revealFocus()
         }
     }
 
@@ -206,6 +211,9 @@ K.Page {
                 id: form
                 width: viewport.width
                 spacing: 0
+                // A new text size changes the row heights and moves the focused control, so show
+                // it again once the layout settles (issue #71).
+                onHeightChanged: Qt.callLater(page.revealFocus)
 
                 FormCard.FormHeader {
                     title: qsTr("Library")

@@ -1134,6 +1134,29 @@ TestCase {
         return null
     }
 
+    // Choosing a bigger text size makes the rows taller, and the focused choice stays in view
+    // (issue #71).
+    function test_textSizeChoiceStaysInViewWhenRowsGrow() {
+        fixture.setSetting("Window/width", 720)
+        fixture.setSetting("Window/height", 510)
+        win = faristol.createObject(test, {baseFont: Qt.font({pointSize: 16})})
+        verify(win)
+        verify(waitForPolish(win))
+        const dialog = openWithShortcut()
+        const textSize = findChild(dialog.contentItem, "textSizeChoice")
+        const viewport = scrollingAncestor(textSize)
+        textSize.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_End)
+        compare(win.textSize, "veryBig")
+        verify(textSize.activeFocus)
+        const inView = () => {
+            const top = textSize.mapToItem(viewport, 0, 0).y
+            return top >= -0.5 && top + textSize.height <= viewport.height + 0.5
+        }
+        tryVerify(inView, 2000, "The focused choice is inside the viewport: "
+                  + textSize.mapToItem(viewport, 0, 0).y + " of " + viewport.height)
+    }
+
     // Scrolled API Server content stays inside the scroll viewport, not over the title (issue #7).
     function test_apiServerDialogClipsScrolledContent() {
         fixture.setSetting("Window/width", 720)

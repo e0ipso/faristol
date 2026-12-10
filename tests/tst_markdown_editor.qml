@@ -4,6 +4,7 @@ import QtTest
 import org.kde.kirigami as Kirigami
 import com.canpicasoft.faristol.markdown
 import "../src" as Faristol
+import "../src/FontScale.js" as FontScale
 import "../src/MarkdownSections.js" as MarkdownSections
 import "../src/NoteLink.js" as NoteLink
 
@@ -2087,6 +2088,28 @@ TestCase {
         verify(style.codeLabelFont.bold)
         editor.textScale = 1
         tryVerify(() => Math.abs(codeSize() - fixedSize) < 0.01, 5000, "the code block goes back at Normal")
+    }
+
+    // Normal keeps a pixel-sized fixed-width font, and the other text sizes give a point size, so
+    // an open code block must drop the pixel size, which would otherwise win (issue #71).
+    function test_codeBlockTakesPointSizeAfterPixelSize() {
+        editor.text = "Text\n\n```\nsome code\n```"
+        const style = editor.noteStyle
+        const document = editor.textArea.textDocument
+        const code = () => style.presentationOf(document, "some code")
+        const family = Kirigami.Theme.fixedWidthFont.family
+        try {
+            style.fixedFont = Qt.font({family: family, pixelSize: 17})
+            tryVerify(() => code().fontPixelSize === 17, 5000, "the code block takes the pixel size")
+            const pointFont = Qt.font({family: family})
+            pointFont.pointSize = 16.5
+            style.fixedFont = pointFont
+            tryVerify(() => code().fontPixelSize === 0, 5000, "the pixel size goes: " + code().fontPixelSize)
+            fuzzyCompare(code().fontPointSize, 16.5, 0.01)
+        } finally {
+            // Other tests use the style's own binding.
+            style.fixedFont = Qt.binding(() => FontScale.scaled(Kirigami.Theme.fixedWidthFont, style.textScale))
+        }
     }
 
     // The shortcuts act only while the editor or the bar has the focus.
