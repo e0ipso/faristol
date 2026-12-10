@@ -53,6 +53,7 @@ go-up-search
 help-about
 image-missing
 insert-link
+insert-table
 internet-services
 license
 list-add
