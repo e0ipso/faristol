@@ -26,8 +26,10 @@ TestCase {
 
     function cleanup() {
         fixture.recordAnnouncements(false)
-        if (win)
+        if (win) {
+            win.setTextSizePreference("normal")
             win.destroy()
+        }
         win = null
         verify(apiFixture.removeApiSettingsFixture())
     }
@@ -963,6 +965,60 @@ TestCase {
         compare(findChild(configureDialog().contentItem, "cardSizePreference").currentValue, "none")
     }
 
+    // The text size choice stores the step by name, the window font follows it at once, Restore
+    // defaults sets Normal again, and a new window reads the stored step. A stored value that
+    // names no step gives Normal (issue #71).
+    function test_textSizeChoiceIsStored() {
+        fixture.setSetting("Window/width", 800)
+        fixture.setSetting("Window/height", 700)
+        openWindow()
+        compare(win.textSize, "normal")
+        const base = win.baseFont.pointSize
+        compare(win.font.pointSize, base)
+        const dialog = openWithShortcut()
+        const textSize = findChild(dialog.contentItem, "textSizeChoice")
+        compare(textSize.currentValue, "normal")
+        compare(textSize.model.map(entry => entry.value), ["verySmall", "small", "normal", "big", "veryBig"])
+        textSize.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_End)
+        compare(textSize.currentValue, "veryBig")
+        compare(win.textSize, "veryBig")
+        compare(fixture.settingsValues()["Display/textSize"], "veryBig")
+        fuzzyCompare(win.font.pointSize, base * 1.3, 0.01)
+        keyClick(Qt.Key_Up)
+        compare(win.textSize, "big")
+        compare(fixture.settingsValues()["Display/textSize"], "big")
+        keyClick(Qt.Key_Home)
+        compare(win.textSize, "verySmall")
+        compare(fixture.settingsValues()["Display/textSize"], "verySmall")
+        fuzzyCompare(win.font.pointSize, base * .8, 0.01)
+        dialog.reset()
+        compare(fixture.settingsValues()["Display/textSize"], "normal")
+        compare(win.textSize, "normal")
+        compare(textSize.currentValue, "normal", "Restore defaults updates a control the user changed")
+        compare(textSize.currentText, "Normal")
+        compare(win.font.pointSize, base)
+        keyClick(Qt.Key_End)
+        compare(win.textSize, "veryBig")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
+
+        win.destroy()
+        win = null
+        openWindow()
+        compare(win.textSize, "veryBig", "The choice persists across restarts")
+        fuzzyCompare(win.font.pointSize, base * 1.3, 0.01)
+        openWithShortcut()
+        compare(findChild(configureDialog().contentItem, "textSizeChoice").currentValue, "veryBig")
+
+        win.destroy()
+        win = null
+        fixture.setSetting("Display/textSize", "huge")
+        openWindow()
+        compare(win.textSize, "normal", "A stored value that names no step gives Normal")
+        compare(win.font.pointSize, base)
+    }
+
     // A sample card next to the card size choice has the shelf card's dimensions for each size and
     // draws the shelf's cover (JOPL-0173).
     function test_cardSizeSampleFollowsTheChoice() {
@@ -1024,14 +1080,23 @@ TestCase {
         verify(waitForPolish(win))
     }
 
-    // The dialog fits the narrow 720 px window with a 16 pt font. A page taller than the window
-    // scrolls, and every control shows whole once scrolled to (issue #71).
-    function test_dialogFitsTheNarrowWindow() {
+    // The dialog fits the narrow 720 px window with a 16 pt font, also at the Very big text size.
+    // A page taller than the window scrolls, and every control shows whole once scrolled to
+    // (issue #71).
+    function test_dialogFitsTheNarrowWindow_data() {
+        return [{tag: "normal", textSize: "normal"}, {tag: "very big", textSize: "veryBig"}]
+    }
+
+    function test_dialogFitsTheNarrowWindow(data) {
         fixture.setSetting("Window/width", 720)
         fixture.setSetting("Window/height", 600)
-        win = faristol.createObject(test, {font: Qt.font({pointSize: 16})})
+        fixture.setSetting("Display/textSize", data.textSize)
+        // The base font, not the window font, so the text size applies to it.
+        win = faristol.createObject(test, {baseFont: Qt.font({pointSize: 16})})
         verify(win)
         verify(waitForPolish(win))
+        compare(win.textSize, data.textSize)
+        compare(win.font.pointSize, 16 * win.textScale)
         const dialog = openWithShortcut()
         verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
         verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
