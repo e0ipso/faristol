@@ -1,3 +1,9 @@
+## [0.23.0](https://github.com/e0ipso/faristol/compare/v0.22.0...v0.23.0) (2026-12-11)
+
+### Features
+
+* add attachment tools to the MCP server ([#80](https://github.com/e0ipso/faristol/issues/80)) ([5cf49d8](https://github.com/e0ipso/faristol/commit/5cf49d8788edbb655c7fa39e67f22a06de91329a))
+
 ## [0.22.0](https://github.com/e0ipso/faristol/compare/v0.21.0...v0.22.0) (2026-12-11)
 
 ### Features
