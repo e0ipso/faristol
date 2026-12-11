@@ -330,6 +330,10 @@ jobs:
   # committed Craft settings, package list and setup script.
   macos:
     needs: select
+    # Main pushes get the Apple signing and notarization values from the macos-signing
+    # environment, which allows only main. Pull requests get no environment and build an unsigned
+    # image. No other job reads these values.
+    environment: ${{ github.event_name == 'push' && 'macos-signing' || '' }}
     # On a pull request analyze-release is skipped, and a job without its own condition is
     # skipped with it.
     if: "!cancelled() && needs.select.result == 'success'"
@@ -373,18 +377,22 @@ jobs:
         run: >-
           packaging/macos/ci-build.sh --craft-root "$RUNNER_TEMP/craft/macos-clang-arm64" --version "$VERSION"
           --build-dir "$RUNNER_TEMP/build"
-      # Without every Apple secret, the image is not signed or notarized, and the step logs that.
+      # On a main push, a missing Apple value fails the step, so a release never uploads an
+      # unsigned image. Pull requests have no values and log that signing is skipped. The identity
+      # and team ID are public in every signed app, so they are environment variables.
       - name: Make and check the disk image
         env:
-          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          REQUIRE_SIGNING: ${{ github.event_name == 'push' && '--require-signing' || '' }}
         run: >-
           packaging/macos/make-dmg.sh --app "$RUNNER_TEMP/build/bin/Faristol.app" --version "$VERSION"
           --craft-root "$RUNNER_TEMP/craft/macos-clang-arm64" --out-dir "$RUNNER_TEMP/dmg"
+          ${REQUIRE_SIGNING:+"$REQUIRE_SIGNING"}
 
       # Runs that publish nothing, such as pull requests, keep the image for review.
       - if: needs.select.outputs.publish != 'true'

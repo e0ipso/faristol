@@ -2,6 +2,7 @@
 # Turns the built Faristol.app into a self-contained disk image for macOS on Apple silicon.
 #
 #   make-dmg.sh --app <Faristol.app> --version <semver> --craft-root <dir> --out-dir <dir>
+#               [--require-signing]
 #
 #   --app         The bundle that the CMake build makes in <build>/bin. It is changed in place.
 #   --version     The release version. The image is <out-dir>/faristol-<version>-arm64.dmg, the
@@ -9,6 +10,9 @@
 #   --craft-root  The KDE Craft root: the Qt prefix with bin/macdeployqt and the QML modules of
 #                 Qt and the KDE Frameworks.
 #   --out-dir     The directory for the image. It is made when it does not exist.
+#   --require-signing
+#                 Fail when an Apple secret is missing, instead of making an unsigned image.
+#                 CI gives it on main pushes, so a misconfigured release uploads nothing.
 #
 # 1. macdeployqt copies the Qt and KDE Frameworks libraries, plugins and the QML modules that
 #    src/*.qml imports into the bundle. The KDE Frameworks QML modules are outside the Qt QML
@@ -19,10 +23,11 @@
 #    KSyntaxHighlighting. It prints each missing item.
 # 3. hdiutil makes a compressed (UDZO) image of the bundle and an /Applications link.
 # 4. sign_and_notarize signs the bundle and the image with a Developer ID, notarizes the image
-#    and staples the ticket, but only when APPLE_CERTIFICATE_P12 (base64 of the .p12),
+#    and staples the ticket, but only when APPLE_CERTIFICATE_P12_BASE64 (base64 of the .p12),
 #    APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_TEAM_ID and
-#    APPLE_APP_PASSWORD are all set. Otherwise it prints that signing is skipped. It never
-#    prints these values.
+#    APPLE_APP_SPECIFIC_PASSWORD are all set. Then it checks the Gatekeeper assessment and the
+#    stapled ticket of the image. Without every secret it prints that signing is skipped, or
+#    fails with --require-signing. It never prints these values.
 #
 # Sourcing the script defines its functions and runs nothing.
 #
@@ -32,9 +37,11 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 packaging=$(dirname -- "$here")
 repo=$(dirname -- "$packaging")
-apple_secrets="APPLE_CERTIFICATE_P12 APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD"
+apple_secrets="APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD"
+# 1 when --require-signing is given.
+require_signing=${require_signing:-0}
 
-usage() { echo "usage: $0 --app <Faristol.app> --version <semver> --craft-root <dir> --out-dir <dir>"; }
+usage() { echo "usage: $0 --app <Faristol.app> --version <semver> --craft-root <dir> --out-dir <dir> [--require-signing]"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "ok: $*"; }
 # rows FILE: the non-comment, non-blank lines of FILE.
@@ -107,11 +114,12 @@ signing_enabled() {
 
 # sign_and_notarize APP DMG: when every Apple secret is set, imports the certificate into a
 # temporary keychain, signs APP with the hardened runtime, makes DMG again from the signed APP,
-# signs DMG, notarizes it and staples the ticket. Otherwise prints that signing is skipped and
-# changes nothing.
+# signs DMG, notarizes it, staples the ticket and checks the result. Otherwise prints that
+# signing is skipped and changes nothing, or fails when require_signing is 1.
 sign_and_notarize() {
     local app=$1 dmg=$2 password line
     if ! signing_enabled; then
+        [ "$require_signing" != 1 ] || fail "signing is required, but an Apple secret is not set"
         echo "Signing skipped: Apple secrets not set"
         return 0
     fi
@@ -126,8 +134,8 @@ sign_and_notarize() {
     security create-keychain -p "$password" "$keychain" || fail "cannot create the signing keychain"
     security set-keychain-settings -lut 21600 "$keychain"
     security unlock-keychain -p "$password" "$keychain" || fail "cannot unlock the signing keychain"
-    printf '%s' "$APPLE_CERTIFICATE_P12" | base64 --decode > "$work/certificate.p12" \
-        || fail "APPLE_CERTIFICATE_P12 is not base64"
+    printf '%s' "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$work/certificate.p12" \
+        || fail "APPLE_CERTIFICATE_P12_BASE64 is not base64"
     security import "$work/certificate.p12" -k "$keychain" -f pkcs12 -P "$APPLE_CERTIFICATE_PASSWORD" \
         -T /usr/bin/codesign >/dev/null || fail "cannot import the signing certificate"
     rm -f -- "$work/certificate.p12"
@@ -144,8 +152,11 @@ sign_and_notarize() {
     codesign --force --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "$dmg" \
         || fail "cannot sign $dmg"
     xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
-        --password "$APPLE_APP_PASSWORD" --wait || fail "notarization of $dmg failed"
+        --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait || fail "notarization of $dmg failed"
     xcrun stapler staple "$dmg" || fail "cannot staple the notarization ticket to $dmg"
+    xcrun stapler validate "$dmg" || fail "the notarization ticket of $dmg does not validate"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg" \
+        || fail "Gatekeeper rejects $dmg"
     pass "signed, notarized and stapled $dmg"
 }
 
@@ -185,6 +196,7 @@ main() {
                     --app) app=$2 ;; --version) version=$2 ;; --craft-root) craft=$2 ;; --out-dir) out=$2 ;;
                 esac
                 shift 2 ;;
+            --require-signing) require_signing=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) usage >&2; exit 2 ;;
         esac

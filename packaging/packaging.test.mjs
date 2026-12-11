@@ -234,8 +234,8 @@ test('the macOS dmg script skips signing unless every Apple secret is set', () =
     for (const tool of ['security', 'codesign', 'xcrun', 'hdiutil']) {
       writeFileSync(join(work, tool), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
     }
-    const secrets = ['APPLE_CERTIFICATE_P12', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_SIGNING_IDENTITY',
-      'APPLE_ID', 'APPLE_TEAM_ID', 'APPLE_APP_PASSWORD'];
+    const secrets = ['APPLE_CERTIFICATE_P12_BASE64', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_SIGNING_IDENTITY',
+      'APPLE_ID', 'APPLE_TEAM_ID', 'APPLE_APP_SPECIFIC_PASSWORD'];
     const none = Object.fromEntries(secrets.map(name => [name, '']));
     const cases = [none, ...secrets.map(unset => ({ ...Object.fromEntries(secrets.map(name => [name, 'secret-value'])), [unset]: '' }))];
     for (const env of cases) {
@@ -244,6 +244,13 @@ test('the macOS dmg script skips signing unless every Apple secret is set', () =
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stdout, 'Signing skipped: Apple secrets not set\n');
       assert.ok(!`${result.stdout}${result.stderr}`.includes('secret-value'));
+      // --require-signing turns the same skip into a failure.
+      const required = dmgFunction('sign_and_notarize', [join(work, 'Faristol.app'), join(work, 'faristol.dmg')],
+        { ...env, require_signing: '1', PATH: `${work}:${process.env.PATH}` });
+      assert.equal(required.status, 1);
+      assert.equal(required.stdout, '');
+      assert.match(required.stderr, /^FAIL: signing is required, but an Apple secret is not set$/m);
+      assert.ok(!`${required.stdout}${required.stderr}`.includes('secret-value'));
     }
     assert.equal(existsSync(marker), false);
   } finally {
@@ -258,7 +265,7 @@ test('the macOS dmg script rejects missing arguments and unpackageable versions'
     mkdirSync(app);
     const usage = spawnSync(makeDmg, [], { encoding: 'utf8' });
     assert.equal(usage.status, 2);
-    assert.match(usage.stderr, /--app <Faristol\.app> --version <semver> --craft-root <dir> --out-dir <dir>/);
+    assert.match(usage.stderr, /--app <Faristol\.app> --version <semver> --craft-root <dir> --out-dir <dir> \[--require-signing\]/);
     const bad = spawnSync(makeDmg, ['--app', app, '--version', '1.2', '--craft-root', work, '--out-dir', join(work, 'out')],
       { encoding: 'utf8' });
     assert.equal(bad.status, 2);
