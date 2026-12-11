@@ -218,7 +218,8 @@ Faristol replays the saved `201`. If you send different bytes, it returns
 `409 idempotency_key_reused`.
 
 Tickets do not survive a listener restart, and turning **Enable MCP Server** off
-drops all of them.
+drops all of them. Revoking a registered client or changing its grant ends its
+open tickets.
 
 ## Connect Claude Code or another authorization code client
 

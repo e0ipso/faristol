@@ -421,17 +421,21 @@ For any other file, the result adds `downloadUrl`, `ticket`, `ticketHeader` and
 `create_attachment_upload` needs `notes:write`. Its arguments are `noteId`,
 `revision`, `filename`, `mediaType` and `size`, and an optional
 `idempotencyKey`. `size` is the largest body that the upload accepts. It can be
-from 1 to 33,554,432 bytes. The result has `uploadUrl`, `method` (always `PUT`),
-`ticket`, `ticketHeader`, `expiresAt` and `idempotencyKey`. Send the raw file
-bytes with `PUT` to `uploadUrl`, with the ticket in the header that
-`ticketHeader` names. The body is the file itself, not a multipart form.
+from 1 to 33,554,432 bytes. A larger `size` returns `attachment_too_large`. The
+result has `uploadUrl`, `method` (always `PUT`), `ticket`, `ticketHeader`,
+`expiresAt` and `idempotencyKey`. Send the raw file bytes with `PUT` to
+`uploadUrl`, with the ticket in the header that `ticketHeader` names. The body
+is the file itself, not a multipart form.
 
 A transfer ticket is a bearer secret for one transfer:
 
 - It lives for 5 minutes and works once. Any presentation uses it up, including
   a request that Faristol then refuses.
 - Send it only in the `Faristol-Transfer-Ticket` header. Never put it in
-  `Authorization` or in the URL.
+  `Authorization` or in the URL. Send one ticket per request. A request with
+  more than one ticket is refused and uses up each of them.
+- Revoking a registered client or changing its grant in any way ends its open
+  tickets.
 - `/transfers/*` accepts no bearer token. `/mcp` and `/v1` ignore tickets.
 - Tickets do not survive a listener restart. Turning **Enable MCP Server** off
   drops every ticket.

@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <limits>
 #include <tuple>
 
 using namespace Qt::StringLiterals;
@@ -3339,12 +3340,14 @@ void FaristolApiServerTest::mcpAttachmentTools()
                              {u"size"_s, 33554432}};
     QCOMPARE(errorText(call(u"create_attachment_upload"_s, upload, reader)), insufficient);
     const QList<std::pair<QString, QJsonValue>> invalidUploads{{u"size"_s, 0},
-                                                               {u"size"_s, 33554433},
+                                                               {u"size"_s, 1e19},
                                                                {u"size"_s, 1.5},
                                                                {u"size"_s, u"12"_s},
                                                                {u"size"_s, QJsonValue::Undefined},
                                                                {u"filename"_s, QString()},
                                                                {u"filename"_s, u"two\nlines.txt"_s},
+                                                               {u"filename"_s, u"reports/"_s},
+                                                               {u"filename"_s, u"reports\\.."_s},
                                                                {u"mediaType"_s, u"text"_s},
                                                                {u"mediaType"_s, u"text/plain\r\nX-Injected: 1"_s},
                                                                {resourceKey, report}};
@@ -3355,6 +3358,12 @@ void FaristolApiServerTest::mcpAttachmentTools()
         else
             args.insert(key, value);
         QVERIFY2(errorText(call(u"create_attachment_upload"_s, args, writer)) == invalid, qPrintable(key));
+    }
+    // A whole size over 32 MiB gets the REST size-limit code.
+    for (const qint64 size : {qint64(33554433), std::numeric_limits<qint64>::max()}) {
+        auto args = upload;
+        args.insert(u"size"_s, size);
+        QCOMPARE(errorText(call(u"create_attachment_upload"_s, args, writer)), u"attachment_too_large: The attachment exceeds the operation's size limit."_s);
     }
     QCOMPARE(errorText(call(u"read_attachment"_s, {{noteKey, firstNote}}, reader)), invalid);
 
@@ -3539,6 +3548,29 @@ void FaristolApiServerTest::mcpAttachmentTools()
     QCOMPARE(header(replay, Header::Location), notesPath.toLatin1());
     QCOMPARE(header(replay, "Faristol-Note-ETag"), noteEtag);
     QCOMPARE(readNote(firstNote).value(bodyKey).toString(), linked.value(bodyKey).toString());
+    // Sharing makes the note read-only. The journal holds the key, so the retry still gets a ticket and the PUT
+    // replays the saved 201. A key that the journal does not hold gets content_restricted.
+    const auto notePath = files.filePath(firstNote + u".md"_s);
+    const auto unsharedFile = remote ? QByteArray() : readFile(notePath);
+    const auto setShared = [&](bool shared) {
+        if (remote) {
+            clipper.notes[firstNote].insert(u"share_id"_s, shared ? u"fixture-share"_s : QString());
+            return true;
+        }
+        const QByteArray separator = unsharedFile.endsWith('\n') ? "" : "\n";
+        return writeFixtureFile(notePath, shared ? unsharedFile + separator + "share_id: fixture-share" : unsharedFile);
+    };
+    QVERIFY(setShared(true));
+    const auto sharedRetry = ticketFor(originalArgs);
+    QVERIFY(!sharedRetry.isEmpty());
+    const auto sharedReplay = put(sharedRetry, notes);
+    QCOMPARE(sharedReplay.status, 201);
+    QCOMPARE(json(sharedReplay), record);
+    QCOMPARE(header(sharedReplay, "Faristol-Note-ETag"), noteEtag);
+    QCOMPARE(errorText(call(u"create_attachment_upload"_s, notesArgs(u"transfer-shared"_s), writer)),
+             u"content_restricted: The library restricts changes to this item."_s);
+    QVERIFY(setShared(false));
+    QCOMPARE(readNote(firstNote).value(revisionKey).toString().toLatin1(), noteEtag);
     const auto otherBytesTicket = ticketFor(originalArgs);
     QVERIFY(!otherBytesTicket.isEmpty());
     QVERIFY(refused(put(otherBytesTicket, QByteArray(notes.size(), 'x')), 409, u"idempotency_key_reused"_s));
@@ -3636,7 +3668,7 @@ void FaristolApiServerTest::mcpAttachmentTools()
                 && mutation.outcome == outcome;
         });
     };
-    QCOMPARE(uploads(firstNote, Mutation::Outcome::Succeeded), 2);
+    QCOMPARE(uploads(firstNote, Mutation::Outcome::Succeeded), 3);
     QCOMPARE(uploads(firstNote, Mutation::Outcome::Conflict), 2);
     QCOMPARE(uploads(firstNote, Mutation::Outcome::Denied), 3);
     QCOMPARE(uploads(hiddenNote, Mutation::Outcome::Denied), 1);
@@ -3802,14 +3834,23 @@ void FaristolApiServerTest::transferTickets()
     QVERIFY(!tickets->consumeDownload(held.constFirst().value));
     QVERIFY(tickets->consumeDownload(held.constLast().value));
 
-    // A same-library grant change keeps the epoch. Access uses the current grant and never more than the issued one.
-    const auto narrowed = tickets->issueUpload(writer, upload);
+    // Any grant change ends the client's tickets, also a same-library change that keeps the epoch. A ticket
+    // consumed before the change gives no access after it.
+    const auto consumedBefore = tickets->consumeUpload(valueOf(tickets->issueUpload(writer, upload)));
+    QVERIFY(consumedBefore);
+    QVERIFY(writes(consumedBefore->access));
+    const auto beforeChange = tickets->issueUpload(writer, upload);
+    QVERIFY(beforeChange);
     QVERIFY2(credentials.setGrant(writer.client.id, Grant{identity, notebookId}, error), qPrintable(error));
-    const auto readOnly = tickets->consumeUpload(valueOf(narrowed));
+    QVERIFY(!tickets->consumeUpload(beforeChange->value));
+    QVERIFY(!confirmed(consumedBefore->access));
+    // A ticket issued after the change follows the new grant. Access never exceeds the current grant or the issued one.
+    const auto readOnly = tickets->consumeUpload(valueOf(tickets->issueUpload(writer, upload)));
     QVERIFY(readOnly);
     QVERIFY(confirmed(readOnly->access));
     QVERIFY(!writes(readOnly->access));
     QVERIFY2(credentials.setGrant(writer.client.id, writer.client.grant, error), qPrintable(error));
+    QVERIFY(!confirmed(readOnly->access));
     const Tickets::Holder reader{{writer.client.id, Grant{identity, notebookId}}, true};
     const auto widened = tickets->consumeUpload(valueOf(tickets->issueUpload(reader, upload)));
     QVERIFY(widened);
@@ -3871,6 +3912,24 @@ void FaristolApiServerTest::transferTickets()
     listener.setMcpEnabled(true);
     QVERIFY(!tickets->consumeDownload(publicBeforeOff->value));
     QVERIFY(!tickets->consumeDownload(registeredBeforeOff->value));
+
+    // A request with more than one ticket header is refused, and it uses up each ticket that it presents.
+    const auto pairedUpload = tickets->issueUpload(secondWriter, upload);
+    const auto pairedDownload = tickets->issueDownload(secondWriter, download);
+    const auto otherDownload = tickets->issueDownload(secondWriter, download);
+    QVERIFY(pairedUpload && pairedDownload && otherDownload);
+    const QByteArray ticketLine("Faristol-Transfer-Ticket: ");
+    QCOMPARE(code(rawHttps(connection,
+                           "PUT /transfers/upload HTTP/1.1\r\n" + ticketLine + pairedUpload->value + "\r\n" + ticketLine + QByteArray(43, 'A')
+                               + "\r\nContent-Length: 4\r\n",
+                           "file")),
+             u"403 invalid_ticket"_s);
+    QCOMPARE(code(rawHttps(connection,
+                           "GET /transfers/download HTTP/1.1\r\n" + ticketLine + pairedDownload->value + "\r\n" + ticketLine + otherDownload->value + "\r\n")),
+             u"403 invalid_ticket"_s);
+    QVERIFY(!tickets->consumeUpload(pairedUpload->value));
+    QVERIFY(!tickets->consumeDownload(pairedDownload->value));
+    QVERIFY(!tickets->consumeDownload(otherDownload->value));
 
     // stop() clears the store, even for a route that still holds it.
     const auto beforeStop = tickets->issueDownload(secondWriter, download);

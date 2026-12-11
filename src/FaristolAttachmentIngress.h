@@ -16,8 +16,8 @@ class FaristolAttachmentIngress final : public QSslServer
 {
 public:
     using Ticket = FaristolTransferTickets::Transfer<FaristolTransferTickets::Upload>;
-    // Consumes the value of a Faristol-Transfer-Ticket header. Gives nullopt when the value authorizes no upload.
-    using TicketCheck = std::function<std::optional<Ticket>(QByteArrayView value)>;
+    // Consumes the values of the Faristol-Transfer-Ticket header. Gives nullopt when they authorize no upload.
+    using TicketCheck = std::function<std::optional<Ticket>(const QByteArrayList &values)>;
 
     struct Upload {
         LibrarySource::WriteStatus status = LibrarySource::WriteStatus::InvalidRequest;

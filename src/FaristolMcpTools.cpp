@@ -131,7 +131,6 @@ const auto mediaTypePattern = uR"(^[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-
 const QRegularExpression stableId(u"\\A[a-f0-9]{32}\\z"_s);
 const QRegularExpression revisionValue(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
 const QRegularExpression keyValue(u"\\A[A-Za-z0-9._~-]{1,128}\\z"_s);
-const QRegularExpression filenameValue(u"\\A[^\\x00-\\x1f\\x7f]+\\z"_s);
 const QRegularExpression mediaTypeValue(uR"(\A[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?\z)"_s);
 const QJsonArray searchFields{u"all"_s, u"notebookTitle"_s, u"noteTitle"_s, u"noteBody"_s};
 
@@ -293,16 +292,16 @@ bool takeAttachmentArgument(AttachmentKind kind, const QJsonValue &value, Farist
         return value.isString() && stableId.match(text).hasMatch();
     case AttachmentKind::Filename:
         request.filename = text;
-        return value.isString() && filenameValue.match(text).hasMatch();
+        // The rule of the REST upload core, so a ticket never names a file that the upload refuses.
+        return value.isString() && LibrarySource::validAttachmentFilename(text);
     case AttachmentKind::MediaType:
         request.mediaType = text;
         return value.isString() && mediaTypeValue.match(text).hasMatch();
     case AttachmentKind::Size: {
-        const auto size = value.toDouble();
-        if (!value.isDouble() || size < 1 || size > LibrarySource::maxResourceSize || std::floor(size) != size)
-            return false;
-        request.size = qint64(size);
-        return true;
+        // toInteger gives 0 for a fraction and for a number outside qint64. The tool refuses a size over
+        // maxResourceSize with the REST size-limit code.
+        request.size = value.toInteger(0);
+        return request.size > 0;
     }
     }
     Q_UNREACHABLE();

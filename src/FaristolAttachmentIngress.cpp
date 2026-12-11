@@ -540,7 +540,7 @@ private:
         if (head->staging == Staging::Multipart)
             staging = std::make_unique<MultipartUpload>(head->contentType, length);
         else
-            staging = std::make_unique<RawUpload>(consumeTicket(head->tickets), head->framed, length);
+            staging = std::make_unique<RawUpload>(uploadTickets ? uploadTickets(head->tickets) : std::nullopt, head->framed, length);
         if (!staging->append({})) {
             finishUpload(false);
             return false;
@@ -549,12 +549,6 @@ private:
         if ((remaining || head->chunked) && head->expectContinue)
             tls->write("HTTP/1.1 100 Continue\r\n\r\n");
         return true;
-    }
-
-    // Each presentation uses a ticket up. A request with more than one ticket gets none.
-    std::optional<FaristolAttachmentIngress::Ticket> consumeTicket(const QByteArrayList &values) const
-    {
-        return values.size() == 1 && uploadTickets ? uploadTickets(values.constFirst()) : std::nullopt;
     }
 
     bool readBody(bool chunk)

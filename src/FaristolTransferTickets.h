@@ -3,6 +3,7 @@
 #include "FaristolApiAccess.h"
 #include "FaristolClientCredentials.h"
 #include <QByteArray>
+#include <QByteArrayList>
 #include <QHash>
 #include <QPointer>
 #include <QString>
@@ -61,13 +62,18 @@ public:
 
     FaristolTransferTickets(LibraryOperations &library, FaristolClientCredentials &credentials, ApprovedClient approved, Clock::time_point (*now)());
 
-    // Return nullopt when the holder has no grant, the store is full or no value can be made.
+    // Return nullopt when the holder has no grant, a registered holder has no grant in the registry, the store is
+    // full or no value can be made.
     std::optional<Issued> issueUpload(const Holder &holder, Upload upload);
     std::optional<Issued> issueDownload(const Holder &holder, Download download);
     // Every presentation erases a known ticket, whatever the result. Return nullopt for an unknown,
     // expired or reused ticket, a ticket of the other kind, and a client that no longer resolves.
     std::optional<Transfer<Upload>> consumeUpload(QByteArrayView value);
     std::optional<Transfer<Download>> consumeDownload(QByteArrayView value);
+    // Consumes the values of a request's Faristol-Transfer-Ticket header. One value gives the result of
+    // consumeUpload or consumeDownload. More than one value gives nullopt and uses up each known ticket among them.
+    std::optional<Transfer<Upload>> consumeUploadHeader(const QByteArrayList &values);
+    std::optional<Transfer<Download>> consumeDownloadHeader(const QByteArrayList &values);
     // Erases the tickets of one client of the MCP authorization server.
     void dropApproved(const QString &clientId);
     void clear();
@@ -78,6 +84,8 @@ private:
         Holder holder;
         // FaristolClientCredentials::clientEpoch at issue. Registered clients only.
         quint64 epoch = 0;
+        // The registry grant at issue. Registered clients only. Any change to it ends the ticket.
+        std::optional<FaristolClientCredentials::Grant> registryGrant;
         Target target;
         Clock::time_point expires;
     };
@@ -85,6 +93,8 @@ private:
     std::optional<Issued> issue(const Holder &holder, Target target);
     template<typename Kind>
     std::optional<Transfer<Kind>> consume(QByteArrayView value);
+    template<typename Kind>
+    std::optional<Transfer<Kind>> consumeHeader(const QByteArrayList &values);
     // Resolves the ticket's client on every call. A ticket gives no more than the client has at that moment.
     FaristolApiAccess::ClientResolver resolver(const Ticket &ticket) const;
     void prune();

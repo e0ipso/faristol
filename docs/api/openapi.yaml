@@ -928,7 +928,9 @@ components:
       in: header
       required: true
       description: Single-use transfer ticket from an MCP tool result. Send it only in this header,
-        never in Authorization or the URL.
+        never in Authorization or the URL. Send one ticket per request. A request with more than one
+        ticket is refused and uses up each of them. Revoking the client or changing its grant ends
+        its open tickets.
       schema: {type: string, minLength: 1}
     NotebookId:
       name: notebookId

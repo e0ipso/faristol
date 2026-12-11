@@ -22,6 +22,8 @@ public:
         QString root;
         bool notesWrite = false;
         bool notebooksWrite = false;
+
+        bool operator==(const Grant &) const = default;
     };
     struct Client {
         QString id;

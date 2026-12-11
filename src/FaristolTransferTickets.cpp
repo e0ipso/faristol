@@ -57,6 +57,13 @@ std::optional<FaristolTransferTickets::Issued> FaristolTransferTickets::issue(co
 {
     if (!holder.client.grant || holder.client.id.isEmpty() || (holder.registered && !credentials))
         return std::nullopt;
+    std::optional<Grant> registryGrant;
+    if (holder.registered) {
+        const auto registration = credentials->registration(holder.client.id);
+        if (!registration || !registration->grant)
+            return std::nullopt;
+        registryGrant = registration->grant;
+    }
     prune();
     auto oldest = tickets.end();
     qsizetype held = 0;
@@ -75,7 +82,7 @@ std::optional<FaristolTransferTickets::Issued> FaristolTransferTickets::issue(co
         return std::nullopt;
     const auto expires = now() + lifetime;
     const quint64 epoch = holder.registered ? credentials->clientEpoch(holder.client.id) : 0;
-    tickets.insert(std::move(key), {holder, epoch, std::move(target), expires});
+    tickets.insert(std::move(key), {holder, epoch, std::move(registryGrant), std::move(target), expires});
     return Issued{std::move(value), expires};
 }
 
@@ -110,17 +117,43 @@ std::optional<FaristolTransferTickets::Transfer<FaristolTransferTickets::Downloa
     return consume<Download>(value);
 }
 
+template<typename Kind>
+std::optional<FaristolTransferTickets::Transfer<Kind>> FaristolTransferTickets::consumeHeader(const QByteArrayList &values)
+{
+    if (values.size() == 1)
+        return consume<Kind>(values.constFirst());
+    // A request with more than one ticket gets no transfer, and still uses up each ticket that it presents.
+    for (const auto &value : values) {
+        if (value.size() == valueSize)
+            tickets.remove(FaristolOAuth::digest(value));
+    }
+    return std::nullopt;
+}
+
+std::optional<FaristolTransferTickets::Transfer<FaristolTransferTickets::Upload>> FaristolTransferTickets::consumeUploadHeader(const QByteArrayList &values)
+{
+    return consumeHeader<Upload>(values);
+}
+
+std::optional<FaristolTransferTickets::Transfer<FaristolTransferTickets::Download>> FaristolTransferTickets::consumeDownloadHeader(const QByteArrayList &values)
+{
+    return consumeHeader<Download>(values);
+}
+
 FaristolApiAccess::ClientResolver FaristolTransferTickets::resolver(const Ticket &ticket) const
 {
     const auto &issued = ticket.holder.client;
     if (ticket.holder.registered) {
         // The registry is read again on every call. Revocation, rotation, a grant removal or a library change
-        // changes the epoch, which ends the ticket even when undone.
-        return [credentials = credentials, issued, epoch = ticket.epoch]() -> std::optional<Client> {
+        // changes the epoch, which ends the ticket even when undone. Any other grant change keeps the epoch, so
+        // the ticket also ends while the registry grant differs from the one at issue.
+        return [credentials = credentials, issued, epoch = ticket.epoch, registryGrant = ticket.registryGrant]() -> std::optional<Client> {
             if (!credentials || credentials->clientEpoch(issued.id) != epoch)
                 return std::nullopt;
             const auto registration = credentials->registration(issued.id);
-            const auto grant = registration && registration->grant ? narrowed(*registration->grant, *issued.grant) : std::nullopt;
+            if (!registration || !registration->grant || registration->grant != registryGrant)
+                return std::nullopt;
+            const auto grant = narrowed(*registration->grant, *issued.grant);
             return grant ? std::optional(Client{issued.id, grant}) : std::nullopt;
         };
     }

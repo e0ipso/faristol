@@ -727,8 +727,7 @@ QFuture<Response> uploadTransfer(const FaristolHttpsListener::MutationSink &sink
 void downloadTransfer(FaristolTransferTickets &tickets, const QHttpServerRequest &request, QHttpServerResponder &&responder)
 {
     // Each presentation uses a ticket up. A request with more than one ticket gets none.
-    const auto values = request.headers().values(FaristolTransferTickets::header);
-    const auto transfer = values.size() == 1 ? tickets.consumeDownload(values.constFirst()) : std::nullopt;
+    const auto transfer = tickets.consumeDownloadHeader(request.headers().values(FaristolTransferTickets::header));
     if (!transfer)
         return responder.sendResponse(errorResponse(invalidTicket(), QUuid::createUuid().toByteArray(QUuid::WithoutBraces)));
     downloadAttachment(transfer->access, transfer->target.noteId, transfer->target.resourceId, request.url().hasQuery(), std::move(responder));
@@ -1169,18 +1168,17 @@ QFuture<FaristolMcpResult> createMcpUpload(LibraryOperations &library, const Far
                 return fail(Status::PermissionDenied);
             if (!library || !library->activeSource())
                 return fail(Status::LibraryChanged);
-            if (!library->activeSource()->editable(note.note))
-                return fail(Status::ReadOnly);
-            if (LibrarySource::noteETag(note.note) != upload.revision) {
-                // A retry after a lost response sends the original revision, which the first upload changed. When the
-                // journal holds a mutation under the key, the ticket keeps that revision. The upload core's journal
-                // then decides at the PUT: it replays or resumes the same upload, and refuses any other request
-                // for the key with idempotency_key_reused.
-                const auto recorded = library->apiKeyRecorded(client->id, upload.idempotencyKey);
-                if (!recorded)
-                    return fail(Status::BackendUnavailable);
-                if (!*recorded)
-                    return fail(Status::StaleRevision);
+            // A retry after a lost response sends the original revision, which the first upload changed, and the note
+            // can be read-only since then. When the journal holds a mutation under the key, the ticket skips the note
+            // checks and keeps that revision. The upload core's journal then decides at the PUT: it replays the saved
+            // result after its own access and link checks, or resumes the same upload with the note checks, and
+            // refuses any other request for the key with idempotency_key_reused.
+            const auto recorded = library->apiKeyRecorded(client->id, upload.idempotencyKey);
+            if (!recorded.value_or(false)) {
+                if (!library->activeSource()->editable(note.note))
+                    return fail(Status::ReadOnly);
+                if (LibrarySource::noteETag(note.note) != upload.revision)
+                    return fail(recorded ? Status::StaleRevision : Status::BackendUnavailable);
             }
             const auto issue = [&upload](FaristolTransferTickets &tickets, const FaristolTransferTickets::Holder &holder) {
                 return tickets.issueUpload(holder, upload);
@@ -1960,8 +1958,8 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
         tickets = transferTicketStore(library, credentials, oauth, ticketClock);
         // The transfer endpoints take a ticket and nothing else: no bearer token, and no charge to the MCP budgets.
         // The ingress consumes an upload ticket before it stages any body byte.
-        ingress->setUploadTickets([tickets](QByteArrayView value) {
-            return tickets->consumeUpload(value);
+        ingress->setUploadTickets([tickets](const QByteArrayList &values) {
+            return tickets->consumeUploadHeader(values);
         });
         if (!http->route(u"/transfers/upload"_s,
                          QHttpServerRequest::Method::Put,
