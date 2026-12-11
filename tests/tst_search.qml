@@ -1593,6 +1593,33 @@ TestCase {
         compare(view.contentY, 0, "A title match keeps the preview at its title")
     }
 
+    // The count and the steps cover every mark in the preview, the title's marks first.
+    function test_previewCountsTitleMatches() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        openWindow({fixtureBooks: books, fixtureNotes: Sample.notes()})
+        startSearch()
+        enterQuery("gate")
+        selectSearchResultById("gate")
+        const scroll = control("searchPreviewScroll")
+        const title = control("searchPreviewTitle")
+        const status = control("searchPreviewMatches")
+        tryVerify(() => matchMarks(title).length > 0 && matchMarks(scroll).length > matchMarks(title).length, 5000)
+        const total = matchMarks(scroll).length
+        tryCompare(status, "text", total + " matches", 5000)
+        compare(scroll.contentItem.contentY, 0, "A title match keeps the preview at its title")
+
+        mouseClick(control("nextPreviewMatch"))
+        compare(status.text, "1 of " + total)
+        verify(matchMarks(title)[0].current, "The first step shows the title match")
+        mouseClick(control("nextPreviewMatch"))
+        compare(status.text, "2 of " + total)
+        verify(!matchMarks(title).some(mark => mark.current), "The second step leaves the title")
+        compare(matchMarks(scroll).filter(mark => mark.current).length, 1, "One match is the current one")
+        mouseClick(control("previousPreviewMatch"))
+        compare(status.text, "1 of " + total)
+        verify(matchMarks(title)[0].current, "Previous returns to the title match")
+    }
+
     function test_previewMarksMatches() {
         const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
         const linked = sampleNote("linked-console", "Linked console", "Open the [console page](https://example.test/console) **now**.")

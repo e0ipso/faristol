@@ -156,6 +156,8 @@ TestCase {
         verify(!control("connectionAction").visible, "The toolbar does not repeat the connect action")
         verify(control("connectServiceAction").visible)
         compare(control("shortcutHint").text, "")
+        verify(!control("libraryIcon").visible, "The status bar shows no library icon")
+        verify(!control("libraryName").visible, "The status bar shows no library name")
         const help = control("firstRunHelp")
         verify(Qt.colorEqual(help.color, control("firstRunTitle").color), "The setup help uses the text color")
     }
