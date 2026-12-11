@@ -427,6 +427,166 @@ Response errorResponse(const WriteFailure &failure, const QByteArray &requestId)
     return apiResponse(failureBody(failure, requestId), requestId, failure.status);
 }
 
+// The result of an attachment upload or unlink, independent of the transport that requested it.
+struct AttachmentOutcome {
+    WriteOutcome write; // Error, the attachment record (201 with Location) or the saved note (200 with ETag).
+    std::optional<QByteArray> noteEtag = std::nullopt; // Set on a successful upload: the note's new revision.
+};
+
+// The REST attachment response. The upload transfer endpoint uses the same mapping.
+Response attachmentResponse(const AttachmentOutcome &outcome, bool closeConnection)
+{
+    auto response = writeResponse(outcome.write);
+    auto headers = response.headers();
+    if (outcome.noteEtag)
+        headers.append("Faristol-Note-ETag", *outcome.noteEtag);
+    // Qt 6.10 leaves the Connection header on buffered responses to Faristol.
+    if (closeConnection && QLibraryInfo::version() < QVersionNumber(6, 11))
+        headers.append(QHttpHeaders::WellKnownHeader::Connection, "close");
+    response.setHeaders(std::move(headers));
+    return response;
+}
+
+// Settles one attachment write once and reports its outcome to the mutation sink first.
+struct AttachmentReply {
+    QFuture<AttachmentOutcome> future;
+    std::function<void(AttachmentOutcome, Outcome)> finish;
+    std::function<void(const WriteFailure &)> fail;
+    std::function<void(Status)> reject;
+};
+
+AttachmentReply
+attachmentReply(Operation operation, const QString &note, const QString &clientId, const FaristolHttpsListener::MutationSink &sink, const QByteArray &requestId)
+{
+    auto promise = std::make_shared<QPromise<AttachmentOutcome>>();
+    promise->start();
+    const auto finish = [promise, operation, itemId = validItemId(note) ? note : QString(), sink, clientId](AttachmentOutcome outcome, Outcome result) {
+        if (sink && !clientId.isEmpty())
+            sink({clientId, operation, itemId, result});
+        promise->addResult(std::move(outcome));
+        promise->finish();
+    };
+    const auto fail = [finish, requestId](const WriteFailure &failure) {
+        finish({{failure.status, failureBody(failure, requestId), requestId, {}, {}}}, failure.outcome);
+    };
+    const auto reject = [fail](Status status) {
+        fail(attachmentFailure(status));
+    };
+    return {promise->future(), finish, fail, reject};
+}
+
+// Checks the idempotency key and revision condition of an attachment write.
+Status conditionalWriteStatus(const QList<QByteArray> &keys, const QList<QByteArray> &conditions, bool malformed)
+{
+    if (conditions.isEmpty())
+        return Status::PreconditionRequired;
+    if (malformed || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
+        || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch())
+        return Status::InvalidRequest;
+    return Status::Confirmed;
+}
+
+// Transport-neutral input for uploading an attachment to a note.
+struct AttachmentUploadInput {
+    QString note = {};
+    QList<QByteArray> keys = {}; // Idempotency keys; exactly one valid key is accepted.
+    QList<QByteArray> conditions = {}; // Revision conditions; exactly one is required.
+    // The idempotency fingerprint covers the note, the condition, the filename, the media type and file.digest.
+    QString filename = {};
+    QString mediaType = {};
+    LibrarySource::StagedResource file = {};
+    std::optional<WriteFailure> transportFailure = std::nullopt; // Refusal of the body or its staging, checked after the headers.
+    bool malformed = false; // HTTP-only: the request has a query string.
+};
+
+// Upload core: uploadAttachment(access, clientId, sink, {note, keys, conditions, filename, mediaType, file, ...}).
+// Stores the staged file as a resource and links it from the note through the create journal. Success is 201 with
+// the attachment record, its Location and the note's new revision in noteEtag.
+QFuture<AttachmentOutcome>
+uploadAttachment(const FaristolApiAccess &access, const QString &clientId, const FaristolHttpsListener::MutationSink &sink, AttachmentUploadInput input)
+{
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto reply = attachmentReply(Operation::UploadAttachment, input.note, clientId, sink, requestId);
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed)
+            return reply.reject(status);
+        if (!validItemId(input.note))
+            return reply.reject(Status::ItemNotFound);
+        if (const auto status = conditionalWriteStatus(input.keys, input.conditions, input.malformed); status != Status::Confirmed)
+            return reply.reject(status);
+        if (input.transportFailure)
+            return reply.fail(*input.transportFailure);
+        access.create(
+            input.keys.constFirst(),
+            {LibrarySource::CreateKind::Attachment, input.note, input.filename, {}, input.conditions.constFirst(), input.mediaType, {}, std::move(input.file)},
+            [finish = reply.finish, reject = reply.reject, requestId](const LibraryOperations::ApiCreateResult &result) {
+                if (result.status != Status::Confirmed)
+                    return reject(result.status);
+                finish({{HttpStatus::Created, QJsonObject::fromVariantMap(result.item), requestId, {}, result.location}, result.noteEtag}, Outcome::Succeeded);
+            });
+    };
+    process();
+    return reply.future;
+}
+
+// Transport-neutral input for removing a note's links to a resource.
+struct AttachmentUnlinkInput {
+    QString note = {};
+    QString resource = {};
+    QList<QByteArray> keys = {}; // Idempotency keys; exactly one valid key is accepted.
+    QList<QByteArray> conditions = {}; // Revision conditions; exactly one is required.
+    bool malformed = false; // HTTP-only: the request has a query string or a body.
+};
+
+// Unlink core: unlinkAttachment(library, access, clientId, sink, {note, resource, keys, conditions, malformed}).
+// Removes the note's links to the resource through the write queue and keeps the resource. Success is 200 with the
+// saved note and its new revision in write.etag.
+QFuture<AttachmentOutcome> unlinkAttachment(LibraryOperations &library,
+                                            const FaristolApiAccess &access,
+                                            const QString &clientId,
+                                            const FaristolHttpsListener::MutationSink &sink,
+                                            AttachmentUnlinkInput input)
+{
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    const auto reply = attachmentReply(Operation::DeleteAttachment, input.note, clientId, sink, requestId);
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed)
+            return reply.reject(status);
+        if (!validItemId(input.note) || !validItemId(input.resource))
+            return reply.reject(Status::ItemNotFound);
+        if (const auto status = conditionalWriteStatus(input.keys, input.conditions, input.malformed); status != Status::Confirmed)
+            return reply.reject(status);
+        const auto libraryRef = QPointer<LibraryOperations>(&library);
+        access.patchNote(
+            input.note,
+            input.keys.constFirst(),
+            input.conditions.constFirst(),
+            {},
+            [libraryRef, access, finish = reply.finish, reject = reply.reject, requestId](const LibraryOperations::ApiWriteResult &result) {
+                if (result.status != Status::Confirmed || !libraryRef)
+                    return reject(libraryRef ? result.status : Status::LibraryChanged);
+                auto saved = projectItem(*libraryRef, notebookCatalog(access), result.note, false);
+                saved.insert(bodyKey, result.note.value(bodyKey).toString());
+                if (!result.notebookPath.isEmpty())
+                    saved.insert(u"notebookPath"_s, QJsonObject::fromVariantMap(result.notebookPath));
+                finish({{HttpStatus::Ok, std::move(saved), requestId, result.etag, {}}}, Outcome::Succeeded);
+            },
+            [libraryRef, access](const QVariantMap &item) {
+                return libraryRef ? notebookPath(*libraryRef, notebookCatalog(access), item.value(parentKey).toString()).toVariantMap() : QVariantMap();
+            },
+            input.resource);
+    };
+    process();
+    return reply.future;
+}
+
+bool multipartContentType(const QHttpHeaders &headers)
+{
+    const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
+    return types.size() == 1 && types.constFirst().split(';').constFirst().trimmed().toLower() == "multipart/form-data";
+}
+
+// REST upload (empty resource) or unlink of an attachment. Parses the request and calls the matching core.
 QFuture<Response> mutateAttachment(LibraryOperations &library,
                                    const FaristolApiAccess &access,
                                    const QString &clientId,
@@ -436,145 +596,85 @@ QFuture<Response> mutateAttachment(LibraryOperations &library,
                                    const QString &resource,
                                    FaristolAttachmentIngress::Upload part)
 {
-    auto promise = std::make_shared<QPromise<Response>>();
-    promise->start();
-    const auto future = promise->future();
-    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
-    const auto operation = resource.isEmpty() ? Operation::UploadAttachment : Operation::DeleteAttachment;
-    const auto finish = [promise, requestId, note, operation, sink, clientId, closeConnection = part.closeConnection](Response response, Outcome outcome) {
-        // Qt 6.10 leaves the Connection header on buffered responses to Faristol.
-        if (closeConnection && QLibraryInfo::version() < QVersionNumber(6, 11)) {
-            auto headers = response.headers();
-            headers.append(QHttpHeaders::WellKnownHeader::Connection, "close");
-            response.setHeaders(std::move(headers));
-        }
-        if (sink && !clientId.isEmpty())
-            sink({clientId, operation, validItemId(note) ? note : QString(), outcome});
-        promise->addResult(std::move(response));
-        promise->finish();
+    const auto headers = request.headers();
+    auto keys = headers.values("Idempotency-Key");
+    auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
+    const bool query = request.url().hasQuery();
+    const auto respond = [closeConnection = part.closeConnection](const AttachmentOutcome &outcome) {
+        return attachmentResponse(outcome, closeConnection);
     };
-    const auto fail = [finish, requestId](WriteFailure failure) {
-        finish(errorResponse(failure, requestId), failure.outcome);
-    };
-    const auto reject = [fail](Status status) {
-        fail(attachmentFailure(status));
-    };
-    const auto process = [&] {
-        if (const auto status = access.status(); status != Status::Confirmed) {
-            reject(status);
-            return;
-        }
-        const bool upload = operation == Operation::UploadAttachment;
-        if (!validItemId(note) || (!upload && !validItemId(resource))) {
-            reject(Status::ItemNotFound);
-            return;
-        }
-        const auto &headers = request.headers();
-        const auto keys = headers.values("Idempotency-Key");
-        const auto conditions = headers.values(QHttpHeaders::WellKnownHeader::IfMatch);
-        if (conditions.isEmpty()) {
-            reject(Status::PreconditionRequired);
-            return;
-        }
-        if (request.url().hasQuery() || keys.size() != 1 || !keyPattern.match(QString::fromLatin1(keys.constFirst())).hasMatch() || conditions.size() != 1
-            || !conditionPattern.match(QString::fromLatin1(conditions.constFirst())).hasMatch()) {
-            reject(Status::InvalidRequest);
-            return;
-        }
-        if (upload) {
-            const auto types = headers.values(QHttpHeaders::WellKnownHeader::ContentType);
-            if (types.size() != 1 || types.constFirst().split(';').constFirst().trimmed().toLower() != "multipart/form-data") {
-                fail({HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use a multipart/form-data request body."_s, Outcome::Denied});
-                return;
-            }
-            if (part.status != Status::Confirmed) {
-                reject(part.status);
-                return;
-            }
-            access.create(keys.constFirst(),
-                          {LibrarySource::CreateKind::Attachment, note, part.filename, {}, conditions.constFirst(), part.mediaType, {}, std::move(part.file)},
-                          [finish, reject, requestId](const LibraryOperations::ApiCreateResult &result) {
-                              if (result.status != Status::Confirmed) {
-                                  reject(result.status);
-                                  return;
-                              }
-                              auto response = apiResponse(QJsonObject::fromVariantMap(result.item), requestId, HttpStatus::Created, {}, result.location);
-                              auto headers = response.headers();
-                              headers.append("Faristol-Note-ETag", result.noteEtag);
-                              response.setHeaders(std::move(headers));
-                              finish(std::move(response), Outcome::Succeeded);
-                          });
-            return;
-        }
-        if (!request.body().isEmpty()) {
-            reject(Status::InvalidRequest);
-            return;
-        }
-        const auto libraryRef = QPointer<LibraryOperations>(&library);
-        access.patchNote(
-            note,
-            keys.constFirst(),
-            conditions.constFirst(),
-            {},
-            [libraryRef, access, finish, reject, requestId](const LibraryOperations::ApiWriteResult &result) {
-                if (result.status != Status::Confirmed || !libraryRef) {
-                    reject(libraryRef ? result.status : Status::LibraryChanged);
-                    return;
-                }
-                auto response = projectItem(*libraryRef, notebookCatalog(access), result.note, false);
-                response.insert(bodyKey, result.note.value(bodyKey).toString());
-                if (!result.notebookPath.isEmpty())
-                    response.insert(u"notebookPath"_s, QJsonObject::fromVariantMap(result.notebookPath));
-                finish(apiResponse(std::move(response), requestId, HttpStatus::Ok, result.etag), Outcome::Succeeded);
-            },
-            [libraryRef, access](const QVariantMap &item) {
-                return libraryRef ? notebookPath(*libraryRef, notebookCatalog(access), item.value(parentKey).toString()).toVariantMap() : QVariantMap();
-            },
-            resource);
-    };
-    process();
-    return future;
+    if (!resource.isEmpty())
+        return unlinkAttachment(library, access, clientId, sink, {note, resource, std::move(keys), std::move(conditions), query || !request.body().isEmpty()})
+            .then(respond);
+    std::optional<WriteFailure> refusal;
+    if (!multipartContentType(headers))
+        refusal = WriteFailure{HttpStatus::UnsupportedMediaType, u"unsupported_media_type"_s, u"Use a multipart/form-data request body."_s, Outcome::Denied};
+    else if (part.status != Status::Confirmed)
+        refusal = attachmentFailure(part.status);
+    return uploadAttachment(access,
+                            clientId,
+                            sink,
+                            {note, std::move(keys), std::move(conditions), part.filename, part.mediaType, std::move(part.file), std::move(refusal), query})
+        .then(respond);
 }
 
-void downloadAttachment(const FaristolApiAccess &access,
-                        const QString &note,
-                        const QString &resource,
-                        const QHttpServerRequest &request,
-                        QHttpServerResponder &&responder)
+// Download check: opens the resource for download after checking that the readable note links it. `done` gets
+// Confirmed with the metadata and an open file, or a failure status. `malformed` (HTTP-only: a query string) refuses
+// the request after the ID checks.
+void openAttachment(const FaristolApiAccess &access, const QString &note, const QString &resource, bool malformed, LibrarySource::AttachmentDone done)
+{
+    if (const auto status = access.status(); status != Status::Confirmed)
+        return done(status, {}, {});
+    if (!validItemId(note) || !validItemId(resource))
+        return done(Status::ItemNotFound, {}, {});
+    if (malformed)
+        return done(Status::InvalidRequest, {}, {});
+    access.readAttachment(note, resource, true, [done = std::move(done)](Status status, QVariantMap metadata, std::unique_ptr<QFile> file) {
+        if (status == Status::Confirmed && !file)
+            status = Status::BackendUnavailable;
+        done(status, std::move(metadata), std::move(file));
+    });
+}
+
+// A Content-Disposition with the last path segment of the title, unsafe characters replaced, an ASCII fallback
+// and a UTF-8 form, each from at most 180 characters.
+QByteArray attachmentDisposition(QString filename)
+{
+    filename.replace(u'\\', u'/');
+    filename = filename.section(u'/', -1);
+    static const QRegularExpression unsafe(uR"rx([\x00-\x1f\x7f"\\])rx"_s);
+    filename.replace(unsafe, u"_"_s);
+    if (filename.isEmpty() || filename == u"." || filename == u"..")
+        filename = u"attachment"_s;
+    QByteArray ascii = filename.left(180).toLatin1();
+    for (auto &character : ascii) {
+        if (uchar(character) >= 127)
+            character = '_';
+    }
+    return "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + QUrl::toPercentEncoding(filename.left(180));
+}
+
+// Download stream: sends the file from openAttachment, or the failure for `status`, to the responder.
+void sendAttachment(QHttpServerResponder &responder, const QByteArray &requestId, Status status, const QVariantMap &metadata, std::unique_ptr<QFile> file)
+{
+    if (status != Status::Confirmed)
+        return responder.sendResponse(errorResponse(attachmentFailure(status), requestId));
+    QHttpHeaders headers;
+    headers.append("X-Request-ID", requestId);
+    headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/octet-stream");
+    headers.append(QHttpHeaders::WellKnownHeader::ContentDisposition, attachmentDisposition(metadata.value(titleKey).toString()));
+    responder.write(file.release(), headers);
+}
+
+// Download core: downloadAttachment(access, note, resource, malformed, responder). Checks the link with
+// openAttachment and streams the bytes with sendAttachment.
+void downloadAttachment(const FaristolApiAccess &access, const QString &note, const QString &resource, bool malformed, QHttpServerResponder &&responder)
 {
     const auto writer = std::make_shared<QHttpServerResponder>(std::move(responder));
     const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
-    const auto reject = [writer, requestId](Status status) {
-        writer->sendResponse(errorResponse(attachmentFailure(status), requestId));
-    };
-    if (const auto status = access.status(); status != Status::Confirmed)
-        return reject(status);
-    if (!validItemId(note) || !validItemId(resource))
-        return reject(Status::ItemNotFound);
-    if (request.url().hasQuery())
-        return reject(Status::InvalidRequest);
-    access.readAttachment(note, resource, true, [writer, requestId, reject](Status status, QVariantMap metadata, std::unique_ptr<QFile> file) {
-        if (status != Status::Confirmed || !file)
-            return reject(file || status != Status::Confirmed ? status : Status::BackendUnavailable);
-        auto filename = metadata.value(titleKey).toString();
-        filename.replace(u'\\', u'/');
-        filename = filename.section(u'/', -1);
-        static const QRegularExpression unsafe(uR"rx([\x00-\x1f\x7f"\\])rx"_s);
-        filename.replace(unsafe, u"_"_s);
-        if (filename.isEmpty() || filename == u"." || filename == u"..")
-            filename = u"attachment"_s;
-        QByteArray ascii = filename.left(180).toLatin1();
-        for (auto &character : ascii) {
-            if (uchar(character) >= 127)
-                character = '_';
-        }
-        QHttpHeaders headers;
-        headers.append("X-Request-ID", requestId);
-        headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
-        headers.append(QHttpHeaders::WellKnownHeader::ContentType, "application/octet-stream");
-        headers.append(QHttpHeaders::WellKnownHeader::ContentDisposition,
-                       "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + QUrl::toPercentEncoding(filename.left(180)));
-        writer->write(file.release(), headers);
+    openAttachment(access, note, resource, malformed, [writer, requestId](Status status, QVariantMap metadata, std::unique_ptr<QFile> file) {
+        sendAttachment(*writer, requestId, status, metadata, std::move(file));
     });
 }
 
@@ -1428,7 +1528,7 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
     const auto get = QHttpServerRequest::Method::Get;
     const auto download = [&library,
                            &credentials](const QString &note, const QString &resource, const QHttpServerRequest &request, QHttpServerResponder &responder) {
-        downloadAttachment(FaristolApiAccess(library, credentials, request.headers()), note, resource, request, std::move(responder));
+        downloadAttachment(FaristolApiAccess(library, credentials, request.headers()), note, resource, request.url().hasQuery(), std::move(responder));
     };
     if (!http->route(u"/v1/notebooks"_s,
                      get,
