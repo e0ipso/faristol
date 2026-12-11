@@ -152,6 +152,9 @@ public:
                           CreateNoteAuthorization authorizeNote = {},
                           VerifyNoteParents verifyParents = {},
                           SnapshotNotePath snapshotPath = {});
+    // Whether the API journal holds a create or patch under the client's idempotency key in the active library.
+    // A request with that key replays or resumes it. nullopt when no writable library or journal can answer.
+    std::optional<bool> apiKeyRecorded(const QString &clientId, const QByteArray &key);
     Q_INVOKABLE void discardCreateDraft();
     // The ID of the open library's new note whose save was not confirmed, or an empty string.
     // Faristol keeps it with a pending delete, so the retry checks that note again (JOPL-0201).

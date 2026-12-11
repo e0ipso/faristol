@@ -74,6 +74,19 @@ bool ApiCreateJournal::open()
     return ready;
 }
 
+QByteArray ApiCreateJournal::scopedKey(const QString &clientId, const QByteArray &identity, const QByteArray &key)
+{
+    return QCryptographicHash::hash(QCborValue::fromVariant(QVariantList{clientId, identity, key}).toCbor(), QCryptographicHash::Sha256).toHex();
+}
+
+std::optional<bool> ApiCreateJournal::holds(const QString &clientId, const QByteArray &identity, const QByteArray &key)
+{
+    if (!open())
+        return std::nullopt;
+    const auto record = find(scopedKey(clientId, identity, key));
+    return record ? std::optional(!record->itemId.isEmpty()) : std::nullopt;
+}
+
 ApiCreateJournal::Admission
 ApiCreateJournal::admit(const QString &clientId, const QByteArray &identity, const QByteArray &key, const QByteArray &hash, QString itemId, bool reserveNew)
 {
@@ -83,11 +96,10 @@ ApiCreateJournal::admit(const QString &clientId, const QByteArray &identity, con
     };
     if (!open())
         return unavailable(QCoreApplication::translate("LibraryOperations", "Faristol could not open the request journal."));
-    const auto scopedKey =
-        QCryptographicHash::hash(QCborValue::fromVariant(QVariantList{clientId, identity, key}).toCbor(), QCryptographicHash::Sha256).toHex();
-    auto entryLock = lock(scopedKey);
+    const auto scoped = scopedKey(clientId, identity, key);
+    auto entryLock = lock(scoped);
     const bool acquired = entryLock->tryLock(0);
-    auto previous = find(scopedKey);
+    auto previous = find(scoped);
     if (!previous)
         return unavailable(QCoreApplication::translate("LibraryOperations", "Faristol could not read the request journal."));
     if (!previous->itemId.isEmpty() && previous->fingerprint != hash)
@@ -104,10 +116,10 @@ ApiCreateJournal::admit(const QString &clientId, const QByteArray &identity, con
     if (previous->itemId.isEmpty()) {
         previous->itemId = itemId.isEmpty() ? QUuid::createUuid().toString(QUuid::Id128) : std::move(itemId);
         previous->fingerprint = hash;
-        if (reserveNew && !reserve(scopedKey, *previous))
+        if (reserveNew && !reserve(scoped, *previous))
             return unavailable(QCoreApplication::translate("LibraryOperations", "Faristol could not record the planned item."));
     }
-    return {scopedKey, std::move(entryLock), std::move(*previous), Status::Confirmed, {}};
+    return {scoped, std::move(entryLock), std::move(*previous), Status::Confirmed, {}};
 }
 
 std::unique_ptr<QLockFile> ApiCreateJournal::lock(const QByteArray &key) const

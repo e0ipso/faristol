@@ -1,4 +1,5 @@
 #include "FaristolMcpTools.h"
+#include "LibrarySource.h"
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <algorithm>
@@ -21,6 +22,15 @@ constexpr FaristolMcpTool tools[] = {
     {Operation::Note, "read_note", "Read a note's body, revision and scoped notebook path by stable ID.", "noteId", Grant::None, false, true},
     {Operation::Notebook, "read_notebook", "Read a notebook, its revision and its scoped path by stable ID.", "notebookId", Grant::None, false, true},
     {Operation::Search, "search_library", "Search visible titles and readable note bodies for a literal phrase.", nullptr, Grant::None, false, true},
+    {Operation::ListAttachments, "list_attachments", "List the attachments that a note links.", "noteId", Grant::None, false, true},
+    {Operation::ReadAttachment,
+     "read_attachment",
+     "Read an attachment that a note links. A PNG, JPEG, GIF or WebP image of 1 MiB or less comes back as image content. For other files, the "
+     "result has a single-use download URL and ticket.",
+     "noteId",
+     Grant::None,
+     false,
+     true},
     {Operation::CreateNote, "create_note", "Create a note in a notebook within the library grant.", nullptr, Grant::Notes, false, false},
     {Operation::UpdateNote,
      "update_note",
@@ -37,6 +47,22 @@ constexpr FaristolMcpTool tools[] = {
      false,
      true},
     {Operation::TrashNote, "trash_note", "Move a note to the trash. Get the revision from read_note.", "noteId", Grant::Notes, true, true},
+    {Operation::CreateAttachmentUpload,
+     "create_attachment_upload",
+     "Get a single-use URL and ticket to upload one file and link it from a note. Send the file bytes with PUT to the URL, with the ticket in "
+     "the ticket header. Get the revision from read_note.",
+     "noteId",
+     Grant::Notes,
+     false,
+     false},
+    {Operation::UnlinkAttachment,
+     "unlink_attachment",
+     "Remove the links to an attachment from a note. Other notes keep their links, and the file stays in the library. Get the revision from "
+     "read_note.",
+     "noteId",
+     Grant::Notes,
+     true,
+     true},
     {Operation::CreateNotebook,
      "create_notebook",
      "Create a notebook in a parent notebook within the library grant. A null parentId creates a top-level notebook.",
@@ -90,13 +116,22 @@ const auto revisionKey = u"revision"_s;
 const auto idempotencyKeyKey = u"idempotencyKey"_s;
 const auto descriptionKey = u"description"_s;
 const auto patternKey = u"pattern"_s;
+const auto resourceIdKey = u"resourceId"_s;
+const auto filenameKey = u"filename"_s;
+const auto mediaTypeKey = u"mediaType"_s;
+const auto sizeKey = u"size"_s;
 
 const auto idPattern = u"^[a-f0-9]{32}$"_s;
 const auto revisionPattern = uR"(^"[A-Za-z0-9_-]+"$)"_s;
 const auto keyPattern = u"^[A-Za-z0-9._~-]{1,128}$"_s;
+// No control characters, so the name fits on one line of the note.
+const auto filenamePattern = u"^[^\\u0000-\\u001f\\u007f]+$"_s;
+// The media types that a REST upload accepts, with printable ASCII parameters only.
+const auto mediaTypePattern = uR"(^[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+( *;[ -~]*)?$)"_s;
 const QRegularExpression stableId(u"\\A[a-f0-9]{32}\\z"_s);
 const QRegularExpression revisionValue(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
 const QRegularExpression keyValue(u"\\A[A-Za-z0-9._~-]{1,128}\\z"_s);
+const QRegularExpression mediaTypeValue(uR"(\A[!#$%&'*+.^_`|~0-9A-Za-z-]+/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?: *;[ -~]*)?\z)"_s);
 const QJsonArray searchFields{u"all"_s, u"notebookTitle"_s, u"noteTitle"_s, u"noteBody"_s};
 
 // A write argument that goes into the REST request body under the same name.
@@ -200,6 +235,78 @@ bool validField(FieldKind kind, const QJsonValue &value)
     Q_UNREACHABLE();
 }
 
+// A required attachment argument that goes into its own FaristolMcpRequest member.
+enum class AttachmentKind {
+    Resource, // A resource ID.
+    Filename,
+    MediaType,
+    Size, // Bytes.
+};
+
+struct AttachmentArgument {
+    QString key;
+    AttachmentKind kind;
+};
+
+QList<AttachmentArgument> attachmentArguments(Operation operation)
+{
+    switch (operation) {
+    case Operation::ReadAttachment:
+    case Operation::UnlinkAttachment:
+        return {{resourceIdKey, AttachmentKind::Resource}};
+    case Operation::CreateAttachmentUpload:
+        return {{filenameKey, AttachmentKind::Filename}, {mediaTypeKey, AttachmentKind::MediaType}, {sizeKey, AttachmentKind::Size}};
+    default:
+        return {};
+    }
+}
+
+QJsonObject attachmentSchema(AttachmentKind kind)
+{
+    const auto text = [](const QString &pattern, const QString &description) {
+        return QJsonObject{{typeKey, u"string"_s}, {patternKey, pattern}, {descriptionKey, description}};
+    };
+    switch (kind) {
+    case AttachmentKind::Resource:
+        return idSchema();
+    case AttachmentKind::Filename:
+        return text(filenamePattern, u"The file name, for example report.pdf. The note shows it as the link text."_s);
+    case AttachmentKind::MediaType:
+        return text(mediaTypePattern, u"The media type of the file, for example application/pdf."_s);
+    case AttachmentKind::Size:
+        return {{typeKey, u"integer"_s},
+                {u"minimum"_s, 1},
+                {u"maximum"_s, LibrarySource::maxResourceSize},
+                {descriptionKey, u"The maximum size of the upload body in bytes. The upload refuses a larger body."_s}};
+    }
+    Q_UNREACHABLE();
+}
+
+// Puts a valid value into its request member. Returns false for an invalid or absent value.
+bool takeAttachmentArgument(AttachmentKind kind, const QJsonValue &value, FaristolMcpRequest &request)
+{
+    const auto text = value.toString();
+    switch (kind) {
+    case AttachmentKind::Resource:
+        request.resourceId = text;
+        return value.isString() && stableId.match(text).hasMatch();
+    case AttachmentKind::Filename:
+        request.filename = text;
+        // The rule of the REST upload core, so a ticket never names a file that the upload refuses.
+        return value.isString() && LibrarySource::validAttachmentFilename(text);
+    case AttachmentKind::MediaType:
+        request.mediaType = text;
+        return value.isString() && mediaTypeValue.match(text).hasMatch();
+    case AttachmentKind::Size: {
+        // toInteger gives 0 for a fraction and for a number outside qint64. The tool refuses a size over
+        // maxResourceSize with the REST size-limit code.
+        request.size = value.toInteger(0);
+        return request.size > 0;
+    }
+    }
+    Q_UNREACHABLE();
+}
+
 QJsonObject inputSchema(const FaristolMcpTool &tool)
 {
     QJsonObject properties;
@@ -220,6 +327,10 @@ QJsonObject inputSchema(const FaristolMcpTool &tool)
         properties.insert(field.key, fieldSchema(field.kind));
         if (field.required)
             required.append(field.key);
+    }
+    for (const auto &argument : attachmentArguments(tool.operation)) {
+        properties.insert(argument.key, attachmentSchema(argument.kind));
+        required.append(argument.key);
     }
     if (tool.writes()) {
         properties.insert(
@@ -267,12 +378,22 @@ QJsonObject outputSchema(Operation operation)
                                      {parentIdKey, nullableIdSchema()},
                                      {pathKey, path}};
     const QJsonArray notebookRequired{kindKey, idKey, titleKey, parentIdKey, pathKey};
+    // The REST attachment record. downloadPath is a REST API path.
+    const QJsonObject attachmentFields{{idKey, idSchema()},
+                                       {titleKey, text},
+                                       {mediaTypeKey, text},
+                                       {u"sizeBytes"_s, QJsonObject{{typeKey, u"integer"_s}, {u"minimum"_s, 0}}},
+                                       {u"downloadPath"_s, text}};
+    const QJsonArray attachmentRequired{idKey, titleKey, mediaTypeKey, u"sizeBytes"_s, u"downloadPath"_s};
+    const QJsonObject url{{typeKey, u"string"_s}, {u"format"_s, u"uri"_s}};
+    const QJsonObject timestamp{{typeKey, u"string"_s}, {u"format"_s, u"date-time"_s}};
 
     switch (operation) {
     case Operation::Note:
     case Operation::CreateNote:
     case Operation::UpdateNote:
-    case Operation::MoveNote: {
+    case Operation::MoveNote:
+    case Operation::UnlinkAttachment: {
         auto fields = noteFields;
         fields.insert(bodyKey, text);
         auto required = noteRequired;
@@ -292,9 +413,27 @@ QJsonObject outputSchema(Operation operation)
                              {parentIdKey, nullableIdSchema()},
                              {u"changedCount"_s, QJsonObject{{typeKey, u"integer"_s}, {u"minimum"_s, 0}}}},
                             {kindKey, idKey, u"state"_s, parentIdKey, u"changedCount"_s});
+    case Operation::ReadAttachment: {
+        // A small image comes back as image content. Other files come with a download ticket.
+        auto fields = attachmentFields;
+        fields.insert(u"downloadUrl"_s, url);
+        fields.insert(u"ticket"_s, text);
+        fields.insert(u"ticketHeader"_s, text);
+        fields.insert(u"expiresAt"_s, timestamp);
+        return objectSchema(fields, attachmentRequired);
+    }
+    case Operation::CreateAttachmentUpload:
+        return objectSchema({{u"uploadUrl"_s, url},
+                             {u"method"_s, QJsonObject{{u"const"_s, u"PUT"_s}}},
+                             {u"ticket"_s, text},
+                             {u"ticketHeader"_s, text},
+                             {u"expiresAt"_s, timestamp},
+                             {idempotencyKeyKey, text}},
+                            {u"uploadUrl"_s, u"method"_s, u"ticket"_s, u"ticketHeader"_s, u"expiresAt"_s, idempotencyKeyKey});
     case Operation::Notebooks:
     case Operation::Contents:
     case Operation::Search:
+    case Operation::ListAttachments:
         break;
     }
 
@@ -306,7 +445,10 @@ QJsonObject outputSchema(Operation operation)
                       {matchedFieldsKey, arraySchema(QJsonObject{{u"enum"_s, QJsonArray{u"notebookTitle"_s, u"noteTitle"_s, u"noteBody"_s}}})},
                       {excerptKey, text}},
                      {itemKey, matchedFieldsKey});
-    const auto resultItem = operation == Operation::Notebooks ? notebook : operation == Operation::Contents ? item : searchHit;
+    const auto resultItem = operation == Operation::Notebooks ? notebook
+        : operation == Operation::Contents                    ? item
+        : operation == Operation::ListAttachments             ? objectSchema(attachmentFields, attachmentRequired)
+                                                              : searchHit;
     auto items = arraySchema(resultItem);
     items.insert(u"maxItems"_s, maxPageSize);
     const auto next = u"nextCursor"_s;
@@ -333,7 +475,7 @@ QJsonObject definition(const FaristolMcpTool &tool)
 
 bool FaristolMcpTool::paginated() const
 {
-    return operation == Operation::Notebooks || operation == Operation::Contents || operation == Operation::Search;
+    return operation == Operation::Notebooks || operation == Operation::Contents || operation == Operation::Search || operation == Operation::ListAttachments;
 }
 
 bool FaristolMcpTool::writes() const
@@ -372,7 +514,7 @@ const FaristolMcpTool *faristolMcpTool(const QString &name)
 
 std::optional<FaristolMcpRequest> faristolMcpToolRequest(const FaristolMcpTool &tool, const QJsonObject &arguments)
 {
-    FaristolMcpRequest request{tool.operation, {}, {}, {}, {}, {}};
+    FaristolMcpRequest request{tool.operation, {}, {}, {}, {}, {}, {}, {}, {}, 0};
     const auto idArgument = tool.idArgument ? QString::fromLatin1(tool.idArgument) : QString();
     if (tool.idArgument) {
         request.id = arguments.value(idArgument).toString();
@@ -399,6 +541,11 @@ std::optional<FaristolMcpRequest> faristolMcpToolRequest(const FaristolMcpTool &
     }
     if (tool.operation == Operation::UpdateNote && request.fields.isEmpty())
         return std::nullopt;
+    const auto attachments = attachmentArguments(tool.operation);
+    for (const auto &argument : attachments) {
+        if (!takeAttachmentArgument(argument.kind, arguments.value(argument.key), request))
+            return std::nullopt;
+    }
     if (tool.writes() && arguments.contains(idempotencyKeyKey)) {
         const auto key = arguments.value(idempotencyKeyKey);
         if (!key.isString() || !keyValue.match(key.toString()).hasMatch())
@@ -417,7 +564,10 @@ std::optional<FaristolMcpRequest> faristolMcpToolRequest(const FaristolMcpTool &
         const auto isField = std::ranges::any_of(fields, [&key](const FieldArgument &field) {
             return field.key == key;
         });
-        if ((key == idArgument && tool.idArgument) || isField)
+        const auto isAttachment = std::ranges::any_of(attachments, [&key](const AttachmentArgument &argument) {
+            return argument.key == key;
+        });
+        if ((key == idArgument && tool.idArgument) || isField || isAttachment)
             continue;
         if ((key == revisionKey && conditional(tool)) || (key == idempotencyKeyKey && tool.writes()))
             continue;

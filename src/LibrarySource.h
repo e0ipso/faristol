@@ -222,6 +222,11 @@ public:
     static bool readsIntoMemory(const QString &mime);
     // Whether `id` is a Joplin item ID: 32 hexadecimal digits.
     static bool validResourceId(const QString &id);
+    // The title of an uploaded file: the last segment of its name, with each backslash read as a slash.
+    static QString attachmentName(QString filename);
+    // Whether an upload can use `filename`: it has no control characters, and its last segment is not empty,
+    // "." or "..".
+    static bool validAttachmentFilename(const QString &filename);
 
 protected:
     void emitSaveResult(const WriteResult &result);

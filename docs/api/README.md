@@ -341,6 +341,8 @@ Faristol's REST reads. [MCP tools](https://modelcontextprotocol.io/specification
 | `read_note` | `noteId` | Note metadata, scoped notebook path, body and `revision` |
 | `read_notebook` | `notebookId` | Notebook metadata, scoped path and `revision` |
 | `search_library` | `query`, optional `field`, `limit` and `cursor` | Page of hits with matched fields and readable body excerpts |
+| `list_attachments` | `noteId`, optional `limit` and `cursor` | Page of the attachments that the note links |
+| `read_attachment` | `noteId`, `resourceId` | The attachment record, and the image or a download ticket. See [MCP attachment transfers](#mcp-attachment-transfers) |
 
 Pages default to 50 items and accept limits from 1 to 100. If `nextCursor` is a
 string, pass it as `cursor` with the same arguments on the next call. A null
@@ -364,13 +366,15 @@ write queue, conditional writes and idempotency.
 | `update_note` | `notes:write` | `noteId`, `revision`, at least one of `title` and `body` | `PATCH /v1/notes/{noteId}` |
 | `move_note` | `notes:write` | `noteId`, `revision`, `notebookId` | `PATCH /v1/notes/{noteId}` with `notebookId` |
 | `trash_note` | `notes:write` | `noteId`, `revision` | `POST /v1/notes/{noteId}/trash` |
+| `create_attachment_upload` | `notes:write` | `noteId`, `revision`, `filename`, `mediaType`, `size` | `POST /v1/notes/{noteId}/attachments`, through `PUT /transfers/upload` |
+| `unlink_attachment` | `notes:write` | `noteId`, `resourceId`, `revision` | `DELETE /v1/notes/{noteId}/attachments/{resourceId}` |
 | `create_notebook` | `notebooks:write` | `title`, `parentId` (an ID, or `null` for the library root) | `POST /v1/notebooks` |
 | `rename_notebook` | `notebooks:write` | `notebookId`, `revision`, `title` | `PATCH /v1/notebooks/{notebookId}` with `title` |
 | `move_notebook` | `notebooks:write` | `notebookId`, `revision`, `parentId` (an ID, or `null` for the library root) | `PATCH /v1/notebooks/{notebookId}` with `parentId` |
 | `trash_notebook` | `notebooks:write` | `notebookId`, `revision` | `POST /v1/notebooks/{notebookId}/trash` |
 
 Every write tool also accepts an optional `idempotencyKey`. The tools for
-restore and attachments are not available over MCP. Use the REST API for them.
+restore is not available over MCP. Use the REST API for it.
 
 The update, move, rename and trash tools require `revision`. Get it from
 `read_note` or `read_notebook`. It is the REST `ETag` string with its double
@@ -400,6 +404,66 @@ most 8 running at the same time. A call over the budget returns the tool error
 `/mcp` refuses a request body larger than 65,536 bytes (64 KB) with HTTP 413,
 before any tool runs. The limit applies to the full JSON-RPC request, so a note
 `body` must be smaller after JSON encoding. Use the REST API for larger notes.
+
+### MCP attachment transfers
+
+`list_attachments` and `read_attachment` need only `library:read`, so every
+registered client and every approved client can call them. `list_attachments`
+returns the REST attachment records. A record has `id`, `title`, `mediaType`,
+`sizeBytes` and `downloadPath`. `read_attachment` returns the same record.
+
+A call to `read_attachment` for a PNG, JPEG, GIF or WebP image of 1 to
+1,048,576 bytes (1 MiB) also returns an MCP image content block with the image.
+For any other file, the result adds `downloadUrl`, `ticket`, `ticketHeader` and
+`expiresAt`. Send `GET` to `downloadUrl` with the ticket in the header that
+`ticketHeader` names.
+
+`create_attachment_upload` needs `notes:write`. Its arguments are `noteId`,
+`revision`, `filename`, `mediaType` and `size`, and an optional
+`idempotencyKey`. `size` is the largest body that the upload accepts. It can be
+from 1 to 33,554,432 bytes. A larger `size` returns `attachment_too_large`. The
+result has `uploadUrl`, `method` (always `PUT`), `ticket`, `ticketHeader`,
+`expiresAt` and `idempotencyKey`. Send the raw file bytes with `PUT` to
+`uploadUrl`, with the ticket in the header that `ticketHeader` names. The body
+is the file itself, not a multipart form.
+
+A transfer ticket is a bearer secret for one transfer:
+
+- It lives for 5 minutes and works once. Any presentation uses it up, including
+  a request that Faristol then refuses.
+- Send it only in the `Faristol-Transfer-Ticket` header. Never put it in
+  `Authorization` or in the URL. Send one ticket per request. A request with
+  more than one ticket is refused and uses up each of them.
+- Revoking a registered client or changing its grant in any way ends its open
+  tickets.
+- `/transfers/*` accepts no bearer token. `/mcp` and `/v1` ignore tickets.
+- Tickets do not survive a listener restart. Turning **Enable MCP Server** off
+  drops every ticket.
+- Transfer requests do not count against the MCP read and write budgets.
+
+`PUT /transfers/upload` returns these responses:
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 201 | | The attachment record, with the same body and headers as the REST upload, including `Location` and `Faristol-Note-ETag`. |
+| 403 | `invalid_ticket` | The ticket is missing, unknown, used, expired, revoked, or for a download. |
+| 404 | `not_found` | The note is absent or not visible. |
+| 409 | `idempotency_key_reused` | The key saved a different upload. |
+| 411 | `length_required` | The request has neither `Content-Length` nor chunked encoding. |
+| 412 | `stale_revision` | The note changed after the ticket was issued. |
+| 413 | `attachment_too_large` | The body is larger than `size`. |
+
+Faristol answers `Expect: 100-continue` with `100 Continue` only after the
+ticket passes. A refused upload gets its final response instead.
+
+`GET /transfers/download` streams the file with the headers of the REST
+download. It returns `403 invalid_ticket` for a bad ticket and `404 not_found`
+when the note no longer links the file.
+
+If a `PUT` response is lost, do not reuse the ticket. Call
+`create_attachment_upload` again with the same `idempotencyKey` and the original
+arguments. Send the same bytes with the new ticket. Faristol replays the saved
+`201`. Different bytes return `409 idempotency_key_reused`.
 
 ## Authentication and library access
 
@@ -464,6 +528,7 @@ Except for OAuth token errors, errors return `code`, `message` and `requestId`. 
 | 400 | `invalid_request` | Invalid arguments, request body or conditional header syntax. |
 | 400 | `invalid_cursor` | Continuation is invalid for this request. Fetch the first page. |
 | 401 | `invalid_token` | The token is missing, invalid, expired or revoked. |
+| 403 | `invalid_ticket` | A transfer ticket is missing, unknown, used, expired, revoked or for the other transfer. See [MCP attachment transfers](#mcp-attachment-transfers). |
 | 403 | `permission_denied` | The current grant forbids the operation. |
 | 403 | `content_restricted` | Library content rules forbid the operation. |
 | 404 | `not_found` | The requested item or note-scoped link is absent or not visible. |
@@ -471,6 +536,7 @@ Except for OAuth token errors, errors return `code`, `message` and `requestId`. 
 | 409 | `idempotency_key_reused` | The key belongs to a different mutation. |
 | 409 | `operation_in_progress` | The matching mutation is still running. Retry with the same key. |
 | 409 | `recovery_required` | Reconciliation requires owner intervention before the pending operation can continue. |
+| 411 | `length_required` | A transfer upload has neither `Content-Length` nor chunked encoding. |
 | 412 | `stale_revision` | The supplied revision is stale. Read again before submitting a new mutation. |
 | 413 | `payload_too_large` | The note exceeds the selected library's size limit. |
 | 413 | `attachment_too_large` | The file exceeds the operation's byte limit. |

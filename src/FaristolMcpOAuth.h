@@ -65,6 +65,11 @@ public:
     static bool registerRoutes(QHttpServer &http, const std::shared_ptr<FaristolMcpOAuth> &self);
     // Resolves public-client tokens only. Registered-client tokens resolve through FaristolClientCredentials.
     std::optional<FaristolClientCredentials::Client> authenticatedClient(const QHttpHeaders &headers) const;
+    // The approved principal of a public client while its refresh token family lives, or nullopt after it ends.
+    std::optional<FaristolClientCredentials::Client> publicClient(const QString &id) const;
+    // Called with the principal ID of a public client when its refresh token family ends, revoke() included.
+    using ClientEnded = std::function<void(const QString &id)>;
+    void setClientEnded(ClientEnded ended);
     Flow flow() const;
     bool enabled() const;
     void setEnabled(bool enabled);
@@ -170,6 +175,7 @@ private:
     // Families by ID, and the family of each current or consumed refresh token digest.
     QHash<QByteArray, Family> families;
     QHash<QByteArray, QByteArray> refreshIndex;
+    ClientEnded clientEnded;
     bool acceptingRequests = true;
     bool consentPending = false;
     quint64 consentGeneration = 0;

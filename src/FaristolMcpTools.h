@@ -12,10 +12,14 @@ enum class FaristolMcpOperation {
     Note,
     Search,
     Notebook,
+    ListAttachments,
+    ReadAttachment,
     CreateNote,
     UpdateNote,
     MoveNote,
     TrashNote,
+    CreateAttachmentUpload,
+    UnlinkAttachment,
     CreateNotebook,
     RenameNotebook,
     MoveNotebook,
@@ -50,10 +54,16 @@ struct FaristolMcpRequest {
     QList<std::pair<QString, QString>> parameters;
     // Write fields with the REST request body names.
     QJsonObject fields;
-    // The If-Match revision for an update, move or trash. Empty for a create.
+    // The If-Match revision of a conditional write. Empty for create_note and create_notebook.
     QByteArray revision;
     // Empty when the client sent no key.
     QByteArray idempotencyKey;
+    // The resource of read_attachment and unlink_attachment. id is its note.
+    QString resourceId;
+    // The file that create_attachment_upload declares.
+    QString filename;
+    QString mediaType;
+    qint64 size = 0;
 };
 
 // The read tools, plus the note write tools when notesWrite is set, plus the notebook write tools when notebooksWrite is set.

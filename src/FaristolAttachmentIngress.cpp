@@ -75,7 +75,57 @@ bool parsePartHeaders(QByteArrayView lines, Upload &part)
     return true;
 }
 
-class MultipartUpload
+// Stages one request body into a temporary file with its SHA-256 digest, the form LibrarySource::StagedResource takes.
+class UploadStaging
+{
+public:
+    virtual ~UploadStaging() = default;
+    // Takes the next body bytes. Returns false once the upload has failed.
+    virtual bool append(QByteArrayView bytes) = 0;
+    // Ends the upload. complete is false when the request ended before its body did.
+    virtual Upload finish(bool complete) = 0;
+
+protected:
+    bool fail(Status status)
+    {
+        part.status = status;
+        part.file = {};
+        return false;
+    }
+
+    bool createFile()
+    {
+        part.file.file = std::make_shared<QTemporaryFile>(QDir::tempPath() + u"/faristol-api-upload-XXXXXX"_s);
+        return part.file.file->open() || fail(Status::BackendUnavailable);
+    }
+
+    // Appends bytes to the file, which never grows past limit.
+    bool store(QByteArrayView bytes, qint64 limit)
+    {
+        if (bytes.size() > limit - part.file.file->pos())
+            return fail(Status::AttachmentTooLarge);
+        if (part.file.file->write(bytes.data(), bytes.size()) != bytes.size())
+            return fail(Status::BackendUnavailable);
+        hash.addData(bytes);
+        return true;
+    }
+
+    // Flushes the complete file and records its digest.
+    void seal()
+    {
+        if (!part.file.file->flush())
+            fail(Status::BackendUnavailable);
+        else
+            part.file.digest = hash.result();
+    }
+
+    Upload part;
+
+private:
+    QCryptographicHash hash{QCryptographicHash::Sha256};
+};
+
+class MultipartUpload final : public UploadStaging
 {
 public:
     MultipartUpload(QByteArrayView contentType, qint64 contentLength)
@@ -101,7 +151,7 @@ public:
             part.status = Status::Confirmed;
     }
 
-    bool append(QByteArrayView bytes)
+    bool append(QByteArrayView bytes) override
     {
         if (part.status != Status::Confirmed)
             return false;
@@ -118,9 +168,8 @@ public:
             // is known as soon as the part headers arrive.
             if (length - (headerEnd + 4) - (closing.size() + 4) > fileLimit)
                 return fail(Status::AttachmentTooLarge);
-            part.file.file = std::make_shared<QTemporaryFile>(QDir::tempPath() + u"/faristol-api-upload-XXXXXX"_s);
-            if (!part.file.file->open())
-                return fail(Status::BackendUnavailable);
+            if (!createFile())
+                return false;
             pending.remove(0, headerEnd + 4);
         }
         if (ended)
@@ -147,27 +196,18 @@ public:
         return write(qMax<qsizetype>(0, pending.size() - closing.size() - 1));
     }
 
-    Upload finish(bool complete)
+    Upload finish(bool complete) override
     {
         if (part.status == Status::Confirmed) {
             if (!complete || !ended || (!pending.isEmpty() && pending != "\r\n"))
                 fail(Status::InvalidRequest);
-            else if (!part.file.file->flush())
-                fail(Status::BackendUnavailable);
             else
-                part.file.digest = hash.result();
+                seal();
         }
         return std::move(part);
     }
 
 private:
-    bool fail(Status status)
-    {
-        part.status = status;
-        part.file = {};
-        return false;
-    }
-
     bool validSuffix()
     {
         return pending.isEmpty() || pending == "\r" || pending == "\r\n" || fail(Status::InvalidRequest);
@@ -175,31 +215,81 @@ private:
 
     bool write(qsizetype count)
     {
-        if (count > fileLimit - part.file.file->pos())
-            return fail(Status::AttachmentTooLarge);
-        if (part.file.file->write(pending.constData(), count) != count)
-            return fail(Status::BackendUnavailable);
-        hash.addData(QByteArrayView(pending).first(count));
+        if (!store(QByteArrayView(pending).first(count), fileLimit))
+            return false;
         pending.remove(0, count);
         return true;
     }
 
     const qint64 length;
-    Upload part;
     QByteArray opening;
     QByteArray closing;
     QByteArray pending;
-    QCryptographicHash hash{QCryptographicHash::Sha256};
     bool ended = false;
+};
+
+// A PUT body is the file itself. The consumed ticket gives the note, the file metadata and the size limit, so the
+// file is created only after the ticket passed.
+class RawUpload final : public UploadStaging
+{
+public:
+    // contentLength is -1 for a chunked body.
+    RawUpload(std::optional<FaristolAttachmentIngress::Ticket> ticket, bool framed, qint64 contentLength)
+    {
+        part.ticket = std::move(ticket);
+        if (!part.ticket) {
+            part.status = Status::AuthenticationRequired;
+            return;
+        }
+        if (!framed) {
+            part.lengthRequired = true;
+            return;
+        }
+        limit = std::min(part.ticket->target.size, fileLimit);
+        if (contentLength > limit) {
+            part.status = Status::AttachmentTooLarge;
+            return;
+        }
+        part.status = Status::Confirmed;
+        createFile();
+    }
+
+    bool append(QByteArrayView bytes) override
+    {
+        return part.status == Status::Confirmed && store(bytes, limit);
+    }
+
+    Upload finish(bool complete) override
+    {
+        if (part.status == Status::Confirmed) {
+            if (complete)
+                seal();
+            else
+                fail(Status::InvalidRequest);
+        }
+        return std::move(part);
+    }
+
+private:
+    qint64 limit = 0;
+};
+
+enum class Staging {
+    None,
+    Multipart,
+    Raw
 };
 
 struct RequestHead {
     QByteArray wire;
     QByteArray uploadConnectionHeaders;
     QByteArray contentType;
+    // The Faristol-Transfer-Ticket values of a raw upload.
+    QByteArrayList tickets;
     qint64 length = 0;
+    bool framed = false;
     bool chunked = false;
-    bool upload = false;
+    Staging staging = Staging::None;
     bool expectContinue = false;
 };
 
@@ -219,8 +309,9 @@ std::optional<qint64> unsignedNumber(QByteArrayView text, int base)
 
 std::optional<RequestHead> parseHead(QByteArrayView head)
 {
-    // Use the same decoded path that Qt's router uses. Only the POST collection
-    // needs staging. Its note ID and authorization still belong to the route.
+    // Use the same decoded path that Qt's router uses. Only the POST collection and
+    // the PUT transfer need staging. The collection's note ID and authorization
+    // still belong to the route. The transfer's ticket is checked before staging.
     static const QRegularExpression collection(uR"(\A/v1/notes/[^/]+/attachments\z)"_s);
     static const QRegularExpression fieldName(uR"(\A[!#$%&'*+.^_`|~0-9A-Za-z-]+\z)"_s);
     const auto lines = head.toByteArray().split('\n');
@@ -233,7 +324,13 @@ std::optional<RequestHead> parseHead(QByteArrayView head)
         return std::nullopt;
 
     RequestHead result;
-    result.upload = first.startsWith("POST ") && collection.match(QUrl::fromEncoded(target.first(targetEnd).toByteArray()).path()).hasMatch();
+    const auto path = QUrl::fromEncoded(target.first(targetEnd).toByteArray()).path();
+    if (first.startsWith("POST ") && collection.match(path).hasMatch())
+        result.staging = Staging::Multipart;
+    else if (first.startsWith("PUT ") && path == u"/transfers/upload")
+        result.staging = Staging::Raw;
+    const bool upload = result.staging != Staging::None;
+    const bool raw = result.staging == Staging::Raw;
     result.wire = first;
     // The adapter fronts an encrypted socket. Keep the HTTPS scheme in the Qt
     // request URL even though Qt parses the adapter's decrypted input.
@@ -269,13 +366,18 @@ std::optional<RequestHead> parseHead(QByteArrayView head)
         } else if (field == "expect") {
             result.expectContinue = value.compare("100-continue", Qt::CaseInsensitive) == 0;
         }
+        const bool ticket = raw && QByteArrayView(field).compare(FaristolTransferTickets::header, Qt::CaseInsensitive) == 0;
+        if (ticket)
+            result.tickets.append(value.toByteArray());
         // The resulting Qt request has no HTTP body. Keep its original headers
-        // for authentication and mutation preconditions.
-        if (result.upload && field == "connection")
+        // for authentication and mutation preconditions. The ingress consumes a
+        // transfer ticket itself, so Qt never sees its value.
+        if (upload && field == "connection")
             result.uploadConnectionHeaders += line + "\r\n";
-        else if (!result.upload || (field != "content-length" && field != "transfer-encoding" && field != "expect"))
+        else if (!upload || (field != "content-length" && field != "transfer-encoding" && field != "expect" && !ticket))
             result.wire += line + "\r\n";
     }
+    result.framed = hasLength || hasTransfer;
     return result;
 }
 }
@@ -283,9 +385,10 @@ std::optional<RequestHead> parseHead(QByteArrayView head)
 class FaristolAttachmentSocket final : public QSslSocket
 {
 public:
-    FaristolAttachmentSocket(QSslSocket *connection, QObject *parent)
+    FaristolAttachmentSocket(QSslSocket *connection, FaristolAttachmentIngress::TicketCheck uploadTickets, QObject *parent)
         : QSslSocket(parent)
         , tls(connection)
+        , uploadTickets(std::move(uploadTickets))
     {
         tls->setParent(this);
         tls->setReadBufferSize(blockSize);
@@ -404,7 +507,7 @@ private:
         while (output.isEmpty() && !stopParsing && advance()) { }
         // During staging, each successful TLS read also refreshes Qt's connection
         // idle timer. Qt sees the sanitized request only once the upload settles.
-        if (!output.isEmpty() || (multipart && !received.isEmpty()))
+        if (!output.isEmpty() || (staging && !received.isEmpty()))
             Q_EMIT readyRead();
         if (tls->bytesAvailable())
             scheduleRead();
@@ -426,18 +529,23 @@ private:
         remaining = head->length;
         stage = head->chunked ? State::ChunkSize : State::Body;
         chunkedPrefix.clear();
-        if (!head->upload) {
+        if (head->staging == Staging::None) {
             output = head->wire + "\r\n";
             return true;
         }
 
         uploadHead = head->wire;
         uploadConnectionHeaders = head->uploadConnectionHeaders;
-        multipart = std::make_unique<MultipartUpload>(head->contentType, head->chunked ? -1 : head->length);
-        if (!multipart->append({})) {
+        const auto length = head->chunked ? -1 : head->length;
+        if (head->staging == Staging::Multipart)
+            staging = std::make_unique<MultipartUpload>(head->contentType, length);
+        else
+            staging = std::make_unique<RawUpload>(uploadTickets ? uploadTickets(head->tickets) : std::nullopt, head->framed, length);
+        if (!staging->append({})) {
             finishUpload(false);
             return false;
         }
+        // A refused upload gets its final response instead of 100 Continue.
         if ((remaining || head->chunked) && head->expectContinue)
             tls->write("HTTP/1.1 100 Continue\r\n\r\n");
         return true;
@@ -448,8 +556,8 @@ private:
         const auto count = qMin(remaining, qint64(input.size()));
         if (count) {
             const auto bytes = QByteArrayView(input).first(count);
-            if (multipart) {
-                if (!multipart->append(bytes)) {
+            if (staging) {
+                if (!staging->append(bytes)) {
                     finishUpload(false);
                     return false;
                 }
@@ -482,11 +590,11 @@ private:
         if (!size)
             return rejectFraming();
         remaining = *size;
-        if (!multipart)
+        if (!staging)
             chunkedPrefix += input.first(end + 2);
         input.remove(0, end + 2);
         stage = remaining ? State::ChunkData : State::Trailers;
-        if (!multipart && remaining)
+        if (!staging && remaining)
             output = std::exchange(chunkedPrefix, {});
         return true;
     }
@@ -498,7 +606,7 @@ private:
         if (!input.startsWith("\r\n"))
             return rejectFraming();
         input.remove(0, 2);
-        chunkedPrefix = multipart ? QByteArray() : QByteArray("\r\n");
+        chunkedPrefix = staging ? QByteArray() : QByteArray("\r\n");
         stage = State::ChunkSize;
         return true;
     }
@@ -512,7 +620,7 @@ private:
         if (length > headerLimit)
             return rejectFraming();
         input.remove(0, length);
-        if (!multipart)
+        if (!staging)
             output = std::exchange(chunkedPrefix, {}) + "\r\n";
         completeRequest();
         return true;
@@ -540,14 +648,14 @@ private:
     void completeRequest()
     {
         stage = State::Head;
-        if (multipart)
+        if (staging)
             finishUpload(true);
     }
 
     void finishUpload(bool complete)
     {
-        upload = multipart->finish(complete);
-        multipart.reset();
+        upload = staging->finish(complete);
+        staging.reset();
         stopParsing = !complete;
         output = std::exchange(uploadHead, {});
         upload.closeConnection = stopParsing;
@@ -591,6 +699,7 @@ private:
     }
 
     QSslSocket *const tls;
+    const FaristolAttachmentIngress::TicketCheck uploadTickets;
     State stage = State::Head;
     QByteArray input;
     QByteArray output;
@@ -600,7 +709,7 @@ private:
     qsizetype outputOffset = 0;
     qint64 remaining = 0;
     qint64 discardRemaining = 0;
-    std::unique_ptr<MultipartUpload> multipart;
+    std::unique_ptr<UploadStaging> staging;
     Upload upload;
     bool readScheduled = false;
     bool stopParsing = false;
@@ -613,7 +722,7 @@ QTcpSocket *FaristolAttachmentIngress::nextPendingConnection()
     auto *connection = qobject_cast<QSslSocket *>(QSslServer::nextPendingConnection());
     if (!connection)
         return nullptr;
-    auto *socket = new FaristolAttachmentSocket(connection, this);
+    auto *socket = new FaristolAttachmentSocket(connection, uploadTickets, this);
     const auto peer = std::pair(socket->peerAddress(), socket->peerPort());
     connections.insert(peer, socket);
     connect(socket, &QObject::destroyed, this, [this, peer, socket] {
@@ -621,6 +730,11 @@ QTcpSocket *FaristolAttachmentIngress::nextPendingConnection()
             connections.remove(peer);
     });
     return socket;
+}
+
+void FaristolAttachmentIngress::setUploadTickets(TicketCheck check)
+{
+    uploadTickets = std::move(check);
 }
 
 FaristolAttachmentIngress::Upload FaristolAttachmentIngress::takeUpload(const QHostAddress &address, quint16 port)

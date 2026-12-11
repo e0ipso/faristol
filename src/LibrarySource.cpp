@@ -214,6 +214,19 @@ bool LibrarySource::validResourceId(const QString &id)
     return pattern.match(id).hasMatch();
 }
 
+QString LibrarySource::attachmentName(QString filename)
+{
+    filename.replace(u'\\', u'/');
+    return filename.section(u'/', -1);
+}
+
+bool LibrarySource::validAttachmentFilename(const QString &filename)
+{
+    static const QRegularExpression controlCharacter(u"[\\x00-\\x1f\\x7f]"_s);
+    const auto name = attachmentName(filename);
+    return !name.isEmpty() && name != u"." && name != u".." && !controlCharacter.match(filename).hasMatch();
+}
+
 void LibrarySource::readApiAttachment(const QString &, bool, StillCurrent, AttachmentDone done)
 {
     done(WriteStatus::BackendUnavailable, {}, {});

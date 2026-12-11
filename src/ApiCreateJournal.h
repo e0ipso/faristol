@@ -41,6 +41,9 @@ public:
     explicit ApiCreateJournal(const QString &profileDirectory);
     ~ApiCreateJournal();
 
+    // Whether a mutation holds the client's key in the library, finished or not. nullopt means the read failed.
+    std::optional<bool> holds(const QString &clientId, const QByteArray &identity, const QByteArray &key);
+
     bool open();
     std::unique_ptr<QLockFile> lock(const QByteArray &key) const;
     // A missing record has an empty item ID. nullopt means the read failed.
@@ -60,6 +63,9 @@ public:
     bool finishTrash(const QByteArray &library, const QByteArray &key, const QVariantMap &plan, const QVariantMap &outcome) const;
 
 private:
+    // Each client's keys are separate in each library.
+    static QByteArray scopedKey(const QString &clientId, const QByteArray &identity, const QByteArray &key);
+
     QString path;
     QString connection;
     QSqlDatabase database() const;

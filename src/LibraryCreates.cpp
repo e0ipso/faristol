@@ -38,12 +38,6 @@ QByteArray fingerprint(const LibraryOperations::ApiCreateRequest &request)
     return digest(QCborValue::fromVariant(arguments).toCbor());
 }
 
-QString attachmentName(QString filename)
-{
-    filename.replace(u'\\', u'/');
-    return filename.section(u'/', -1);
-}
-
 QString attachmentBody(const QString &body, const QString &filename, const QString &id)
 {
     auto label = filename.toHtmlEscaped();
@@ -110,7 +104,7 @@ public:
             finish(Status::PermissionDenied, tr("The client cannot write to this library."));
             return;
         }
-        const auto title = request.kind == Kind::Attachment ? attachmentName(request.title) : request.title;
+        const auto title = request.kind == Kind::Attachment ? LibrarySource::attachmentName(request.title) : request.title;
         const auto mime = request.mediaType.isEmpty() ? u"application/octet-stream"_s : request.mediaType;
         static const QRegularExpression extensionPattern(u"\\A[A-Za-z0-9]{1,16}\\z"_s);
         const auto suffix = QFileInfo(title).suffix().toLower();
@@ -662,16 +656,13 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
     static const QRegularExpression validKey(uR"(\A[A-Za-z0-9._~-]{1,128}\z)"_s);
     static const QRegularExpression revision(uR"(\A"[A-Za-z0-9_-]+"\z)"_s);
     static const QRegularExpression invalidPart(u"[\\x00-\\x1f\\x7f]"_s);
-    const auto name = upload ? attachmentName(input.title) : QString();
     if (!active || expectedLibrary != mutationLibraryId() || !active->supportsApiWrites() || (operation->identity = active->mutationIdentity()).isEmpty()) {
         reject(Status::BackendUnavailable, tr("The selected library is unavailable."));
     } else if (!LibrarySource::validResourceId(clientId) || !operation->authorize || !operation->authorize({})) {
         reject(Status::PermissionDenied, tr("The client cannot write to this library."));
     } else if (!validKey.match(QString::fromLatin1(key)).hasMatch() || (!root && !LibrarySource::validResourceId(input.target))
                || (input.kind == Kind::Notebook && input.title.isEmpty())
-               || (upload
-                   && (name.isEmpty() || name == u"." || name == u".." || invalidPart.match(input.title).hasMatch()
-                       || invalidPart.match(input.mediaType).hasMatch()))) {
+               || (upload && (!LibrarySource::validAttachmentFilename(input.title) || invalidPart.match(input.mediaType).hasMatch()))) {
         reject(Status::InvalidRequest, tr("The create request is invalid."));
     } else if (upload && input.ifMatch.isNull()) {
         reject(Status::PreconditionRequired, tr("The note revision is required."));
@@ -721,6 +712,15 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
         }
     }
     return id;
+}
+
+std::optional<bool> LibraryOperations::apiKeyRecorded(const QString &clientId, const QByteArray &key)
+{
+    // The same scope that createFromApi and patchFromApi admit a key in.
+    const auto identity = active && active->supportsApiWrites() ? active->mutationIdentity() : QByteArray();
+    if (identity.isEmpty())
+        return std::nullopt;
+    return createJournal->holds(clientId, identity, key);
 }
 
 void LibraryOperations::patchFromApi(quint64 expectedLibrary,

@@ -7,6 +7,7 @@
 
 class FaristolServer;
 class FaristolHttpsListener;
+class FaristolTransferTickets;
 
 // One authenticated request, bound to the source that was active on admission.
 // Route handlers use this guard before dispatch and again when delivering results.
@@ -59,6 +60,7 @@ public:
 private:
     friend class FaristolServer;
     friend class FaristolHttpsListener;
+    friend class FaristolTransferTickets;
     FaristolApiAccess(LibraryOperations &library, FaristolClientCredentials &credentials, const QHttpHeaders &headers);
 
     using ClientResolver = std::function<std::optional<FaristolClientCredentials::Client>()>;
