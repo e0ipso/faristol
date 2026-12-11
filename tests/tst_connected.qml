@@ -129,8 +129,30 @@ TestCase {
         return content.Controls.Overlay.overlay
     }
 
+    // Opens the open note's More actions menu and returns it; a menu item reads as visible only
+    // while its menu is open. Open in Joplin is there (the toolbar keeps the note's main actions).
+    function openNoteActions() {
+        const overflow = findChild(win.contentItem, "toolbarOverflow")
+        verify(overflow && overflow.visible, "More actions shows for the open note")
+        const menu = findChild(overflow, "toolbarOverflowMenu")
+        verify(waitForPolish(win))
+        overflow.clicked()
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    function noteActionItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+    function closeNoteActions(menu) {
+        menu.close()
+        tryCompare(menu, "visible", false)
+    }
+
     function checkHandoff() {
-        const handoff = findChild(win.contentItem, "noteHandoff")
+        const menu = openNoteActions()
+        const handoff = noteActionItem(menu, "noteHandoff")
         verify(handoff.visible)
         verify(waitForPolish(win))
         mouseClick(handoff)
@@ -152,7 +174,7 @@ TestCase {
     function test_detailsAndPreflight() {
         open("**Fixture Markdown**")
         compare(win.current.updated_time, detailTime)
-        compare(findChild(win.contentItem, "noteDate").text, Qt.formatDate(new Date(detailTime), "d MMMM yyyy"))
+        compare(findChild(win.contentItem, "noteDate").text, "Updated " + Qt.formatDate(new Date(detailTime), "d MMMM yyyy"))
         tryVerify(() => !!findChild(win.contentItem, "noteBody"))
         const reader = findChild(win.contentItem, "noteBody")
         reader.selectAll()
@@ -180,7 +202,7 @@ TestCase {
 
         const date = findChild(win.contentItem, "noteDate")
         verify(findVisibleText(date.parent, "Known title"))
-        compare(date.text, Qt.formatDate(new Date(detailTime), "d MMMM yyyy"))
+        compare(date.text, "Updated " + Qt.formatDate(new Date(detailTime), "d MMMM yyyy"))
         const reader = findChild(win.contentItem, "noteBody")
         verify(reader.visible)
         const text = reader.getText(0, reader.length)
@@ -236,6 +258,18 @@ TestCase {
         compare(missing.text, "Image not available: Lost photo")
         verify(!findVisibleItem(reader, item => item.objectName === "noteImagePlaceholderName" && item !== missing),
                "Only the missing resource has a placeholder")
+
+        // A click or Return on the picture opens it in the default application, as an attachment
+        // card's Open does.
+        compare(picture.Accessible.role, Accessible.Button)
+        fixture.handoff = ""
+        verify(waitForPolish(win))
+        mouseClick(picture)
+        tryVerify(() => fixture.handoff.startsWith("file://"), 5000, "The image opens: " + fixture.handoff)
+        fixture.handoff = ""
+        picture.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        tryVerify(() => fixture.handoff.startsWith("file://"), 5000, "Return opens the image: " + fixture.handoff)
 
         const files = () => fixture.requests.filter(request => request.path === "/resources/" + image + "/file").length
         compare(files(), 1)
@@ -756,7 +790,7 @@ TestCase {
                                                   && item.getText(0, item.length).includes("Opening paragraph")))
                   && !!(code = findVisibleText(reader, "print(\"ready\")")), 5000, "the reader shows the note")
         const status = findVisibleItem(findChild(win.contentItem, "statusBar"), item =>
-            item.text === win.sourceName && item.font !== undefined)
+            item.text === win.libraryLabel && item.font !== undefined)
         verify(status, "the status bar shows the library name")
         fontProbe.font = win.font
         return {
@@ -911,7 +945,9 @@ TestCase {
             tryVerify(() => !win.pending && win.current?.id === noteId)
         }
         compare(win.librarySource, data.source)
-        compare(findChild(win.contentItem, "noteHandoff").visible, data.handoff)
+        const actions = openNoteActions()
+        compare(noteActionItem(actions, "noteHandoff").visible, data.handoff)
+        closeNoteActions(actions)
 
         fixture.handoff = ""
         clickNoteLink("Missing note")
@@ -1722,7 +1758,8 @@ TestCase {
         compare(title.Accessible.name, "Note title")
         compare(title.Accessible.name, title.placeholderText)
         compare(body.Accessible.name, "Note text")
-        verify(findVisibleText(win.contentItem, body.Accessible.name), "the body name matches its visible caption")
+        // The labeled Markdown source button shows the mode, so no caption repeats the name.
+        verify(!findVisibleText(findChild(win.contentItem, "draftTools"), body.Accessible.name), "no caption beside the format bar")
         compare(body.placeholderText, "Write your note…")
     }
 
@@ -1873,20 +1910,19 @@ TestCase {
         compare(win.current.body, body)
     }
 
-    // The caption beside the format bar, which names the body field.
-    function bodyCaptionText() {
-        const tools = findChild(win.contentItem, "draftTools")
-        const caption = Array.from(tools.children).find(item => item.objectName !== "formatBar" && item.visible
-                                                       && typeof item.text === "string")
-        verify(caption, "the body caption shows")
-        return caption.text
-    }
-
+    // The body field's name follows the mode. The labeled mode button shows it, so the format row
+    // has no separate caption.
     function expectMode(body, raw, description) {
         compare(body.rawMode, raw, description)
-        compare(bodyCaptionText(), raw ? "Markdown source" : "Note text", description + ": caption")
-        compare(body.Accessible.name, bodyCaptionText(), description + ": accessible name")
-        compare(findChild(win.contentItem, "markdownModeButton").checked, raw, description + ": mode button")
+        compare(body.Accessible.name, raw ? "Markdown source" : "Note text", description + ": accessible name")
+        const mode = findChild(win.contentItem, "markdownModeButton")
+        compare(mode.checked, raw, description + ": mode button")
+        compare(mode.display, findChild(win.contentItem, "formatBar").modeLabelShown
+                ? Controls.AbstractButton.TextBesideIcon : Controls.AbstractButton.IconOnly,
+                description + ": the mode button shows its label while the row has room")
+        const tools = findChild(win.contentItem, "draftTools")
+        verify(!Array.from(tools.children).some(item => item.objectName !== "formatBar" && item.visible
+                                                 && typeof item.text === "string"), description + ": no caption")
         tryCompare(raw ? findChild(body, "markdownSourceArea") : findChild(body, "markdownEditorArea"),
                    "activeFocus", true, 5000, description)
     }
@@ -2094,10 +2130,28 @@ TestCase {
             return "Connect to Joplin service"
         return win.serviceLibrary ? "Joplin connection" : "Connect Joplin"
     }
+    // Inside a notebook or a draft, the service's connection action is in the application menu.
+    function openConnectionOpener() {
+        if (!win.firstRun && (win.book || win.editing)) {
+            const button = findChild(win.contentItem, "appMenuButton")
+            const menu = findChild(button, "appMenu")
+            verify(waitForPolish(win))
+            mouseClick(button)
+            tryCompare(menu, "opened", true)
+            const entry = Array.from({length: menu.count}, (_, index) => menu.itemAt(index))
+                .find(item => item?.objectName === "appMenuConnection")
+            verify(entry && entry.visible, "The application menu offers the connection")
+            compare(entry.text, connectionOpenerText())
+            mouseClick(entry)
+            tryCompare(menu, "visible", false)
+        } else {
+            clickVisibleText(connectionOpenerText())
+        }
+    }
 
     function connectThroughDialog(token, initial) {
         compare(win.firstRun, initial, "Only the first connection starts from the first-run state")
-        clickVisibleText(connectionOpenerText())
+        openConnectionOpener()
         const overlay = dialogOverlay(win.contentItem)
         const tokenField = () => findVisibleItem(overlay, item => item.placeholderText === "Authorization token")
         tryVerify(() => !!tokenField())
@@ -2128,7 +2182,7 @@ TestCase {
     }
 
     function openConnectionDialog() {
-        clickVisibleText(connectionOpenerText())
+        openConnectionOpener()
         const popup = connectionPopup()
         verify(popup)
         tryCompare(popup, "opened", true)

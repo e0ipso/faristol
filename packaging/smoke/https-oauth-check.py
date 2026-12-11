@@ -71,6 +71,32 @@ def press(name, root=None):
         raise RuntimeError(f"Could not press {name!r}")
 
 
+def open_configure():
+    # Configure Faristol is in the application menu. Its item's name can end with the
+    # shortcut, such as "Configure Faristol… (Ctrl+Shift+,)".
+    label = "Configure Faristol…"
+    menu = control("Application menu", Atspi.Role.PUSH_BUTTON_MENU, enabled=True)
+    # A menu button lists SetFocus before Press.
+    actions = [Atspi.Action.get_action_name(menu, index) for index in range(Atspi.Action.get_n_actions(menu))]
+    if "Press" not in actions or not Atspi.Action.do_action(menu, actions.index("Press")):
+        raise RuntimeError(f"Could not open 'Application menu'; its actions are {actions}")
+
+    def lookup():
+        try:
+            for node in walk(Atspi.get_desktop(0)):
+                name = node.get_name() or ""
+                if node.get_role() == Atspi.Role.MENU_ITEM and (name == label or name.startswith(f"{label} (")):
+                    state = node.get_state_set()
+                    if state.contains(Atspi.StateType.SHOWING) and state.contains(Atspi.StateType.ENABLED):
+                        return node
+        except GLib.Error:
+            pass
+        return None
+
+    if not Atspi.Action.do_action(wait_for(lookup, repr(label)), 0):
+        raise RuntimeError(f"Could not choose {label!r}")
+
+
 def xdo(*args):
     subprocess.run(["xdotool", *args], check=True, timeout=10)
 
@@ -205,7 +231,7 @@ def main(plugin_dir):
         with subprocess.Popen(["/usr/bin/faristol"], env=env) as app:
             try:
                 button(NOTEBOOK)
-                press("Configure Faristol…")
+                open_configure()
                 press("API Server")
                 press("Use current library")
                 press("Start API server")

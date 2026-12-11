@@ -8,6 +8,7 @@
 # does, so it is not listed.
 
 # src/*.qml
+application-menu
 application-vnd.openxmlformats-officedocument.wordprocessingml.document
 audio-volume-high
 audio-volume-muted
@@ -31,6 +32,7 @@ edit-move
 edit-none
 edit-reset
 edit-undo
+emblem-shared
 folder
 folder-new
 folder-open
@@ -57,6 +59,7 @@ insert-table
 internet-services
 license
 list-add
+lock
 mail-attachment
 media-playback-pause
 media-playback-start

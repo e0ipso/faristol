@@ -111,9 +111,45 @@ TestCase {
         verify(win.canEdit)
         compare(win.readOnlyText, "")
         verify(!control("readOnlyNotice").visible)
+        const list = control("sidebarList")
+        let row
+        tryVerify(() => !!(row = list.itemAtIndex(win.sidebarIndex(noteId))?.item))
+        compare(row.Accessible.description, "Note")
+        verify(!findChild(row, "noteRowStatus").visible, "An editable note has no status icon")
+        // The default order is by update time, so the row shows the date after the title.
+        compare(findChild(row, "noteRowDate").text, "Updated " + Qt.formatDate(new Date(1711972800000), "d MMM yyyy"))
         const edit = control("editNoteAction")
         verify(edit.enabled)
         verify(edit.Controls.ToolTip.text.startsWith("Edit note"), edit.Controls.ToolTip.text)
+    }
+
+    // A note row marks a note that Faristol cannot edit before it opens: an icon with a tooltip,
+    // and the same status for assistive technology.
+    function test_noteRowsMarkNotesThatCannotBeEdited_data() {
+        return [
+            {tag: "conflict", fields: {is_conflict: 1}, text: "Conflict copy"},
+            {tag: "locked", fields: {encryption_applied: 1}, text: "Encrypted or locked"},
+            {tag: "shared", fields: {share_id: "share-1"}, text: "Shared"},
+            {tag: "html", fields: {markup_language: 2}, text: "Not Markdown"}
+        ]
+    }
+    function test_noteRowsMarkNotesThatCannotBeEdited(data) {
+        const marked = Object.assign({id: "marked-sample", parent_id: "foss", title: "Marked note", body: "Body",
+                                      updated_time: 1716897780000, markup_language: 1}, data.fields)
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: [marked].concat(Sample.notes())})
+        verify(win)
+        win.openBook(win.bookById("foss"))
+        tryVerify(() => win.book?.id === "foss" && !win.pending)
+        const list = control("sidebarList")
+        const index = win.sidebarIndex("marked-sample")
+        verify(index >= 0)
+        list.positionViewAtIndex(index, ListView.Contain)
+        let row
+        tryVerify(() => !!(row = list.itemAtIndex(index)?.item))
+        compare(row.Accessible.description, "Note, " + data.text)
+        const status = findChild(row, "noteRowStatus")
+        verify(status.visible, "The row shows the status icon")
+        compare(status.Controls.ToolTip.text, data.text)
     }
 
     function test_sampleLibraryHasNoHandoff() {

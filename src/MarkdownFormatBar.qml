@@ -83,6 +83,14 @@ Item {
         return count
     }
     readonly property var overflowed: bar.collapsible.slice(bar.shownCount)
+    // The mode button shows its label while every control fits in one row with it. A narrow bar
+    // keeps the format buttons in the row and shows the mode as its icon and tooltip.
+    readonly property bool modeLabelShown: {
+        const gap = controls.spacing
+        const all = bar.collapsible.reduce((sum, button) => sum + gap + button.implicitWidth,
+            headingButton.implicitWidth + gap + separator.width + gap + modeProbe.implicitWidth)
+        return all <= bar.width
+    }
 
     // Outside a table, inserts one with a header row, two body rows and three columns. In a table,
     // opens the table menu under the table button, or under the overflow button when the table
@@ -117,6 +125,21 @@ Item {
         }
     }
 
+    // Why a format cannot apply at the selection now, or "" when the bar has no reason to give.
+    function unavailableReason(blockFormat: bool, boldFormat: bool): string {
+        if (!bar.richCommands)
+            return ""
+        if (bar.current.source)
+            return qsTr("Not available in text shown as its source")
+        if (bar.current.codeBlock)
+            return qsTr("Not available in a code block")
+        if (blockFormat && bar.current.table)
+            return qsTr("Not available in a table")
+        if (boldFormat && bar.current.heading)
+            return qsTr("Headings are already bold")
+        return ""
+    }
+
     component FormatButton: C.ToolButton {
         id: button
         property Shortcut shortcut: null
@@ -124,6 +147,10 @@ Item {
         property bool active: false
         // A command, such as attach, rather than a format of the selection.
         property bool command: false
+        // Why the button is disabled, shown on hover. A disabled button gets no hover, but its
+        // handler does.
+        property string reason
+        readonly property string shownReason: button.enabled ? "" : button.reason
         visible: bar.overflowed.indexOf(button) < 0
         display: C.AbstractButton.IconOnly
         focusPolicy: Qt.StrongFocus
@@ -131,8 +158,11 @@ Item {
         checked: button.active
         Accessible.checkable: !button.command
         Accessible.checked: button.active
-        C.ToolTip.text: bar.withShortcut(button.text, button.shortcut)
-        C.ToolTip.visible: button.hovered || button.visualFocus
+        Accessible.description: button.shownReason
+        HoverHandler { id: reasonHover }
+        C.ToolTip.text: button.shownReason ? qsTr("%1: %2").arg(button.text).arg(button.shownReason)
+                                           : bar.withShortcut(button.text, button.shortcut)
+        C.ToolTip.visible: button.shownReason ? reasonHover.hovered : button.hovered || button.visualFocus
         C.ToolTip.delay: K.Units.toolTipDelay
     }
 
@@ -149,6 +179,20 @@ Item {
             enabled: bar.blockAllowed && !bar.current.codeBlock
             checked: (bar.current.heading ?? 0) > 0
             Accessible.name: qsTr("Heading: %1").arg(text)
+            // A down arrow says that the button opens a menu of paragraph styles. The KDE style
+            // draws its own arrow for a ButtonMenu role, so the role stays a button.
+            rightPadding: (mirrored ? leftInset : rightInset) + K.Units.smallSpacing + headingArrow.width + K.Units.smallSpacing
+            indicator: K.Icon {
+                id: headingArrow
+                objectName: "formatHeadingArrow"
+                x: headingButton.mirrored ? K.Units.smallSpacing : headingButton.width - width - K.Units.smallSpacing
+                y: (headingButton.height - height) / 2
+                width: K.Units.iconSizes.small
+                height: width
+                source: bar.iconFor("go-down-symbolic")
+                color: headingButton.palette.buttonText
+                isMask: true
+            }
             // The label keeps the width of the longest name, so the other buttons do not move.
             implicitWidth: Math.max(implicitContentWidth, headingMetrics.advanceWidth) + leftPadding + rightPadding
             TextMetrics {
@@ -189,6 +233,7 @@ Item {
             shortcut: boldShortcut
             active: !!bar.current.bold
             enabled: bar.inlineAllowed && !bar.current.heading
+            reason: bar.unavailableReason(false, true)
             onClicked: bar.editor.toggleFormat("bold", qsTr("bold text"))
         }
         FormatButton {
@@ -199,6 +244,7 @@ Item {
             shortcut: italicShortcut
             active: !!bar.current.italic
             enabled: bar.inlineAllowed
+            reason: bar.unavailableReason(false, false)
             onClicked: bar.editor.toggleFormat("italic", qsTr("italic text"))
         }
         FormatButton {
@@ -209,6 +255,7 @@ Item {
             shortcut: codeShortcut
             active: !!bar.current.code
             enabled: bar.inlineAllowed
+            reason: bar.unavailableReason(false, false)
             onClicked: bar.editor.toggleFormat("code", qsTr("code"))
         }
         FormatButton {
@@ -219,6 +266,7 @@ Item {
             shortcut: linkShortcut
             active: !!bar.current.link
             enabled: bar.inlineAllowed
+            reason: bar.unavailableReason(false, false)
             onClicked: bar.openLinkDialog()
         }
         FormatButton {
@@ -229,6 +277,7 @@ Item {
             shortcut: bulletShortcut
             active: bar.current.list === "bullet" && !bar.current.task
             enabled: bar.blockAllowed && !bar.current.codeBlock
+            reason: bar.unavailableReason(true, false)
             onClicked: bar.editor.toggleList("bullet")
         }
         FormatButton {
@@ -239,6 +288,7 @@ Item {
             shortcut: orderedShortcut
             active: bar.current.list === "ordered"
             enabled: bar.blockAllowed && !bar.current.codeBlock
+            reason: bar.unavailableReason(true, false)
             onClicked: bar.editor.toggleList("ordered")
         }
         FormatButton {
@@ -249,6 +299,7 @@ Item {
             shortcut: taskShortcut
             active: !!bar.current.task
             enabled: bar.blockAllowed && !bar.current.codeBlock
+            reason: bar.unavailableReason(true, false)
             onClicked: bar.editor.toggleList("task")
         }
         FormatButton {
@@ -259,6 +310,7 @@ Item {
             shortcut: codeBlockShortcut
             active: !!bar.current.codeBlock
             enabled: bar.blockAllowed
+            reason: bar.unavailableReason(true, false)
             onClicked: bar.editor.toggleCodeBlock()
         }
         FormatButton {
@@ -404,6 +456,8 @@ Item {
             objectName: "markdownModeButton"
             text: qsTr("Markdown source")
             iconName: "text-markdown"
+            // A labeled toggle: it names the editor's mode, so the row needs no caption.
+            display: bar.modeLabelShown ? C.AbstractButton.TextBesideIcon : C.AbstractButton.IconOnly
             shortcut: modeShortcut
             active: bar.editor.rawMode
             enabled: bar.editor.canToggleMode
@@ -411,6 +465,15 @@ Item {
         }
     }
 
+    // Measures the labeled mode button, so the row can choose the label without a binding loop.
+    C.ToolButton {
+        id: modeProbe
+        visible: false
+        display: C.AbstractButton.TextBesideIcon
+        text: modeButton.text
+        icon.name: modeButton.icon.name
+        font: modeButton.font
+    }
     // Ctrl+1 to Ctrl+6 make headings; Ctrl+0 makes normal text.
     Repeater {
         id: headingShortcuts

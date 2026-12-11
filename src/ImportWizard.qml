@@ -9,6 +9,7 @@ import org.kde.kirigamiaddons.formcard as FormCard
 import com.canpicasoft.faristol.markdown
 import "MarkdownSections.js" as MarkdownSections
 import "NotebookTreeRows.js" as NotebookTreeRows
+import "ReadableColor.js" as ReadableColor
 
 // Imports a Markdown file (JOPL-0138) or a Word document (JOPL-0139) as a new note in three steps:
 // choose the file and confirm its type, choose the notebook, then review the title and a preview.
@@ -309,7 +310,9 @@ C.Dialog {
             K.InlineMessage {
                 objectName: "importPandocHint"
                 Layout.fillWidth: true
-                visible: !wordFile.available
+                // A Markdown file that is ready to import needs no pandoc, so the hint goes. It
+                // stays for a Word document, which needs pandoc.
+                visible: !wordFile.available && !wizard.fileReady
                 type: K.MessageType.Information
                 text: Qt.platform.os === "osx"
                       ? qsTr("To import Word documents, install pandoc with Homebrew: run “brew install pandoc” in Terminal. Then open this dialog again.")
@@ -383,7 +386,7 @@ C.Dialog {
                                 Layout.fillWidth: true
                                 elide: Text.ElideMiddle
                                 textFormat: Text.PlainText
-                                color: K.Theme.disabledTextColor
+                                color: ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
                                 text: wizard.file?.path ?? ""
                                 // The path is shortened in the middle, so hovering shows all of it.
                                 HoverHandler { id: pathHover }
@@ -395,7 +398,7 @@ C.Dialog {
                                 objectName: "importFileSize"
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                color: K.Theme.disabledTextColor
+                                color: ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
                                 text: (wizard.file?.size ?? -1) >= 0 ? Qt.locale().formattedDataSize(wizard.file.size) : ""
                                 visible: !!text
                             }

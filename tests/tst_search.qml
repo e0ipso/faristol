@@ -667,8 +667,10 @@ TestCase {
         tryVerify(() => win.searchPreviewNote?.id === "fenced")
         const preview = sectionStyle(control("searchPreviewScroll"))
         verify(preview.codeX >= preview.accentWidth + K.Units.largeSpacing, "The preview code is inset")
-        verify(!visibleItems(control("searchPreviewScroll"), item => item.text === "Copy code").length,
-               "The preview has no Copy action")
+        // A found command can be copied from the preview, as from the reader.
+        verify(visibleItems(control("searchPreviewScroll"), item => item.text === "Copy code"
+                            && typeof item.clicked === "function").length === 1,
+               "The preview has a Copy action")
 
         keyClick(Qt.Key_Return)
         tryCompare(win, "searchActive", false)
@@ -1363,7 +1365,15 @@ TestCase {
             const position = text.positionAt(mark.x + 1, mark.y + mark.height / 2)
             compare(shown.substr(position, word.length), word, description + ": the mark covers the match")
         }
-        verify(Qt.colorEqual(marks[0].color, marks[0].K.Theme.neutralBackgroundColor), description + ": marks use the theme")
+        const theme = marks[0].K.Theme
+        for (const mark of marks) {
+            const alpha = mark.current ? win.currentMatchAlpha : win.matchAlpha
+            verify(Qt.colorEqual(mark.color, Qt.alpha(theme.highlightColor, alpha)), description + ": marks use the theme highlight")
+            // The marked text keeps the text color, which must stay readable on the mark.
+            const shown = Qt.tint(theme.backgroundColor, mark.color)
+            verify(contrast(theme.textColor, shown) >= 4.5,
+                   description + ": text on the mark has contrast " + contrast(theme.textColor, shown))
+        }
     }
 
     function selectSearchResultById(id) {
@@ -1432,6 +1442,155 @@ TestCase {
                 }
             }
         }
+    }
+
+    // Find in Note: Ctrl+F in the reader marks a term in the open note and steps through it. A
+    // note opened from search starts with the search term; Escape closes the bar, not the note.
+    function test_findInNoteWhileReading() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const filler = "Background prose that does not hold the word.\n\n".repeat(60)
+        const late = sampleNote("late-match", "Long procedure",
+            filler + "```sh\nrun wombat-sync\n```\n\n" + filler + "Finally wombat again, and Wombat.")
+        openWindow({fixtureBooks: books, fixtureNotes: [late].concat(Sample.notes())})
+        startSearch()
+        enterQuery("wombat")
+        selectSearchResultById("late-match")
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === "late-match" && !win.pending)
+        tryVerify(() => win.activeFocusItem?.row?.note?.id === "late-match", 5000, "The opened note's row has the focus")
+
+        keyClick(Qt.Key_F, Qt.ControlModifier)
+        const bar = control("readerFindBar")
+        tryCompare(bar, "visible", true)
+        const field = control("readerFindField")
+        tryCompare(field, "activeFocus", true)
+        compare(field.text, "wombat", "The bar starts with the search term")
+        const status = control("readerFindStatus")
+        tryCompare(status, "text", "1 of 3", 5000)
+        const view = control("readerScroll").contentItem
+        verify(view.contentY > 0, "The reader scrolled to the first match")
+        keyClick(Qt.Key_Return)
+        compare(status.text, "2 of 3")
+        keyClick(Qt.Key_F3)
+        compare(status.text, "3 of 3")
+        keyClick(Qt.Key_Return, Qt.ShiftModifier)
+        compare(status.text, "2 of 3")
+
+        replaceFocusedText(field, "zzqx")
+        tryCompare(status, "text", "No matches")
+
+        keyClick(Qt.Key_Escape)
+        tryCompare(bar, "visible", false)
+        compare(win.current?.id, "late-match", "Escape closes the bar and keeps the note")
+        verify(control("readerScroll").activeFocus, "The reader takes the focus back")
+        compare(matchMarks(control("readerScroll")).length, 0, "No marks without the bar")
+    }
+
+    // Search started inside a notebook can narrow to that notebook and the notebooks below it.
+    // It starts in All notebooks, as Ctrl+K is global. The scope applies before the count and the
+    // pages, and Back to results keeps it.
+    function test_searchScopeNarrowsToTheOpenNotebook() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const extra = [sampleNote("foss-wombat", "FOSS wombat notes", "Body.")]
+        for (let index = 0; index < 60; ++index)
+            extra.push(Object.assign(sampleNote("wide-wombat-" + index, "Wombat sheet " + index, "Body."), {parent_id: "proc"}))
+        openWindow({fixtureBooks: books, fixtureNotes: extra.concat(Sample.notes())})
+        const foss = win.byId.get("foss")
+        verify(foss, "The FOSS notebook")
+        win.openBook(foss)
+        tryVerify(() => win.book?.id === "foss" && !win.pending)
+        startSearch()
+        const scope = control("searchScope")
+        verify(scope.visible, "Search in a notebook offers a scope")
+        compare(scope.currentIndex, 0, "Search starts in All notebooks")
+        enterQuery("wombat")
+        expectCountText("61 results")
+
+        scope.forceActiveFocus()
+        scope.activated(1)
+        verify(win.searchScoped)
+        expectCountText("1 result")
+        compare(win.searchHits.map(hit => hit.id), ["foss-wombat"])
+        tryCompare(control("searchField"), "activeFocus", true)
+
+        // Back to results keeps the scope.
+        tryVerify(() => win.selectedSearchResult?.id === "foss-wombat", 5000, "The scoped result is selected")
+        keyClick(Qt.Key_Return)
+        tryCompare(win, "searchActive", false)
+        tryVerify(() => win.current?.id === "foss-wombat" && !win.pending)
+        mouseClick(control("backToSearchResults"))
+        tryCompare(win, "searchActive", true)
+        verify(win.searchScoped, "Back to results keeps the scope")
+        compare(control("searchScope").currentIndex, 1)
+        expectCountText("1 result")
+
+        scope.activated(0)
+        expectCountText("61 results")
+    }
+
+    // From the library shelf, search has no notebook to narrow to.
+    function test_searchFromTheShelfHasNoScope() {
+        openSample()
+        startSearch()
+        enterQuery("gate")
+        verify(!control("searchScope").visible)
+        verify(control("searchScopeLabel").visible)
+        compare(control("searchScopeLabel").text, "All notebooks")
+    }
+
+    // The status bar names keys that work in search, not F2, which is off there.
+    function test_statusHintFollowsSearch() {
+        openSample()
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => !win.pending && win.canEdit)
+        compare(control("shortcutHint").text, "F2  Edit note")
+        startSearch()
+        compare(control("shortcutHint").text, "Enter  Open · Esc  Close")
+        keyClick(Qt.Key_Escape)
+        tryCompare(win, "searchActive", false)
+        compare(control("shortcutHint").text, "F2  Edit note")
+    }
+
+    // A body-only result opens its preview at the first body match, and the preview header steps
+    // through the matches. The title and notebook show in the header once they scroll away.
+    function test_previewShowsLateBodyMatch() {
+        const books = Sample.books.concat([{id: "foss-procedures", title: "Procedures", parent_id: "foss"}])
+        const filler = "Background prose that does not hold the word.\n\n".repeat(80)
+        const late = sampleNote("late-match", "Long procedure",
+            filler + "```sh\nrun wombat-sync\n```\n\n" + filler + "Finally wombat again.")
+        openWindow({fixtureBooks: books, fixtureNotes: [late].concat(Sample.notes())})
+        startSearch()
+        enterQuery("wombat")
+        selectSearchResultById("late-match")
+        const view = control("searchPreviewScroll").contentItem
+        const status = control("searchPreviewMatches")
+        tryCompare(status, "text", "1 of 2", 5000)
+        verify(view.contentY > 0, "The preview scrolled to the late match")
+        const current = () => matchMarks(control("searchPreviewScroll")).filter(mark => mark.current)
+        compare(current().length, 1, "One match is the current one")
+        let at = current()[0].mapToItem(view.contentItem, 0, 0).y
+        verify(at >= view.contentY && at <= view.contentY + view.height, "The current match is in view")
+        verify(control("searchPreviewHeading").text.startsWith("Long procedure · "),
+               "The header names the note once its title scrolls away: " + control("searchPreviewHeading").text)
+
+        mouseClick(control("nextPreviewMatch"))
+        compare(status.text, "2 of 2")
+        at = current()[0].mapToItem(view.contentItem, 0, 0).y
+        verify(at >= view.contentY && at <= view.contentY + view.height, "The next match is in view")
+        mouseClick(control("nextPreviewMatch"))
+        compare(status.text, "1 of 2", "Next wraps to the first match")
+        mouseClick(control("previousPreviewMatch"))
+        compare(status.text, "2 of 2", "Previous wraps to the last match")
+
+        // A title match opens at the top.
+        control("searchField").forceActiveFocus()
+        enterQuery("qxjzv")
+        tryVerify(() => !win.searchPreviewNote)
+        enterQuery("long procedure")
+        selectSearchResultById("late-match")
+        wait(200)
+        compare(view.contentY, 0, "A title match keeps the preview at its title")
     }
 
     function test_previewMarksMatches() {

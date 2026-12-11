@@ -7,7 +7,7 @@ capture_session() {
     app_pid='' fixture_pid=''
     kwin_x11 --no-kactivities > "$capture_dir/kwin.log" 2>&1 &
     wm_pid=$!
-    # The script finds the Connect Joplin action by its accessible name, not by its position.
+    # The script finds the first-run page's Connect to Joplin service action by its accessible name, not by its position.
     /usr/libexec/at-spi-bus-launcher --launch-immediately > "$capture_dir/at-spi.log" 2>&1 &
     bus_pid=$!
     cleanup_session() {
@@ -152,9 +152,9 @@ capture_session() {
             first_run_label=
         fi
         # Press the action through AT-SPI, so a new toolbar action cannot move the target.
-        if ! atspi press 'Connect Joplin' \
+        if ! atspi press 'Connect to Joplin service' \
             || ! atspi wait-name 'Connect to local Joplin' 10 > /dev/null; then
-            printf 'The connection dialog did not open from the Connect Joplin action.\n' >&2
+            printf 'The connection dialog did not open from the Connect to Joplin service action.\n' >&2
             import -window "$window" "$capture_dir/connection-diagnostic.png"
             return 1
         fi
@@ -180,10 +180,12 @@ capture_session() {
         sleep 0.5
     }
 
-    # Opens Configure Faristol through its toolbar action and captures the FormCard page (JOPL-0168).
+    # Opens Configure Faristol with its shortcut, Ctrl+Shift+comma, and captures the FormCard page (JOPL-0168).
+    # The action is in the application menu, so the toolbar has no button for it.
     capture_configure() {
         local label=$1 state=$2
-        if ! atspi press 'Configure Faristol…' || ! atspi wait-name 'Web Clipper port' 10 > /dev/null; then
+        type_keys 'keydown Control_L' 'keydown Shift_L' 'key comma' 'keyup Shift_L' 'keyup Control_L'
+        if ! atspi wait-name 'Web Clipper port' 10 > /dev/null; then
             printf 'The Configure Faristol dialog did not open.\n' >&2
             import -window "$window" "$capture_dir/$label-diagnostic.png"
             return 1

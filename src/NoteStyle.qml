@@ -1,6 +1,7 @@
 import QtQuick
 import org.kde.kirigami as K
 import com.canpicasoft.faristol.markdown
+import "ReadableColor.js" as ReadableColor
 
 // The values of the one note-content stylesheet (JOPL-0165), from the KDE theme and units. The
 // reader, the search preview and the editor each place one in their view, so the colours follow
@@ -15,7 +16,7 @@ MarkdownStyle {
     linkColor: K.Theme.linkColor
     codeBackground: K.Theme.alternateBackgroundColor
     codeAccentColor: K.Theme.highlightColor
-    codeLabelColor: K.Theme.disabledTextColor
+    codeLabelColor: ReadableColor.secondary(K.Theme.textColor, K.Theme.alternateBackgroundColor)
     // The colour of K.Separator.
     ruleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, K.Theme.frameContrast)
     fixedFont: TextScale.scaled(K.Theme.fixedWidthFont, textScale)
@@ -46,7 +47,7 @@ MarkdownStyle {
     // Video players and attachment cards (JOPL-0129). QML properties, as only the reader draws them.
     readonly property color attachmentBackground: K.Theme.alternateBackgroundColor
     readonly property color attachmentBorder: ruleColor
-    readonly property color attachmentSecondaryText: K.Theme.disabledTextColor
+    readonly property color attachmentSecondaryText: ReadableColor.secondary(K.Theme.textColor, attachmentBackground)
     readonly property real attachmentPadding: K.Units.largeSpacing
     readonly property real attachmentIconSize: K.Units.iconSizes.medium
     readonly property real attachmentRadius: K.Units.cornerRadius

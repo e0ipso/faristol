@@ -179,7 +179,8 @@ TestCase {
 
     function test_connectionErrorIsSpokenOnce() {
         openWindow()
-        clickVisibleText("Connect Joplin")
+        // The first-run page's own action opens the dialog (JOPL-0104).
+        clickVisibleText("Connect to Joplin service")
         let popup = null
         for (let i = 0; i < win.contentData.length; ++i) {
             if (win.contentData[i] instanceof Controls.Dialog && win.contentData[i].title === "Connect to local Joplin")

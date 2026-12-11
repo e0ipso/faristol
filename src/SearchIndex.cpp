@@ -485,7 +485,7 @@ public:
             search = {};
     }
 
-    void search(int channel, int generation, const QString &term, int count)
+    void search(int channel, int generation, const QString &term, int count, const QStringList &scope)
     {
         auto &search = searches[channel];
         search = {};
@@ -498,6 +498,13 @@ public:
         if (query.isObject() && !find(channel, query.property(u"text"_s).toString(), query.property(u"tag"_s).toString())) {
             search = {};
             return;
+        }
+        // The scope applies before paging, so the total and the later pages count only its notes.
+        if (!scope.isEmpty()) {
+            const QSet<QString> notebooks(scope.cbegin(), scope.cend());
+            search.hits.removeIf([&](const Hit &hit) {
+                return !notebooks.contains(parents[hit.position]);
+            });
         }
         page(channel, 0, count);
     }
@@ -985,7 +992,7 @@ void SearchIndex::sendNotes()
     });
 }
 
-int SearchIndex::search(const QString &term, int count, int channel)
+int SearchIndex::search(const QString &term, int count, int channel, const QStringList &scope)
 {
     if (channel < 0 || channel >= ChannelCount)
         return 0;
@@ -999,7 +1006,7 @@ int SearchIndex::search(const QString &term, int count, int channel)
             searchService(channel, generation, term, 0, count);
         return generation;
     }
-    const Search request{channel, generation, term, count};
+    const Search request{channel, generation, term, count, scope};
     if (deferring)
         pending[channel] = request;
     else
@@ -1024,7 +1031,7 @@ void SearchIndex::send(const Search &request)
     if (notesChanged)
         sendNotes();
     QMetaObject::invokeMethod(reader, [reader = reader, request]() {
-        reader->search(request.channel, request.generation, request.term, request.count);
+        reader->search(request.channel, request.generation, request.term, request.count, request.scope);
     });
 }
 

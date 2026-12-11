@@ -77,13 +77,33 @@ TestCase {
         return dialog
     }
 
+    // The application menu (open) and one of its items; a menu item reads as visible only while
+    // its menu is open.
+    function openAppMenu() {
+        const button = findChild(win.contentItem, "appMenuButton")
+        verify(button && button.visible, "The application menu button shows")
+        const menu = findChild(button, "appMenu")
+        verify(waitForPolish(win))
+        mouseClick(button)
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    function appMenuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+
+    // Configure Faristol… is in the application menu, with its shortcut in the label.
     function test_actionUsesConfigureIcon() {
         openWindow()
-        const action = findChild(win.contentItem, "configureAction")
+        const menu = openAppMenu()
+        const action = appMenuItem(menu, "configureAction")
         verify(action.visible)
-        compare(action.text, "Configure Faristol…")
+        const shortcut = windowObject("configureShortcut")
+        compare(action.text, "Configure Faristol… (" + shortcut.nativeText + ")")
         compare(action.icon.name, "configure")
-        compare(action.shortcut, windowObject("configureShortcut"))
+        verify(waitForPolish(win))
         mouseClick(action)
         tryCompare(configureDialog(), "opened", true)
     }
@@ -345,8 +365,10 @@ TestCase {
         verify(host)
         const page = openApiServerPage(host, apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
         const dialog = windowObject("apiServerDialog")
+        verify(!configureDialog().visible, "API Server takes Configure Faristol's place")
         dialog.close()
         tryCompare(dialog, "visible", false)
+        tryCompare(configureDialog(), "opened", true, 5000, "Closing the page returns to Configure Faristol")
         configureDialog().close()
         tryCompare(configureDialog(), "visible", false)
         // Closing Configure Faristol gives the focus back to the shelf in a deferred call. Wait
@@ -396,11 +418,10 @@ TestCase {
     function test_queuedFocusRestoreKeepsTakenFocus() {
         const host = apiFixture.createApiSettingsFixture()
         verify(host)
-        openApiServerPage(host, apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        fixture.setSetting("Connection/syncFolder", apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        openWindow({faristolApiHost: host})
         const dialog = windowObject("apiServerDialog")
-        dialog.close()
-        tryCompare(dialog, "visible", false)
-        const configure = configureDialog()
+        const configure = openWithShortcut()
         const indicator = apiControl(win.contentItem, "mcpServerIndicator")
         // The dialog's own closed handler runs first and queues the restore.
         const takeFocus = () => indicator.forceActiveFocus(Qt.TabFocusReason)
@@ -415,6 +436,36 @@ TestCase {
         verify(indicator.activeFocus, String(win.activeFocusItem))
         keyClick(Qt.Key_Space)
         tryCompare(dialog, "opened", true)
+    }
+
+    // API Server opens in Configure Faristol's place, not over it. Back returns to Configure with
+    // the focus on the API Server button; from the status bar the page has no Back.
+    function test_apiServerReplacesConfigureAndGoesBack() {
+        const host = apiFixture.createApiSettingsFixture()
+        verify(host)
+        fixture.setSetting("Connection/syncFolder", apiLibrary("Notebook", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        openWindow({faristolApiHost: host})
+        const configure = openWithShortcut()
+        pressApiButton(configure.contentItem, "apiServerSettings")
+        const dialog = windowObject("apiServerDialog")
+        tryCompare(dialog, "opened", true)
+        tryCompare(configure, "visible", false)
+        const back = findChild(dialog.header, "apiServerDialogBack")
+        verify(back && back.visible, "The page has a Back action")
+        compare(back.Accessible.name, "Back to Configure Faristol")
+        mouseClick(back)
+        tryCompare(dialog, "visible", false)
+        tryCompare(configure, "opened", true)
+        tryCompare(apiControl(configure.contentItem, "apiServerSettings"), "activeFocus", true)
+        configure.close()
+        tryCompare(configure, "visible", false)
+
+        tryVerify(() => win.contains(findChild(win.contentItem, "shelfList"), win.activeFocusItem))
+        pressApiButton(win.contentItem, "apiServerIndicator")
+        tryCompare(dialog, "opened", true)
+        verify(!findChild(dialog.header, "apiServerDialogBack").visible, "No Back without Configure")
+        dialog.close()
+        tryCompare(dialog, "visible", false)
     }
 
     function test_statusBarHidesServerStateWithoutHost() {
@@ -732,7 +783,16 @@ TestCase {
         const row = name => findVisibleItem(page, item => item.objectName === "apiClientGrant" && item.text.startsWith(name))
         const second = page.clients.find(entry => entry.name === "Agent %2")
         verify(row("First agent"))
-        compare(row("Agent %2").text, "Agent %2 (" + second.id + ")")
+        compare(row("Agent %2").text, "Agent %2", "The client's name comes first, without its ID")
+        const ids = []
+        for (const item of page.children)
+            ids.push(...(function collect(node) {
+                const found = node.objectName === "apiClientId" && node.visible ? [node.text] : []
+                for (const child of node.children)
+                    found.push(...collect(child))
+                return found
+            })(item))
+        verify(ids.includes(second.id), "The client ID shows on its own selectable line")
         compare(row("Agent %2").description, "All notebooks\nRead, Write notes")
 
         const revoke = findVisibleItem(page, item => item.objectName === "apiRevokeClient"

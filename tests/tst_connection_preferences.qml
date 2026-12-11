@@ -162,7 +162,8 @@ TestCase {
 
     // Opens the connect dialog and returns the port it offers.
     function offeredPort() {
-        clickVisibleText(win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
+        clickVisibleText(win.firstRun ? "Connect to Joplin service"
+                         : win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
         tryCompare(connectionDialog(), "opened", true)
         verify(portField())
         return portField().value

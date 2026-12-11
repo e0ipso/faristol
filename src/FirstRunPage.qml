@@ -12,9 +12,6 @@ C.ScrollView {
     required property string problem
     // While a library opens or a connection runs, the actions wait.
     property bool busy: false
-    // The font of secondary text. Main gives the small font at the chosen text size (issue #71). The
-    // page is part of the window, so it also follows the size that startup reads from the settings.
-    property font smallFont: K.Theme.smallFont
     signal chooseFolder()
     signal startLibrary()
     signal connectService()
@@ -86,75 +83,125 @@ C.ScrollView {
                 Accessible.name: text
                 Announcer { target: problemMessage }
             }
-            // The actions sit in one row while they fit and stack when the page is narrow or the
-            // font is large.
+            // One primary action, the usual way in: the Joplin sync folder.
+            C.Button {
+                id: chooseAction
+                objectName: "chooseSyncFolder"
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: column.width
+                highlighted: true
+                text: qsTr("Choose sync folder…")
+                icon.name: "folder-open"
+                enabled: !page.busy
+                Accessible.description: page.helpText
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+                onClicked: page.chooseFolder()
+            }
+            C.Label {
+                objectName: "firstRunOtherWays"
+                Layout.topMargin: K.Units.largeSpacing
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Other ways to start")
+                font.bold: true
+                textFormat: Text.PlainText
+                Accessible.role: Accessible.Heading
+                Accessible.name: text
+            }
+            // The other actions, each with one visible line that says what it does. A button and its
+            // line sit side by side while they fit, and stack when the page is narrow or the font
+            // is large.
             GridLayout {
                 id: actions
-                readonly property real rowWidth: chooseAction.implicitWidth + startAction.implicitWidth + connectAction.implicitWidth + 2 * columnSpacing
-                Layout.alignment: Qt.AlignHCenter
-                columns: rowWidth <= column.width ? 3 : 1
+                readonly property real buttonWidth: Math.max(startAction.implicitWidth, connectAction.implicitWidth,
+                                                             scratchAction.implicitWidth)
+                readonly property real rowWidth: buttonWidth + columnSpacing + 12 * K.Units.gridUnit
+                Layout.fillWidth: true
+                columns: rowWidth <= column.width ? 2 : 1
                 columnSpacing: K.Units.largeSpacing
-                rowSpacing: K.Units.largeSpacing
-                C.Button {
-                    id: chooseAction
-                    Layout.fillWidth: actions.columns === 1
-                    objectName: "chooseSyncFolder"
-                    text: qsTr("Choose sync folder…")
-                    icon.name: "folder-open"
-                    enabled: !page.busy
-                    Accessible.description: page.helpText
-                    Keys.onReturnPressed: clicked()
-                    Keys.onEnterPressed: clicked()
-                    onClicked: page.chooseFolder()
-                }
+                rowSpacing: actions.columns === 1 ? K.Units.smallSpacing : K.Units.largeSpacing
                 C.Button {
                     id: startAction
                     objectName: "startNewLibrary"
                     Layout.fillWidth: actions.columns === 1
+                    Layout.preferredWidth: actions.columns === 1 ? -1 : actions.buttonWidth
                     text: qsTr("Start a new library…")
                     icon.name: "folder-new"
                     enabled: !page.busy
-                    Accessible.description: qsTr("Choose an empty folder. Faristol makes it a Joplin sync folder and opens it.")
+                    Accessible.description: startHelp.text
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     onClicked: page.startLibrary()
+                }
+                C.Label {
+                    id: startHelp
+                    objectName: "startNewLibraryHelp"
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: actions.columns === 1 ? K.Units.largeSpacing : 0
+                    text: qsTr("Choose an empty folder. Faristol makes it a Joplin sync folder and opens it.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    Accessible.ignored: true
                 }
                 C.Button {
                     id: connectAction
                     objectName: "connectServiceAction"
                     Layout.fillWidth: actions.columns === 1
+                    Layout.preferredWidth: actions.columns === 1 ? -1 : actions.buttonWidth
                     text: qsTr("Connect to Joplin service")
                     icon.name: "network-server"
                     enabled: !page.busy
+                    Accessible.description: connectHelp.text
                     Keys.onReturnPressed: clicked()
                     Keys.onEnterPressed: clicked()
                     onClicked: page.connectService()
                 }
-            }
-            C.Button {
-                objectName: "firstRunScratchpad"
-                Layout.alignment: Qt.AlignHCenter
-                text: qsTr("Open Scratchpad")
-                icon.name: "document-new"
-                enabled: !page.busy
-                Accessible.name: text
-                Accessible.description: qsTr("Local drafts")
-                Keys.onReturnPressed: clicked()
-                Keys.onEnterPressed: clicked()
-                onClicked: page.openScratchpad()
+                C.Label {
+                    id: connectHelp
+                    objectName: "connectServiceHelp"
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: actions.columns === 1 ? K.Units.largeSpacing : 0
+                    text: qsTr("Read the notes of a running Joplin Desktop through its Web Clipper service.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    Accessible.ignored: true
+                }
+                C.Button {
+                    id: scratchAction
+                    objectName: "firstRunScratchpad"
+                    Layout.fillWidth: actions.columns === 1
+                    Layout.preferredWidth: actions.columns === 1 ? -1 : actions.buttonWidth
+                    text: qsTr("Open Scratchpad")
+                    icon.name: "document-new"
+                    enabled: !page.busy
+                    Accessible.name: text
+                    Accessible.description: qsTr("Local drafts")
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    onClicked: page.openScratchpad()
+                }
+                C.Label {
+                    objectName: "firstRunScratchpadHelp"
+                    Layout.fillWidth: true
+                    text: qsTr("Write local drafts without a library.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    Accessible.ignored: true
+                }
             }
             // The help text takes keyboard focus, so it can be reached and read without a mouse.
             C.Label {
                 id: help
                 objectName: "firstRunHelp"
+                Layout.topMargin: K.Units.largeSpacing
                 text: page.helpText
                 textFormat: Text.PlainText
                 activeFocusOnTab: true
                 wrapMode: Text.Wrap
                 horizontalAlignment: Text.AlignHCenter
-                // Secondary text in the theme's small font, as in Main's footer.
-                font: page.smallFont
-                color: K.Theme.disabledTextColor
+                // The setup steps are instructions, so they use the body font and text color.
+                color: K.Theme.textColor
                 Layout.fillWidth: true
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text

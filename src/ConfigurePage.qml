@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import org.kde.kirigami as K
 import org.kde.kirigamiaddons.formcard as FormCard
 import "NotebookArtwork.js" as NotebookArtwork
+import "ReadableColor.js" as ReadableColor
 
 // The Configure Faristol page (JOPL-0065), as FormCard groups (JOPL-0168). It shows Faristol's own
 // preferences and reports changes through signals, so Main stores them at once.
@@ -88,7 +89,7 @@ K.Page {
                     text: setting.description
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    color: K.Theme.disabledTextColor
+                    color: ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
                     Accessible.ignored: true
                 }
             }

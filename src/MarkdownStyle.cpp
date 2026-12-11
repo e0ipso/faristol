@@ -205,6 +205,8 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
     QList<std::tuple<QTextTable *, int, int, QTextTableCellFormat>> cellChanges;
     QSet<QTextTable *> tables;
     const QStringList fixedFamilies = m_fixedFont.families().isEmpty() ? QStringList{m_fixedFont.family()} : m_fixedFont.families();
+    // The generic family that note titles use (Main.qml), so H1 and H2 share their voice.
+    const QStringList displayFamilies{QStringLiteral("serif")};
 
     QTextBlock first = document->begin();
     QTextBlock stop;
@@ -295,8 +297,17 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
             QTextCharFormat wanted;
             bool dropPixelSize = false;
             const bool fixed = code || source || chars.fontFixedPitch() || chars.boolProperty(MarkdownWriter::RawTextProperty);
-            if (fixed && chars.fontFamilies().toStringList() != fixedFamilies)
+            const QStringList families = chars.fontFamilies().toStringList();
+            if (fixed && families != fixedFamilies)
                 wanted.setFontFamilies(fixedFamilies);
+            // Headings 1 and 2 use the serif display face of note titles and covers; smaller
+            // headings and body text keep the desktop font. A block that stops being one of
+            // those headings drops the serif face.
+            const int level = current.headingLevel();
+            const bool display = !fixed && !table && (level == 1 || level == 2);
+            if (display && families != displayFamilies)
+                wanted.setFontFamilies(displayFamilies);
+            const bool dropFamilies = !display && !fixed && families == displayFamilies;
             // Code blocks show at the fixed font's size; inline code keeps the size of its text.
             if (code && !table) {
                 if (m_fixedFont.pointSizeF() > 0) {
@@ -311,9 +322,12 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
             }
             if (chars.isAnchor() && !chars.anchorHref().isEmpty() && chars.foreground() != QBrush(m_linkColor))
                 wanted.setForeground(m_linkColor);
-            if (dropPixelSize) {
+            if (dropPixelSize || dropFamilies) {
                 QTextCharFormat replaced = chars;
-                replaced.clearProperty(QTextFormat::FontPixelSize);
+                if (dropPixelSize)
+                    replaced.clearProperty(QTextFormat::FontPixelSize);
+                if (dropFamilies)
+                    replaced.clearProperty(QTextFormat::FontFamilies);
                 replaced.merge(wanted);
                 charChanges.append({fragment.position(), fragment.position() + fragment.length(), replaced, true});
             } else if (!wanted.properties().isEmpty()) {

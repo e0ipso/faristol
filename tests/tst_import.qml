@@ -827,6 +827,7 @@ TestCase {
         win.importWizard.chooseFile(fileUrl(fixture.wordFolder + "/report.docx"))
         verify(!win.importWizard.wordFile.converting)
         verify(!win.importWizard.fileReady)
+        verify(hint.visible, "A Word document without pandoc keeps the hint")
         compare(wizardControl("importFileProblem").text, "Faristol needs pandoc to import Word documents. Install pandoc, then choose the file again.")
         verify(!wizardControl("importNext").enabled)
         win.importWizard.next()
@@ -835,6 +836,20 @@ TestCase {
         tryCompare(win.importWizard, "visible", false)
         compare(JSON.stringify(win.notes.rows()), before)
         compare(win.current, null)
+    }
+
+    // A chosen Markdown file needs no pandoc, so the install hint goes away.
+    function test_markdownFileHidesThePandocHint() {
+        fixture.usePandoc(false)
+        openSample()
+        openWizardWithKeyboard()
+        const hint = wizardControl("importPandocHint")
+        verify(hint.visible)
+        win.importWizard.chooseFile(importFile("Plain.md", "# Plain\n\nText."))
+        tryVerify(() => win.importWizard.fileReady)
+        verify(!hint.visible, "No pandoc hint for a Markdown file")
+        clickWizard("importCancel")
+        tryCompare(win.importWizard, "visible", false)
     }
 
     function test_reportsConversionErrorsAndTimeouts() {
@@ -881,14 +896,33 @@ TestCase {
         compare(JSON.stringify(win.notes.rows()), before)
     }
 
+    // The application menu (open) and one of its items; a menu item reads as visible only while
+    // its menu is open.
+    function openAppMenu() {
+        const button = findChild(win.contentItem, "appMenuButton")
+        verify(button && button.visible, "The application menu button shows")
+        const menu = findChild(button, "appMenu")
+        verify(waitForPolish(win))
+        mouseClick(button)
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    function appMenuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+
+    // Import… is in the application menu, with its shortcut in the label.
     function test_toolbarActionAndShortcut() {
         openSample()
-        const action = control("importAction")
+        const menu = openAppMenu()
+        const action = appMenuItem(menu, "importAction")
         verify(action.visible)
         verify(action.enabled)
         const shortcut = windowObject("importShortcut")
         compare(shortcut.sequence, "Ctrl+I")
-        compare(action.shortcut, shortcut)
+        compare(action.text, "Import… (" + shortcut.nativeText + ")")
         verify(waitForPolish(win))
         mouseClick(action)
         tryCompare(win.importWizard, "opened", true)

@@ -105,7 +105,9 @@ public:
 
     // Starts a search for `term` on `channel` and returns its generation. A newer search on the
     // same channel makes the older ones stop. resultsReady brings the first `count` results.
-    Q_INVOKABLE int search(const QString &term, int count, int channel = Workspace);
+    // A non-empty `scope` keeps only the notes in those notebooks, before the results are ranked,
+    // counted and paged. A remote search ignores it: the service searches the whole library.
+    Q_INVOKABLE int search(const QString &term, int count, int channel = Workspace, const QStringList &scope = {});
     // Formats an excerpt for an already-authorized literal body match.
     QString bodyMatchExcerpt(const QString &term, const QString &body, int markup);
     // Asks for `count` more results of the search `generation`, from `offset`.
@@ -154,6 +156,7 @@ private:
         int generation;
         QString term;
         int count;
+        QStringList scope;
     };
     // While an index opens, a search waits for it up to openWaitLimit ms; after that, or when it
     // cannot open, the search finds titles only. Only the newest waiting search runs.
