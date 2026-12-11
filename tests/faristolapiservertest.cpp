@@ -372,6 +372,8 @@ private Q_SLOTS:
     void ipv6LoopbackMcpResource();
     void guardedMcpReadTools_data();
     void guardedMcpReadTools();
+    void mcpAttachmentTools_data();
+    void mcpAttachmentTools();
     void transferTickets();
 };
 
@@ -1344,7 +1346,7 @@ void FaristolApiServerTest::mcpStreamableHttp()
         const auto list = post(modified, mcpRequestBody(u"tools/list"_s, mcpProtocol, 4));
         QCOMPARE(list.status, 200);
         QCOMPARE(list.body.value(u"id"_s).toInt(), 4);
-        QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 5);
+        QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 7);
         const auto name = u"Résumé"_s;
         const auto call = mcpRequestBody(u"tools/call"_s, mcpProtocol, 5, true, {{u"name"_s, name}});
         modified.replaceOrAppend("Mcp-Method", "tools/call");
@@ -1518,8 +1520,8 @@ void FaristolApiServerTest::mcpOAuthAuthorization()
         const auto list = requestMcp(connection, u"tools/list"_s, bearer(token).value(Header::Authorization).toByteArray());
         return list.status == 200 ? list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size() : -1;
     };
-    QCOMPARE(toolCount(writerToken), 13);
-    QCOMPARE(toolCount(widenedToken), 5);
+    QCOMPARE(toolCount(writerToken), 17);
+    QCOMPARE(toolCount(widenedToken), 7);
 
     source.open(root.filePath(u"other"_s), false);
     QTRY_VERIFY(library.apiMetadataReady() && library.activeSource()->mutationIdentity() != identity);
@@ -2020,7 +2022,7 @@ void FaristolApiServerTest::registeredMcpAuthorizationCode()
     QCOMPARE(token.body.value(u"refresh_token"_s).toString().size(), 64);
     QCOMPARE(token.cacheControl, QByteArray("no-store"));
     const auto list = requestMcp(connection, u"tools/list"_s, bearer(token).value(Header::Authorization).toByteArray());
-    QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 13);
+    QCOMPARE(list.body.value(u"result"_s).toObject().value(u"tools"_s).toArray().size(), 17);
     QCOMPARE(exchange(client, code, basicCredentials(writerId, writerSecret)).body.value(u"error"_s).toString(), u"invalid_grant"_s);
 
     credentialTime += std::chrono::seconds(60);
@@ -2374,7 +2376,7 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     QVERIFY(rotated.body.value(u"refresh_token"_s) != token.body.value(u"refresh_token"_s));
     QCOMPARE(tools(token), -401);
     const auto notesTools = tools(rotated);
-    QVERIFY(notesTools > 5);
+    QVERIFY(notesTools > 7);
     // A refresh never gets more than the approval. A refused scope consumes nothing.
     for (const auto &widened : {u"library:read notes:write notebooks:write"_s, u"library:read notebooks:write"_s}) {
         QCOMPARE(oauthError(client.refresh(connection, rotated, writerBasic, {{u"scope"_s, widened}})), u"400 invalid_scope"_s);
@@ -2382,7 +2384,7 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     // Unlike authorize, an explicit scope gets exactly that subset: library:read alone is read-only.
     const auto readOnly = client.refresh(connection, rotated, writerBasic, {{u"scope"_s, u"library:read"_s}});
     QCOMPARE(scopeOf(readOnly), u"library:read"_s);
-    QCOMPARE(tools(readOnly), 5);
+    QCOMPARE(tools(readOnly), 7);
     // Another client, a wrong secret or another audience is refused without ending the family.
     QCOMPARE(oauthError(client.refresh(connection, readOnly, otherBasic)), u"400 invalid_grant"_s);
     QCOMPARE(oauthError(client.refresh(connection, readOnly, basicCredentials(writerId, QByteArray(64, 'f')))), u"401 invalid_client"_s);
@@ -2403,14 +2405,14 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     const auto full = signIn(client, writerBasic);
     QCOMPARE(scopeOf(full), u"library:read notes:write notebooks:write"_s);
     QVERIFY2(credentials.setGrant(writerId, FaristolClientCredentials::Grant{identity, notebookId}, error), qPrintable(error));
-    QCOMPARE(tools(full), 5);
+    QCOMPARE(tools(full), 7);
     const auto narrowed = client.refresh(connection, full, writerBasic);
     QCOMPARE(scopeOf(narrowed), u"library:read"_s);
-    QCOMPARE(tools(narrowed), 5);
+    QCOMPARE(tools(narrowed), 7);
     QVERIFY2(credentials.setGrant(writerId, writerGrant, error), qPrintable(error));
     const auto widenedAgain = client.refresh(connection, narrowed, writerBasic);
     QCOMPARE(scopeOf(widenedAgain), u"library:read notes:write notebooks:write"_s);
-    QCOMPARE(tools(widenedAgain), 13);
+    QCOMPARE(tools(widenedAgain), 17);
     // A refresh can ask for less than the approval.
     const auto fewer = client.refresh(connection, widenedAgain, writerBasic, {{u"scope"_s, u"library:read notes:write"_s}});
     QCOMPARE(scopeOf(fewer), u"library:read notes:write"_s);
@@ -2497,7 +2499,7 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     QCOMPARE(lasting.status, 200);
     QCOMPARE(lasting.body.value(u"expires_in"_s).toInt(), 300);
     credentialTime += 5min - 1s;
-    QCOMPARE(tools(lasting), 13);
+    QCOMPARE(tools(lasting), 17);
     credentialTime += 1s;
     QCOMPARE(tools(lasting), -401);
     QCOMPARE(oauthError(client.refresh(connection, lasting, writerBasic)), u"400 invalid_grant"_s);
@@ -2516,7 +2518,7 @@ void FaristolApiServerTest::mcpRefreshRegisteredClient()
     credentialTime += 60s;
     const auto beforeStop = signIn(client, writerBasic);
     QCOMPARE(beforeStop.status, 200);
-    QCOMPARE(tools(beforeStop), 13);
+    QCOMPARE(tools(beforeStop), 17);
     listener.stop();
     error = listener.start(library, credentials, {QHostAddress::LocalHost, quint16(origin.port())}, paths);
     QVERIFY2(error.isEmpty(), qPrintable(error));
@@ -2705,13 +2707,19 @@ void FaristolApiServerTest::guardedMcpReadTools()
     QCOMPARE(discovery.status, 200);
     QVERIFY(discovery.body.value(u"result"_s).toObject().value(u"capabilities"_s).toObject().contains(u"tools"_s));
 
-    const QSet<QString> readTools{u"list_notebooks"_s, u"list_notebook_contents"_s, u"read_note"_s, u"read_notebook"_s, u"search_library"_s};
-    const QSet<QString> noteTools{u"create_note"_s, u"update_note"_s, u"move_note"_s, u"trash_note"_s};
+    const QSet<QString> readTools{u"list_notebooks"_s,
+                                  u"list_notebook_contents"_s,
+                                  u"read_note"_s,
+                                  u"read_notebook"_s,
+                                  u"search_library"_s,
+                                  u"list_attachments"_s,
+                                  u"read_attachment"_s};
+    const QSet<QString> noteTools{u"create_note"_s, u"update_note"_s, u"move_note"_s, u"trash_note"_s, u"create_attachment_upload"_s, u"unlink_attachment"_s};
     const QSet<QString> notebookTools{u"create_notebook"_s, u"rename_notebook"_s, u"move_notebook"_s, u"trash_notebook"_s};
-    for (const auto &[authorization, expected, size] : {std::tuple{firstClient, readTools, 5},
-                                                        std::tuple{QByteArray("Bearer mcp-fixture-notes"), readTools + noteTools, 9},
-                                                        std::tuple{QByteArray("Bearer mcp-fixture-notebooks"), readTools + notebookTools, 9},
-                                                        std::tuple{QByteArray("Bearer mcp-fixture-writer"), readTools + noteTools + notebookTools, 13}}) {
+    for (const auto &[authorization, expected, size] : {std::tuple{firstClient, readTools, 7},
+                                                        std::tuple{QByteArray("Bearer mcp-fixture-notes"), readTools + noteTools, 13},
+                                                        std::tuple{QByteArray("Bearer mcp-fixture-notebooks"), readTools + notebookTools, 11},
+                                                        std::tuple{QByteArray("Bearer mcp-fixture-writer"), readTools + noteTools + notebookTools, 17}}) {
         const auto list = rpc(u"tools/list"_s, {}, authorization);
         QCOMPARE(list.status, 200);
         QSet<QString> toolNames;
@@ -2929,6 +2937,270 @@ void FaristolApiServerTest::guardedMcpReadTools()
     QVERIFY(recorded(Mutation::Operation::TrashNote, newNoteId, Mutation::Outcome::Succeeded));
     QVERIFY(recorded(Mutation::Operation::CreateNotebook, newNotebookId, Mutation::Outcome::Succeeded));
     QVERIFY(recorded(Mutation::Operation::TrashNotebook, newNotebookId, remote ? Mutation::Outcome::Denied : Mutation::Outcome::Succeeded));
+}
+
+void FaristolApiServerTest::mcpAttachmentTools_data()
+{
+    QTest::addColumn<bool>("remote");
+    QTest::newRow("sync folder") << false;
+    QTest::newRow("Web Clipper") << true;
+}
+
+// The MCP attachment tools use the REST attachment cores. An unlink removes the links of one note only and
+// keeps the resource.
+void FaristolApiServerTest::mcpAttachmentTools()
+{
+    QFETCH(bool, remote);
+    const auto &grantRoot = FaristolTest::ClipperFixture::folderId;
+    const auto itemKey = u"id"_s;
+    const auto parentKey = u"parent_id"_s;
+    const auto titleKey = u"title"_s;
+    const auto bodyKey = u"body"_s;
+    const auto noteKey = u"noteId"_s;
+    const auto resourceKey = u"resourceId"_s;
+    const auto revisionKey = u"revision"_s;
+    const auto outside = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto firstNote = u"11111111111111111111111111111111"_s;
+    const auto peerNote = u"22222222222222222222222222222222"_s;
+    const auto hiddenNote = u"33333333333333333333333333333333"_s;
+    const auto report = u"0123456789abcdef0123456789abcdef"_s;
+    const auto photo = u"fedcba9876543210fedcba9876543210"_s;
+    const QByteArray reportBytes("Faristol\nreport\0bytes\r\n", 23);
+    const QByteArray photoBytes = QByteArray::fromHex("89504e470d0a1a0a") + "fixture";
+    const auto link = [](const QString &title, const QString &id) {
+        return u"[%1](:/%2)"_s.arg(title, id);
+    };
+    const QString photoLink = u"!"_s + link(u"photo.png"_s, photo);
+    const QString firstBody = u"Field notes\n\n"_s + link(u"report.txt"_s, report) + u"\n\n"_s + photoLink;
+    const auto sharedBody = link(u"report.txt"_s, report);
+
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    QVERIFY(root.mkpath(u"library/.resource"_s));
+    const QDir files(root.filePath(u"library"_s));
+    Api api;
+    SyncFolderSource sync;
+    FaristolTest::ClipperFixture clipper;
+    LibrarySource &source = remote ? static_cast<LibrarySource &>(api) : static_cast<LibrarySource &>(sync);
+    LibraryOperations library(source, root.filePath(u"search"_s), u"mcp-attachments-fixture"_s, remote ? &api : nullptr);
+    const QByteArray reader("Bearer mcp-reader");
+    const QByteArray writer("Bearer mcp-writer");
+    // The write core accepts only 32-character hex client IDs.
+    const QString writerId(32, u'f');
+    QList<FaristolApiMutation> mutations;
+    FaristolHttpsListener listener(
+        [&mutations](const FaristolApiMutation &mutation) {
+            mutations.append(mutation);
+        },
+        [&](const QHttpHeaders &headers) -> std::optional<FaristolClientCredentials::Client> {
+            const auto token = headers.value(QHttpHeaders::WellKnownHeader::Authorization);
+            if (token != reader && token != writer)
+                return std::nullopt;
+            const bool writes = token == writer;
+            return FaristolClientCredentials::Client{writes ? writerId : QString(32, u'e'),
+                                                     FaristolClientCredentials::Grant{source.mutationIdentity(), grantRoot, writes, false}};
+        });
+    FaristolServer server(library, listener, {}, statePaths(root));
+    if (remote)
+        QVERIFY(clipper.start(server.clientCredentials()));
+    else
+        QVERIFY(writeFixtureFile(files.filePath(u"info.json"_s), R"({"version":3})"));
+    for (const auto &[id, title] : {std::pair{grantRoot, u"Granted notebook"_s}, std::pair{outside, u"Outside notebook"_s}}) {
+        if (remote)
+            clipper.seedItem(u"folders"_s, id, {{parentKey, QString()}, {titleKey, title}});
+        else
+            QVERIFY(writeFixtureFile(files.filePath(id + u".md"_s), u"%1\n\nid: %2\nparent_id: \ntype_: 2"_s.arg(title, id).toUtf8()));
+    }
+    for (const auto &[id, parent, title, body] : {std::tuple{firstNote, grantRoot, u"Field report"_s, firstBody},
+                                                  std::tuple{peerNote, grantRoot, u"Peer report"_s, sharedBody},
+                                                  std::tuple{hiddenNote, outside, u"Hidden report"_s, sharedBody}}) {
+        if (remote)
+            clipper.seedItem(u"notes"_s, id, {{parentKey, parent}, {titleKey, title}, {bodyKey, body}});
+        else
+            QVERIFY(writeFixtureFile(
+                files.filePath(id + u".md"_s),
+                u"%1\n\n%2\n\nid: %3\nparent_id: %4\nupdated_time: 2023-11-14T22:13:20.000Z\nmarkup_language: 1\nencryption_applied: 0\ntype_: 1"_s
+                    .arg(title, body, id, parent)
+                    .toUtf8()));
+    }
+    for (const auto &[id, title, mime, bytes] :
+         {std::tuple{report, u"report.txt"_s, u"text/plain"_s, reportBytes}, std::tuple{photo, u"photo.png"_s, u"image/png"_s, photoBytes}}) {
+        if (remote) {
+            clipper.seedItem(u"resources"_s, id, {{titleKey, title}, {u"mime"_s, mime}, {u"size"_s, qint64(bytes.size())}});
+            clipper.blobs.insert(id, bytes);
+        } else {
+            QVERIFY(writeFixtureFile(files.filePath(id + u".md"_s),
+                                     u"%1\n\nid: %2\nmime: %3\nfile_extension: %4\ntype_: 4"_s.arg(title, id, mime, QFileInfo(title).suffix()).toUtf8()));
+            QVERIFY(writeFixtureFile(files.filePath(u".resource/"_s + id), bytes));
+        }
+    }
+    if (remote)
+        api.connectLibrary(u"loopback-https-fixture"_s, clipper.port());
+    else
+        sync.open(files.path(), true);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto startup = server.start();
+    QVERIFY2(startup.isEmpty(), qPrintable(startup));
+    const auto connection = listener.connectionSettings();
+
+    const auto structured = [](const HttpsResponse &response) {
+        return response.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject();
+    };
+    // The text of a tool error, or an empty string for any other response.
+    const auto errorText = [](const HttpsResponse &response) {
+        const auto result = response.body.value(u"result"_s).toObject();
+        if (response.status != 200 || !result.value(u"isError"_s).toBool() || result.contains(u"structuredContent"_s))
+            return QString();
+        return result.value(u"content"_s).toArray().at(0).toObject().value(u"text"_s).toString();
+    };
+    const auto call = [&](const QString &name, const QJsonObject &args, const QByteArray &authorization) {
+        const QJsonObject params{{u"name"_s, name}, {u"arguments"_s, args}};
+        // The MCP budgets admit a few calls each second. Retry a refused call, as a client would.
+        auto response = requestMcp(connection, u"tools/call"_s, authorization, params);
+        for (int attempt = 0; attempt < 30 && errorText(response) == u"The library is busy. Retry shortly."_s; ++attempt) {
+            QTest::qWait(100);
+            response = requestMcp(connection, u"tools/call"_s, authorization, params);
+        }
+        return response;
+    };
+    const auto toolNames = [&](const QByteArray &authorization) {
+        QSet<QString> names;
+        for (const auto value : requestMcp(connection, u"tools/list"_s, authorization).body.value(u"result"_s).toObject().value(u"tools"_s).toArray())
+            names.insert(value.toObject().value(u"name"_s).toString());
+        return names;
+    };
+    const auto ids = [&itemKey](const QJsonObject &page) {
+        QSet<QString> found;
+        for (const auto value : page.value(u"items"_s).toArray())
+            found.insert(value.toObject().value(itemKey).toString());
+        return found;
+    };
+    const auto insufficient = u"insufficient_scope: The token does not grant this tool."_s;
+    const auto notFound = u"not_found: The item is unavailable."_s;
+    const auto invalid = u"The tool arguments are invalid."_s;
+
+    // The write tools need notes:write.
+    const QSet<QString> readTools{u"list_attachments"_s, u"read_attachment"_s};
+    const QSet<QString> writeTools{u"create_attachment_upload"_s, u"unlink_attachment"_s};
+    QVERIFY(toolNames(reader).contains(readTools));
+    QVERIFY(!toolNames(reader).intersects(writeTools));
+    QVERIFY(toolNames(writer).contains(readTools + writeTools));
+
+    // list_attachments pages through the resources that the note links, with a cursor for that note only.
+    const auto listed = structured(call(u"list_attachments"_s, {{noteKey, firstNote}}, reader));
+    QCOMPARE(ids(listed), (QSet<QString>{report, photo}));
+    QVERIFY(listed.value(u"nextCursor"_s).isNull());
+    const auto records = listed.value(u"items"_s).toArray();
+    const auto reportRecord = std::find_if(records.cbegin(), records.cend(), [&](const QJsonValue &value) {
+        return value.toObject().value(itemKey).toString() == report;
+    });
+    QVERIFY(reportRecord != records.cend());
+    QCOMPARE(reportRecord->toObject(),
+             (QJsonObject{{itemKey, report},
+                          {titleKey, u"report.txt"_s},
+                          {u"mediaType"_s, u"text/plain"_s},
+                          {u"sizeBytes"_s, qint64(reportBytes.size())},
+                          {u"downloadPath"_s, QString(u"/v1/notes/"_s + firstNote + u"/attachments/"_s + report)}}));
+    QJsonObject pageArgs{{noteKey, firstNote}, {u"limit"_s, 1}};
+    const auto firstPage = structured(call(u"list_attachments"_s, pageArgs, reader));
+    QCOMPARE(firstPage.value(u"items"_s).toArray().size(), 1);
+    pageArgs.insert(u"cursor"_s, firstPage.value(u"nextCursor"_s));
+    const auto lastPage = structured(call(u"list_attachments"_s, pageArgs, reader));
+    QCOMPARE(ids(firstPage) + ids(lastPage), (QSet<QString>{report, photo}));
+    QVERIFY(lastPage.value(u"nextCursor"_s).isNull());
+    pageArgs.insert(noteKey, peerNote);
+    QCOMPARE(errorText(call(u"list_attachments"_s, pageArgs, reader)), u"invalid_cursor: Start again from the first page."_s);
+    QCOMPARE(errorText(call(u"list_attachments"_s, {{noteKey, hiddenNote}}, reader)), notFound);
+    QCOMPARE(errorText(call(u"list_attachments"_s, {{noteKey, firstNote}, {resourceKey, report}}, reader)), invalid);
+
+    // unlink_attachment refuses a missing scope, a stale revision, a note outside the grant and a resource that
+    // the note does not link, with the REST codes.
+    const auto readNote = [&](const QString &id) {
+        return structured(call(u"read_note"_s, {{noteKey, id}}, writer));
+    };
+    const auto revision = readNote(firstNote).value(revisionKey).toString();
+    const auto peerRevision = readNote(peerNote).value(revisionKey).toString();
+    QVERIFY(!revision.isEmpty() && !peerRevision.isEmpty());
+    const auto unlink = [&](const QString &note, const QString &noteRevision, const QString &resource, const QByteArray &authorization) {
+        return call(u"unlink_attachment"_s, {{noteKey, note}, {revisionKey, noteRevision}, {resourceKey, resource}}, authorization);
+    };
+    QCOMPARE(errorText(unlink(firstNote, revision, report, reader)), insufficient);
+    QCOMPARE(errorText(unlink(firstNote, u"\"stale\""_s, report, writer)), u"stale_revision: Read the note again before making changes."_s);
+    QCOMPARE(errorText(unlink(hiddenNote, revision, report, writer)), notFound);
+    QCOMPARE(errorText(unlink(peerNote, peerRevision, photo, writer)), notFound);
+    QCOMPARE(errorText(unlink(firstNote, revision, u"not-a-resource"_s, writer)), invalid);
+    QCOMPARE(readNote(firstNote).value(revisionKey).toString(), revision);
+
+    // An unlink saves the note with the link text and a new revision. The same key replays the saved result.
+    const QJsonObject unlinkArgs{{noteKey, firstNote}, {revisionKey, revision}, {resourceKey, report}, {u"idempotencyKey"_s, u"unlink-report"_s}};
+    const auto saved = structured(call(u"unlink_attachment"_s, unlinkArgs, writer));
+    const auto savedKeys = saved.keys();
+    QCOMPARE(QSet<QString>(savedKeys.cbegin(), savedKeys.cend()),
+             (QSet<QString>{u"kind"_s, itemKey, titleKey, u"notebookId"_s, u"notebookPath"_s, u"updatedAt"_s, bodyKey, revisionKey}));
+    QCOMPARE(saved.value(itemKey).toString(), firstNote);
+    QCOMPARE(saved.value(u"notebookId"_s).toString(), grantRoot);
+    QCOMPARE(saved.value(bodyKey).toString(), u"Field notes\n\nreport.txt\n\n"_s + photoLink);
+    const auto newRevision = saved.value(revisionKey).toString();
+    QVERIFY(!newRevision.isEmpty() && newRevision != revision);
+    QCOMPARE(readNote(firstNote).value(revisionKey).toString(), newRevision);
+    QCOMPARE(structured(call(u"unlink_attachment"_s, unlinkArgs, writer)).value(revisionKey).toString(), newRevision);
+    QCOMPARE(ids(structured(call(u"list_attachments"_s, {{noteKey, firstNote}}, reader))), QSet<QString>{photo});
+
+    // Other notes keep their links, and the resource keeps its bytes.
+    QCOMPARE(readNote(peerNote).value(bodyKey).toString(), sharedBody);
+    QCOMPARE(ids(structured(call(u"list_attachments"_s, {{noteKey, peerNote}}, reader))), QSet<QString>{report});
+    if (remote) {
+        QCOMPARE(clipper.notes.value(hiddenNote).value(bodyKey).toString(), sharedBody);
+        QVERIFY(clipper.resources.contains(report));
+        QCOMPARE(clipper.blobs.value(report), reportBytes);
+    } else {
+        QVERIFY(readFile(files.filePath(hiddenNote + u".md"_s)).contains(sharedBody.toUtf8()));
+        QVERIFY(QFileInfo::exists(files.filePath(report + u".md"_s)));
+        QCOMPARE(readFile(files.filePath(u".resource/"_s + report)), reportBytes);
+    }
+
+    // create_attachment_upload checks its arguments before the call runs.
+    const QJsonObject upload{{noteKey, firstNote},
+                             {revisionKey, newRevision},
+                             {u"filename"_s, u"notes.txt"_s},
+                             {u"mediaType"_s, u"text/plain; charset=utf-8"_s},
+                             {u"size"_s, 33554432}};
+    QCOMPARE(errorText(call(u"create_attachment_upload"_s, upload, reader)), insufficient);
+    const QList<std::pair<QString, QJsonValue>> invalidUploads{{u"size"_s, 0},
+                                                               {u"size"_s, 33554433},
+                                                               {u"size"_s, 1.5},
+                                                               {u"size"_s, u"12"_s},
+                                                               {u"size"_s, QJsonValue::Undefined},
+                                                               {u"filename"_s, QString()},
+                                                               {u"filename"_s, u"two\nlines.txt"_s},
+                                                               {u"mediaType"_s, u"text"_s},
+                                                               {u"mediaType"_s, u"text/plain\r\nX-Injected: 1"_s},
+                                                               {resourceKey, report}};
+    for (const auto &[key, value] : invalidUploads) {
+        auto args = upload;
+        if (value.isUndefined())
+            args.remove(key);
+        else
+            args.insert(key, value);
+        QVERIFY2(errorText(call(u"create_attachment_upload"_s, args, writer)) == invalid, qPrintable(key));
+    }
+    // read_attachment and create_attachment_upload accept valid arguments, and their calls fail cleanly for now.
+    QVERIFY(errorText(call(u"create_attachment_upload"_s, upload, writer)).startsWith(u"not_implemented: "_s));
+    QVERIFY(errorText(call(u"read_attachment"_s, {{noteKey, firstNote}, {resourceKey, photo}}, reader)).startsWith(u"not_implemented: "_s));
+    QCOMPARE(errorText(call(u"read_attachment"_s, {{noteKey, firstNote}}, reader)), invalid);
+
+    // The mutation sink saw the refused and the saved unlinks under the writer's ID.
+    using Mutation = FaristolApiMutation;
+    QVERIFY(std::all_of(mutations.cbegin(), mutations.cend(), [&writerId](const Mutation &mutation) {
+        return mutation.clientId == writerId && mutation.operation == Mutation::Operation::DeleteAttachment;
+    }));
+    QVERIFY(std::any_of(mutations.cbegin(), mutations.cend(), [&firstNote](const Mutation &mutation) {
+        return mutation.itemId == firstNote && mutation.outcome == Mutation::Outcome::Conflict;
+    }));
+    QVERIFY(std::any_of(mutations.cbegin(), mutations.cend(), [&firstNote](const Mutation &mutation) {
+        return mutation.itemId == firstNote && mutation.outcome == Mutation::Outcome::Succeeded;
+    }));
 }
 
 // Transfer tickets are single use, live five minutes and bind one kind of transfer. They end with the

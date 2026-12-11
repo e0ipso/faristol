@@ -804,7 +804,7 @@ enum class ReadRoute {
     Trash,
 };
 
-// The REST read route behind an MCP read tool, or nothing for a write tool.
+// The REST read route behind an MCP read tool, or nothing for a tool without one.
 std::optional<ReadRoute> readRoute(FaristolMcpOperation operation)
 {
     switch (operation) {
@@ -818,6 +818,8 @@ std::optional<ReadRoute> readRoute(FaristolMcpOperation operation)
         return ReadRoute::Notebook;
     case FaristolMcpOperation::Search:
         return ReadRoute::Search;
+    case FaristolMcpOperation::ListAttachments:
+        return ReadRoute::Attachments;
     default:
         return std::nullopt;
     }
@@ -889,6 +891,13 @@ QFuture<FaristolMcpResult> mcpBusy()
     return QtFuture::makeReadyValueFuture(FaristolMcpResult{{{u"message"_s, u"The library is busy. Retry shortly."_s}}, HttpStatus::TooManyRequests});
 }
 
+// The result of a tool that has a catalog entry but no dispatch yet.
+QFuture<FaristolMcpResult> mcpNotImplemented()
+{
+    return QtFuture::makeReadyValueFuture(
+        FaristolMcpResult{{{u"code"_s, u"not_implemented"_s}, {u"message"_s, u"Faristol cannot run this tool yet."_s}}, HttpStatus::NotImplemented});
+}
+
 bool mcpNotebookWrite(FaristolMcpOperation operation)
 {
     return operation == FaristolMcpOperation::CreateNotebook || operation == FaristolMcpOperation::RenameNotebook
@@ -908,6 +917,11 @@ QFuture<WriteOutcome> writeMcpTool(LibraryOperations &library,
     QList<QByteArray> conditions;
     if (!call.revision.isEmpty())
         conditions.append(call.revision);
+    if (call.operation == FaristolMcpOperation::UnlinkAttachment)
+        return unlinkAttachment(library, access, clientId, sink, {std::move(call.id), std::move(call.resourceId), {key}, std::move(conditions), false})
+            .then([](AttachmentOutcome outcome) {
+                return std::move(outcome.write);
+            });
     if (call.operation == FaristolMcpOperation::TrashNote || call.operation == FaristolMcpOperation::TrashNotebook)
         return writeTrash(access,
                           clientId,
@@ -1734,6 +1748,10 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                              const FaristolMcpGrants grants{grant && grant->notesWrite, grant && grant->notebooksWrite};
                              // handleFaristolMcp calls this at most once, before it returns.
                              const auto callTool = [&](FaristolMcpRequest call) -> QFuture<FaristolMcpResult> {
+                                 // TODO(plan 8, task 4): dispatch read_attachment and create_attachment_upload here, and remove
+                                 // mcpNotImplemented. Until then both tools fail before they use a budget or the library.
+                                 if (call.operation == FaristolMcpOperation::ReadAttachment || call.operation == FaristolMcpOperation::CreateAttachmentUpload)
+                                     return mcpNotImplemented();
                                  const auto route = readRoute(call.operation);
                                  if (!route) {
                                      auto slot = admitMcpCall(writeBudget);
