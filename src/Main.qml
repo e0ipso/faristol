@@ -4506,6 +4506,8 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("application-menu")
                     Accessible.name:text
                     Accessible.role:Accessible.ButtonMenu
+                    // A ButtonMenu offers no Press action to assistive technology by itself.
+                    Accessible.onPressAction:clicked()
                     C.ToolTip.text:text
                     C.ToolTip.visible:hovered || visualFocus
                     down:pressed || appMenu.visible
