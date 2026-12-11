@@ -3468,6 +3468,9 @@ C.ApplicationWindow {
             id:noteTitle
             objectName:"noteRowTitle"
             Layout.fillWidth:true
+            // A row with a date keeps the date's line height when the date gives way, so rows
+            // keep one height where the small font is taller than the title's, as on macOS.
+            Layout.minimumHeight:noteLabel.date ? dateText.implicitHeight : 0
             font:noteLabel.font
             text:noteLabel.text
             textFormat:Text.PlainText

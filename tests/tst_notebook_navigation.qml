@@ -1386,7 +1386,9 @@ TestCase {
         verify(!toolbar.stacked, "The toolbar keeps one row")
         const libraryY = library.mapToItem(win.contentItem, 0, library.height / 2).y
         const editY = edit.mapToItem(win.contentItem, 0, edit.height / 2).y
-        verify(Math.abs(libraryY - editY) < 1, "The actions share the navigation's row: " + libraryY + " vs " + editY)
+        // A stacked toolbar puts the actions a whole row lower. Styles may center buttons of
+        // different heights a pixel or two apart, as Fusion does on macOS.
+        verify(Math.abs(libraryY - editY) < library.height / 2, "The actions share the navigation's row: " + libraryY + " vs " + editY)
         const display = data.compact ? Controls.AbstractButton.IconOnly : Controls.AbstractButton.TextBesideIcon
         for (const [action, text] of [[edit, "Edit note"], [back, "Back to results"], [newNote, "New note"]]) {
             compare(action.display, display, text + " display")
