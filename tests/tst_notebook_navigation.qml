@@ -811,6 +811,8 @@ TestCase {
         tryVerify(() => win.book?.id === "bravo" && win.onShelf)
         const tree = findChild(win.contentItem, "notebookTree")
         const list = findChild(tree, "notebookTreeList")
+        // The sidebar lays out after the notebook opens; a click needs the tree's rows in place.
+        tryVerify(() => tree.height > 0 && waitForPolish(win), 5000, "The tree is laid out")
         function rowFor(id) {
             const index = tree.visibleRows.findIndex(row => row.id === id)
             verify(index >= 0, id + " is visible in the tree")
@@ -841,6 +843,35 @@ TestCase {
         verify(findChild(rowFor("digital"), "notebookTreeEntry").highlighted)
     }
 
+    // One row in the sidebar shows the full highlight: the open note, or the open notebook in the
+    // tree while the tree has the focus. The other one is quiet: a tint and bold text. Both stay
+    // selected for assistive technology.
+    function test_sidebarShowsOneStrongSelection() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.book?.id === "proc" && win.current && !win.pending)
+        const tree = findChild(win.contentItem, "notebookTree")
+        const list = findChild(tree, "notebookTreeList")
+        const index = tree.visibleRows.findIndex(row => row.id === "proc")
+        list.positionViewAtIndex(index, ListView.Contain)
+        tryVerify(() => !!list.itemAtIndex(index))
+        const notebook = findChild(list.itemAtIndex(index), "notebookTreeEntry")
+        const sidebar = findChild(win.contentItem, "sidebarList")
+        const note = sidebarEntry(win.current.id, sidebar)
+        verify(waitForPolish(win))
+
+        verify(note.highlighted, "The open note has the full highlight")
+        verify(!notebook.highlighted && notebook.quiet, "The open notebook is quiet")
+        verify(notebook.Accessible.selected && note.Accessible.selected)
+        verify(findChild(list.itemAtIndex(index), "notebookTreeQuietSelection").visible)
+
+        list.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(() => notebook.highlighted && !notebook.quiet, 5000, "The focused tree shows the full highlight")
+        verify(!note.highlighted && note.quiet, "The open note is quiet while the tree has the focus")
+        verify(note.font.bold)
+        verify(notebook.Accessible.selected && note.Accessible.selected)
+    }
+
     function test_notebookTreeDividerResizesBothSections() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         win.openBook(win.byId.get("proc"))
@@ -864,6 +895,26 @@ TestCase {
         mouseClick(findChild(win.contentItem, "sidebarAction"))
         tryCompare(tree, "visible", true)
         tryCompare(tree, "height", draggedHeight - win.u)
+
+        // Faristol keeps the tree's share of the sidebar across restarts.
+        const pane = findChild(win.contentItem, "notebookTreePane")
+        const sections = findChild(win.contentItem, "notebookSidebarSections")
+        const share = pane.height / sections.height
+        tryVerify(() => Math.abs(Number(fixture.settingsValues()["Layout/treeShare"]) - share) < 0.01, 5000,
+                  "The share is stored: " + fixture.settingsValues()["Layout/treeShare"] + " vs " + share)
+        win.destroy()
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.book?.id === "proc" && win.current && !win.pending)
+        const reopened = findChild(win.contentItem, "notebookTreePane")
+        const reopenedSections = findChild(win.contentItem, "notebookSidebarSections")
+        tryVerify(() => reopenedSections.height > 0 && Math.abs(reopened.height / reopenedSections.height - share) < 0.02,
+                  5000, "The tree takes its stored share again")
+        // The Scratchpad sits at the foot of the tree, below its rows.
+        const scratch = findChild(win.contentItem, "sidebarScratchpad")
+        verify(scratch.visible)
+        compare(scratch.parent, reopened)
+        verify(scratch.mapToItem(reopened, 0, 0).y > findChild(win.contentItem, "notebookTree").mapToItem(reopened, 0, 0).y)
     }
 
     function test_sidebarHierarchy() {
@@ -875,7 +926,9 @@ TestCase {
         tryVerify(() => win.book?.id === "bravo")
         const title = visibleItem(item => item.objectName === "sidebarTitle", "Sidebar title")
         const sidebar = findChild(win.contentItem, "notebookSidebar")
-        const gear = visibleItem(item => item.objectName === "configureNotebook", "Notebook settings", sidebar)
+        const gear = visibleItem(item => item.objectName === "configureNotebook", "Notebook actions", sidebar)
+        compare(gear.icon.name, "overflow-menu", "The notebook's menu uses the overflow icon, not Configure's")
+        compare(gear.Accessible.name, "Notebook actions")
         const list = visibleItem(item => item.objectName === "sidebarList", "Notebook sidebar", sidebar)
         const jacket = visibleItem(item => item.objectName === "sidebarJacket", "Sidebar banner", sidebar)
         // The banner is a strip, not a cover.
@@ -1543,6 +1596,9 @@ TestCase {
         compare(windowContent("sidebarStatus").Accessible.name, "Sidebar shown")
         compare(String(fixture.settingsValues()["Layout/showSidebar"]), "true")
         verify(sidebarEntry("long", sidebar).highlighted, "The sidebar keeps its selection")
+        // The column stays in the middle of the note pane beside the sidebar too, so F9 does not
+        // move the text sideways.
+        expectCentredColumn(column, data.tag + " beside the sidebar")
         fuzzyCompare(sidebar.contentY, sidebarY, 1)
         tryVerify(() => Math.abs(scrollFraction(view) - fraction) < .02, 5000, "The " + data.tag + " keeps its scroll position")
         if (data.editing) {

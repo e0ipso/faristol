@@ -89,8 +89,15 @@ TestCase {
         return findVisibleItem(overlay(), item => item instanceof Controls.SpinBox)
     }
 
+    // The shelf toolbar shows the connection action; inside a notebook it is in the application menu.
     function openConnectionDialog() {
-        clickVisibleText(win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
+        if (win.book) {
+            const menu = openAppMenu()
+            clickMenuItem(menu, menuItem(menu, "appMenuConnection"))
+        } else {
+            clickVisibleText(win.firstRun ? "Connect to Joplin service"
+                             : win.serviceLibrary ? "Joplin connection" : "Connect Joplin")
+        }
         const popup = dialog("Connect to local Joplin")
         verify(popup)
         tryCompare(popup, "opened", true)
@@ -109,8 +116,61 @@ TestCase {
         tryCompare(win, "searchState", "complete")
     }
 
-    function disconnectAction() {
-        return findChild(win.contentItem, "disconnectAction")
+    function appMenuButton() {
+        const button = findChild(win.contentItem, "appMenuButton")
+        verify(button, "Missing control: appMenuButton")
+        return button
+    }
+    function openAppMenu() {
+        const button = appMenuButton()
+        verify(button.visible, "The application menu button shows")
+        const menu = findChild(button, "appMenu")
+        verify(menu, "Missing menu: appMenu")
+        verify(waitForPolish(win))
+        mouseClick(button)
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    // A menu item reads as visible only while its menu is open.
+    function menuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+    function closeMenu(menu) {
+        menu.close()
+        tryCompare(menu, "visible", false)
+    }
+    function clickMenuItem(menu, entry) {
+        verify(entry.visible && entry.enabled, entry.objectName)
+        verify(waitForPolish(win))
+        mouseClick(entry)
+        tryCompare(menu, "visible", false)
+    }
+    // Whether the application menu offers Disconnect.
+    function disconnectShown() {
+        const menu = openAppMenu()
+        const shown = menuItem(menu, "disconnectAction").visible
+        closeMenu(menu)
+        return shown
+    }
+    // Disconnect from the application menu, as a user does.
+    function clickDisconnect() {
+        const menu = openAppMenu()
+        clickMenuItem(menu, menuItem(menu, "disconnectAction"))
+    }
+    // Disconnect with the keyboard only: Tab to the application menu, open it, and choose Disconnect.
+    function disconnectWithKeyboard() {
+        const button = tabUntil(item => item === appMenuButton(), "The application menu")
+        keyClick(Qt.Key_Space)
+        const menu = findChild(button, "appMenu")
+        tryCompare(menu, "opened", true)
+        const entry = menuItem(menu, "disconnectAction")
+        for (let step = 0; step <= menu.count && menu.itemAt(menu.currentIndex) !== entry; ++step)
+            keyClick(Qt.Key_Down)
+        compare(menu.itemAt(menu.currentIndex), entry, "Disconnect is reachable with the arrow keys")
+        keyClick(Qt.Key_Return)
+        tryCompare(menu, "visible", false)
     }
 
     function readSampleNote() {
@@ -147,26 +207,26 @@ TestCase {
         verify(!win.book)
         verify(!win.current)
         compare(win.resumeNote, null)
-        verify(!disconnectAction().visible)
+        verify(!disconnectShown())
     }
 
     function test_disconnectShowsFirstRun() {
         readSampleNote()
-        verify(!disconnectAction().visible)
+        verify(!disconnectShown())
         connectThroughDialog()
         compare(win.sourceName, "Local Joplin")
-        verify(disconnectAction().visible)
+        verify(disconnectShown())
 
         win.openBook(win.books.rows().find(book => book.id === folderId))
         tryVerify(() => !win.pending && win.current?.id === noteId)
-        mouseClick(disconnectAction())
+        clickDisconnect()
         verifyNoLibraryAfterDisconnect()
         verify(!dialog("Discard this draft?").visible)
     }
 
     function test_disconnectForgetsToken() {
         connectThroughDialog()
-        mouseClick(disconnectAction())
+        clickDisconnect()
         verify(!win.serviceLibrary)
 
         // The service no longer holds the token, so the fixture rejects the request.
@@ -192,7 +252,7 @@ TestCase {
         readSampleNote()
         connectThroughDialog()
         const draft = editFixtureNote("Unsaved edit")
-        mouseClick(disconnectAction())
+        clickDisconnect()
         const prompt = dialog("Discard this draft?")
         tryCompare(prompt, "opened", true)
         verify(win.serviceLibrary)
@@ -218,12 +278,7 @@ TestCase {
 
     function test_disconnectWithKeyboard() {
         connectThroughDialog()
-        const action = disconnectAction()
-        verify(waitForPolish(win))
-        for (let step = 0; step < 30 && !action.activeFocus; ++step)
-            keyClick(Qt.Key_Tab)
-        verify(action.activeFocus, "Disconnect is in the tab order")
-        keyClick(Qt.Key_Space)
+        disconnectWithKeyboard()
         tryCompare(win, "serviceLibrary", false)
         verifyNoLibraryAfterDisconnect()
     }
@@ -237,8 +292,9 @@ TestCase {
         return win.activeFocusItem
     }
 
+    // On the first-run page, the page's own action connects (JOPL-0104).
     function connectionActionFocused(item) {
-        return item instanceof Controls.ToolButton && item.text === "Connect Joplin"
+        return item?.objectName === "connectServiceAction" || item?.objectName === "connectionAction"
     }
 
     function connectWithKeyboard(enterPort) {
@@ -313,11 +369,9 @@ TestCase {
         compare(win.confirmation, "Saved")
         tryVerify(() => win.activeFocusItem?.row?.note?.id === noteId, 5000, "Focus returns to the saved note's row")
 
-        const disconnect = tabUntil(item => item === disconnectAction(), "Disconnect")
-        keyClick(Qt.Key_Space)
+        disconnectWithKeyboard()
         tryCompare(win, "serviceLibrary", false)
         verifyNoLibraryAfterDisconnect()
-        verify(!disconnect.visible)
         tryVerify(() => win.activeFocusItem?.objectName === "chooseSyncFolder", 5000, "Focus lands on the first-run action, not " + win.activeFocusItem)
 
         // After a restart the successful port is remembered and the token is not,
@@ -432,24 +486,31 @@ TestCase {
     }
 
     function connectionAction() {
-        const action = findItem(win.contentItem, item => item instanceof Controls.ToolButton
-            && (item.text === "Connect Joplin" || item.text === "Joplin connection"))
+        const action = findChild(win.contentItem, "connectionAction")
         verify(action)
         return action
     }
 
+    // The shelf toolbar shows the connection action, as in the Library design. Inside a notebook
+    // it is in the application menu, with Disconnect.
     function verifyActions(state, connectionText, connectionShown, disconnectShown) {
         verify(waitForPolish(win))
-        const connection = connectionAction()
-        compare(connection.visible, connectionShown, state + ": connection action visibility")
+        const onShelf = !win.book
+        const toolbar = connectionAction()
+        compare(toolbar.visible, connectionShown && onShelf, state + ": toolbar connection action visibility")
+        const menu = openAppMenu()
+        const inMenu = menuItem(menu, "appMenuConnection")
+        compare(inMenu.visible, connectionShown && !onShelf, state + ": menu connection action visibility")
         if (connectionShown) {
+            const connection = onShelf ? toolbar : inMenu
             compare(connection.text, connectionText, state + ": connection action text")
             verify(connection.enabled, state + ": connection action enabled")
         }
-        const disconnect = disconnectAction()
+        const disconnect = menuItem(menu, "disconnectAction")
         compare(disconnect.visible, disconnectShown, state + ": Disconnect visibility")
         if (disconnectShown)
             verify(disconnect.enabled, state + ": Disconnect enabled")
+        closeMenu(menu)
     }
 
     // JOPL-0105 replaces JOPL-0119: edits made in the fixture library before Connect never come
@@ -466,7 +527,7 @@ TestCase {
         win.home()
 
         connectThroughDialog()
-        mouseClick(disconnectAction())
+        clickDisconnect()
         tryCompare(win, "serviceLibrary", false)
         verifyNoLibraryAfterDisconnect()
         wait(50)
@@ -534,15 +595,18 @@ TestCase {
         verify(!win.books.rows().some(row => Sample.books.some(sample => sample.id === row.id)), "No sample notebook")
         verify(!win.books.rows().some(row => row.id === folderId), "No service notebook")
         compare(win.sourceName, "Sync folder")
-        verify(findVisibleItem(win.contentItem, item => item.text === "Sync folder"), "The status bar names the folder")
+        const name = findChild(win.contentItem, "libraryName")
+        verify(name.visible && name.text.startsWith("Sync folder · "), "The status bar names the folder: " + name.text)
+        compare(name.Accessible.description, fixture.settingsValues()["Connection/syncFolder"])
         verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
-        verify(!disconnectAction().visible)
+        verify(!disconnectShown())
     }
 
-    // The first-run state offers the service from its own action as well as from the toolbar (JOPL-0104).
+    // The first-run state offers the service from its own action (JOPL-0104). The toolbar does
+    // not repeat it there, so the page has one place for each choice.
     function verifyFirstRunActions(state) {
         verify(win.firstRun, state + ": first-run state")
-        verifyActions(state, "Connect Joplin", true, false)
+        verifyActions(state, "", false, false)
         const connect = findChild(win.contentItem, "connectServiceAction")
         verify(connect, state + ": first-run connect action")
         verify(connect.visible, state + ": first-run connect action visibility")
@@ -571,7 +635,7 @@ TestCase {
         verifyActions("folder shelf again", "Connect Joplin", true, false)
 
         verifyConnectedActions()
-        mouseClick(disconnectAction())
+        clickDisconnect()
         verifyFolderLibraryAfterDisconnect([folderNote])
         verifyActions("folder shelf after Disconnect", "Connect Joplin", true, false)
     }
@@ -587,7 +651,7 @@ TestCase {
         verifyFirstRunActions("first run")
 
         verifyConnectedActions()
-        mouseClick(disconnectAction())
+        clickDisconnect()
         verifyNoLibraryAfterDisconnect()
         verifyFirstRunActions("first run after Disconnect")
     }
@@ -602,7 +666,7 @@ TestCase {
 
         // A note Joplin synced into the folder while Faristol showed the service.
         fixture.writeSyncFile(path, laterNote + ".md", syncNote(laterNote, folderBook, "Later", "Synced later"))
-        mouseClick(disconnectAction())
+        clickDisconnect()
         verifyFolderLibraryAfterDisconnect([folderNote, laterNote])
         verify(!win.book)
         verify(!win.current)
@@ -620,12 +684,7 @@ TestCase {
     function test_disconnectToTheSyncFolderWithKeyboard() {
         openFolderWindow()
         connectThroughDialog()
-        const action = disconnectAction()
-        verify(waitForPolish(win))
-        for (let step = 0; step < 30 && !action.activeFocus; ++step)
-            keyClick(Qt.Key_Tab)
-        verify(action.activeFocus, "Disconnect is in the tab order")
-        keyClick(Qt.Key_Space)
+        disconnectWithKeyboard()
         verifyFolderLibraryAfterDisconnect([folderNote])
     }
 
@@ -637,7 +696,7 @@ TestCase {
         openFolderWindow()
         connectThroughDialog()
         const draft = editFixtureNote("Unsaved edit")
-        mouseClick(disconnectAction())
+        clickDisconnect()
         const prompt = dialog("Discard this draft?")
         tryCompare(prompt, "opened", true)
         verify(win.serviceLibrary)
@@ -665,7 +724,7 @@ TestCase {
         const path = openFolderWindow()
         connectThroughDialog()
         fixture.writeSyncFile(path, "info.json", JSON.stringify({version: 99, e2ee: {value: false, updatedTime: 0}}))
-        mouseClick(disconnectAction())
+        clickDisconnect()
         tryCompare(win, "serviceLibrary", false)
         compare(win.librarySource, "none")
         verify(win.firstRun)

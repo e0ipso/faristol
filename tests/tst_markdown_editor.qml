@@ -110,6 +110,26 @@ TestCase {
         editor.textArea.insert(editor.textArea.length, text)
     }
 
+    // The editing frame shows keyboard focus only, as the reader's does; a click shows the caret
+    // and no box, and hovering draws nothing.
+    function test_frameShowsKeyboardFocusOnly() {
+        editor.text = "Some text to edit."
+        const area = editor.textArea
+        const frame = findChild(editor, "markdownEditorFrame")
+        verify(frame)
+        area.forceActiveFocus(Qt.MouseFocusReason)
+        tryCompare(area, "activeFocus", true)
+        compare(frame.border.width, 0, "No frame after a click")
+        mouseMove(area, area.width / 2, area.height / 2)
+        compare(frame.border.width, 0, "No frame on hover")
+        area.focus = false
+        tryCompare(area, "activeFocus", false)
+        area.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(area, "activeFocus", true)
+        compare(frame.border.width, 2, "A frame for keyboard focus")
+        verify(Qt.colorEqual(frame.border.color, frame.Kirigami.Theme.focusColor))
+    }
+
     function test_untouchedBodiesSaveByteForByte_data() {
         return [
             {tag: "JOPL-0035 fidelity", body: " First\u00a0line  \r\n\r\n```markdown\r\n\tplugin markup  \r\n```\r\n\r\n[Attachment](:/33333333333333333333333333333333) \r\n"},
@@ -391,6 +411,43 @@ TestCase {
         compare(editor.formatAt(1).link, ":/" + id, "the label is not an autolink")
     }
 
+    // A disabled format button says why on hover and to assistive technology: Bold in a heading,
+    // block formats in a code block. The heading button shows that it opens a menu, and the mode
+    // button shows its label.
+    function test_formatBarExplainsDisabledButtons() {
+        editor.text = "# Title\n\nBody text\n\n```\ncode\n```"
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = 2
+        const bold = control("formatBold")
+        tryVerify(() => !bold.enabled, 5000, "Bold is off in a heading")
+        compare(bold.Accessible.description, "Headings are already bold")
+        verify(bold.C.ToolTip.text.includes("Headings are already bold"), bold.C.ToolTip.text)
+        const italic = control("formatItalic")
+        verify(italic.enabled)
+        compare(italic.Accessible.description, "", "An enabled button gives no reason")
+
+        const code = editor.textArea.text.indexOf("code")
+        editor.textArea.cursorPosition = code + 1
+        const bullet = control("formatBulletList")
+        tryVerify(() => !bullet.enabled, 5000, "Lists are off in a code block")
+        compare(bullet.Accessible.description, "Not available in a code block")
+
+        // The heading button opens a menu, so it shows a down arrow and leaves room for it.
+        const heading = control("formatHeading")
+        const arrow = heading.indicator
+        compare(arrow.source, "go-down-symbolic")
+        verify(heading.rightPadding >= arrow.width + Kirigami.Units.smallSpacing, "the label leaves room for the arrow")
+        compare(control("formatHeading").indicator.objectName, "formatHeadingArrow")
+        // The mode button shows its label while every control fits in one row, and only its icon
+        // in a narrow bar, so the format buttons keep their place.
+        const mode = control("markdownModeButton")
+        bar.width = 4000
+        tryCompare(mode, "display", C.AbstractButton.TextBesideIcon)
+        bar.width = 200
+        tryCompare(mode, "display", C.AbstractButton.IconOnly)
+        bar.width = Qt.binding(() => test.width)
+    }
+
     // In raw mode the bar has no formatting commands, the mode button shows the mode, and typed
     // Markdown stays as typed. Ctrl+Shift+M switches the mode.
     function test_rawModeFormatBar() {
@@ -573,16 +630,20 @@ TestCase {
         const moved = () => bar.overflowed.map(button => button.objectName)
 
         try {
+            // The mode button shows only its icon once the row is too narrow for its label.
+            bar.width = 1
+            const iconModeWidth = mode.implicitWidth
             bar.width = 3 * test.width
             compare(moved(), [], "a wide bar has no overflow menu")
             // One button narrower than the full row: the overflow button takes a slot, so two move.
             verify(waitForPolish(bar))
-            bar.width = mode.x + mode.width - attach.width - control("formatTable").width
+            const narrowRow = mode.x + iconModeWidth - attach.width - control("formatTable").width
+            bar.width = narrowRow
             compare(moved(), ["formatCodeBlock", "formatTable", "formatAttach"], "the last buttons move into the menu")
             bar.width = 1
             verify(!bar.collapsible.some(button => bar.overflowed.indexOf(button) < 0), "every button can move")
             verify(bar.overflowed.indexOf(mode) < 0, "the mode button stays")
-            bar.width = mode.x + mode.width - attach.width - control("formatTable").width
+            bar.width = narrowRow
 
             menu.open()
             tryCompare(menu, "opened", true)
@@ -2087,6 +2148,28 @@ TestCase {
         verify(style.codeLabelFont.bold)
         editor.textScale = 1
         tryVerify(() => Math.abs(codeSize() - fixedSize) < 0.01, 5000, "the code block goes back at Normal")
+    }
+
+    // Headings 1 and 2 use the serif face of note titles; smaller headings and body text keep the
+    // desktop font. A heading that becomes normal text drops the serif face, and the face never
+    // reaches the saved Markdown.
+    function test_largeHeadingsUseTheSerifFace() {
+        const markdown = "# Big title\n\n## Second level\n\n### Third level\n\nBody text"
+        editor.text = markdown
+        const style = editor.noteStyle
+        const document = editor.textArea.textDocument
+        const families = text => style.presentationOf(document, text).fontFamilies
+        tryCompare(style.presentationOf(document, "Big title"), "fontFamilies", "serif")
+        compare(families("Second level"), "serif")
+        verify(families("Third level") !== "serif", "H3 keeps the desktop font")
+        verify(families("Body text") !== "serif", "Body text keeps the desktop font")
+        compare(editor.text, markdown, "The face does not change the Markdown")
+
+        editor.forceActiveFocus()
+        editor.textArea.cursorPosition = 2
+        editor.setHeading(0)
+        tryVerify(() => families("Big title") !== "serif", 5000, "Normal text drops the serif face")
+        verify(editor.text.startsWith("Big title\n"), editor.text)
     }
 
     // Normal keeps a pixel-sized fixed-width font, and the other text sizes give a point size, so

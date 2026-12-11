@@ -6,6 +6,7 @@ import QtQuick.Dialogs as D
 import QtQuick.Layouts
 import org.kde.kirigami as K
 import org.kde.kirigamiaddons.formcard as FormCard
+import "ReadableColor.js" as ReadableColor
 
 C.Page {
     id: page
@@ -150,6 +151,23 @@ C.Page {
                         text: qsTr("Current library")
                         description: page.host?.currentLibrary || qsTr("Open a library and wait for it to finish loading.")
                     }
+                    // The library choice has its own row, apart from the listener's address.
+                    Controls {
+                        visible: !page.host?.selectedLibrary
+                        C.Button {
+                            objectName: "apiUseCurrentLibrary"
+                            text: qsTr("Use current library")
+                            icon.name: "folder-open"
+                            enabled: !!page.host?.currentLibrary
+                            Accessible.description: qsTr("Choose which library the API server will serve when you start it.")
+                            onClicked: {
+                                if (page.host.selectCurrentLibrary()) {
+                                    page.actionMessage = qsTr("Library selected.")
+                                    listenerButton.forceActiveFocus(Qt.TabFocusReason)
+                                }
+                            }
+                        }
+                    }
                     FormCard.FormDelegateSeparator {}
                     Details {
                         text: qsTr("Listen address")
@@ -167,20 +185,6 @@ C.Page {
                             onActivated: {
                                 page.address = currentText
                                 currentIndex = Qt.binding(() => page.addresses.indexOf(page.address))
-                            }
-                        }
-                        C.Button {
-                            objectName: "apiUseCurrentLibrary"
-                            visible: !page.host?.selectedLibrary
-                            text: qsTr("Use current library")
-                            icon.name: "folder-open"
-                            enabled: !!page.host?.currentLibrary
-                            Accessible.description: qsTr("Choose which library the API server will serve when you start it.")
-                            onClicked: {
-                                if (page.host.selectCurrentLibrary()) {
-                                    page.actionMessage = qsTr("Library selected.")
-                                    listenerButton.forceActiveFocus(Qt.TabFocusReason)
-                                }
                             }
                         }
                         C.Button {
@@ -309,12 +313,36 @@ C.Page {
                             Layout.fillWidth: true
                             spacing: 0
                             FormCard.FormDelegateSeparator { visible: clientRow.index > 0 }
+                            // The client's name and its grants first. The ID follows, muted and
+                            // selectable, so it can be copied.
                             Details {
                                 objectName: "apiClientGrant"
                                 Layout.fillWidth: true
-                                // A name can hold "%2", so arg() does not run after the name is in.
-                                text: qsTr("%1 (%2)").replace("%2", () => clientRow.modelData.id).replace("%1", () => clientRow.modelData.name)
+                                text: clientRow.modelData.name
                                 description: page.grantSummary(clientRow.modelData.grant)
+                            }
+                            FormCard.AbstractFormDelegate {
+                                Layout.fillWidth: true
+                                verticalPadding: 0
+                                focusPolicy: Qt.NoFocus
+                                hoverEnabled: false
+                                background: null
+                                contentItem: TextEdit {
+                                    objectName: "apiClientId"
+                                    text: clientRow.modelData.id
+                                    readOnly: true
+                                    selectByMouse: true
+                                    activeFocusOnTab: true
+                                    textFormat: TextEdit.PlainText
+                                    wrapMode: TextEdit.WrapAnywhere
+                                    font: K.Theme.smallFont
+                                    color: ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
+                                    selectionColor: K.Theme.highlightColor
+                                    selectedTextColor: K.Theme.highlightedTextColor
+                                    Accessible.role: Accessible.EditableText
+                                    Accessible.name: qsTr("Client ID of %1").arg(clientRow.modelData.name)
+                                    Accessible.readOnly: true
+                                }
                             }
                             Controls {
                                 Layout.fillWidth: true

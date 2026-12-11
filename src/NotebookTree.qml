@@ -25,6 +25,10 @@ C.ScrollView {
     // a function (noteId, notebookId) => bool. Without it, the rows refuse note drags.
     property var canDropNote: null
     readonly property alias navigationFocus: view.activeFocus
+    // While another pane owns the selection, such as the open note in the notebook contents, the
+    // open notebook gets a quiet tint and bold text in place of the full highlight. The tree's own
+    // keyboard focus always shows the full highlight.
+    property bool quietSelection: false
     // The index of the cursor row among the visible rows, or -1.
     readonly property alias cursorIndex: view.currentIndex
 
@@ -328,11 +332,14 @@ C.ScrollView {
                     Layout.fillWidth: true
                     focusPolicy: Qt.NoFocus
                     text: row.modelData.label
-                    highlighted: row.modelData.id === tree.currentId
+                    // The open notebook, highlighted in full or in the quiet style.
+                    readonly property bool current: row.modelData.id === tree.currentId
+                    readonly property bool quiet: current && tree.quietSelection && !view.activeFocus
+                    highlighted: current && !quiet
                     enabled: tree.canNavigate
                     Accessible.role: Accessible.TreeItem
                     Accessible.name: text
-                    Accessible.selected: highlighted
+                    Accessible.selected: current
                     Accessible.description: !row.modelData.hasChildren ? "" : row.modelData.expanded ? qsTr("Expanded") : qsTr("Collapsed")
                     onClicked: {
                         tree.cursorId = row.modelData.id
@@ -351,9 +358,22 @@ C.ScrollView {
                             text: entry.text
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
+                            font.bold: entry.quiet
                             color: !entry.enabled ? K.Theme.disabledTextColor
                                                   : entry.highlighted ? K.Theme.highlightedTextColor : K.Theme.textColor
                         }
+                    }
+                    // The quiet selection: a low tint on the style's background shape.
+                    Rectangle {
+                        objectName: "notebookTreeQuietSelection"
+                        x: entry.leftInset
+                        y: entry.topInset
+                        width: entry.width - entry.leftInset - entry.rightInset
+                        height: entry.height - entry.topInset - entry.bottomInset
+                        z: -1
+                        visible: entry.quiet
+                        color: Qt.alpha(K.Theme.highlightColor, 0.2)
+                        radius: K.Units.cornerRadius
                     }
                     // The notebook that a dragged note moves to on a drop, drawn under the label.
                     Rectangle {

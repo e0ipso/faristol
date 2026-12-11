@@ -144,6 +144,22 @@ TestCase {
         compare(control("firstRunTitle").text, "Open your Joplin notes")
     }
 
+    // With no library open, the toolbar offers no search, Ctrl+K does nothing, the page's own
+    // action is the one way to the service, and the status bar shows no shortcut hint.
+    function test_noSearchOrDuplicateActionsBeforeALibrary() {
+        openFirstRunWindow()
+        verify(!control("searchField").visible, "No search field on the first-run page")
+        verify(!windowObject("searchShortcut").enabled, "Ctrl+K is off on the first-run page")
+        keyClick(Qt.Key_K, Qt.ControlModifier)
+        verify(!win.searchActive)
+        verify(control("firstRunTitle").visible, "The first-run page stays")
+        verify(!control("connectionAction").visible, "The toolbar does not repeat the connect action")
+        verify(control("connectServiceAction").visible)
+        compare(control("shortcutHint").text, "")
+        const help = control("firstRunHelp")
+        verify(Qt.colorEqual(help.color, control("firstRunTitle").color), "The setup help uses the text color")
+    }
+
     function test_firstRunUsesKdeIconsAndThemeRoles() {
         openFirstRunWindow()
         const choose = control("chooseSyncFolder")
@@ -252,24 +268,29 @@ TestCase {
         compare(start.icon.name, "folder-new")
     }
 
-    // When the actions do not fit in one row, for example with a large font or a longer
-    // translation, they stack inside the content column instead of running past it, because the
-    // page never scrolls sideways.
+    // Choose sync folder is the one primary action. The other ways to start each show a line that
+    // says what they do, beside the button while it fits. When it does not, for example with a large
+    // font or a longer translation, the line goes under its button inside the content column,
+    // because the page never scrolls sideways.
     function test_actionsStackWhenTheyDoNotFit() {
         openFirstRunWindow()
+        verify(control("chooseSyncFolder").highlighted, "Choose sync folder is the primary action")
+        for (const name of ["startNewLibrary", "connectServiceAction", "firstRunScratchpad"])
+            verify(!control(name).highlighted, name + " is a secondary action")
+        compare(control("startNewLibraryHelp").text, control("startNewLibrary").Accessible.description,
+                "The empty-folder rule shows as text")
         win.width = win.minimumWidth
-        const names = ["chooseSyncFolder", "startNewLibrary", "connectServiceAction"]
+        const names = ["startNewLibrary", "connectServiceAction", "firstRunScratchpad"]
         const actions = control(names[0]).parent
-        compare(actions.columns, 3)
         // A longer label, as a translation could have.
-        control("startNewLibrary").text = "Start a new library in an empty folder on this computer…"
+        control("startNewLibrary").text = "Start a new library in an empty folder on this computer, with a much longer label…"
         tryCompare(actions, "columns", 1)
         verify(waitForPolish(win))
         const content = actions.parent
-        for (const name of names) {
+        for (const name of names.concat(["startNewLibraryHelp", "chooseSyncFolder"])) {
             const action = control(name)
             const left = action.mapToItem(content, 0, 0).x
-            verify(left >= 0 && left + action.width <= content.width,
+            verify(left >= 0 && left + action.width <= content.width + 0.5,
                    name + " spans " + left + " to " + (left + action.width) + " in " + content.width)
         }
     }

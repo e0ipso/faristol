@@ -228,7 +228,7 @@ TestCase {
         cardAction(title, "changeCover")
         const picker = windowObject("coverPicker")
         tryCompare(picker, "opened", true)
-        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === "Cover " + (motif + 1))
+        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === win.motifNames[motif])
         verify(choice)
         choice.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Return)
@@ -410,7 +410,7 @@ TestCase {
         verify(picker.imported.includes(workCover) && picker.imported.includes(personalCover))
 
         // Built-in covers have no remove control, even with keyboard focus.
-        const motif = findVisibleItem(picker.contentItem, item => item.Accessible.name === "Cover 1")
+        const motif = findVisibleItem(picker.contentItem, item => item.Accessible.name === win.motifNames[0])
         verify(motif)
         motif.forceActiveFocus(Qt.TabFocusReason)
         verify(!findChild(motif, "removeCover").visible)
@@ -496,7 +496,7 @@ TestCase {
         const picker = windowObject("coverPicker")
         tryCompare(picker, "opened", true)
         compare(picker.book.id, "work")
-        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === "Cover 10")
+        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === win.motifNames[9])
         verify(choice)
         choice.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Return)
@@ -515,5 +515,55 @@ TestCase {
         mouseClick(reset)
         tryCompare(menu, "visible", false)
         tryCompare(header, "motif", 0)
+    }
+    // The picker previews the notebook with the focused cover, names each motif, and offers
+    // Reset cover while the notebook has a chosen cover.
+    function test_pickerPreviewNamesAndReset() {
+        openFixtureLibrary()
+        cardAction("🦐 Work", "changeCover")
+        let picker = windowObject("coverPicker")
+        tryCompare(picker, "opened", true)
+        const name = findChild(picker.contentItem, "coverPreviewName")
+        const preview = findChild(picker.contentItem, "coverPreview")
+        tryCompare(name, "text", win.motifNames[0])
+        const reset = findChild(picker.footer, "pickerResetCover")
+        verify(!reset.visible, "No Reset cover without a chosen cover")
+        const choice = findVisibleItem(picker.contentItem, item => item.Accessible.name === win.motifNames[9])
+        verify(choice)
+        choice.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(name, "text", win.motifNames[9])
+        verify(Qt.colorEqual(preview.color, choice.artwork.paper), "The preview shows the focused cover")
+        keyClick(Qt.Key_Return)
+        tryCompare(picker, "visible", false)
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(9)))
+
+        cardAction("🦐 Work", "changeCover")
+        tryCompare(picker, "opened", true)
+        verify(reset.visible, "Reset cover shows for a chosen cover")
+        mouseClick(reset)
+        tryCompare(picker, "visible", false)
+        compare(cardArtwork("🦐 Work"), expected(NotebookArtwork.forMotif(0)))
+    }
+
+    // A card shows its actions button on hover and focus, so its menu needs no right click, and a
+    // medium card wraps its title to two lines.
+    function test_cardActionsButtonAndTitleLines() {
+        openFixtureLibrary()
+        const target = card("🦐 Work")
+        const actions = findChild(target, "coverActions")
+        verify(actions)
+        verify(!actions.visible, "Hidden at rest")
+        wait(0)
+        target.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(actions, "visible", true)
+        verify(waitForPolish(win))
+        verify(actions.width > 0 && actions.height > 0, "The button has a size")
+        mouseClick(actions)
+        const menu = windowObject("coverMenu")
+        tryCompare(menu, "opened", true)
+        compare(menu.book.id, "work")
+        menu.close()
+        tryCompare(menu, "visible", false)
+        compare(findChild(target, "coverTitle").maximumLineCount, 2, "A medium card wraps its title to two lines")
     }
 }

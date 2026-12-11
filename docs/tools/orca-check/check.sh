@@ -66,7 +66,7 @@ orca_session() {
     sleep 2
 
     mark connect
-    atspi press "Connect Joplin"
+    atspi press "Connect to Joplin service"
     atspi wait-name "Connect to local Joplin" 10
     sleep 1
     # Never send the token to a port other than the fixture's.

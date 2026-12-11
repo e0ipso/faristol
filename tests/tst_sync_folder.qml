@@ -1393,6 +1393,26 @@ TestCase {
         compare(searchDone.count, 1)
     }
 
+    // Opens the open note's More actions menu and returns it; a menu item reads as visible only
+    // while its menu is open. Open in Joplin is there (the toolbar keeps the note's main actions).
+    function openNoteActions() {
+        const overflow = findChild(win.contentItem, "toolbarOverflow")
+        verify(overflow && overflow.visible, "More actions shows for the open note")
+        const menu = findChild(overflow, "toolbarOverflowMenu")
+        verify(waitForPolish(win))
+        overflow.clicked()
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    function noteActionItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
+    function closeNoteActions(menu) {
+        menu.close()
+        tryCompare(menu, "visible", false)
+    }
     function control(name) {
         const item = findChild(win.contentItem, name)
         verify(item, "Missing control: " + name)
@@ -1449,10 +1469,12 @@ TestCase {
         compare(win.readOnlyText, "")
         verify(!findVisibleItem(win.contentItem, item => item.objectName === "readOnlyNotice"), "No read-only notice")
         verify(control("editNoteAction").enabled)
-        const handoff = control("noteHandoff")
+        const actions = openNoteActions()
+        const handoff = noteActionItem(actions, "noteHandoff")
         verify(handoff.visible, "A folder note offers the Joplin handoff")
         handoff.click()
-        compare(fixture.handoff, "joplin://x-callback-url/openNote?id=" + tagged)
+        tryCompare(actions, "visible", false)
+        tryCompare(fixture, "handoff", "joplin://x-callback-url/openNote?id=" + tagged)
 
         let reader
         tryVerify(() => !!(reader = findVisibleItem(control("readerScroll"), item => item.objectName === "noteBody")

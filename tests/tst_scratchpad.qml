@@ -52,6 +52,22 @@ TestCase {
         return item
     }
 
+    // The application menu (open) and one of its items; a menu item reads as visible only while
+    // its menu is open.
+    function openAppMenu() {
+        const button = findChild(win.contentItem, "appMenuButton")
+        verify(button && button.visible, "The application menu button shows")
+        const menu = findChild(button, "appMenu")
+        verify(waitForPolish(win))
+        mouseClick(button)
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+    function appMenuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
+    }
     function click(name) {
         const button = control(name)
         tryVerify(() => button.visible && button.enabled, 5000, name)
@@ -107,7 +123,10 @@ TestCase {
         verify(win.firstRun)
         keyboardOpen("firstRunScratchpad")
         verify(win.emptyNotebook)
-        verify(!control("importAction").visible)
+        const menu = openAppMenu()
+        verify(!appMenuItem(menu, "importAction").visible, "The Scratchpad offers no Import")
+        menu.close()
+        tryCompare(menu, "visible", false)
         click("writeFirstNote")
         saveDraftWithFile()
         const savedId = win.current.id

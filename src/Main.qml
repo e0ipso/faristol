@@ -10,6 +10,7 @@ import com.canpicasoft.faristol.markdown
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
 import "SearchText.js" as SearchText
+import "ReadableColor.js" as ReadableColor
 
 C.ApplicationWindow {
     id: win
@@ -177,6 +178,36 @@ C.ApplicationWindow {
     // Their request IDs are negative so they never match a note-open request.
     property var searchNotebookRequests: new Map()
     property int searchNotebookRequestId: 0
+    // The status bar's keyboard hint names a shortcut that works in the current mode. The first-run
+    // page has no library to act on, so it shows none.
+    readonly property string shortcutHint: editing ? qsTr("Ctrl+S  Save")
+        : searchActive ? qsTr("Enter  Open · Esc  Close")
+        : firstRun ? ""
+        : canEdit ? qsTr("F2  Edit note")
+        : book ? qsTr("Alt+↑  Parent notebook")
+        : qsTr("Ctrl+K  Find")
+    // Search and find marks: the theme's highlight color, mixed into the background, so the marked
+    // text keeps the text color (JOPL-0144). The current match is stronger and has a border.
+    readonly property real matchAlpha: 0.3
+    readonly property real currentMatchAlpha: 0.5
+    // The names of the 20 cover motifs, in NotebookArtwork's order (see Jacket.qml).
+    readonly property var motifNames: [qsTr("Origami ribbons"), qsTr("Chevron traces"), qsTr("Modernist rosettes"),
+        qsTr("Isometric cubes"), qsTr("Citrus medallions"), qsTr("Coastal contours"), qsTr("Hydraulic tiles"),
+        qsTr("Astrolabe"), qsTr("Herringbone"), qsTr("Stepped terraces"), qsTr("Scallop waves"),
+        qsTr("Compass stars"), qsTr("Colonnade arches"), qsTr("Woven plaid"), qsTr("Marquetry kites"),
+        qsTr("Stained glass"), qsTr("Sunburst"), qsTr("Greek key"), qsTr("Mountain ridges"), qsTr("Honeycomb")]
+    // Readable muted text in the window's colors: dates, paths and other secondary information.
+    readonly property color secondaryTextColor: ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
+    // The text of the Joplin connection action on the toolbar and in the application menu.
+    readonly property string connectionText: serviceLibrary ? qsTr("Joplin connection") : qsTr("Connect Joplin")
+    // The path of the open sync folder, or "" when the library is not a sync folder.
+    property string syncFolderPath: ""
+    // The status bar names the open library: the sync folder's name, or the Joplin service's port.
+    // The full folder path is its tooltip and accessible description.
+    readonly property string libraryLabel: librarySource === "folder" && syncFolderPath
+        ? qsTr("%1 · %2").arg(sourceName).arg(syncFolderPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || syncFolderPath)
+        : serviceLibrary ? qsTr("%1 · port %2").arg(sourceName).arg(connectedPort)
+        : sourceName
     readonly property string sourceName: ({
         folder: qsTr("Sync folder"), service: qsTr("Local Joplin")
     })[librarySource] ?? ""
@@ -233,7 +264,8 @@ C.ApplicationWindow {
         {settings: shelfPrefs, key: "notebookOrder", defaultValue: "title-asc", apply: value => win.setSortOrder("notebookOrder", value)},
         {settings: shelfPrefs, key: "noteOrder", defaultValue: "updated-desc", apply: value => win.setSortOrder("noteOrder", value)},
         {settings: layoutPrefs, key: "showSidebar", defaultValue: true, apply: value => win.sidebarPreferred = value},
-        {settings: layoutPrefs, key: "sidebarWidth", defaultValue: 0, apply: value => win.sidebarWidthPreference = value}
+        {settings: layoutPrefs, key: "sidebarWidth", defaultValue: 0, apply: value => win.sidebarWidthPreference = value},
+        {settings: layoutPrefs, key: "treeShare", defaultValue: 0, apply: value => win.treeSharePreference = value}
     ]
     function restoreDefaultPreferences() {
         for (const preference of appPreferences) {
@@ -259,6 +291,13 @@ C.ApplicationWindow {
     property bool sidebarPreferred: true
     // Zero uses a width that follows the window and KDE sizing.
     property real sidebarWidthPreference: 0
+    // The share of the sidebar's height that the notebook tree takes, kept across restarts, or 0
+    // for the default.
+    property real treeSharePreference: 0
+    function validTreeShare(value) {
+        const share = Number(value)
+        return Number.isFinite(share) && share > 0 && share < 1 ? share : 0
+    }
     // A note or an empty leaf notebook is open, where the sidebar can be hidden.
     readonly property bool noteView: !!book && !onShelf
     // Below this width, search shows one pane and the notebook sidebar opens over the note.
@@ -643,6 +682,7 @@ C.ApplicationWindow {
         sidebarPreferred = storedFlag(layoutPrefs.value("showSidebar"), true)
         const storedSidebarWidth = Number(layoutPrefs.value("sidebarWidth", 0))
         sidebarWidthPreference = Number.isFinite(storedSidebarWidth) && storedSidebarWidth > 0 ? storedSidebarWidth : 0
+        treeSharePreference = validTreeShare(layoutPrefs.value("treeShare", 0))
         const folder = connectionPrefs.value("syncFolder", "")
         if (folder)
             openSyncFolder(String(folder))
@@ -662,6 +702,7 @@ C.ApplicationWindow {
     function applySyncFolderResult(folder, reason) {
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
+        syncFolderPath = reason ? "" : folder
         librarySource = reason ? "none" : "folder"
         lastReadId = ""
         resumeKey = ""
@@ -873,10 +914,44 @@ C.ApplicationWindow {
         linkMatches = notes.map(searchResult)
     }
 
+    // The search scope. Search starts in All notebooks, as Ctrl+K is global. Started inside a
+    // notebook, it can narrow to that notebook and the notebooks below it. Faristol's own index
+    // applies the scope before it ranks, counts and pages the results; the Joplin service searches
+    // the whole library, so it offers no scope.
+    property var searchScopeBook: null
+    property bool searchInNotebook: false
+    readonly property bool canScopeSearch: !!searchScopeBook && !win.viewLibrary.searchIndex.remote
+    readonly property bool searchScoped: searchInNotebook && canScopeSearch
+    // The IDs of a notebook and of every notebook below it.
+    function notebookSubtree(b) {
+        const ids = []
+        const queue = b ? [b] : []
+        const seen = new Set()
+        while (queue.length) {
+            const next = queue.shift()
+            if (seen.has(next.id))
+                continue
+            seen.add(next.id)
+            ids.push(next.id)
+            for (const child of subbooks(next))
+                queue.push(child)
+        }
+        return ids
+    }
+    function setSearchInNotebook(inNotebook) {
+        if (searchInNotebook === inNotebook)
+            return
+        searchInNotebook = inNotebook
+        // Results in another scope are a new list: the selection and the list start at the top.
+        searchSelectionQuery = ""
+        if (typedQuery)
+            runSearch(searchPageSize)
+    }
     // Starts a search for the field's text; a newer search makes the older ones stop.
     function runSearch(count) {
         searchLoadingMore = false
-        searchGeneration = win.viewLibrary.searchIndex.search(typedQuery, count)
+        searchGeneration = win.viewLibrary.searchIndex.search(typedQuery, count, 0,
+                                                              searchScoped ? notebookSubtree(searchScopeBook) : [])
         if (!typedQuery)
             showSearchResults(searchGeneration, "", [], 0, 0, false)
     }
@@ -942,13 +1017,16 @@ C.ApplicationWindow {
         win.viewLibrary.searchIndex.more(searchGeneration, searchResults.notes.length, searchPageSize)
     }
 
-    // The notebooks whose titles hold the term. A tag search lists no notebooks.
+    // The notebooks whose titles hold the term, in the search scope. A tag search lists no notebooks.
     function notebookResults(term) {
         const search = SearchText.searchMatcher(term)
         if (!search || search.tag)
             return []
         const results = []
+        const scope = searchScoped ? new Set(notebookSubtree(searchScopeBook)) : null
         for (const notebook of books.rows()) {
+            if (scope && !scope.has(notebook.id))
+                continue
             const titleRanges = SearchText.matchRanges(notebook.title, search.matcher)
             if (titleRanges.length) {
                 results.push({
@@ -1011,6 +1089,9 @@ C.ApplicationWindow {
             returnToSearch()
             return
         }
+        // A new search starts in All notebooks. "This notebook" is the one open now, if any.
+        searchScopeBook = book
+        searchInNotebook = false
         searchActive = true
         updateSearchSelection()
         findBox.forceActiveFocus(Qt.ShortcutFocusReason)
@@ -1078,7 +1159,9 @@ C.ApplicationWindow {
             searchPreviewRequested = false
             setSearchPosition(null)
         }
-        const selected = newQuery ? null : selectedSearchResult
+        // Read the hits now: the selectedSearchResult binding can still hold a result that the new
+        // hits no longer have.
+        const selected = newQuery ? null : searchHits.find(isSearchSelected) ?? null
         selectSearchResult(selected ?? searchHits[0] ?? null)
     }
 
@@ -1105,6 +1188,32 @@ C.ApplicationWindow {
             loadMoreSearchResults()
         // The list makes the row if it has none yet, and scrolls only as far as it must.
         resultsList.positionViewAtIndex(next, ListView.Contain)
+    }
+
+    // A body-only result's preview opens at its first body match, once the body is laid out,
+    // unless the person scrolled the preview first. After that the scroll is theirs.
+    onSearchPreviewNoteChanged: {
+        previewMatches.reset()
+        previewMatchStart.tries = 0
+        if (searchPreviewNote)
+            previewMatchStart.restart()
+    }
+    Timer {
+        id:previewMatchStart
+        property int tries:0
+        interval:50
+        onTriggered:win.showFirstPreviewMatch()
+    }
+    function showFirstPreviewMatch() {
+        const view = previewScroll.contentItem
+        if (!searchPreviewNote || view.moving || view.contentY > 0)
+            return
+        previewMatches.refresh()
+        const bodyOnly = !selectedSearchResult?.matchRanges?.title?.length
+        if (previewMatches.count && bodyOnly)
+            previewMatches.first()
+        else if (!previewMatches.count && ++previewMatchStart.tries < 20)
+            previewMatchStart.restart()
     }
 
     function loadSearchPreview(result) {
@@ -2227,6 +2336,30 @@ C.ApplicationWindow {
             return "format"
         return ""
     }
+    // A short status for a note that Faristol cannot edit, for its list rows: {icon, text}, or
+    // null for a note that it can edit. The reader says more under the note's title.
+    function noteRowStatus(note) {
+        switch (noteWriteBlock(note)) {
+        case "conflict":
+            return {icon: "emblem-warning", text: qsTr("Conflict copy")}
+        case "locked":
+            return {icon: "lock", text: qsTr("Encrypted or locked")}
+        case "shared":
+            return {icon: "emblem-shared", text: qsTr("Shared")}
+        case "trash":
+            return {icon: "user-trash", text: qsTr("In the Trash")}
+        case "format":
+            return {icon: "edit-none", text: qsTr("Not Markdown")}
+        }
+        return null
+    }
+    // The second line of a note row: the updated date while notes sort by it, so the date
+    // explains the order. Other orders show one line.
+    function noteRowDate(note) {
+        const time = Number(note?.updated_time ?? 0)
+        return noteOrder.startsWith("updated") && time > 0
+            ? qsTr("Updated %1").arg(Qt.formatDate(new Date(time), "d MMM yyyy")) : ""
+    }
     // Why the note row `note` cannot move to the Trash, or "" when it can.
     function noteTrashReason(note) {
         switch (noteWriteBlock(note)) {
@@ -2960,7 +3093,7 @@ C.ApplicationWindow {
             else win.problem=reason
         }
     }
-    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.editing&&!win.pending&&!connection.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.startSearch()}
+    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.firstRun&&!win.editing&&!win.pending&&!connection.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.startSearch()}
     Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.up()}
     Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
     Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.edit(true)}
@@ -2985,6 +3118,27 @@ C.ApplicationWindow {
             && !apiSettings.visible && !aboutDialog.visible && !mcpConsent.visible
         onActivated:trashUndoAction.trigger()
     }
+    // Find in Note while reading (Ctrl+F), and the next and previous match while its bar is open.
+    Shortcut {
+        id:readerFindShortcut
+        objectName:"readerFindShortcut"
+        sequences:[StandardKey.Find]
+        enabled:!win.editing && !win.searchActive && !win.onShelf && !!win.current && !win.pending
+            && !discard.visible && !connection.visible && !importer.visible && !configure.visible
+        onActivated:readerFind.open(win.searchOpened ? win.query : "")
+    }
+    Shortcut {
+        id:readerFindNextShortcut
+        sequences:[StandardKey.FindNext]
+        enabled:readerFind.visible
+        onActivated:readerMatches.next()
+    }
+    Shortcut {
+        id:readerFindPreviousShortcut
+        sequences:[StandardKey.FindPrevious]
+        enabled:readerFind.visible
+        onActivated:readerMatches.previous()
+    }
     Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
     Shortcut {
         sequence:"Escape"
@@ -2996,6 +3150,8 @@ C.ApplicationWindow {
                 bodyInput.closeFind()
             else if (win.editing)
                 win.cancelEdit()
+            else if (readerFind.visible)
+                readerFind.close()
             else if (win.searchActive)
                 win.closeSearch()
             else
@@ -3032,9 +3188,10 @@ C.ApplicationWindow {
     }
     // Secondary text, such as paths, that scales with the window font. QML gives the size of a
     // pixel-sized font in points as well, so this also works for a pixel-sized window font (issue #71).
+    // Information, not a disabled control, so the color reaches the small-text contrast.
     component Caption: Txt {
         font.pointSize:win.font.pointSize*.85
-        color:K.Theme.disabledTextColor
+        color:ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
     }
     component ReadOnlyText: TextEdit {
         id:readOnlyText
@@ -3082,13 +3239,204 @@ C.ApplicationWindow {
             model:readOnlyText.matchAreas
             Rectangle {
                 required property var modelData
+                // The match that a MatchNavigator shows, drawn stronger than the others.
+                property bool current:false
                 objectName:"searchMatch"
                 // Behind the text, so the marked characters keep their color and stay selectable.
                 z:-1
                 x:modelData.x;y:modelData.y;width:modelData.width;height:modelData.height
                 radius:K.Units.cornerRadius / 2
-                color:K.Theme.neutralBackgroundColor
+                color:Qt.alpha(K.Theme.highlightColor, current ? win.currentMatchAlpha : win.matchAlpha)
+                border.width:current ? Math.max(1, K.Units.smallSpacing/2) : 0
+                border.color:K.Theme.highlightColor
             }
+        }
+    }
+    // Steps through the marked matches of a NoteSections, in reading order, and scrolls each one
+    // into view (the search preview and Find in Note). The sections mark matches with their
+    // highlighter. A long body lays out only the parts near the view, so for one the count comes
+    // from the Markdown of each part, and a step first scrolls to the part that holds the match.
+    component MatchNavigator: QtObject {
+        id:navigator
+        property NoteSections sections:null
+        property Flickable view:null
+        // Content above the matches that a step keeps in view when it can, such as a title.
+        property real topMargin:0
+        property int count:0
+        // The index of the shown match, or -1.
+        property int current:-1
+        property var marked:null
+        property int pending:-1
+        property int retries:0
+        readonly property string status:!count ? qsTr("No matches")
+            : current >= 0 ? qsTr("%1 of %2").arg(current + 1).arg(count)
+            : count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(count)
+        readonly property Timer retry:Timer {
+            interval:50
+            onTriggered:navigator.show(navigator.pending)
+        }
+
+        // The match marks under root, for the sections that are laid out.
+        function marksIn(root) {
+            const found = []
+            const walk = item => {
+                if (!item || !item.visible)
+                    return
+                if (item.objectName === "searchMatch")
+                    found.push(item)
+                for (const child of item.children)
+                    walk(child)
+            }
+            walk(root)
+            const target = view.contentItem
+            return found.map(mark => ({mark: mark, at: mark.mapToItem(target, 0, 0)}))
+                .sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x)
+        }
+        // The laid-out item of part `index`, or null. Parts are children of the column of parts.
+        function partItem(index) {
+            for (const column of sections.children) {
+                for (const item of column.children) {
+                    if (item.objectName === "noteSectionPart" && item.partIndex === index)
+                        return item
+                }
+            }
+            return null
+        }
+        function partCounts() {
+            const highlighter = sections.highlighter
+            return sections.partSources.map(text => highlighter ? highlighter(text).length : 0)
+        }
+        function refresh() {
+            if (!sections || !view || !sections.highlighter) {
+                reset()
+                return
+            }
+            count = sections.inParts ? partCounts().reduce((total, n) => total + n, 0) : marksIn(sections).length
+            if (current >= count)
+                current = -1
+        }
+        function reset() {
+            setMarked(null)
+            count = 0
+            current = -1
+            pending = -1
+            retry.stop()
+        }
+        function setMarked(mark) {
+            if (marked && marked !== mark)
+                marked.current = false
+            marked = mark
+            if (mark)
+                mark.current = true
+        }
+        function reveal(entry) {
+            setMarked(entry.mark)
+            const top = Math.max(0, view.contentHeight - view.height)
+            const above = Math.min(topMargin, view.height / 3)
+            if (entry.at.y < view.contentY + above || entry.at.y + entry.mark.height > view.contentY + view.height)
+                view.contentY = Math.max(0, Math.min(entry.at.y - above, top))
+        }
+        // Shows match `index`, counted over the whole body. Returns false when there is none.
+        function show(index) {
+            refresh()
+            if (index < 0 || index >= count)
+                return false
+            current = index
+            if (!sections.inParts) {
+                const entries = marksIn(sections)
+                reveal(entries[Math.min(index, entries.length - 1)])
+                return true
+            }
+            let part = 0
+            let local = index
+            const counts = partCounts()
+            while (part < counts.length - 1 && local >= counts[part]) {
+                local -= counts[part]
+                ++part
+            }
+            const shown = partItem(part)
+            const entries = shown?.laidOut ? marksIn(shown) : []
+            if (entries.length) {
+                pending = -1
+                reveal(entries[Math.min(local, entries.length - 1)])
+                return true
+            }
+            // Scroll to the part, then wait for it to lay out its sections.
+            sections.revealPart(part)
+            pending = index
+            if (++retries <= 40)
+                retry.restart()
+            return true
+        }
+        function next() {
+            retries = 0
+            return show(count ? (current + 1) % count : -1)
+        }
+        function previous() {
+            retries = 0
+            return show(count ? (current - 1 + count) % count : -1)
+        }
+        function first() {
+            retries = 0
+            return show(0)
+        }
+    }
+    // The label of a note row in the sidebar or on the shelf: the title, the updated date after it
+    // (see noteRowDate) and an icon for a note that Faristol cannot edit (see noteRowStatus). The
+    // date shares the title's line, so every row keeps one height: the lists make rows near their
+    // view only and place the others by that height (JOPL-0210).
+    component NoteRowLabel: RowLayout {
+        id:noteLabel
+        property var note:null
+        property string text
+        property string iconName
+        property real iconSize:K.Units.iconSizes.sizeForLabels
+        property bool iconSelected:false
+        property font font
+        property color textColor:K.Theme.textColor
+        property color secondaryColor:textColor
+        readonly property alias truncated:noteTitle.truncated
+        readonly property var status:win.noteRowStatus(note)
+        readonly property string date:win.noteRowDate(note)
+        K.Icon {
+            Layout.preferredWidth:noteLabel.iconSize
+            Layout.preferredHeight:noteLabel.iconSize
+            visible:!!noteLabel.iconName
+            selected:noteLabel.iconSelected
+            source:noteLabel.iconName
+        }
+        Text {
+            id:noteTitle
+            objectName:"noteRowTitle"
+            Layout.fillWidth:true
+            font:noteLabel.font
+            text:noteLabel.text
+            textFormat:Text.PlainText
+            horizontalAlignment:Text.AlignLeft
+            elide:Text.ElideRight
+            color:noteLabel.textColor
+        }
+        // The date gives way to the title in a narrow row.
+        Text {
+            objectName:"noteRowDate"
+            Layout.maximumWidth:Math.max(0, noteLabel.width / 2 - noteLabel.iconSize)
+            visible:!!text
+            font:win.smallFont
+            text:noteLabel.date
+            textFormat:Text.PlainText
+            elide:Text.ElideRight
+            color:noteLabel.secondaryColor
+        }
+        K.Icon {
+            objectName:"noteRowStatus"
+            Layout.preferredWidth:noteLabel.iconSize
+            Layout.preferredHeight:noteLabel.iconSize
+            visible:!!noteLabel.status
+            selected:noteLabel.iconSelected
+            source:noteLabel.status ? win.themedIcon(noteLabel.status.icon) : ""
+            HoverHandler {id:statusHover}
+            C.ToolTip.visible:statusHover.hovered && !!noteLabel.status
+            C.ToolTip.text:noteLabel.status?.text ?? ""
         }
     }
     // A selectable title that can mark search matches, styled as BigTitle.
@@ -3348,6 +3696,14 @@ C.ApplicationWindow {
             updateViewport()
             scrollAnchor = viewAnchor(false)
         }
+        // For MatchNavigator: the Markdown of each part of a long body, and a scroll to a part.
+        readonly property var partSources:inParts ? chunks.parts : []
+        function revealPart(index) {
+            if (!view || index < 0 || index >= chunks.count)
+                return
+            view.contentY = view.contentItem.mapFromItem(partColumn, 0, chunks.partY(index)).y
+            updateViewport()
+        }
         onYChanged:if (inParts) updateViewport()
         onInPartsChanged:updateViewport()
         onViewChanged:updateViewport()
@@ -3605,6 +3961,9 @@ C.ApplicationWindow {
                 resource:section.resource
                 alt:section.modelData.alt ?? ""
                 video:section.kind==="video"
+                // The reader only: the search preview is a quick look, as for its links.
+                openable:section.keyboardLinks
+                onOpenRequested:win.openAttachment(section.resourceId)
             }
         }
         Loader {
@@ -3662,6 +4021,9 @@ C.ApplicationWindow {
         property bool video:false
         // See Library.resource().
         property var resource:({state: "loading"})
+        // The reader opens a shown picture in the default application, as an attachment card does.
+        property bool openable:false
+        signal openRequested()
         readonly property string name:resource.title || alt || resourceId
         readonly property bool failed:resource.state === "failed" || undecodable
         // The resource loaded, but its picture is not one Faristol can show, such as a HEIC photo.
@@ -3679,8 +4041,36 @@ C.ApplicationWindow {
             // Scale a wide image down to the column, keeping its aspect ratio; never scale up.
             Layout.preferredWidth:Math.min(implicitWidth, noteImage.width)
             Layout.preferredHeight:implicitWidth > 0 ? Layout.preferredWidth * implicitHeight / implicitWidth : 0
-            Accessible.role:Accessible.Graphic
+            readonly property bool openable:noteImage.openable && !noteImage.video
+            activeFocusOnTab:openable
+            Accessible.role:openable ? Accessible.Button : Accessible.Graphic
             Accessible.name:noteImage.alt || noteImage.name
+            Accessible.description:openable ? qsTr("Opens in the default application") : ""
+            Accessible.onPressAction:if (openable) noteImage.openRequested()
+            Keys.onReturnPressed:if (openable) noteImage.openRequested()
+            Keys.onEnterPressed:if (openable) noteImage.openRequested()
+            Keys.onSpacePressed:if (openable) noteImage.openRequested()
+            TapHandler {
+                enabled:picture.openable
+                onTapped:noteImage.openRequested()
+            }
+            HoverHandler {
+                id:pictureHover
+                enabled:picture.openable
+                cursorShape:Qt.PointingHandCursor
+            }
+            C.ToolTip.text:qsTr("Open “%1” in the default application").arg(noteImage.name)
+            C.ToolTip.visible:picture.openable && (pictureHover.hovered || picture.activeFocus)
+            C.ToolTip.delay:K.Units.toolTipDelay
+            Rectangle {
+                objectName:"noteImageFocus"
+                anchors.fill:parent;anchors.margins:-K.Units.smallSpacing/2
+                visible:picture.activeFocus
+                color:"transparent"
+                radius:K.Units.cornerRadius
+                border.width:Math.max(1, K.Units.smallSpacing/2)
+                border.color:K.Theme.focusColor
+            }
         }
         Caption {
             objectName:"noteImageLoading"
@@ -3767,17 +4157,23 @@ C.ApplicationWindow {
     }
     // Opens the API Server settings. When the dialog closes, `opener` gets the focus back, or
     // Configure Faristol's API Server button when no opener is given.
+    // Opens the API Server settings. From Configure Faristol they take its place, with a Back
+    // action, so one settings dialog shows at a time. When they close, `opener` gets the focus back.
     function openApiServerSettings(opener: Item) {
         if (!faristolApiHost)
             return
-        apiSettings.returnFocus = opener
-        apiSettings.open()
+        openSettingsSubpage(apiSettings, opener)
     }
-    // Opens About Faristol. When the dialog closes, `opener` gets the focus back, or Configure
-    // Faristol's About button when no opener is given.
+    // Opens About Faristol, from Configure Faristol in its place, as openApiServerSettings does.
     function openAbout(opener: Item) {
-        aboutDialog.returnFocus = opener
-        aboutDialog.open()
+        openSettingsSubpage(aboutDialog, opener)
+    }
+    function openSettingsSubpage(dialog: C.Dialog, opener: Item) {
+        dialog.fromConfigure = configure.visible
+        dialog.returnFocus = opener
+        if (configure.visible)
+            configure.close()
+        dialog.open()
     }
     // The label with the shortcut's native text, so a changed sequence changes the tooltip.
     function withShortcut(label: string, shortcut: Shortcut): string {
@@ -3911,7 +4307,8 @@ C.ApplicationWindow {
                     id:findBox
                     objectName:"searchField"
                     autoAccept:false
-                    visible:win.searchActive || (!win.searchOpened&&!win.book&&!win.readerNote)
+                    // Hidden on the first-run page: there is no library to search yet.
+                    visible:win.searchActive || (!win.searchOpened&&!win.book&&!win.readerNote&&!win.firstRun)
                     enabled:!win.pending&&!win.editing
                     Layout.fillWidth:win.searchActive
                     // The search workspace bounds the field, as in the Search design.
@@ -3969,37 +4366,21 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("search")
                     onClicked:win.startSearch()
                 }
-                Action {visible:win.serviceLibrary||(!win.book&&!win.editing);enabled:!win.pending;text:win.serviceLibrary?qsTr("Joplin connection"):qsTr("Connect Joplin");icon.name:win.themedIcon(win.serviceLibrary?"network-connect":"network-server");onClicked:connection.open()}
-                Action {
-                    objectName:"disconnectAction"
-                    visible:win.serviceLibrary
-                    enabled:!win.pending
-                    text:qsTr("Disconnect")
-                    icon.name:win.themedIcon("network-disconnect")
-                    onClicked:win.disconnectLibrary()
-                }
-                Action {
-                    objectName:"configureAction"
-                    shortcut:configureShortcut
-                    visible:!win.editing
-                    enabled:!win.pending
-                    text:qsTr("Configure Faristol…")
-                    icon.name:win.themedIcon("configure")
-                    onClicked:configure.open()
-                }
-                Action {objectName:"noteHandoff";visible:win.canOpenInJoplin&&!!win.current&&!win.editing;text:qsTr("Open in Joplin");icon.name:win.themedIcon("document-open");onClicked:win.openInJoplin(win.current.id)}
+                // The library shelf keeps the connection action, as in the Library design. Inside a
+                // notebook it is in the application menu. The first-run page has its own action.
+                Action {objectName:"connectionAction";visible:!win.book&&!win.editing&&!win.firstRun;enabled:!win.pending;text:win.connectionText;icon.name:win.themedIcon(win.serviceLibrary?"network-connect":"network-server");onClicked:connection.open()}
                 Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
                 Action {
                     id:newNotebookAction
                     objectName:"newNotebookAction"
                     // Inside a notebook it makes a child; at the shelf root, a top-level notebook.
-                    visible:!win.editing && win.canCreateNotebooks
+                    // An open note keeps the toolbar for note actions: the tree menu has New notebook.
+                    visible:!win.editing && !win.current && win.canCreateNotebooks
                     enabled:!win.pending
                     text:qsTr("New notebook")
                     icon.name:win.themedIcon("folder-new")
                     onClicked:notebookCreate.choose(win.book ? win.book.id : "", newNotebookAction)
                 }
-                Action {objectName:"importAction";shortcut:importShortcut;visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing;enabled:win.canImport;text:qsTr("Import…");icon.name:win.themedIcon("document-import");onClicked:win.startImport()}
                 Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
                     // A disabled button gets no hover, but its handler does, so the reason still shows.
                     HoverHandler {id:editHover}
@@ -4042,6 +4423,16 @@ C.ApplicationWindow {
                     DeferredMenu {
                         id:toolbarMenu
                         objectName:"toolbarOverflowMenu"
+                        C.MenuItem {
+                            objectName:"noteHandoff"
+                            visible:win.canOpenInJoplin && !win.editing
+                            text:qsTr("Open in Joplin")
+                            icon.name:win.themedIcon("document-open")
+                            onTriggered: {
+                                const target = win.current
+                                toolbarMenu.afterClose(() => win.openInJoplin(target.id))
+                            }
+                        }
                         ReasonMenuItem {
                             objectName:"toolbarShowInFileManager"
                             text:qsTr("Show in File Manager")
@@ -4090,6 +4481,83 @@ C.ApplicationWindow {
                                 const target = win.current
                                 toolbarMenu.afterClose(() => win.trashNote(target))
                             }
+                        }
+                    }
+                }
+                // The application menu: actions for the library and the app, on every view, so the
+                // toolbar keeps one row for the current task. Their shortcuts work from anywhere.
+                Action {
+                    id:appMenuButton
+                    objectName:"appMenuButton"
+                    // After a menu action leaves the first-run page, the closed menu gives the focus
+                    // back to this button, possibly more than once while the popup finishes. For
+                    // a moment the button passes that focus on to the page's first action.
+                    function passFocusToFirstRun() {
+                        firstRunFocusWindow.restart()
+                        win.restoreFocus("view")
+                    }
+                    Timer {id:firstRunFocusWindow;interval:K.Units.humanMoment}
+                    onActiveFocusChanged: {
+                        if (activeFocus && firstRunFocusWindow.running && win.firstRun)
+                            win.restoreFocus("view")
+                    }
+                    display:C.AbstractButton.IconOnly
+                    text:qsTr("Application menu")
+                    icon.name:win.themedIcon("application-menu")
+                    Accessible.name:text
+                    Accessible.role:Accessible.ButtonMenu
+                    C.ToolTip.text:text
+                    C.ToolTip.visible:hovered || visualFocus
+                    down:pressed || appMenu.visible
+                    onClicked:appMenu.popup(appMenuButton, 0, appMenuButton.height)
+                    DeferredMenu {
+                        id:appMenu
+                        objectName:"appMenu"
+                        C.MenuItem {
+                            objectName:"appMenuConnection"
+                            // The shelf toolbar shows this action itself. Elsewhere the service's
+                            // connection settings stay one menu away.
+                            visible:win.serviceLibrary && (!!win.book || win.editing)
+                            enabled:!win.pending
+                            text:win.connectionText
+                            icon.name:win.themedIcon(win.serviceLibrary?"network-connect":"network-server")
+                            onTriggered:appMenu.afterClose(() => connection.open())
+                        }
+                        C.MenuItem {
+                            objectName:"disconnectAction"
+                            visible:win.serviceLibrary
+                            enabled:!win.pending
+                            text:qsTr("Disconnect")
+                            icon.name:win.themedIcon("network-disconnect")
+                            // When Disconnect leaves no library open, the first-run page takes the
+                            // focus (see appMenuButton.focusFirstRun).
+                            onTriggered:appMenu.afterClose(() => {
+                                win.disconnectLibrary()
+                                if (win.firstRun)
+                                    appMenuButton.passFocusToFirstRun()
+                            })
+                        }
+                        C.MenuSeparator {visible:win.serviceLibrary}
+                        C.MenuItem {
+                            objectName:"importAction"
+                            visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing
+                            enabled:win.canImport
+                            text:win.withShortcut(qsTr("Import…"), importShortcut)
+                            icon.name:win.themedIcon("document-import")
+                            onTriggered:appMenu.afterClose(() => win.startImport())
+                        }
+                        C.MenuItem {
+                            objectName:"configureAction"
+                            enabled:!win.pending&&!win.editing
+                            text:win.withShortcut(qsTr("Configure Faristol…"), configureShortcut)
+                            icon.name:win.themedIcon("configure")
+                            onTriggered:appMenu.afterClose(() => configure.open())
+                        }
+                        C.MenuItem {
+                            objectName:"aboutAction"
+                            text:qsTr("About Faristol")
+                            icon.name:win.themedIcon("help-about")
+                            onTriggered:appMenu.afterClose(() => win.openAbout(appMenuButton))
                         }
                     }
                 }
@@ -4149,7 +4617,6 @@ C.ApplicationWindow {
             Layout.fillHeight:true;Layout.fillWidth:true
             problem:win.problem
             busy:win.pending
-            smallFont:win.smallFont
             onChooseFolder:win.showSyncFolderDialog()
             onStartLibrary:win.showNewLibraryDialog()
             onConnectService:connection.open()
@@ -4216,8 +4683,13 @@ C.ApplicationWindow {
                             Accessible.role:Accessible.Splitter
                             Accessible.name:qsTr("Resize notebook tree")
                             Accessible.description:qsTr("Use the Up and Down Arrow keys to resize the notebook tree.")
-                            Keys.onUpPressed:notebookNavigation.resizeBy(-win.u)
-                            Keys.onDownPressed:notebookNavigation.resizeBy(win.u)
+                            Keys.onUpPressed:treePane.resizeBy(-win.u)
+                            Keys.onDownPressed:treePane.resizeBy(win.u)
+                            // A drag sets the tree's height; Faristol keeps its share of the sidebar.
+                            C.SplitHandle.onPressedChanged: {
+                                if (!C.SplitHandle.pressed)
+                                    Qt.callLater(treePane.storeShare)
+                            }
                             K.Separator {anchors.verticalCenter:parent.verticalCenter;width:parent.width}
                             Rectangle {
                                 anchors.verticalCenter:parent.verticalCenter
@@ -4227,15 +4699,35 @@ C.ApplicationWindow {
                                 color:treeDivider.activeFocus || C.SplitHandle.pressed ? K.Theme.focusColor : K.Theme.hoverColor
                             }
                         }
+                        // The notebook tree, with the Scratchpad pinned at its foot.
+                        ColumnLayout {
+                            id:treePane
+                            objectName:"notebookTreePane"
+                            spacing:0
+                            C.SplitView.preferredHeight:Math.round(sidebarSections.height*(win.treeSharePreference || .36))
+                            C.SplitView.minimumHeight:4*win.u + (sidebarScratchpad.visible ? sidebarScratchpad.implicitHeight : 0)
+                            function resizeBy(delta) {
+                                C.SplitView.preferredHeight = Math.max(C.SplitView.minimumHeight,
+                                    Math.min(height + delta, sidebarSections.height - notebookContents.C.SplitView.minimumHeight - K.Units.smallSpacing))
+                                Qt.callLater(storeShare)
+                            }
+                            function storeShare() {
+                                if (sidebarSections.height <= 0 || C.SplitView.preferredHeight <= 0)
+                                    return
+                                // The split view gives the pane its preferred height, after a drag too.
+                                win.treeSharePreference = win.validTreeShare(C.SplitView.preferredHeight / sidebarSections.height)
+                                layoutPrefs.setValue("treeShare", win.treeSharePreference)
+                            }
                         NotebookTree {
                             id:notebookNavigation
                             objectName:"notebookTree"
-                            C.SplitView.preferredHeight:Math.round(sidebarSections.height*.36)
-                            C.SplitView.minimumHeight:4*win.u
+                            Layout.fillWidth:true;Layout.fillHeight:true
                             notebooks:visible && win.books.revision >= 0 ? win.notebookTree() : []
                             currentPath:win.lineage(win.book).map(part => part.id)
                             libraryKey:win.librarySource + ":" + win.resumeKey
                             canNavigate:!win.editing && !win.pending
+                            // The open note owns the full highlight unless the tree has the focus.
+                            quietSelection:!!win.current && !win.creating
                             canCreateNote:win.canSaveNotes
                             canCreateNotebook:win.canCreateNotebooks
                             canTrash:win.canTrash
@@ -4248,10 +4740,15 @@ C.ApplicationWindow {
                             onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
                             onTrashNotebookRequested: notebookId => win.trashNotebook(win.bookById(notebookId))
-                            function resizeBy(delta) {
-                                C.SplitView.preferredHeight = Math.max(C.SplitView.minimumHeight,
-                                    Math.min(height + delta, sidebarSections.height - notebookContents.C.SplitView.minimumHeight - K.Units.smallSpacing))
-                            }
+                        }
+                        ScratchpadButton {
+                            id:sidebarScratchpad
+                            objectName:"sidebarScratchpad"
+                            visible:!win.inScratchpad
+                            Layout.margins:K.Units.smallSpacing
+                            display:win.narrow ? C.AbstractButton.IconOnly : C.AbstractButton.TextBesideIcon
+                            C.ToolTip.text:qsTr("Scratchpad · Local drafts")
+                        }
                         }
                         ColumnLayout {
                             id:notebookContents
@@ -4268,7 +4765,6 @@ C.ApplicationWindow {
                                     readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
                                     objectName:"sidebarParent"
                                     Layout.maximumWidth:sidebar.width-2*notebookActions.Layout.margins
-                                        -(sidebarScratchpad.visible ? sidebarScratchpad.implicitWidth+notebookActions.spacing : 0)
                                     text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
                                                                   Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
                                     Accessible.name:parentLabel
@@ -4279,13 +4775,6 @@ C.ApplicationWindow {
                                     onClicked:win.pickFromSidebar(win.up)
                                 }
                                 Item {Layout.fillWidth:true}
-                                ScratchpadButton {
-                                    id:sidebarScratchpad
-                                    objectName:"sidebarScratchpad"
-                                    visible:!win.inScratchpad
-                                    display:win.narrow ? C.AbstractButton.IconOnly : C.AbstractButton.TextBesideIcon
-                                    C.ToolTip.text:qsTr("Scratchpad · Local drafts")
-                                }
                             }
                             Jacket {
                                 objectName:"sidebarJacket"
@@ -4321,9 +4810,12 @@ C.ApplicationWindow {
                                     objectName:"configureNotebook"
                                     anchors.top:parent.top;anchors.right:parent.right
                                     display:C.AbstractButton.IconOnly
-                                    text:qsTr("Configure notebook")
+                                    // The notebook's actions: cover and Trash. The overflow icon
+                                    // keeps the configure icon for Configure Faristol.
+                                    text:qsTr("Notebook actions")
                                     Accessible.name:text
-                                    icon.name:win.themedIcon("configure")
+                                    Accessible.role:Accessible.ButtonMenu
+                                    icon.name:win.themedIcon("overflow-menu")
                                     C.ToolTip.visible:hovered || visualFocus
                                     enabled:!!win.book && !win.pending && !win.editing
                                     visible:!win.inScratchpad
@@ -4404,41 +4896,38 @@ C.ApplicationWindow {
                                         width:parent.width
                                         text:row.folder ? win.label(row.folder) : row.note?.title ?? ""
                                         icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
-                                        // The icon shows the kind, so assistive technology gets it as text.
-                                        Accessible.description:row.folder ? qsTr("Notebook") : qsTr("Note")
+                                        // The icon shows the kind, so assistive technology gets it as text,
+                                        // with the status of a note that Faristol cannot edit.
+                                        Accessible.description:row.folder ? qsTr("Notebook")
+                                            : win.noteRowStatus(row.note) ? qsTr("Note, %1").arg(win.noteRowStatus(row.note).text) : qsTr("Note")
                                         // The note being edited keeps its selection, so the writer sees which note changes.
                                         readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
+                                        // While the tree has the focus, the open note gets the quiet
+                                        // style, so only one row in the sidebar shows the full highlight.
+                                        readonly property bool quiet:selected && notebookNavigation.navigationFocus
                                         enabled:selected || (!win.editing&&!win.pending)
-                                        highlighted:selected
-                                        Accessible.selected:highlighted
+                                        highlighted:selected && !quiet
+                                        Accessible.selected:selected
+                                        font.bold:quiet
                                         focusPolicy:Qt.StrongFocus
                                         // The list gives focus to its current row through the row's focus scope.
                                         focus:true
                                         // Leave room for the child notebook's forward cue.
                                         rightPadding:row.folder ? sidebar.forwardSize+2*K.Units.largeSpacing : leftPadding
                                         // The plain label and focus ring share the sidebar's theme.
-                                        contentItem:RowLayout {
+                                        contentItem:NoteRowLabel {
                                             LayoutMirroring.enabled:rowEntry.mirrored
                                             spacing:rowEntry.spacing
-                                            property alias truncated:entryLabel.truncated
-                                            K.Icon {
-                                                Layout.preferredWidth:rowEntry.icon.width
-                                                Layout.preferredHeight:rowEntry.icon.height
-                                                visible:!!rowEntry.icon.name
-                                                selected:rowEntry.highlighted || rowEntry.down
-                                                source:rowEntry.icon.name
-                                            }
-                                            Text {
-                                                id:entryLabel
-                                                Layout.fillWidth:true
-                                                font:rowEntry.font
-                                                text:rowEntry.text
-                                                textFormat:Text.PlainText
-                                                horizontalAlignment:Text.AlignLeft
-                                                elide:Text.ElideRight
-                                                color:rowEntry.highlighted || rowEntry.down ? sidebar.entrySelectedColor
-                                                    : rowEntry.enabled ? sidebar.entryTextColor : sidebar.entryDisabledColor
-                                            }
+                                            note:rowEntry.row.note ?? null
+                                            text:rowEntry.text
+                                            iconName:rowEntry.icon.name
+                                            iconSize:rowEntry.icon.width
+                                            iconSelected:rowEntry.highlighted || rowEntry.down
+                                            font:rowEntry.font
+                                            textColor:rowEntry.highlighted || rowEntry.down ? sidebar.entrySelectedColor
+                                                : rowEntry.enabled ? sidebar.entryTextColor : sidebar.entryDisabledColor
+                                            secondaryColor:rowEntry.highlighted || rowEntry.down ? sidebar.entrySelectedColor
+                                                : ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
                                         }
                                         function activate() {
                                             win.pickFromSidebar(() => {
@@ -4488,6 +4977,16 @@ C.ApplicationWindow {
                                                 rowEntry.forceActiveFocus(Qt.MouseFocusReason)
                                                 noteMenu.show(rowEntry.row.note, rowEntry, point.position.x, point.position.y)
                                             }
+                                        }
+                                        // The quiet selection: a low tint on the style's background shape.
+                                        Rectangle {
+                                            objectName:"sidebarQuietSelection"
+                                            x:rowEntry.leftInset;y:rowEntry.topInset;z:-1
+                                            width:rowEntry.width-rowEntry.leftInset-rowEntry.rightInset
+                                            height:rowEntry.height-rowEntry.topInset-rowEntry.bottomInset
+                                            visible:rowEntry.quiet
+                                            color:Qt.alpha(K.Theme.highlightColor, 0.2)
+                                            radius:K.Units.cornerRadius
                                         }
                                         // The style draws a selected row in the highlight color, which hides its
                                         // own focus tint, so keyboard focus gets a ring in the focus color.
@@ -4661,11 +5160,22 @@ C.ApplicationWindow {
                                 FontMetrics {id:resumeMetrics;font:resumeAction.font}
                                 onClicked:win.resumeReading()
                             }
-                        }
-                        ScratchpadButton {
-                            objectName:"shelfScratchpad"
-                            visible:!win.book
-                            Layout.leftMargin:shelfList.margin
+                            // Beside Resume and as the same kind of button: the library's other
+                            // place to pick up writing. The root shelf has no sidebar, so it is here.
+                            Button {
+                                objectName:"shelfScratchpad"
+                                visible:!win.book
+                                text:qsTr("Scratchpad")
+                                icon.name:win.themedIcon("document-new")
+                                enabled:!win.pending && !win.editing
+                                Accessible.name:text
+                                Accessible.description:qsTr("Local drafts")
+                                C.ToolTip.text:Accessible.description
+                                C.ToolTip.visible:hovered || visualFocus
+                                Keys.onReturnPressed:clicked()
+                                Keys.onEnterPressed:clicked()
+                                onClicked:win.openScratchpad()
+                            }
                         }
                         RowLayout {
                             Layout.fillWidth:true;Layout.bottomMargin:K.Units.largeSpacing
@@ -4804,6 +5314,30 @@ C.ApplicationWindow {
                                             }
                                         }
                                         Rectangle {visible:win.showCardArtwork;x:K.Units.smallSpacing;width:1;height:parent.height;color:cover.artwork.ink;opacity:.24}
+                                        // The cover's actions, shown while the pointer is over the card or it has
+                                        // the keyboard focus, so they need no right click. The Menu key opens the
+                                        // same menu from the keyboard.
+                                        C.ToolButton {
+                                            objectName:"coverActions"
+                                            anchors.top:parent.top;anchors.right:parent.right
+                                            anchors.margins:K.Units.smallSpacing
+                                            visible:cover.hovered || cover.visualFocus || hovered || down
+                                            focusPolicy:Qt.NoFocus
+                                            display:C.AbstractButton.IconOnly
+                                            text:qsTr("Notebook actions")
+                                            icon.name:win.themedIcon("overflow-menu")
+                                            icon.color:cover.artwork.ink
+                                            Accessible.name:text
+                                            Accessible.role:Accessible.ButtonMenu
+                                            C.ToolTip.text:text
+                                            C.ToolTip.visible:hovered
+                                            // The cover takes the focus first, as for a right click.
+                                            onClicked: {
+                                                cover.forceActiveFocus(Qt.MouseFocusReason)
+                                                const at = mapToItem(cover, 0, height)
+                                                coverMenu.show(cover.modelData, cover, at.x, at.y)
+                                            }
+                                        }
                                         ColumnLayout {
                                             id:coverDetails
                                             // Keep the caption at the foot of the card, below the artwork.
@@ -4811,7 +5345,21 @@ C.ApplicationWindow {
                                             y:win.showCardArtwork ? parent.height-implicitHeight-K.Units.largeSpacing
                                                 : (parent.height-implicitHeight)/2
                                             width:parent.width-x-K.Units.largeSpacing;spacing:K.Units.smallSpacing
-                                            Txt {text:cover.modelData ? win.label(cover.modelData) : "";color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77);elide:Text.ElideRight;Layout.fillWidth:true}
+                                            // Medium and large cards wrap the title to two lines, between words, then
+                                            // elide; a word wider than the line is elided, as in the sidebar (JOPL-0206).
+                                            Txt {
+                                                id:coverTitle
+                                                objectName:"coverTitle"
+                                                readonly property string fullText:cover.modelData ? win.label(cover.modelData) : ""
+                                                readonly property int lines:win.cardSize === "medium" || win.cardSize === "large" ? 2 : 1
+                                                // The column's width, not the label's, so the text never sets its own line width.
+                                                text:lines > 1 ? win.fitWords(fullText,coverTitleMetrics,coverDetails.width-leftPadding-rightPadding) : fullText
+                                                color:cover.artwork.ink;font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77)
+                                                wrapMode:lines > 1 ? Text.WordWrap : Text.NoWrap
+                                                maximumLineCount:lines
+                                                elide:Text.ElideRight;Layout.fillWidth:true
+                                                FontMetrics {id:coverTitleMetrics;font:coverTitle.font}
+                                            }
                                             RowLayout {
                                                 Layout.fillWidth:true
                                                 Txt {objectName:"coverCounts";text:cover.modelData ? win.bookCounts(cover.modelData).join("   ·   ") : "";color:cover.artwork.ink;Layout.fillWidth:true;wrapMode:Text.Wrap}
@@ -4840,6 +5388,20 @@ C.ApplicationWindow {
                             width:shelfList.gridWidth
                             text:record?.title ?? ""
                             icon.name:win.themedIcon("document-open")
+                            Accessible.name:text
+                            Accessible.description:win.noteRowStatus(record) ? qsTr("Note, %1").arg(win.noteRowStatus(record).text) : qsTr("Note")
+                            contentItem:NoteRowLabel {
+                                spacing:shelfNote.spacing
+                                note:shelfNote.record
+                                text:shelfNote.text
+                                iconName:shelfNote.icon.name
+                                iconSize:shelfNote.icon.width
+                                iconSelected:shelfNote.highlighted || shelfNote.down
+                                font:shelfNote.font
+                                textColor:shelfNote.highlighted || shelfNote.down ? K.Theme.highlightedTextColor : K.Theme.textColor
+                                secondaryColor:shelfNote.highlighted || shelfNote.down ? K.Theme.highlightedTextColor
+                                    : ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
+                            }
                             onClicked:win.openBook(win.bookById(record.parent_id),record)
                             // The note's actions open as on a sidebar row; Delete moves it to the Trash.
                             Keys.onPressed: event => {
@@ -4881,9 +5443,140 @@ C.ApplicationWindow {
                 readonly property real margin:Math.min(width*.10,4*win.u)
                 // A comfortable reading measure that follows the desktop font.
                 readonly property real measure:48*win.textHeight
-                readonly property bool centred:!win.sidebarShown || win.sidebarOverlay
+                // Find in Note (Ctrl+F): marks the term in the open note and steps through it.
+                RowLayout {
+                    id:readerFind
+                    objectName:"readerFindBar"
+                    property bool opened:false
+                    // Marks the term in the note's prose and code, folded as search folds it.
+                    readonly property var highlighter: {
+                        const search = opened ? SearchText.searchMatcher(readerFindField.text) : null
+                        return search ? text => SearchText.matchRanges(text, search.matcher) : null
+                    }
+                    visible:opened && !win.editing
+                    anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right
+                    anchors.margins:K.Units.smallSpacing
+                    anchors.leftMargin:K.Units.largeSpacing;anchors.rightMargin:K.Units.largeSpacing
+                    spacing:K.Units.smallSpacing
+                    Accessible.role:Accessible.ToolBar
+                    Accessible.name:qsTr("Find in note")
+                    // Opens the bar with the focus in its field. A note opened from search starts
+                    // with the search term.
+                    function open(seed) {
+                        if (!opened && seed && !readerFindField.text)
+                            readerFindField.text = seed
+                        opened = true
+                        readerFindField.forceActiveFocus(Qt.ShortcutFocusReason)
+                        readerFindField.selectAll()
+                        findAgain()
+                    }
+                    function close() {
+                        if (!opened)
+                            return
+                        const focused = win.within(win.activeFocusItem, readerFind)
+                        opened = false
+                        readerMatches.reset()
+                        if (focused)
+                            readerScroll.forceActiveFocus(Qt.OtherFocusReason)
+                    }
+                    // The marks lay out with the text, so the first match shows once they exist.
+                    function findAgain() {
+                        readerMatches.reset()
+                        readerFindStart.tries = 0
+                        if (highlighter)
+                            readerFindStart.restart()
+                    }
+                    Timer {
+                        id:readerFindStart
+                        property int tries:0
+                        interval:50
+                        onTriggered: {
+                            readerMatches.refresh()
+                            if (readerMatches.count)
+                                readerMatches.first()
+                            else if (++tries < 20)
+                                restart()
+                        }
+                    }
+                    Connections {
+                        target:win
+                        function onCurrentChanged() {
+                            if (readerFind.opened)
+                                readerFind.findAgain()
+                        }
+                    }
+                    K.SearchField {
+                        id:readerFindField
+                        objectName:"readerFindField"
+                        Layout.fillWidth:true
+                        Layout.maximumWidth:24*win.u
+                        autoAccept:false
+                        placeholderText:qsTr("Find in note…")
+                        Accessible.name:qsTr("Find in note")
+                        Accessible.description:readerMatches.status
+                        onTextChanged:readerFind.findAgain()
+                        onAccepted:readerMatches.next()
+                        Keys.onPressed: event => {
+                            if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                                    && event.modifiers & Qt.ShiftModifier) {
+                                readerMatches.previous()
+                                event.accepted = true
+                            }
+                        }
+                    }
+                    Txt {
+                        objectName:"readerFindStatus"
+                        visible:!!readerFindField.text
+                        font:win.smallFont
+                        text:readerMatches.status
+                    }
+                    Item {Layout.fillWidth:true}
+                    Action {
+                        objectName:"readerFindPrevious"
+                        display:C.AbstractButton.IconOnly
+                        enabled:readerMatches.count > 0
+                        text:qsTr("Previous match")
+                        icon.name:win.themedIcon("go-up-search")
+                        Accessible.name:text
+                        C.ToolTip.text:win.withShortcut(text, readerFindPreviousShortcut)
+                        C.ToolTip.visible:hovered || visualFocus
+                        onClicked:readerMatches.previous()
+                    }
+                    Action {
+                        objectName:"readerFindNext"
+                        display:C.AbstractButton.IconOnly
+                        enabled:readerMatches.count > 0
+                        text:qsTr("Next match")
+                        icon.name:win.themedIcon("go-down-search")
+                        Accessible.name:text
+                        C.ToolTip.text:win.withShortcut(text, readerFindNextShortcut)
+                        C.ToolTip.visible:hovered || visualFocus
+                        onClicked:readerMatches.next()
+                    }
+                    Action {
+                        objectName:"readerFindClose"
+                        display:C.AbstractButton.IconOnly
+                        text:qsTr("Close find bar")
+                        icon.name:win.themedIcon("dialog-close")
+                        Accessible.name:text
+                        C.ToolTip.text:text
+                        C.ToolTip.visible:hovered || visualFocus
+                        onClicked:readerFind.close()
+                    }
+                }
+                MatchNavigator {
+                    id:readerMatches
+                    objectName:"readerMatches"
+                    sections:readerSections
+                    view:readerScroll.contentItem as Flickable
+                    topMargin:3*win.textHeight
+                }
                 ReadingScroll {
-                    id:readerScroll;objectName:"readerScroll";anchors.fill:parent;visible:!win.editing
+                    id:readerScroll;objectName:"readerScroll"
+                    anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom
+                    anchors.top:readerFind.visible ? readerFind.bottom : parent.top
+                    anchors.topMargin:readerFind.visible ? K.Units.smallSpacing : 0
+                    visible:!win.editing
                     Accessible.name:qsTr("Note")
                     ColumnLayout {
                         id:readerContent
@@ -4899,13 +5592,16 @@ C.ApplicationWindow {
                         ColumnLayout {
                             objectName:"readerColumn"
                             Layout.fillWidth:true;Layout.maximumWidth:page.measure;Layout.margins:page.margin
-                            // Without the sidebar the column keeps the measure and sits in the middle (JOPL-0202).
-                            Layout.alignment:page.centred ? Qt.AlignHCenter : Qt.AlignLeft
+                            // The column keeps the measure and sits in the middle of the note pane, beside
+                            // the sidebar or without it, so F9 does not move the text sideways (JOPL-0202).
+                            Layout.alignment:Qt.AlignHCenter
                             spacing:K.Units.gridUnit
-                            Txt {
+                            Caption {
                                 objectName:"noteDate"
-                                color:K.Theme.disabledTextColor
-                                text:win.readerNote?.updated_time>0?Qt.formatDate(new Date(win.readerNote.updated_time),"d MMMM yyyy"):win.sourceName
+                                font.pointSize:win.font.pointSize
+                                text:win.readerNote?.updated_time>0
+                                    ? qsTr("Updated %1").arg(Qt.formatDate(new Date(win.readerNote.updated_time),"d MMMM yyyy"))
+                                    : win.sourceName
                             }
                             BigTitle {
                                 Layout.fillWidth:true;wrapMode:Text.Wrap
@@ -4959,6 +5655,7 @@ C.ApplicationWindow {
                                 note:win.current
                                 view:readerScroll.contentItem as Flickable
                                 keyboardLinks:true
+                                highlighter:readerFind.highlighter
                                 onLinkActivated: link=>win.followLink(link)
                                 onLinkFocused: (text, area)=>win.reveal(readerScroll.contentItem, text, area.y, area.height)
                             }
@@ -4973,7 +5670,7 @@ C.ApplicationWindow {
                     visible:win.editing
                     // A reader request can leave the hidden draft controls in their current style.
                     readonly property bool draftEnabled:!win.editing || !win.pending
-                    x:page.centred ? Math.max(page.margin, (page.width-width)/2) : page.margin;y:page.margin
+                    x:Math.max(page.margin, (page.width-width)/2);y:page.margin
                     width:Math.min(page.width-2*page.margin,page.measure);height:page.height-2*page.margin
                     spacing:K.Units.gridUnit
                     // The title uses the reader's title scale. On a short page with a large font it shrinks,
@@ -4989,7 +5686,7 @@ C.ApplicationWindow {
                         id:draftContext
                         objectName:"draftContext"
                         Layout.fillWidth:true;elide:Text.ElideRight
-                        color:K.Theme.disabledTextColor
+                        color:ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
                         text:(win.creating?qsTr("New note in %1"):qsTr("Editing in %1")).arg(win.book?win.label(win.book):"")
                     }
                     // After a reload the editor shows the current version; the replaced draft stays recoverable.
@@ -5043,12 +5740,13 @@ C.ApplicationWindow {
                         }
                     }
                     Rule {}
-                    // A row for the editor's caption and the formatting controls (JOPL-0046).
+                    // A row for the formatting controls (JOPL-0046). The labeled Markdown source
+                    // button shows the editor's mode, so the row has no caption; the body's
+                    // accessible name still names the mode.
                     RowLayout {
                         id:draftTools
                         objectName:"draftTools"
                         Layout.fillWidth:true;spacing:K.Units.mediumSpacing
-                        Caption {id:bodyCaption;text:bodyInput.rawMode ? qsTr("Markdown source") : qsTr("Note text");Layout.alignment:Qt.AlignTop|Qt.AlignLeft;Layout.topMargin:Math.max(0,(formatBar.rowHeight-implicitHeight)/2)}
                         MarkdownFormatBar {
                             id:formatBar;objectName:"formatBar"
                             Layout.fillWidth:true
@@ -5075,7 +5773,7 @@ C.ApplicationWindow {
                         Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
                         topPadding:K.Units.largeSpacing+K.Units.smallSpacing;bottomPadding:topPadding
                         placeholderText:qsTr("Write your note…")
-                        Accessible.name:bodyCaption.text
+                        Accessible.name:rawMode ? qsTr("Markdown source") : qsTr("Note text")
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
                         // Drag a file into the editor to attach it (JOPL-0133).
                         onFilesDropped:(urls, position)=>win.attachFiles(urls, position)
@@ -5129,7 +5827,7 @@ C.ApplicationWindow {
             ColumnLayout {
                 id:resultsPane
                 readonly property color resultText:K.Theme.textColor
-                readonly property color secondaryText:K.Theme.disabledTextColor
+                readonly property color secondaryText:ReadableColor.secondary(K.Theme.textColor, K.Theme.backgroundColor)
                 readonly property color selectedText:K.Theme.highlightedTextColor
                 visible:!searchPanes.previewOnly
                 Layout.fillWidth:win.narrow
@@ -5150,10 +5848,29 @@ C.ApplicationWindow {
                         text:win.resultCountText(win.searchCount, win.searchState === "complete" && !win.searchTitlesOnly && win.searchCountKnown)
                     }
                     Caption {
+                        objectName:"searchScopeLabel"
                         Layout.fillWidth:true
-                        visible:!!win.query
+                        visible:!!win.query && !win.canScopeSearch
                         elide:Text.ElideRight
                         text:qsTr("All notebooks")
+                    }
+                    // The scope: All notebooks, or the notebook where search started and the
+                    // notebooks below it. Changing it runs the search again.
+                    C.ComboBox {
+                        id:searchScopeBox
+                        objectName:"searchScope"
+                        visible:win.canScopeSearch
+                        Layout.fillWidth:true
+                        Layout.maximumWidth:implicitWidth
+                        Accessible.name:qsTr("Search in")
+                        model:[qsTr("All notebooks"),
+                               win.searchScopeBook ? qsTr("In %1").arg(win.label(win.searchScopeBook)) : ""]
+                        currentIndex:win.searchInNotebook ? 1 : 0
+                        onActivated: index => {
+                            win.setSearchInNotebook(index === 1)
+                            currentIndex = Qt.binding(() => win.searchInNotebook ? 1 : 0)
+                            findBox.forceActiveFocus(Qt.OtherFocusReason)
+                        }
                     }
                 }
                 Rule {}
@@ -5359,13 +6076,47 @@ C.ApplicationWindow {
                                 findBox.forceActiveFocus(Qt.OtherFocusReason)
                             }
                         }
+                        // "Preview", or the note's title and notebook once the preview scrolls past them.
                         Txt {
+                            objectName:"searchPreviewHeading"
+                            readonly property bool pastTitle:!!win.searchPreviewNote
+                                && previewScroll.contentItem.contentY > previewTitle.y + previewTitle.height
                             Layout.fillWidth:true
                             visible:!win.narrow
-                            color:K.Theme.disabledTextColor
-                            text:qsTr("Preview")
+                            color:win.secondaryTextColor
+                            elide:Text.ElideRight
+                            text:pastTitle ? qsTr("%1 · %2").arg(previewTitle.text).arg(previewPath.text) : qsTr("Preview")
                         }
                         Item {visible:win.narrow;Layout.fillWidth:true}
+                        // The body matches of the previewed note: the count, and steps between them.
+                        Txt {
+                            objectName:"searchPreviewMatches"
+                            visible:previewMatches.count > 0
+                            font:win.smallFont
+                            text:previewMatches.status
+                        }
+                        Action {
+                            objectName:"previousPreviewMatch"
+                            visible:previewMatches.count > 0
+                            display:C.AbstractButton.IconOnly
+                            text:qsTr("Previous match")
+                            icon.name:win.themedIcon("go-up-search")
+                            Accessible.name:text
+                            C.ToolTip.text:text
+                            C.ToolTip.visible:hovered || visualFocus
+                            onClicked:previewMatches.previous()
+                        }
+                        Action {
+                            objectName:"nextPreviewMatch"
+                            visible:previewMatches.count > 0
+                            display:C.AbstractButton.IconOnly
+                            text:qsTr("Next match")
+                            icon.name:win.themedIcon("go-down-search")
+                            Accessible.name:text
+                            C.ToolTip.text:text
+                            C.ToolTip.visible:hovered || visualFocus
+                            onClicked:previewMatches.next()
+                        }
                         Button {
                             id:openSearchSelection
                             objectName:"openSearchSelection"
@@ -5376,6 +6127,13 @@ C.ApplicationWindow {
                         }
                     }
                     Rule {}
+                    MatchNavigator {
+                        id:previewMatches
+                        objectName:"previewMatches"
+                        sections:previewSections
+                        view:previewScroll.contentItem as Flickable
+                        topMargin:3*win.textHeight
+                    }
                     ReadingScroll {
                         id:previewScroll
                         objectName:"searchPreviewScroll"
@@ -5412,6 +6170,7 @@ C.ApplicationWindow {
                                     imageWidthLimit:160
                                 }
                                 Caption {
+                                    id:previewPath
                                     objectName:"searchPreviewPath"
                                     Layout.fillWidth:true
                                     wrapMode:Text.Wrap
@@ -5419,6 +6178,7 @@ C.ApplicationWindow {
                                 }
                             }
                             MarkedTitle {
+                                id:previewTitle
                                 objectName:"searchPreviewTitle"
                                 Layout.fillWidth:true
                                 visible:!!win.selectedSearchResult
@@ -5453,11 +6213,12 @@ C.ApplicationWindow {
                                 wrapMode:Text.Wrap
                                 text:qsTr("This note’s content is unavailable in Faristol.")
                             }
-                            // The reader's sections, with inert links and no Copy action in a quick look.
+                            // The reader's sections, with inert links. Code blocks keep their Copy
+                            // action, so a found command can be copied from the preview.
                             NoteSections {
+                                id:previewSections
                                 note:win.searchPreviewNote
                                 view:previewScroll.contentItem as Flickable
-                                copyable:false
                                 bodyName:"searchPreviewBody"
                                 highlighter:win.previewHighlighter
                             }
@@ -5548,7 +6309,20 @@ C.ApplicationWindow {
                     Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
                     Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
                     K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
-                    Txt {text:win.sourceName;font:win.smallFont}
+                    Txt {
+                        id:libraryName
+                        objectName:"libraryName"
+                        text:win.libraryLabel
+                        font:win.smallFont
+                        elide:Text.ElideMiddle
+                        Layout.maximumWidth:Math.max(8*win.u, implicitWidth)
+                        Layout.fillWidth:false
+                        Accessible.name:text
+                        Accessible.description:win.librarySource === "folder" ? win.syncFolderPath : ""
+                        HoverHandler {id:libraryNameHover}
+                        C.ToolTip.visible:libraryNameHover.hovered && !!win.syncFolderPath && win.librarySource === "folder"
+                        C.ToolTip.text:win.syncFolderPath
+                    }
                     Item {Layout.fillWidth:true}
                     // The API server and MCP endpoint state (issue #22). The on and off icons have
                     // different shapes, so the state does not depend on colour alone.
@@ -5568,7 +6342,7 @@ C.ApplicationWindow {
                         offName:qsTr("MCP server off")
                         address:serverOn ? String(win.faristolApiHost.mcpUrl) : ""
                     }
-                    Txt {text:win.editing?qsTr("Ctrl+S  Save"):win.canEdit?qsTr("F2  Edit note"):win.book?qsTr("Alt+↑  Parent notebook"):qsTr("Ctrl+K  Find");font:win.smallFont}
+                    Txt {objectName:"shortcutHint";text:win.shortcutHint;font:win.smallFont}
                 }
             }
         }
@@ -5955,11 +6729,17 @@ C.ApplicationWindow {
         property string importError:""
         readonly property var artwork:book ? win.artworkFor(book) : NotebookArtwork.forMotif(0)
         readonly property string currentImage:book && artwork.imageSource?.toString() ? win.coverOverride(book.id) : ""
+        // The choice under the pointer or with the focus, which the preview shows; null shows the
+        // notebook's cover now.
+        property var previewChoice:null
+        readonly property var previewArtwork:previewChoice ? previewChoice.artwork : artwork
+        readonly property url previewImage:previewChoice ? previewChoice.imageSource : (artwork.imageSource ?? "")
         // qmllint disable unqualified
         function choose(notebook) {
             book = notebook
             imported = library.importedCovers()
             importError = ""
+            previewChoice = null
             open()
         }
         // Removes the imported cover at `index` and keeps keyboard focus in the picker.
@@ -6002,6 +6782,19 @@ C.ApplicationWindow {
         }
         footer:C.DialogButtonBox {
             standardButtons:C.DialogButtonBox.Cancel
+            // Reset cover is here as well as in the cover menu, while the notebook has a chosen cover.
+            C.Button {
+                objectName:"pickerResetCover"
+                visible:!!coverPicker.book && win.hasCoverOverride(coverPicker.book)
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.ResetRole
+                text:qsTr("Reset cover")
+                icon.name:win.themedIcon("edit-reset")
+                enabled:!win.pending
+                onClicked: {
+                    win.resetCover(coverPicker.book)
+                    coverPicker.close()
+                }
+            }
             C.Button {
                 id:importCoverButton
                 objectName:"importCoverImage"
@@ -6013,6 +6806,42 @@ C.ApplicationWindow {
         }
         contentItem:ColumnLayout {
             spacing:K.Units.smallSpacing
+            // A preview of the notebook with the cover under the pointer or the focus, as the
+            // shelf shows it: the artwork, then the title on the cover's paper.
+            Rectangle {
+                objectName:"coverPreview"
+                Layout.fillWidth:true
+                Layout.preferredHeight:coverPickerTitle.implicitHeight + 3*win.u + 2*K.Units.largeSpacing
+                color:coverPicker.previewArtwork.paper
+                Accessible.role:Accessible.Graphic
+                Accessible.name:qsTr("Preview: %1").arg(coverPreviewName.text)
+                Jacket {
+                    x:K.Units.mediumSpacing
+                    width:parent.width-x;height:3*win.u
+                    paper:coverPicker.previewArtwork.paper
+                    ink:coverPicker.previewArtwork.ink
+                    spot:coverPicker.previewArtwork.spot
+                    motif:coverPicker.previewArtwork.motif
+                    imageSource:coverPicker.previewImage
+                    imageWidthLimit:480
+                }
+                Txt {
+                    id:coverPickerTitle
+                    x:K.Units.mediumSpacing+K.Units.largeSpacing;y:3*win.u+K.Units.largeSpacing
+                    width:parent.width-x-K.Units.largeSpacing
+                    text:coverPicker.book ? win.label(coverPicker.book) : ""
+                    color:coverPicker.previewArtwork.ink
+                    font.family:"serif";font.bold:true;font.pixelSize:Math.round(win.textHeight*1.77)
+                    elide:Text.ElideRight
+                }
+            }
+            Caption {
+                id:coverPreviewName
+                objectName:"coverPreviewName"
+                Accessible.name:qsTr("Previewed cover: %1").arg(text)
+                text:coverPicker.previewChoice ? coverPicker.previewChoice.Accessible.name
+                    : coverPicker.currentImage ? qsTr("Imported cover") : win.motifNames[coverPicker.artwork.motif] ?? ""
+            }
             Alert {
                 Layout.fillWidth:true
                 visible:text !== ""
@@ -6041,7 +6870,9 @@ C.ApplicationWindow {
                                 viewport:coverFlick
                                 artwork:NotebookArtwork.forMotif(index)
                                 checked:!coverPicker.currentImage && index === coverPicker.artwork.motif
-                                Accessible.name:qsTr("Cover %1").arg(index + 1)
+                                Accessible.name:win.motifNames[index] ?? qsTr("Cover %1").arg(index + 1)
+                                C.ToolTip.text:Accessible.name
+                                C.ToolTip.visible:hovered
                                 onClicked:coverPicker.applyCover(index)
                             }
                         }
@@ -6098,7 +6929,13 @@ C.ApplicationWindow {
             if (removeName)
                 removeRequested()
         }
+        // The picker's preview follows the choice under the pointer, or else the focused one.
+        onHoveredChanged:coverPicker.previewChoice = hovered ? coverChoice : (activeFocus ? coverChoice : null)
         onActiveFocusChanged: {
+            if (activeFocus)
+                coverPicker.previewChoice = coverChoice
+            else if (coverPicker.previewChoice === coverChoice)
+                coverPicker.previewChoice = null
             if (!activeFocus)
                 return
             if (y < viewport.contentY)
@@ -6198,10 +7035,51 @@ C.ApplicationWindow {
             configurePage.showStoredPort()
         }
         onAboutToShow:syncFolder=library.source === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
-        onOpened:configurePage.focusFirstField()
+        // Back from API Server or About gives the focus to the button that opened that page.
+        property var backFocus:null
+        onOpened: {
+            if (backFocus === apiSettings)
+                configurePage.focusApiServer()
+            else if (backFocus === aboutDialog)
+                configurePage.focusAbout()
+            else
+                configurePage.focusFirstField()
+            backFocus = null
+        }
         // Closing the dialog ends a port edit, so a typed port is stored (JOPL-0193).
         onAboutToHide:configurePage.commitPort()
-        onClosed:win.restoreFocus("view")
+        // A settings page that takes Configure's place keeps the focus.
+        onClosed:if (!apiSettings.visible && !aboutDialog.visible) win.restoreFocus("view")
+    }
+    // The header of a settings page that can take Configure Faristol's place: Back, then the title.
+    component SettingsPageHeader: C.Control {
+        id:pageHeader
+        required property C.Dialog dialog
+        leftPadding:K.Units.largeSpacing;rightPadding:K.Units.largeSpacing
+        topPadding:K.Units.largeSpacing;bottomPadding:K.Units.smallSpacing
+        contentItem:RowLayout {
+            spacing:K.Units.smallSpacing
+            C.ToolButton {
+                objectName:pageHeader.dialog.objectName + "Back"
+                visible:pageHeader.dialog.fromConfigure
+                display:C.AbstractButton.IconOnly
+                text:qsTr("Back to Configure Faristol")
+                icon.name:win.themedIcon(pageHeader.mirrored ? "go-next" : "go-previous")
+                Accessible.name:text
+                C.ToolTip.text:text
+                C.ToolTip.visible:hovered || visualFocus
+                onClicked:pageHeader.dialog.back()
+            }
+            C.Label {
+                Layout.fillWidth:true
+                text:pageHeader.dialog.title
+                elide:Text.ElideRight
+                font.bold:true
+                font.pointSize:win.font.pointSize*1.2
+                Accessible.role:Accessible.Heading
+                Accessible.name:text
+            }
+        }
     }
     C.Dialog {
         id:apiSettings;objectName:"apiServerDialog"
@@ -6211,21 +7089,35 @@ C.ApplicationWindow {
         padding:0
         title:qsTr("API Server")
         standardButtons:C.Dialog.Close
+        header:SettingsPageHeader {dialog:apiSettings}
         contentItem:ApiServerPage {
             id:apiSettingsPage
             host:win.faristolApiHost
+        }
+        // Opened from Configure Faristol, in its place; Back returns there.
+        property bool fromConfigure:false
+        property bool goingBack:false
+        function back() {
+            goingBack = true
+            close()
         }
         // The control that opened the dialog outside Configure Faristol, which gets the focus back.
         property Item returnFocus:null
         onAboutToShow:apiSettingsPage.prepare()
         onOpened:apiSettingsPage.focusFirstField()
         onClosed:{
-            if (returnFocus?.visible)
+            // Back, Close and Escape on a page opened from Configure Faristol return there, as
+            // a settings page does.
+            if (goingBack || fromConfigure) {
+                configure.backFocus = apiSettings
+                configure.open()
+            } else if (returnFocus?.visible) {
                 returnFocus.forceActiveFocus(Qt.TabFocusReason)
-            else if (configure.visible)
-                configurePage.focusApiServer()
-            else
+            } else {
                 win.restoreFocus("view")
+            }
+            goingBack = false
+            fromConfigure = false
             returnFocus = null
         }
     }
@@ -6237,20 +7129,34 @@ C.ApplicationWindow {
         padding:0
         title:qsTr("About Faristol")
         standardButtons:C.Dialog.Close
+        header:SettingsPageHeader {dialog:aboutDialog}
         contentItem:AboutPage {
             id:aboutPage
+        }
+        // Opened from Configure Faristol, in its place; Back returns there.
+        property bool fromConfigure:false
+        property bool goingBack:false
+        function back() {
+            goingBack = true
+            close()
         }
         // The control that opened the dialog outside Configure Faristol, which gets the focus back.
         property Item returnFocus:null
         onAboutToShow:aboutPage.prepare()
         onOpened:aboutPage.focusFirstField()
         onClosed:{
-            if (returnFocus?.visible)
+            // Back, Close and Escape on a page opened from Configure Faristol return there, as
+            // a settings page does.
+            if (goingBack || fromConfigure) {
+                configure.backFocus = aboutDialog
+                configure.open()
+            } else if (returnFocus?.visible) {
                 returnFocus.forceActiveFocus(Qt.TabFocusReason)
-            else if (configure.visible)
-                configurePage.focusAbout()
-            else
+            } else {
                 win.restoreFocus("view")
+            }
+            goingBack = false
+            fromConfigure = false
             returnFocus = null
         }
     }

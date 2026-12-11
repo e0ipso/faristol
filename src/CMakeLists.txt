@@ -200,6 +200,7 @@ qt_add_qml_module(faristol
         NotebookTree.qml
         NotebookScopePicker.qml
         NotebookTreeRows.js
+        ReadableColor.js
         StartupProgress.qml
     # tools/paper-grain.py writes the tile.
     RESOURCES

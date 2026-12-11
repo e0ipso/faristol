@@ -82,12 +82,10 @@ TestCase {
 
     function test_aboutOpensFromConfigure() {
         const {configure, about, button} = openAbout()
-
-        // The About button is in Configure's last visible card.
-        const card = formChildOf(button, configure.contentItem)
-        verify(card)
-        const shown = card.parent.children.filter(child => child.visible)
-        compare(shown[shown.length - 1], card)
+        // About takes Configure Faristol's place, with a Back action.
+        verify(!configure.visible, "About is not a dialog over Configure")
+        const back = findChild(about.header, "aboutDialogBack")
+        verify(back && back.visible)
 
         verify(about.visible)
         const version = control(about.contentItem, "aboutVersion")
@@ -99,6 +97,16 @@ TestCase {
         compare(libraries.count, names.length)
         for (let i = 0; i < names.length; ++i)
             compare(libraries.itemAt(i).text, names[i])
+
+        // Back returns to Configure, where the About button is in the last visible card.
+        mouseClick(back)
+        tryCompare(about, "visible", false)
+        tryCompare(configure, "opened", true)
+        tryCompare(button, "activeFocus", true)
+        const card = formChildOf(button, configure.contentItem)
+        verify(card)
+        const shown = card.parent.children.filter(child => child.visible)
+        compare(shown[shown.length - 1], card)
     }
 
     // The heading follows the text size (issue #71), at once and from the stored setting. Kirigami
@@ -137,7 +145,7 @@ TestCase {
         keyClick(Qt.Key_Escape)
         tryCompare(licenseDialog, "visible", false)
         verify(about.visible)
-        verify(configure.visible)
+        verify(!configure.visible, "About stays in Configure's place")
         tryCompare(licenseButton, "activeFocus", true)
     }
 
@@ -145,7 +153,7 @@ TestCase {
         const {configure, about, button} = openAbout()
         keyClick(Qt.Key_Escape)
         tryCompare(about, "visible", false)
-        verify(configure.visible)
+        tryCompare(configure, "opened", true)
         tryCompare(button, "activeFocus", true)
     }
 
@@ -155,7 +163,7 @@ TestCase {
         verify(close)
         mouseClick(close)
         tryCompare(about, "visible", false)
-        verify(configure.visible)
+        tryCompare(configure, "opened", true)
         tryCompare(button, "activeFocus", true)
     }
 }

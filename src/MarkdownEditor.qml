@@ -29,6 +29,12 @@ FocusScope {
     readonly property Item activeScroll: editor.rawMode ? sourceScroll : scroll
     // Switches between formatted text and raw Markdown. The caret keeps its place in proportion to
     // the text, and Undo starts again in the new mode.
+    // Whether `area` has the focus from the keyboard (Tab, Shift+Tab or a shortcut such as F2),
+    // which the editing frame shows. Focus from a click shows only the caret.
+    function keyboardFocus(area: Item): bool {
+        return area.activeFocus && (area.focusReason === Qt.TabFocusReason
+            || area.focusReason === Qt.BacktabFocusReason || area.focusReason === Qt.ShortcutFocusReason)
+    }
     function toggleMode() {
         if (!editor.canToggleMode)
             return
@@ -456,13 +462,14 @@ FocusScope {
             textFormat: TextEdit.PlainText
             Accessible.name: editor.Accessible.name
             Keys.priority: Keys.AfterItem
-            // No box: the text sits in the reader's column. A frame shows focus and hover only.
+            // No box: the text sits in the reader's column. A frame shows keyboard focus only, as
+            // the reader's does; the caret shows where a click put the focus.
             background: Rectangle {
                 objectName: "markdownEditorFrame"
                 color: "transparent"
                 radius: K.Units.cornerRadius
-                border.width: area.activeFocus ? 2 : 1
-                border.color: area.activeFocus ? K.Theme.focusColor : area.hovered ? K.Theme.hoverColor : "transparent"
+                border.width: editor.keyboardFocus(area) ? 2 : 0
+                border.color: K.Theme.focusColor
             }
 
             // The items, {start, end}, with text near the view: the view and one view height above and
@@ -647,8 +654,8 @@ FocusScope {
                 objectName: "markdownSourceFrame"
                 color: "transparent"
                 radius: K.Units.cornerRadius
-                border.width: sourceArea.activeFocus ? 2 : 1
-                border.color: sourceArea.activeFocus ? K.Theme.focusColor : sourceArea.hovered ? K.Theme.hoverColor : "transparent"
+                border.width: editor.keyboardFocus(sourceArea) ? 2 : 0
+                border.color: K.Theme.focusColor
             }
         }
     }
