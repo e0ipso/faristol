@@ -30,6 +30,7 @@
 #include <QUuid>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <openssl/crypto.h>
 #include <utility>
 
@@ -886,22 +887,26 @@ std::shared_ptr<McpBudgetSlot> admitMcpCall(const std::shared_ptr<McpBudget> &bu
     return std::make_shared<McpBudgetSlot>(budget);
 }
 
-QFuture<FaristolMcpResult> mcpBusy()
+FaristolMcpResult mcpBusyResult()
 {
-    return QtFuture::makeReadyValueFuture(FaristolMcpResult{{{u"message"_s, u"The library is busy. Retry shortly."_s}}, HttpStatus::TooManyRequests});
+    return {{{u"message"_s, u"The library is busy. Retry shortly."_s}}, HttpStatus::TooManyRequests};
 }
 
-// The result of a tool that has a catalog entry but no dispatch yet.
-QFuture<FaristolMcpResult> mcpNotImplemented()
+QFuture<FaristolMcpResult> mcpBusy()
 {
-    return QtFuture::makeReadyValueFuture(
-        FaristolMcpResult{{{u"code"_s, u"not_implemented"_s}, {u"message"_s, u"Faristol cannot run this tool yet."_s}}, HttpStatus::NotImplemented});
+    return QtFuture::makeReadyValueFuture(mcpBusyResult());
 }
 
 bool mcpNotebookWrite(FaristolMcpOperation operation)
 {
     return operation == FaristolMcpOperation::CreateNotebook || operation == FaristolMcpOperation::RenameNotebook
         || operation == FaristolMcpOperation::MoveNotebook || operation == FaristolMcpOperation::TrashNotebook;
+}
+
+// A generated key makes each call a new write. Clients send their own key to retry safely.
+QByteArray mcpWriteKey(const QByteArray &sent)
+{
+    return sent.isEmpty() ? QUuid::createUuid().toByteArray(QUuid::WithoutBraces) : sent;
 }
 
 // Runs an MCP write tool through the same write core as REST.
@@ -912,8 +917,7 @@ QFuture<WriteOutcome> writeMcpTool(LibraryOperations &library,
                                    FaristolMcpRequest call)
 {
     const bool notebook = mcpNotebookWrite(call.operation);
-    // A generated key makes each call a new write. Clients send their own key to retry safely.
-    const auto key = call.idempotencyKey.isEmpty() ? QUuid::createUuid().toByteArray(QUuid::WithoutBraces) : call.idempotencyKey;
+    const auto key = mcpWriteKey(call.idempotencyKey);
     QList<QByteArray> conditions;
     if (!call.revision.isEmpty())
         conditions.append(call.revision);
@@ -944,6 +948,188 @@ FaristolMcpResult mcpResult(QJsonObject body, HttpStatus status, const QByteArra
     if (withRevision && succeeded(status))
         body.insert(u"revision"_s, QString::fromLatin1(etag));
     return {std::move(body), status};
+}
+
+// An attachment tool failure with the REST attachment code.
+FaristolMcpResult mcpFailure(Status status)
+{
+    const auto failure = attachmentFailure(status);
+    return {{{u"code"_s, failure.code}, {u"message"_s, failure.message}}, failure.status};
+}
+
+// The caller of an MCP tool that issues a transfer ticket, and the store and origin of the transfer.
+struct McpTransfers {
+    std::shared_ptr<FaristolTransferTickets> tickets;
+    // The listener origin. The transfer URLs use it.
+    QUrl origin;
+    // The clock of the store. It gives the remaining lifetime of a ticket.
+    FaristolTransferTickets::Clock::time_point (*now)();
+    // Resolves the caller again. Gives nullopt when the caller no longer resolves to the client of the call.
+    std::function<std::optional<FaristolTransferTickets::Holder>()> holder;
+};
+
+using IssueTicket = std::function<std::optional<FaristolTransferTickets::Issued>(FaristolTransferTickets &, const FaristolTransferTickets::Holder &)>;
+
+// Issues a ticket to the caller and adds the transfer fields to body: the URL at path under urlKey, the ticket,
+// its header and its expiry. The ticket value goes only into this result, never into an error or a log.
+FaristolMcpResult mcpTicketResult(const FaristolApiAccess &access,
+                                  const McpTransfers &transfers,
+                                  QJsonObject body,
+                                  const QString &urlKey,
+                                  const QString &path,
+                                  const IssueTicket &issue)
+{
+    if (const auto status = access.status(); status != Status::Confirmed)
+        return mcpFailure(status);
+    // Issue right after the caller resolves, so that the ticket records the registry epoch of the grant it saw.
+    const auto holder = transfers.holder();
+    if (!holder)
+        return mcpFailure(Status::AuthenticationRequired);
+    const auto issued = issue(*transfers.tickets, *holder);
+    // The store is full. Its tickets expire within minutes.
+    if (!issued)
+        return mcpBusyResult();
+    auto url = transfers.origin;
+    url.setPath(path);
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(issued->expires - transfers.now());
+    body.insert(urlKey, url.toString(QUrl::FullyEncoded));
+    body.insert(u"ticket"_s, QString::fromLatin1(issued->value));
+    body.insert(u"ticketHeader"_s, QString::fromLatin1(FaristolTransferTickets::header));
+    body.insert(u"expiresAt"_s, QDateTime::currentDateTimeUtc().addMSecs(remaining.count()).toString(Qt::ISODateWithMs));
+    return {std::move(body), HttpStatus::Ok};
+}
+
+// read_attachment returns an image of these types inline when it has at most this many bytes.
+constexpr qint64 inlineImageLimit = 1024 * 1024;
+
+// The media type of an image that read_attachment returns inline, or an empty string. It uses the stored type and
+// size, so the decision comes before any byte is read.
+QString inlineImageType(const QVariantMap &metadata)
+{
+    static const QStringList types{u"image/png"_s, u"image/jpeg"_s, u"image/gif"_s, u"image/webp"_s};
+    const auto type = metadata.value(u"mime"_s).toString().section(u';', 0, 0).trimmed().toLower();
+    const auto size = metadata.value(u"size"_s).toLongLong();
+    return types.contains(type) && size > 0 && size <= inlineImageLimit ? type : QString();
+}
+
+// MCP read_attachment: the attachment record of a resource that the readable note links. A small image also comes
+// back as MCP image content. Any other file comes with a ticket for GET /transfers/download.
+QFuture<FaristolMcpResult> readMcpAttachment(const FaristolApiAccess &access, McpTransfers transfers, const QString &note, const QString &resource)
+{
+    auto promise = std::make_shared<QPromise<FaristolMcpResult>>();
+    promise->start();
+    auto future = promise->future();
+    const auto finish = [promise](FaristolMcpResult result) {
+        promise->addResult(std::move(result));
+        promise->finish();
+    };
+    const auto fail = [finish](Status status) {
+        finish(mcpFailure(status));
+    };
+    const auto offerDownload = [access, transfers = std::move(transfers), note, resource, finish](QJsonObject record) {
+        const auto issue = [&](FaristolTransferTickets &tickets, const FaristolTransferTickets::Holder &holder) {
+            return tickets.issueDownload(holder, {note, resource});
+        };
+        finish(mcpTicketResult(access, transfers, std::move(record), u"downloadUrl"_s, u"/transfers/download"_s, issue));
+    };
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed)
+            return fail(status);
+        if (!validItemId(note) || !validItemId(resource))
+            return fail(Status::ItemNotFound);
+        // The metadata read checks the link and gives the stored type and size without the bytes.
+        access.readAttachment(
+            note,
+            resource,
+            false,
+            [access, note, resource, fail, finish, offerDownload](Status status, QVariantMap metadata, std::unique_ptr<QFile>) {
+                if (status != Status::Confirmed)
+                    return fail(status);
+                if (inlineImageType(metadata).isEmpty())
+                    return offerDownload(projectAttachment(note, metadata));
+                // The download check reads the note again and opens the file.
+                openAttachment(access,
+                               note,
+                               resource,
+                               false,
+                               [note, fail, finish, offerDownload](Status status, QVariantMap metadata, std::unique_ptr<QFile> file) {
+                                   if (status != Status::Confirmed)
+                                       return fail(status);
+                                   const auto type = inlineImageType(metadata);
+                                   auto record = projectAttachment(note, metadata);
+                                   // The file can differ from its stored size. Read at most one byte over the limit.
+                                   const auto bytes = type.isEmpty() ? QByteArray() : file->read(inlineImageLimit + 1);
+                                   if (bytes.isEmpty() || bytes.size() > inlineImageLimit)
+                                       return offerDownload(std::move(record));
+                                   const QJsonObject image{{u"type"_s, u"image"_s}, {u"data"_s, QString::fromLatin1(bytes.toBase64())}, {u"mimeType"_s, type}};
+                                   finish({std::move(record), HttpStatus::Ok, {image}});
+                               });
+            });
+    };
+    process();
+    return future;
+}
+
+// MCP create_attachment_upload: checks that the client can add an attachment to the note at the given revision, then
+// issues a ticket for PUT /transfers/upload. The ticket binds the declared file and the idempotency key of the upload.
+QFuture<FaristolMcpResult> createMcpUpload(LibraryOperations &library, const FaristolApiAccess &access, McpTransfers transfers, FaristolMcpRequest call)
+{
+    auto promise = std::make_shared<QPromise<FaristolMcpResult>>();
+    promise->start();
+    auto future = promise->future();
+    const auto finish = [promise](FaristolMcpResult result) {
+        promise->addResult(std::move(result));
+        promise->finish();
+    };
+    const auto fail = [finish](Status status) {
+        finish(mcpFailure(status));
+    };
+    FaristolTransferTickets::Upload upload{std::move(call.id),
+                                           std::move(call.revision),
+                                           call.size,
+                                           std::move(call.mediaType),
+                                           std::move(call.filename),
+                                           mcpWriteKey(call.idempotencyKey)};
+    const auto process = [&] {
+        if (const auto status = access.status(); status != Status::Confirmed)
+            return fail(status);
+        if (!validItemId(upload.noteId))
+            return fail(Status::ItemNotFound);
+        QList<QByteArray> conditions;
+        if (!upload.revision.isEmpty())
+            conditions.append(upload.revision);
+        if (const auto status = conditionalWriteStatus({upload.idempotencyKey}, conditions, false); status != Status::Confirmed)
+            return fail(status);
+        // The upload endpoint uses the declared size as its body limit.
+        if (upload.size < 1)
+            return fail(Status::InvalidRequest);
+        if (upload.size > LibrarySource::maxResourceSize)
+            return fail(Status::AttachmentTooLarge);
+        const auto checked = [library = QPointer(&library), access, transfers = std::move(transfers), upload, fail, finish](LibrarySource::WriteResult note) {
+            if (note.status != Status::Confirmed)
+                return fail(note.status);
+            if (const auto status = access.status(); status != Status::Confirmed)
+                return fail(status);
+            // The note checks of the upload core, in its order: the write grant, an editable note, then the revision.
+            const auto client = access.authenticatedClient();
+            if (!client || !client->grant || !client->grant->notesWrite)
+                return fail(Status::PermissionDenied);
+            if (!library || !library->activeSource())
+                return fail(Status::LibraryChanged);
+            if (!library->activeSource()->editable(note.note))
+                return fail(Status::ReadOnly);
+            if (LibrarySource::noteETag(note.note) != upload.revision)
+                return fail(Status::StaleRevision);
+            const auto issue = [&upload](FaristolTransferTickets &tickets, const FaristolTransferTickets::Holder &holder) {
+                return tickets.issueUpload(holder, upload);
+            };
+            const QJsonObject body{{u"method"_s, u"PUT"_s}, {u"idempotencyKey"_s, QString::fromLatin1(upload.idempotencyKey)}};
+            finish(mcpTicketResult(access, transfers, body, u"uploadUrl"_s, u"/transfers/upload"_s, issue));
+        };
+        access.readNote(upload.noteId, checked);
+    };
+    process();
+    return future;
 }
 
 HttpStatus mcpAdmission(Status status)
@@ -1708,7 +1894,8 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
             if (!FaristolMcpOAuth::registerRoutes(*http, oauth))
                 return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP authorization endpoints.");
         }
-        tickets = transferTicketStore(library, credentials, oauth, oauthConfiguration ? oauthConfiguration->now : FaristolTransferTickets::Clock::now);
+        const auto ticketClock = oauthConfiguration ? oauthConfiguration->now : FaristolTransferTickets::Clock::now;
+        tickets = transferTicketStore(library, credentials, oauth, ticketClock);
         const std::shared_ptr<const bool> enabled = mcpEnabled;
         const auto flow = oauth ? oauth->flow() : FaristolMcpOAuth::Flow::ClientCredentials;
         if (!FaristolMcpOAuth::registerMetadataRoutes(*http, origin, flow, enabled))
@@ -1718,27 +1905,39 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
         })
                                                  : fixtureMcpClient;
         // Public-client (or fixture) callers first, then registered clients with a /mcp-bound token from
-        // client_credentials or the authorization code flow.
-        const McpClientResolver resolveClient =
-            [approved, credentials = QPointer(&credentials), resource](const QHttpHeaders &headers) -> std::optional<FaristolClientCredentials::Client> {
+        // client_credentials or the authorization code flow. A transfer ticket keeps which of the two it was.
+        const auto resolveHolder =
+            [approved, credentials = QPointer(&credentials), resource](const QHttpHeaders &headers) -> std::optional<FaristolTransferTickets::Holder> {
             if (auto client = approved ? approved(headers) : std::nullopt)
-                return client;
-            return credentials ? credentials->authenticatedClient(headers, resource) : std::nullopt;
+                return FaristolTransferTickets::Holder{std::move(*client), false};
+            if (auto client = credentials ? credentials->authenticatedClient(headers, resource) : std::nullopt)
+                return FaristolTransferTickets::Holder{std::move(*client), true};
+            return std::nullopt;
         };
         const auto readBudget = std::make_shared<McpBudget>(mcpReadBudget());
         const auto writeBudget = std::make_shared<McpBudget>(mcpWriteBudget());
         if (!http->route(u"/mcp"_s,
                          context,
-                         [origin, enabled, resolveClient, &library, context, cursorKey = newCursorKey(), readBudget, writeBudget, sink = mutationSink](
-                             const QHttpServerRequest &request) {
+                         [origin,
+                          enabled,
+                          resolveHolder,
+                          tickets,
+                          ticketClock,
+                          &library,
+                          context,
+                          cursorKey = newCursorKey(),
+                          readBudget,
+                          writeBudget,
+                          sink = mutationSink](const QHttpServerRequest &request) {
                              if (!*enabled)
                                  return QtFuture::makeReadyValueFuture(Response(HttpStatus::NotFound));
                              const auto headers = request.headers();
                              if (const auto status = faristolMcpHostStatus(headers, origin); status != HttpStatus::Ok)
                                  return QtFuture::makeReadyValueFuture(Response(status));
 
-                             FaristolApiAccess access(library, [resolveClient, headers] {
-                                 return resolveClient(headers);
+                             FaristolApiAccess access(library, [resolveHolder, headers]() -> std::optional<FaristolClientCredentials::Client> {
+                                 auto holder = resolveHolder(headers);
+                                 return holder ? std::optional(std::move(holder->client)) : std::nullopt;
                              });
                              const auto admission = mcpAdmission(access.status());
                              const auto challenge = FaristolMcpOAuth::challenge(origin, headers.contains(Header::Authorization));
@@ -1748,10 +1947,27 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                              const FaristolMcpGrants grants{grant && grant->notesWrite, grant && grant->notebooksWrite};
                              // handleFaristolMcp calls this at most once, before it returns.
                              const auto callTool = [&](FaristolMcpRequest call) -> QFuture<FaristolMcpResult> {
-                                 // TODO(plan 8, task 4): dispatch read_attachment and create_attachment_upload here, and remove
-                                 // mcpNotImplemented. Until then both tools fail before they use a budget or the library.
-                                 if (call.operation == FaristolMcpOperation::ReadAttachment || call.operation == FaristolMcpOperation::CreateAttachmentUpload)
-                                     return mcpNotImplemented();
+                                 if (call.operation == FaristolMcpOperation::ReadAttachment || call.operation == FaristolMcpOperation::CreateAttachmentUpload) {
+                                     const bool upload = call.operation == FaristolMcpOperation::CreateAttachmentUpload;
+                                     auto slot = admitMcpCall(upload ? writeBudget : readBudget);
+                                     if (!slot)
+                                         return mcpBusy();
+                                     McpTransfers transfers{
+                                         tickets,
+                                         origin,
+                                         ticketClock,
+                                         [enabled, resolveHolder, headers, clientId = access.clientId]() -> std::optional<FaristolTransferTickets::Holder> {
+                                             // Turning MCP off clears the store. A call that finishes later gets no ticket.
+                                             auto holder = *enabled ? resolveHolder(headers) : std::nullopt;
+                                             return holder && holder->client.id == clientId ? holder : std::nullopt;
+                                         }};
+                                     auto result = upload ? createMcpUpload(library, access, std::move(transfers), std::move(call))
+                                                          : readMcpAttachment(access, std::move(transfers), call.id, call.resourceId);
+                                     return result.then([slot](FaristolMcpResult reply) mutable {
+                                         slot.reset();
+                                         return reply;
+                                     });
+                                 }
                                  const auto route = readRoute(call.operation);
                                  if (!route) {
                                      auto slot = admitMcpCall(writeBudget);

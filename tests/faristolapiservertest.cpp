@@ -5,6 +5,7 @@
 #include "SyncFolderSource.h"
 #include "clipperfixture.h"
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -2947,7 +2948,7 @@ void FaristolApiServerTest::mcpAttachmentTools_data()
 }
 
 // The MCP attachment tools use the REST attachment cores. An unlink removes the links of one note only and
-// keeps the resource.
+// keeps the resource. read_attachment and create_attachment_upload issue transfer tickets that bind the caller.
 void FaristolApiServerTest::mcpAttachmentTools()
 {
     QFETCH(bool, remote);
@@ -2963,16 +2964,25 @@ void FaristolApiServerTest::mcpAttachmentTools()
     const auto firstNote = u"11111111111111111111111111111111"_s;
     const auto peerNote = u"22222222222222222222222222222222"_s;
     const auto hiddenNote = u"33333333333333333333333333333333"_s;
+    const auto galleryNote = u"44444444444444444444444444444444"_s;
     const auto report = u"0123456789abcdef0123456789abcdef"_s;
     const auto photo = u"fedcba9876543210fedcba9876543210"_s;
+    const auto largestImage = u"5555555555555555555555555555555a"_s;
+    const auto oversizedImage = u"5555555555555555555555555555555b"_s;
     const QByteArray reportBytes("Faristol\nreport\0bytes\r\n", 23);
-    const QByteArray photoBytes = QByteArray::fromHex("89504e470d0a1a0a") + "fixture";
+    const QByteArray pngSignature = QByteArray::fromHex("89504e470d0a1a0a");
+    const QByteArray photoBytes = pngSignature + "fixture";
+    // read_attachment returns an image of 1 MiB or less inline.
+    constexpr qsizetype inlineLimit = 1024 * 1024;
+    const QByteArray largestBytes = pngSignature + QByteArray(inlineLimit - pngSignature.size(), 'L');
+    const QByteArray oversizedBytes = largestBytes + 'O';
     const auto link = [](const QString &title, const QString &id) {
         return u"[%1](:/%2)"_s.arg(title, id);
     };
     const QString photoLink = u"!"_s + link(u"photo.png"_s, photo);
     const QString firstBody = u"Field notes\n\n"_s + link(u"report.txt"_s, report) + u"\n\n"_s + photoLink;
     const auto sharedBody = link(u"report.txt"_s, report);
+    const QString galleryBody = u"!"_s + link(u"largest.png"_s, largestImage) + u"\n\n!"_s + link(u"oversized.png"_s, oversizedImage);
 
     QTemporaryDir fixture;
     QVERIFY(fixture.isValid());
@@ -2987,6 +2997,7 @@ void FaristolApiServerTest::mcpAttachmentTools()
     const QByteArray reader("Bearer mcp-reader");
     const QByteArray writer("Bearer mcp-writer");
     // The write core accepts only 32-character hex client IDs.
+    const QString readerId(32, u'e');
     const QString writerId(32, u'f');
     QList<FaristolApiMutation> mutations;
     FaristolHttpsListener listener(
@@ -2998,7 +3009,7 @@ void FaristolApiServerTest::mcpAttachmentTools()
             if (token != reader && token != writer)
                 return std::nullopt;
             const bool writes = token == writer;
-            return FaristolClientCredentials::Client{writes ? writerId : QString(32, u'e'),
+            return FaristolClientCredentials::Client{writes ? writerId : readerId,
                                                      FaristolClientCredentials::Grant{source.mutationIdentity(), grantRoot, writes, false}};
         });
     FaristolServer server(library, listener, {}, statePaths(root));
@@ -3014,7 +3025,8 @@ void FaristolApiServerTest::mcpAttachmentTools()
     }
     for (const auto &[id, parent, title, body] : {std::tuple{firstNote, grantRoot, u"Field report"_s, firstBody},
                                                   std::tuple{peerNote, grantRoot, u"Peer report"_s, sharedBody},
-                                                  std::tuple{hiddenNote, outside, u"Hidden report"_s, sharedBody}}) {
+                                                  std::tuple{hiddenNote, outside, u"Hidden report"_s, sharedBody},
+                                                  std::tuple{galleryNote, grantRoot, u"Gallery"_s, galleryBody}}) {
         if (remote)
             clipper.seedItem(u"notes"_s, id, {{parentKey, parent}, {titleKey, title}, {bodyKey, body}});
         else
@@ -3024,8 +3036,10 @@ void FaristolApiServerTest::mcpAttachmentTools()
                     .arg(title, body, id, parent)
                     .toUtf8()));
     }
-    for (const auto &[id, title, mime, bytes] :
-         {std::tuple{report, u"report.txt"_s, u"text/plain"_s, reportBytes}, std::tuple{photo, u"photo.png"_s, u"image/png"_s, photoBytes}}) {
+    for (const auto &[id, title, mime, bytes] : {std::tuple{report, u"report.txt"_s, u"text/plain"_s, reportBytes},
+                                                 std::tuple{photo, u"photo.png"_s, u"image/png"_s, photoBytes},
+                                                 std::tuple{largestImage, u"largest.png"_s, u"image/png"_s, largestBytes},
+                                                 std::tuple{oversizedImage, u"oversized.png"_s, u"image/png"_s, oversizedBytes}}) {
         if (remote) {
             clipper.seedItem(u"resources"_s, id, {{titleKey, title}, {u"mime"_s, mime}, {u"size"_s, qint64(bytes.size())}});
             clipper.blobs.insert(id, bytes);
@@ -3114,6 +3128,69 @@ void FaristolApiServerTest::mcpAttachmentTools()
     QCOMPARE(errorText(call(u"list_attachments"_s, {{noteKey, hiddenNote}}, reader)), notFound);
     QCOMPARE(errorText(call(u"list_attachments"_s, {{noteKey, firstNote}, {resourceKey, report}}, reader)), invalid);
 
+    // read_attachment returns a PNG, JPEG, GIF or WebP image of 1 MiB or less as image content after the text
+    // block. The attachment record stays in structuredContent and in the text.
+    const auto content = [](const HttpsResponse &response) {
+        return response.body.value(u"result"_s).toObject().value(u"content"_s).toArray();
+    };
+    const auto readAttachment = [&](const QString &note, const QString &resource) {
+        return call(u"read_attachment"_s, {{noteKey, note}, {resourceKey, resource}}, reader);
+    };
+    const auto imageRecord = [&](const QString &note, const QString &id, const QString &title, qint64 size) {
+        return QJsonObject{{itemKey, id},
+                           {titleKey, title},
+                           {u"mediaType"_s, u"image/png"_s},
+                           {u"sizeBytes"_s, size},
+                           {u"downloadPath"_s, QString(u"/v1/notes/"_s + note + u"/attachments/"_s + id)}};
+    };
+    const auto inlined = [](const QJsonObject &record, const QByteArray &bytes) {
+        return QJsonArray{QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Compact))}},
+                          QJsonObject{{u"type"_s, u"image"_s}, {u"data"_s, QString::fromLatin1(bytes.toBase64())}, {u"mimeType"_s, u"image/png"_s}}};
+    };
+    const auto photoRecord = imageRecord(firstNote, photo, u"photo.png"_s, photoBytes.size());
+    const auto photoRead = readAttachment(firstNote, photo);
+    QCOMPARE(structured(photoRead), photoRecord);
+    QCOMPARE(content(photoRead), inlined(photoRecord, photoBytes));
+    const auto largestRead = readAttachment(galleryNote, largestImage);
+    const auto largestRecord = imageRecord(galleryNote, largestImage, u"largest.png"_s, largestBytes.size());
+    QCOMPARE(structured(largestRead), largestRecord);
+    // QVERIFY, because QCOMPARE would print the 1 MiB image on a failure.
+    QVERIFY(content(largestRead) == inlined(largestRecord, largestBytes));
+
+    // Any other file comes with a single-use download ticket, for every library:read client. The ticket goes in
+    // its header to GET /transfers/download on the listener origin, and binds the note and the resource.
+    const auto origin = connection.value(u"url"_s).toString();
+    const auto tickets = listener.transferTickets;
+    QVERIFY(tickets);
+    const auto expiresSoon = [](const QJsonObject &result) {
+        const auto text = result.value(u"expiresAt"_s).toString();
+        const auto remaining = QDateTime::currentDateTimeUtc().secsTo(QDateTime::fromString(text, Qt::ISODateWithMs));
+        return text.endsWith(u'Z') && remaining > 4 * 60 && remaining <= 5 * 60;
+    };
+    for (const auto &[note, resource, record] :
+         {std::tuple{firstNote, report, reportRecord->toObject()},
+          std::tuple{galleryNote, oversizedImage, imageRecord(galleryNote, oversizedImage, u"oversized.png"_s, oversizedBytes.size())}}) {
+        const auto response = readAttachment(note, resource);
+        QCOMPARE(content(response).size(), 1);
+        auto result = structured(response);
+        QCOMPARE(result.value(u"downloadUrl"_s).toString(), origin + u"/transfers/download"_s);
+        QCOMPARE(result.value(u"ticketHeader"_s).toString(), u"Faristol-Transfer-Ticket"_s);
+        QVERIFY(expiresSoon(result));
+        const auto ticket = result.value(u"ticket"_s).toString().toLatin1();
+        for (const auto &key : {u"downloadUrl"_s, u"ticket"_s, u"ticketHeader"_s, u"expiresAt"_s})
+            result.remove(key);
+        QCOMPARE(result, record);
+        const auto download = tickets->consumeDownload(ticket);
+        QVERIFY(download);
+        QCOMPARE(download->clientId, readerId);
+        QCOMPARE(download->target.noteId, note);
+        QCOMPARE(download->target.resourceId, resource);
+        QVERIFY(!tickets->consumeDownload(ticket));
+    }
+    // A resource that the note does not link, and a note outside the grant, fail with the REST code.
+    QCOMPARE(errorText(readAttachment(peerNote, photo)), notFound);
+    QCOMPARE(errorText(readAttachment(hiddenNote, report)), notFound);
+
     // unlink_attachment refuses a missing scope, a stale revision, a note outside the grant and a resource that
     // the note does not link, with the REST codes.
     const auto readNote = [&](const QString &id) {
@@ -3185,10 +3262,69 @@ void FaristolApiServerTest::mcpAttachmentTools()
             args.insert(key, value);
         QVERIFY2(errorText(call(u"create_attachment_upload"_s, args, writer)) == invalid, qPrintable(key));
     }
-    // read_attachment and create_attachment_upload accept valid arguments, and their calls fail cleanly for now.
-    QVERIFY(errorText(call(u"create_attachment_upload"_s, upload, writer)).startsWith(u"not_implemented: "_s));
-    QVERIFY(errorText(call(u"read_attachment"_s, {{noteKey, firstNote}, {resourceKey, photo}}, reader)).startsWith(u"not_implemented: "_s));
     QCOMPARE(errorText(call(u"read_attachment"_s, {{noteKey, firstNote}}, reader)), invalid);
+
+    // create_attachment_upload checks the grant and the revision, then issues an upload ticket for PUT
+    // /transfers/upload. The ticket binds the declared file and the idempotency key. Faristol makes a key when
+    // the client sends none.
+    const auto uploadTicket = [&](const QJsonObject &args, const QByteArray &authorization) {
+        return structured(call(u"create_attachment_upload"_s, args, authorization));
+    };
+    const auto issued = uploadTicket(upload, writer);
+    const auto issuedKeys = issued.keys();
+    QCOMPARE(QSet<QString>(issuedKeys.cbegin(), issuedKeys.cend()),
+             (QSet<QString>{u"uploadUrl"_s, u"method"_s, u"ticket"_s, u"ticketHeader"_s, u"expiresAt"_s, u"idempotencyKey"_s}));
+    QCOMPARE(issued.value(u"uploadUrl"_s).toString(), origin + u"/transfers/upload"_s);
+    QCOMPARE(issued.value(u"method"_s).toString(), u"PUT"_s);
+    QCOMPARE(issued.value(u"ticketHeader"_s).toString(), u"Faristol-Transfer-Ticket"_s);
+    QVERIFY(expiresSoon(issued));
+    const auto generatedKey = issued.value(u"idempotencyKey"_s).toString();
+    QVERIFY(QRegularExpression(u"\\A[A-Za-z0-9._~-]{1,128}\\z"_s).match(generatedKey).hasMatch());
+    const auto uploaded = tickets->consumeUpload(issued.value(u"ticket"_s).toString().toLatin1());
+    QVERIFY(uploaded);
+    QCOMPARE(uploaded->clientId, writerId);
+    QCOMPARE(uploaded->target.noteId, firstNote);
+    QCOMPARE(uploaded->target.revision, newRevision.toLatin1());
+    QCOMPARE(uploaded->target.size, qint64(33554432));
+    QCOMPARE(uploaded->target.mediaType, u"text/plain; charset=utf-8"_s);
+    QCOMPARE(uploaded->target.filename, u"notes.txt"_s);
+    QCOMPARE(uploaded->target.idempotencyKey, generatedKey.toLatin1());
+    QVERIFY(!tickets->consumeUpload(issued.value(u"ticket"_s).toString().toLatin1()));
+    auto keyed = upload;
+    keyed.insert(u"idempotencyKey"_s, u"upload-notes"_s);
+    const auto keyedTicket = uploadTicket(keyed, writer);
+    QCOMPARE(keyedTicket.value(u"idempotencyKey"_s).toString(), u"upload-notes"_s);
+    const auto keyedUpload = tickets->consumeUpload(keyedTicket.value(u"ticket"_s).toString().toLatin1());
+    QVERIFY(keyedUpload);
+    QCOMPARE(keyedUpload->target.idempotencyKey, QByteArray("upload-notes"));
+
+    // A stale revision and a note outside the grant fail with the REST codes. A missing scope fails above.
+    auto stale = upload;
+    stale.insert(revisionKey, revision);
+    QCOMPARE(errorText(call(u"create_attachment_upload"_s, stale, writer)), u"stale_revision: Read the note again before making changes."_s);
+    auto hidden = upload;
+    hidden.insert(noteKey, hiddenNote);
+    QCOMPARE(errorText(call(u"create_attachment_upload"_s, hidden, writer)), notFound);
+
+    // A registered client gets a ticket that follows its registry entry, so revoking the client ends the ticket.
+    QString error;
+    auto &credentials = server.clientCredentials();
+    const auto registered = credentials.createClient(u"Registered uploader"_s, {source.mutationIdentity(), grantRoot, true, false}, error);
+    QVERIFY2(!registered.isEmpty(), qPrintable(error));
+    const auto registeredId = registered.value(u"id"_s).toString();
+    const auto registeredToken = requestToken(connection, registeredId, registered.value(u"secret"_s).toByteArray(), listener.mcpUrl(), {});
+    QCOMPARE(registeredToken.status, 200);
+    const auto registeredWriter = bearer(registeredToken).value(Header::Authorization).toByteArray();
+    const auto registeredTicket = [&] {
+        return uploadTicket(upload, registeredWriter).value(u"ticket"_s).toString().toLatin1();
+    };
+    const auto registeredUpload = tickets->consumeUpload(registeredTicket());
+    QVERIFY(registeredUpload);
+    QCOMPARE(registeredUpload->clientId, registeredId);
+    const auto beforeRevoke = registeredTicket();
+    QVERIFY(!beforeRevoke.isEmpty());
+    QVERIFY2(credentials.revokeClient(registeredId, error), qPrintable(error));
+    QVERIFY(!tickets->consumeUpload(beforeRevoke));
 
     // The mutation sink saw the refused and the saved unlinks under the writer's ID.
     using Mutation = FaristolApiMutation;

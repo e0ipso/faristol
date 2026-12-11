@@ -3,6 +3,7 @@
 #include "FaristolMcpTools.h"
 #include <QFuture>
 #include <QHttpServerResponse>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <functional>
 
@@ -15,6 +16,8 @@ using FaristolMcpStatus = QHttpServerResponse::StatusCode;
 struct FaristolMcpResult {
     QJsonObject body;
     FaristolMcpStatus status;
+    // MCP content blocks that follow the text form of a 2xx body, for example an image block. Errors ignore them.
+    QJsonArray content = {};
 };
 using FaristolMcpToolCall = std::function<QFuture<FaristolMcpResult>(FaristolMcpRequest)>;
 // The authenticated client's write grant flags, already narrowed by the token scope.

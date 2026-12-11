@@ -58,9 +58,13 @@ Response privateDiscoveryResult(const QJsonValue &id, QJsonObject result)
     return rpcSuccess(id, std::move(result));
 }
 
-QJsonObject toolResult(const QString &text)
+// A text block, then the extra content blocks in their order.
+QJsonObject toolResult(const QString &text, const QJsonArray &extraContent = {})
 {
-    return {{u"content"_s, QJsonArray{QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, text}}}}};
+    QJsonArray content{QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, text}}};
+    for (const auto &block : extraContent)
+        content.append(block);
+    return {{u"content"_s, content}};
 }
 
 Response toolError(const QJsonValue &id, const QString &message)
@@ -232,7 +236,7 @@ rpcResponse(const QHttpHeaders &headers, const QByteArray &body, const QByteArra
                 return authResponse(reply.status, challenge);
             if (!succeeded(reply.status))
                 return toolError(id, toolErrorText(reply.body));
-            auto result = toolResult(QString::fromUtf8(QJsonDocument(reply.body).toJson(QJsonDocument::Compact)));
+            auto result = toolResult(QString::fromUtf8(QJsonDocument(reply.body).toJson(QJsonDocument::Compact)), reply.content);
             result.insert(u"structuredContent"_s, std::move(reply.body));
             return rpcSuccess(id, std::move(result));
         });
