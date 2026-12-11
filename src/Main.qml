@@ -3444,6 +3444,7 @@ C.ApplicationWindow {
         readonly property alias truncated:noteTitle.truncated
         readonly property var status:win.noteRowStatus(note)
         readonly property string date:win.noteRowDate(note)
+        readonly property string shortDate:win.noteRowShortDate(note)
         // The title has priority: the date shows only in the space that the whole title leaves,
         // in its short form ("28 May 2024") when the long one does not fit.
         readonly property real titleSpace:width - (noteIcon.visible ? noteIcon.Layout.preferredWidth + spacing : 0)
@@ -3451,7 +3452,7 @@ C.ApplicationWindow {
         readonly property real dateSpace:titleSpace - noteTitle.implicitWidth - spacing
         readonly property string shownDate:!date ? ""
             : Math.ceil(dateMetrics.advanceWidth(date)) <= dateSpace ? date
-            : Math.ceil(dateMetrics.advanceWidth(win.noteRowShortDate(note))) <= dateSpace ? win.noteRowShortDate(note) : ""
+            : Math.ceil(dateMetrics.advanceWidth(shortDate)) <= dateSpace ? shortDate : ""
         // The date that the row does not show, for its tooltip and accessible description.
         readonly property string hiddenDate:date && !shownDate ? date : ""
         FontMetrics {id:dateMetrics;font:win.smallFont}
@@ -6690,11 +6691,11 @@ C.ApplicationWindow {
         property Item returnFocus
 
         function choose(notebook, focusTarget) {
-            if (!win.canRenameNotebooks || win.pending || win.editing || !notebook?.id || !win.hasBook(notebook.id)
-                    || win.notebookRenameReason(win.bookById(notebook.id)))
+            const row = notebook?.id && win.hasBook(notebook.id) ? win.bookById(notebook.id) : null
+            if (!win.canRenameNotebooks || win.pending || win.editing || !row || win.notebookRenameReason(row))
                 return
-            notebookId = notebook.id
-            currentTitle = win.bookById(notebook.id).title
+            notebookId = row.id
+            currentTitle = row.title
             returnFocus = focusTarget
             requestId = ""
             problem = ""

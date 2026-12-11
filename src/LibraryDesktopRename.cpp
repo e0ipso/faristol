@@ -1,3 +1,4 @@
+#include "FaristolTrashTree.h"
 #include "Library.h"
 #include "LibraryDesktopRequests.h"
 #include <QMetaEnum>
@@ -13,16 +14,10 @@ using LibraryDesktopRequests::retryable;
 
 const auto titleKey = u"title"_s;
 
-bool flag(const QVariantMap &item, const QString &key)
-{
-    return item.value(key).toLongLong() != 0;
-}
-
-// Both backends keep these notebooks out of Faristol's writes (see SyncFolderSource::writableNotebook).
+// The notebooks that Faristol keeps out of its writes, as for the Trash.
 bool writable(const QVariantMap &notebook)
 {
-    return !flag(notebook, u"deleted_time"_s) && !flag(notebook, u"encryption_applied"_s) && !flag(notebook, u"is_shared"_s) && !flag(notebook, u"is_locked"_s)
-        && notebook.value(u"share_id"_s).toString().isEmpty();
+    return !FaristolTrashTree::trashed(notebook) && FaristolTrashTree::writable(notebook);
 }
 }
 
@@ -32,10 +27,10 @@ QString Library::renameNotebook(const QString &notebookId, const QString &title,
     const auto libraryId = mutationLibraryId();
     RenameRequest request{notebookId, title.trimmed()};
     if (const auto refused = renameRefusal(notebookId, request.title); refused != Status::Confirmed) {
-        QString reason;
-        if (refused == Status::InvalidRequest)
-            reason = request.title.isEmpty() ? tr("Enter a name for the notebook.") : tr("A notebook name cannot contain a line break.");
-        finishRename(requestId, request, refused, reason.isEmpty() ? renameReason(refused) : reason);
+        const auto reason = refused != Status::InvalidRequest ? renameReason(refused)
+            : request.title.isEmpty()                         ? tr("Enter a name for the notebook.")
+                                                              : tr("A notebook name cannot contain a line break.");
+        finishRename(requestId, request, refused, reason);
         return requestId;
     }
     auto read = [self = QPointer(this), libraryId, requestId, request](LibrarySource::WriteResult item) mutable {
