@@ -12,6 +12,7 @@
 
 class LibraryOperations;
 class FaristolApiAccess;
+class FaristolTransferTickets;
 class QHttpServer;
 
 struct FaristolListenerSettings {
@@ -102,6 +103,8 @@ private:
         return address.isLoopback();
     };
     std::shared_ptr<FaristolMcpOAuth> mcpOAuth;
+    // The single-use tickets of the attachment transfer endpoints. Null while the listener serves no MCP.
+    std::shared_ptr<FaristolTransferTickets> transferTickets;
     const McpClientResolver fixtureMcpClient;
     // The canonical /mcp URL of the running listener, or empty when it serves no MCP.
     QUrl mcpResource;

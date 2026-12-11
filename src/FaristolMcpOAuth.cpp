@@ -627,6 +627,21 @@ std::optional<FaristolClientCredentials::Client> FaristolMcpOAuth::authenticated
     return found->client;
 }
 
+std::optional<FaristolClientCredentials::Client> FaristolMcpOAuth::publicClient(const QString &id) const
+{
+    const auto now = configuration.now();
+    for (const auto &family : families) {
+        if (!family.confidential && family.approved.id == id && family.expires > now && family.lastUse + refreshIdle > now)
+            return family.approved;
+    }
+    return std::nullopt;
+}
+
+void FaristolMcpOAuth::setClientEnded(ClientEnded ended)
+{
+    clientEnded = std::move(ended);
+}
+
 QByteArray FaristolMcpOAuth::newFamilyId() const
 {
     const auto id = FaristolOAuth::randomHex(secretLength / 2);
@@ -666,7 +681,10 @@ void FaristolMcpOAuth::dropFamily(const QByteArray &id)
     for (const auto &key : family->consumed)
         refreshIndex.remove(key);
     clearFamilyTokens(id, family->confidential);
+    const auto ended = family->confidential ? QString() : family->approved.id;
     families.erase(family);
+    if (!ended.isEmpty() && clientEnded)
+        clientEnded(ended);
 }
 
 void FaristolMcpOAuth::clearFamilyTokens(const QByteArray &id, bool confidential)
@@ -706,12 +724,19 @@ void FaristolMcpOAuth::revoke()
     codes.clear();
     tokens.clear();
     // Registered access tokens live in FaristolClientCredentials. End the ones that a family issued.
+    QStringList ended;
     for (auto it = families.cbegin(); it != families.cend(); ++it) {
         if (it->confidential)
             clearFamilyTokens(it.key(), true);
+        else
+            ended.append(it->approved.id);
     }
     families.clear();
     refreshIndex.clear();
+    if (clientEnded) {
+        for (const auto &id : std::as_const(ended))
+            clientEnded(id);
+    }
 }
 
 FaristolMcpOAuth::Flow FaristolMcpOAuth::flow() const

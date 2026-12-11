@@ -1,5 +1,6 @@
 #include "Api.h"
 #include "FaristolApiHost.h"
+#include "FaristolTransferTickets.h"
 #include "LibraryOperations.h"
 #include "SyncFolderSource.h"
 #include "clipperfixture.h"
@@ -320,6 +321,25 @@ bool writeFixtureFile(const QString &path, const QByteArray &bytes)
 }
 
 FaristolClientCredentials::Clock::time_point credentialTime;
+
+// Records every log message while a test listens, so it can check what reached the logs.
+QStringList capturedLogs;
+void captureLog(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    capturedLogs.append(message);
+}
+
+// Turns Qt's HTTP server debug output back on above the listener's log filter. installFilter() runs the
+// new filter before it returns the previous one, so the first pass has no filter to call.
+QLoggingCategory::CategoryFilter listenerLogFilter = nullptr;
+void showHttpLogs(QLoggingCategory *category)
+{
+    if (listenerLogFilter)
+        listenerLogFilter(category);
+    const auto name = QByteArrayView(category->categoryName());
+    if (name == "qt.httpserver" || name.startsWith("qt.httpserver."))
+        category->setEnabled(QtDebugMsg, true);
+}
 } // namespace
 
 class FaristolApiServerTest : public QObject
@@ -352,6 +372,7 @@ private Q_SLOTS:
     void ipv6LoopbackMcpResource();
     void guardedMcpReadTools_data();
     void guardedMcpReadTools();
+    void transferTickets();
 };
 
 void FaristolApiServerTest::persistentIdentityAndCertificateRefresh()
@@ -2908,6 +2929,222 @@ void FaristolApiServerTest::guardedMcpReadTools()
     QVERIFY(recorded(Mutation::Operation::TrashNote, newNoteId, Mutation::Outcome::Succeeded));
     QVERIFY(recorded(Mutation::Operation::CreateNotebook, newNotebookId, Mutation::Outcome::Succeeded));
     QVERIFY(recorded(Mutation::Operation::TrashNotebook, newNotebookId, remote ? Mutation::Outcome::Denied : Mutation::Outcome::Succeeded));
+}
+
+// Transfer tickets are single use, live five minutes and bind one kind of transfer. They end with the
+// client's registry epoch, its OAuth session, MCP itself and the listener.
+void FaristolApiServerTest::transferTickets()
+{
+    using namespace std::chrono_literals;
+    using Tickets = FaristolTransferTickets;
+    using Grant = FaristolClientCredentials::Grant;
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto notebookId = u"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"_s;
+    const auto noteId = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    const auto resourceId = u"cccccccccccccccccccccccccccccccc"_s;
+    QVERIFY(root.mkpath(u"library"_s));
+    QVERIFY(
+        writeFixtureFile(root.filePath(u"library/"_s + notebookId + u".md"_s), u"Ticket fixture\n\nid: %1\nparent_id: \ntype_: 2"_s.arg(notebookId).toUtf8()));
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto identity = library.activeSource()->mutationIdentity();
+    const McpOAuthFixture oauth{u"faristol-ticket-fixture"_s};
+    credentialTime = {};
+    FaristolHttpsListener listener({},
+                                   FaristolMcpOAuth::Configuration{
+                                       {oauth.clientId, u"Faristol ticket fixture"_s, QUrl(oauth.redirectUri)},
+                                       [&](const FaristolMcpOAuth::ConsentRequest &) {
+                                           return QtFuture::makeReadyValueFuture(std::optional(Grant{identity, notebookId}));
+                                       },
+                                       [] {
+                                           return credentialTime;
+                                       },
+                                   });
+    FaristolServer server(library, listener, {}, statePaths(root));
+    QString error = server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    // Hold the store as a route does, so the test sees what stop() leaves behind.
+    const auto tickets = listener.transferTickets;
+    QVERIFY(tickets);
+    const auto connection = listener.connectionSettings();
+
+    auto &credentials = server.clientCredentials();
+    const auto registerWriter = [&] {
+        const auto id = server.createScopedClient(u"Ticket writer"_s, notebookId, error).value(u"id"_s).toString();
+        const Grant writer{identity, notebookId, true, false};
+        return credentials.setGrant(id, writer, error) ? Tickets::Holder{{id, writer}, true} : Tickets::Holder{};
+    };
+    const auto writer = registerWriter();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const Tickets::Upload upload{noteId, "\"revision-1\"", 1024, u"image/png"_s, u"photo.png"_s, "upload-key-1"};
+    const Tickets::Download download{noteId, resourceId};
+    const auto confirmed = [](const FaristolApiAccess &access) {
+        return access.status() == FaristolApiAccess::Status::Confirmed;
+    };
+    const auto writes = [](const FaristolApiAccess &access) {
+        const auto client = access.authenticatedClient();
+        return client && client->grant && client->grant->notesWrite;
+    };
+    // A refused issue gives an empty value, which no consume accepts.
+    const auto valueOf = [](const std::optional<Tickets::Issued> &ticket) {
+        return ticket ? ticket->value : QByteArray();
+    };
+
+    // The value is 32 random bytes in base64url. It binds every upload field, and access follows the client.
+    const auto issued = tickets->issueUpload(writer, upload);
+    QVERIFY(issued);
+    QVERIFY(QRegularExpression(u"\\A[A-Za-z0-9_-]{43}\\z"_s).match(QString::fromLatin1(issued->value)).hasMatch());
+    QVERIFY(issued->expires == credentialTime + 5min);
+    QVERIFY(valueOf(tickets->issueUpload(writer, upload)) != issued->value);
+    const auto consumed = tickets->consumeUpload(issued->value);
+    QVERIFY(consumed);
+    QCOMPARE(consumed->clientId, writer.client.id);
+    QCOMPARE(consumed->target.noteId, noteId);
+    QCOMPARE(consumed->target.revision, upload.revision);
+    QCOMPARE(consumed->target.size, upload.size);
+    QCOMPARE(consumed->target.mediaType, upload.mediaType);
+    QCOMPARE(consumed->target.filename, upload.filename);
+    QCOMPARE(consumed->target.idempotencyKey, upload.idempotencyKey);
+    QVERIFY(confirmed(consumed->access));
+    QVERIFY(writes(consumed->access));
+    // Reuse, unknown and malformed values.
+    QVERIFY(!tickets->consumeUpload(issued->value));
+    QVERIFY(!tickets->consumeUpload(QByteArray(43, 'A')));
+    QVERIFY(!tickets->consumeUpload({}));
+
+    // Qt's HTTP server debug output shows raw request headers. The listener's log filter keeps it off, even
+    // when the logging rules turn it on, so a ticket value never reaches the logs.
+    const auto logs = [&](bool shown) -> std::optional<QString> {
+        QHttpHeaders headers;
+        headers.append(Tickets::header, issued->value);
+        if (shown)
+            listenerLogFilter = QLoggingCategory::installFilter(showHttpLogs);
+        capturedLogs.clear();
+        const auto previous = qInstallMessageHandler(captureLog);
+        const auto status = requestHttps(connection, u"/v1/notebooks"_s, headers).status;
+        qInstallMessageHandler(previous);
+        if (shown)
+            QLoggingCategory::installFilter(listenerLogFilter);
+        return status == 401 ? std::optional(capturedLogs.join(u'\n')) : std::nullopt;
+    };
+    QLoggingCategory::setFilterRules(u"qt.httpserver*.debug=true"_s);
+    const auto shownLogs = logs(true);
+    const auto filteredLogs = logs(false);
+    QLoggingCategory::setFilterRules({});
+    QVERIFY(shownLogs && shownLogs->contains(QString::fromLatin1(issued->value)));
+    QVERIFY(filteredLogs && !filteredLogs->contains(QString::fromLatin1(issued->value)));
+
+    // A ticket of the other kind is refused, and the attempt uses it up.
+    const auto downloadTicket = tickets->issueDownload(writer, download);
+    QVERIFY(downloadTicket);
+    QVERIFY(!tickets->consumeUpload(downloadTicket->value));
+    QVERIFY(!tickets->consumeDownload(downloadTicket->value));
+    const auto fetched = tickets->consumeDownload(valueOf(tickets->issueDownload(writer, download)));
+    QVERIFY(fetched);
+    QCOMPARE(fetched->target.noteId, noteId);
+    QCOMPARE(fetched->target.resourceId, resourceId);
+    QVERIFY(confirmed(fetched->access));
+
+    // A ticket expires five minutes after issue.
+    const auto early = tickets->issueDownload(writer, download);
+    const auto late = tickets->issueDownload(writer, download);
+    QVERIFY(early && late);
+    credentialTime += 5min - 1s;
+    QVERIFY(tickets->consumeDownload(early->value));
+    credentialTime += 1s;
+    QVERIFY(!tickets->consumeDownload(late->value));
+
+    // A client holds at most 16 tickets. The 17th ends its oldest one.
+    QList<Tickets::Issued> held;
+    for (int i = 0; i < 17; ++i) {
+        credentialTime += 1s;
+        const auto next = tickets->issueDownload(writer, download);
+        QVERIFY(next);
+        held.append(*next);
+    }
+    QVERIFY(!tickets->consumeDownload(held.constFirst().value));
+    QVERIFY(tickets->consumeDownload(held.constLast().value));
+
+    // A same-library grant change keeps the epoch. Access uses the current grant and never more than the issued one.
+    const auto narrowed = tickets->issueUpload(writer, upload);
+    QVERIFY2(credentials.setGrant(writer.client.id, Grant{identity, notebookId}, error), qPrintable(error));
+    const auto readOnly = tickets->consumeUpload(valueOf(narrowed));
+    QVERIFY(readOnly);
+    QVERIFY(confirmed(readOnly->access));
+    QVERIFY(!writes(readOnly->access));
+    QVERIFY2(credentials.setGrant(writer.client.id, writer.client.grant, error), qPrintable(error));
+    const Tickets::Holder reader{{writer.client.id, Grant{identity, notebookId}}, true};
+    const auto widened = tickets->consumeUpload(valueOf(tickets->issueUpload(reader, upload)));
+    QVERIFY(widened);
+    QVERIFY(!writes(widened->access));
+
+    // A grant removal changes the epoch, so the ticket stays refused when the grant comes back.
+    const auto beforeRemoval = tickets->issueUpload(writer, upload);
+    QVERIFY2(credentials.setGrant(writer.client.id, std::nullopt, error), qPrintable(error));
+    QVERIFY2(credentials.setGrant(writer.client.id, writer.client.grant, error), qPrintable(error));
+    QVERIFY(beforeRemoval);
+    QVERIFY(!tickets->consumeUpload(beforeRemoval->value));
+    const auto beforeRevoke = tickets->issueUpload(writer, upload);
+    QVERIFY2(credentials.revokeClient(writer.client.id, error), qPrintable(error));
+    QVERIFY(beforeRevoke);
+    QVERIFY(!tickets->consumeUpload(beforeRevoke->value));
+    // A holder without a grant gets no ticket.
+    QVERIFY(!tickets->issueDownload(Tickets::Holder{{writer.client.id, std::nullopt}, true}, download));
+
+    // A public client's tickets end with its OAuth session: a replayed refresh token, revoke() or MCP off.
+    const auto resource = listener.listeningUrl().toString(QUrl::FullyEncoded) + u"/mcp"_s;
+    const auto signIn = [&] {
+        const auto approved = oauth.authorize(connection, resource);
+        return oauth.exchange(connection, QUrlQuery(QUrl::fromEncoded(approved.location)).queryItemValue(u"code"_s), resource, oauth.verifier);
+    };
+    const auto publicHolder = [&](const HttpsResponse &token) {
+        const auto client = listener.mcpOAuth->authenticatedClient(bearer(token));
+        return Tickets::Holder{client.value_or(FaristolClientCredentials::Client{}), false};
+    };
+    const auto session = signIn();
+    QCOMPARE(session.status, 200);
+    const auto publicReader = publicHolder(session);
+    QVERIFY(publicReader.client.grant);
+    const auto publicDownload = tickets->consumeDownload(valueOf(tickets->issueDownload(publicReader, download)));
+    QVERIFY(publicDownload);
+    QVERIFY(confirmed(publicDownload->access));
+    const auto beforeReplay = tickets->issueDownload(publicReader, download);
+    QCOMPARE(oauth.refresh(connection, session).status, 200);
+    QCOMPARE(oauth.refresh(connection, session).status, 400);
+    QVERIFY(beforeReplay);
+    QVERIFY(!tickets->consumeDownload(beforeReplay->value));
+
+    const auto secondWriter = registerWriter();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto revoked = publicHolder(signIn());
+    QVERIFY(revoked.client.grant);
+    const auto publicBeforeRevoke = tickets->issueDownload(revoked, download);
+    const auto registeredBeforeRevoke = tickets->issueDownload(secondWriter, download);
+    QVERIFY(publicBeforeRevoke && registeredBeforeRevoke);
+    listener.mcpOAuth->revoke();
+    QVERIFY(!tickets->consumeDownload(publicBeforeRevoke->value));
+    QVERIFY(tickets->consumeDownload(registeredBeforeRevoke->value));
+
+    const auto disabled = publicHolder(signIn());
+    QVERIFY(disabled.client.grant);
+    const auto publicBeforeOff = tickets->issueDownload(disabled, download);
+    const auto registeredBeforeOff = tickets->issueDownload(secondWriter, download);
+    QVERIFY(publicBeforeOff && registeredBeforeOff);
+    listener.setMcpEnabled(false);
+    listener.setMcpEnabled(true);
+    QVERIFY(!tickets->consumeDownload(publicBeforeOff->value));
+    QVERIFY(!tickets->consumeDownload(registeredBeforeOff->value));
+
+    // stop() clears the store, even for a route that still holds it.
+    const auto beforeStop = tickets->issueDownload(secondWriter, download);
+    QVERIFY(beforeStop);
+    server.stop();
+    QVERIFY(!listener.transferTickets);
+    QVERIFY(!tickets->consumeDownload(beforeStop->value));
 }
 
 QTEST_GUILESS_MAIN(FaristolApiServerTest)

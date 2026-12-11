@@ -4,6 +4,7 @@
 #include "FaristolMcpTransport.h"
 #include "FaristolResourceLinks.h"
 #include "FaristolTlsIdentity.h"
+#include "FaristolTransferTickets.h"
 #include "SearchIndex.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -43,7 +44,8 @@ void filterHttpLogs(QLoggingCategory *category)
     if (const auto previous = previousLogFilter.load())
         previous(category);
     const auto name = QByteArrayView(category->categoryName());
-    // Qt's request debug output includes raw headers and the URL.
+    // Qt's request debug output includes the URL and raw header values, among them the bearer token in
+    // Authorization and the transfer ticket in Faristol-Transfer-Ticket. It stays off whatever the logging rules say.
     if (name == "qt.httpserver" || name.startsWith("qt.httpserver."))
         category->setEnabled(QtDebugMsg, false);
 }
@@ -1401,6 +1403,37 @@ private:
         finish({{u"items"_s, items}, {u"nextCursor"_s, cursor}});
     }
 };
+
+// The transfer ticket store of an MCP listener. now is the OAuth clock, so tickets and authorization codes
+// expire on the same time source.
+std::shared_ptr<FaristolTransferTickets> transferTicketStore(LibraryOperations &library,
+                                                             FaristolClientCredentials &credentials,
+                                                             const std::shared_ptr<FaristolMcpOAuth> &oauth,
+                                                             FaristolTransferTickets::Clock::time_point (*now)())
+{
+    using Client = FaristolClientCredentials::Client;
+    FaristolTransferTickets::ApprovedClient approved;
+    if (oauth) {
+        // A public client's tickets end with its OAuth session.
+        approved = [session = std::weak_ptr(oauth)](const Client &issued) -> std::optional<Client> {
+            const auto current = session.lock();
+            return current ? current->publicClient(issued.id) : std::nullopt;
+        };
+    } else {
+        // The fixture callers have no session to end. They keep the grant they had at issue.
+        approved = [](const Client &issued) {
+            return std::optional(issued);
+        };
+    }
+    auto tickets = std::make_shared<FaristolTransferTickets>(library, credentials, std::move(approved), now);
+    if (oauth) {
+        oauth->setClientEnded([store = std::weak_ptr(tickets)](const QString &id) {
+            if (const auto current = store.lock())
+                current->dropApproved(id);
+        });
+    }
+    return tickets;
+}
 } // namespace
 
 FaristolServer::FaristolServer(LibraryOperations &library, Listener &listener, FaristolListenerSettings settings, FaristolServerPaths paths)
@@ -1649,6 +1682,7 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
         return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS token endpoint.");
     }
     std::shared_ptr<FaristolMcpOAuth> oauth;
+    std::shared_ptr<FaristolTransferTickets> tickets;
     if (servesMcp) {
         if (oauthConfiguration) {
             if (!FaristolMcpOAuth::valid(*oauthConfiguration))
@@ -1660,6 +1694,7 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
             if (!FaristolMcpOAuth::registerRoutes(*http, oauth))
                 return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS MCP authorization endpoints.");
         }
+        tickets = transferTicketStore(library, credentials, oauth, oauthConfiguration ? oauthConfiguration->now : FaristolTransferTickets::Clock::now);
         const std::shared_ptr<const bool> enabled = mcpEnabled;
         const auto flow = oauth ? oauth->flow() : FaristolMcpOAuth::Flow::ClientCredentials;
         if (!FaristolMcpOAuth::registerMetadataRoutes(*http, origin, flow, enabled))
@@ -1749,6 +1784,7 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
     // QHttpServer takes ownership of the bound QSslServer and its connections.
     socket.release();
     mcpOAuth = std::move(oauth);
+    transferTickets = std::move(tickets);
     mcpResource = resource;
     httpServer = std::move(http);
     return {};
@@ -1756,10 +1792,14 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
 
 void FaristolHttpsListener::stop()
 {
+    // Tickets never outlive the listener that issued them.
+    if (transferTickets)
+        transferTickets->clear();
     if (mcpOAuth)
         mcpOAuth->revoke();
     httpServer.reset();
     mcpOAuth.reset();
+    transferTickets.reset();
     mcpResource.clear();
 }
 
@@ -1779,6 +1819,9 @@ QUrl FaristolHttpsListener::mcpUrl() const
 void FaristolHttpsListener::setMcpEnabled(bool enabled)
 {
     *mcpEnabled = enabled;
+    // Only MCP tool calls issue tickets, so turning MCP off ends all of them.
+    if (!enabled && transferTickets)
+        transferTickets->clear();
     if (mcpOAuth)
         mcpOAuth->setEnabled(enabled);
 }

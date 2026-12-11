@@ -12,6 +12,7 @@ qt_add_library(faristol-library STATIC
     FaristolResourceLinks.cpp FaristolResourceLinks.h
     FaristolServer.cpp FaristolServer.h
     FaristolTlsIdentity.cpp FaristolTlsIdentity.h
+    FaristolTransferTickets.cpp FaristolTransferTickets.h
     FaristolTrashTree.cpp FaristolTrashTree.h
     LibraryModel.cpp LibraryModel.h
     LibraryOperations.cpp LibraryOperations.h
