@@ -502,7 +502,9 @@ public:
         // The scope applies before paging, so the total and the later pages count only its notes.
         if (!scope.isEmpty()) {
             const QSet<QString> notebooks(scope.cbegin(), scope.cend());
-            search.hits.removeIf([&](const Hit &hit) { return !notebooks.contains(parents[hit.position]); });
+            search.hits.removeIf([&](const Hit &hit) {
+                return !notebooks.contains(parents[hit.position]);
+            });
         }
         page(channel, 0, count);
     }
