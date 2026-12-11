@@ -175,6 +175,51 @@ To see the tools that the token allows, send the same request with
 The token is valid for 900 seconds and only on `/mcp`. Request a new one after
 it expires. A token requested without `resource` works only on the REST API.
 
+## Upload and download attachments
+
+Attachment bytes do not travel inside MCP calls. A tool returns a single-use
+transfer ticket, and the client moves the bytes over HTTPS with the same
+certificate trust as `/mcp`. The ticket is the only credential on these
+requests, so send no `Authorization` header. See
+[MCP attachment transfers](README.md#mcp-attachment-transfers) for the rules.
+
+To download, call `list_attachments` with `noteId`, then `read_attachment` with
+`noteId` and `resourceId`. A small PNG, JPEG, GIF or WebP image of up to 1 MiB
+comes back as image content and needs no transfer. For any other file, send
+`GET` to `downloadUrl` with the ticket in the header that `ticketHeader` names
+(`Faristol-Transfer-Ticket`):
+
+```sh
+printf 'header = "Faristol-Transfer-Ticket: %s"\n' "$ticket" |
+  curl --fail-with-body --silent --show-error --config - --cacert faristol.pem \
+    --output report.pdf "$download_url"
+```
+
+To upload, call `read_note` for the `revision`. Then call
+`create_attachment_upload` with `noteId`, `revision`, `filename`, `mediaType`
+and `size`, the largest body you will send. It needs `notes:write`. Send the raw
+file with `PUT` to `uploadUrl`. Do not use a multipart form.
+
+```sh
+printf 'header = "Faristol-Transfer-Ticket: %s"\n' "$ticket" |
+  curl --fail-with-body --silent --show-error --config - --cacert faristol.pem \
+    -X PUT --data-binary @report.pdf "$upload_url"
+```
+
+A ticket lives 5 minutes and works once. Even a refused request uses it up. If
+the upload fails with `403 invalid_ticket`, `412 stale_revision` or any other
+status, call the tool again for a new ticket. After a `412`, read the note
+again first.
+
+To retry after a lost response, call `create_attachment_upload` again with the
+same `idempotencyKey` and the original arguments. The first result returns the
+key. Send the same bytes with the new ticket. If the first upload succeeded,
+Faristol replays the saved `201`. If you send different bytes, it returns
+`409 idempotency_key_reused`.
+
+Tickets do not survive a listener restart, and turning **Enable MCP Server** off
+drops all of them.
+
 ## Connect Claude Code or another authorization code client
 
 A registered client can sign in with the OAuth authorization code flow on any

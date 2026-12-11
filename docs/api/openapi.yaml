@@ -802,6 +802,110 @@ paths:
           $ref: '#/components/responses/Unavailable'
         default:
           $ref: '#/components/responses/Failure'
+  /transfers/upload:
+    put:
+      operationId: putTransferUpload
+      summary: Upload a file with a transfer ticket
+      description: Send the raw file bytes of an MCP create_attachment_upload ticket. The ticket
+        binds the note, revision, file name, media type, maximum size and idempotency key. It lives
+        5 minutes and works once, and any presentation uses it up. This path accepts no bearer
+        token. It is served only while MCP is enabled. A body larger than the ticket's size returns
+        413. Faristol sends 100 Continue for Expect 100-continue only after the ticket passes. To
+        retry after a lost response, call create_attachment_upload again with the same
+        idempotencyKey and send the same bytes with the new ticket.
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/TransferTicket'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              $ref: '#/components/schemas/Binary'
+      responses:
+        '201':
+          description: The write was confirmed by the selected backend. Same as the REST upload.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            Faristol-Note-ETag:
+              $ref: '#/components/headers/NoteETag'
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '403':
+          description: invalid_ticket. The ticket is missing, unknown, used, expired, revoked or
+            for a download.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '411':
+          $ref: '#/components/responses/Failure'
+        '412':
+          $ref: '#/components/responses/Failure'
+        '413':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
+  /transfers/download:
+    get:
+      operationId: getTransferDownload
+      summary: Download a file with a transfer ticket
+      description: Stream the file of an MCP read_attachment ticket. The ticket binds the note and
+        the resource. It lives 5 minutes and works once, and any presentation uses it up. This path
+        accepts no bearer token. It is served only while MCP is enabled.
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/TransferTicket'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+            Content-Disposition:
+              $ref: '#/components/headers/AttachmentDisposition'
+            Content-Length:
+              $ref: '#/components/headers/AttachmentLength'
+          content:
+            application/octet-stream:
+              schema:
+                $ref: '#/components/schemas/Binary'
+        '400':
+          $ref: '#/components/responses/Failure'
+        '403':
+          description: invalid_ticket. The ticket is missing, unknown, used, expired, revoked or
+            for an upload.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/Failure'
+        '413':
+          $ref: '#/components/responses/Failure'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+        default:
+          $ref: '#/components/responses/Failure'
 components:
   securitySchemes:
     ClientCredentials:
@@ -819,6 +923,13 @@ components:
             notes:write: Create, edit, move, trash and restore notes and manage their attachments.
             notebooks:write: Create, rename, move, trash and restore notebooks.
   parameters:
+    TransferTicket:
+      name: Faristol-Transfer-Ticket
+      in: header
+      required: true
+      description: Single-use transfer ticket from an MCP tool result. Send it only in this header,
+        never in Authorization or the URL.
+      schema: {type: string, minLength: 1}
     NotebookId:
       name: notebookId
       in: path
@@ -1312,6 +1423,7 @@ components:
             - invalid_request
             - invalid_cursor
             - invalid_token
+            - invalid_ticket
             - permission_denied
             - not_found
             - invalid_move
@@ -1322,6 +1434,7 @@ components:
             - operation_in_progress
             - recovery_required
             - stale_revision
+            - length_required
             - payload_too_large
             - attachment_too_large
             - unsupported_media_type
