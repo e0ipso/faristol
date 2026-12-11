@@ -105,12 +105,27 @@ describe('CI release jobs', () => {
     const index = step => macos.steps.indexOf(step);
     assert.equal(index(save), index(macos.steps.find(step => /packaging\/macos\/craft\.sh/.test(step.run ?? ''))) + 1);
     assert.ok(macos.steps.some(step => /packaging\/macos\/ci-build\.sh/.test(step.run ?? '')));
-    // The Apple secrets reach the disk image step only.
+    // Only main pushes use the signing environment; it allows main only, so pull requests cannot.
+    assert.equal(macos.environment, "${{ github.event_name == 'push' && 'macos-signing' || '' }}");
+    for (const [name, job] of Object.entries(jobs)) {
+      if (name !== 'macos') {
+        assert.equal(job.environment, undefined, `job ${name} uses an environment`);
+        assert.doesNotMatch(JSON.stringify(job), /(secrets|vars)\.APPLE_/, `job ${name} reads an Apple value`);
+      }
+    }
+    // The Apple values reach the disk image step only, and main pushes require them.
     const dmg = macos.steps.find(step => /packaging\/macos\/make-dmg\.sh/.test(step.run ?? ''));
     for (const step of macos.steps) {
-      const secrets = Object.values(step.env ?? {}).filter(value => /secrets\./.test(value));
-      assert.equal(secrets.length, step === dmg ? 6 : 0, step.name ?? step.uses);
+      const apple = Object.values(step.env ?? {}).filter(value => /(secrets|vars)\.APPLE_/.test(value));
+      assert.equal(apple.length, step === dmg ? 6 : 0, step.name ?? step.uses);
     }
+    const publicValues = ['APPLE_SIGNING_IDENTITY', 'APPLE_TEAM_ID'];
+    for (const [name, value] of Object.entries(dmg.env).filter(([name]) => name.startsWith('APPLE_'))) {
+      const source = publicValues.includes(name) ? 'vars' : 'secrets';
+      assert.equal(value, `\${{ ${source}.${name} }}`, name);
+    }
+    assert.equal(dmg.env.REQUIRE_SIGNING, "${{ github.event_name == 'push' && '--require-signing' || '' }}");
+    assert.match(dmg.run, /\$\{REQUIRE_SIGNING:\+"\$REQUIRE_SIGNING"\}$/);
     const record = macos.steps.find(step => /packages\.mjs record --format dmg/.test(step.run ?? ''));
     assert.equal(record.if, "needs.select.outputs.publish == 'true'");
     const release = uses('actions/upload-artifact@').find(step => step.with.name === 'faristol-release-dmg');

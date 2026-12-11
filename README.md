@@ -113,7 +113,7 @@ The bundle does not include the KDE runtime, so the install pulls it from the Fl
 
 Faristol for macOS runs on Apple silicon only. Each [GitHub release](https://github.com/e0ipso/faristol/releases) attaches `faristol-<version>-arm64.dmg`. Open the disk image and drag **Faristol** to the **Applications** link.
 
-Until the project has Apple signing secrets, the app is not signed or notarized, and macOS blocks it on first launch. To open it anyway, use one of these:
+New releases are signed with a Developer ID and notarized by Apple, so macOS opens them without a warning. Older releases are not signed, and macOS blocks them on first launch. To open one anyway, use one of these:
 
 - Right-click **Faristol** in Applications, choose **Open**, then click **Open** in the dialog.
 - Try to open it once, then open **System Settings → Privacy & Security** and click **Open Anyway** next to the Faristol message.
@@ -212,7 +212,20 @@ packaging/macos/make-dmg.sh --app build/macos/bin/Faristol.app --version "$versi
   --craft-root "$craft_dir/macos-clang-arm64" --out-dir out/macos
 ```
 
-The image is signed and notarized only when all six signing secrets are set in the environment: `APPLE_CERTIFICATE_P12` (the base64 of the `.p12` file), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`. Without all six, the script prints that signing is skipped and makes an unsigned image. The CI job reads the same names from the repository secrets.
+The image is signed and notarized only when all six signing values are set in the environment. Without all six, the script prints that signing is skipped and makes an unsigned image. Add `--require-signing` to fail instead. After notarization, the script checks the stapled ticket and the Gatekeeper assessment of the image.
+
+On a push to `main`, the CI `macos` job reads these values from the `macos-signing` GitHub environment and gives `--require-signing`, so a release with a missing value fails and uploads nothing. The environment allows only `main`. Pull requests get no environment and build an unsigned image.
+
+| Name                           | Kind     | Value                                                      |
+| ------------------------------ | -------- | ---------------------------------------------------------- |
+| `APPLE_CERTIFICATE_P12_BASE64` | secret   | Base64 of the Developer ID Application certificate and key |
+| `APPLE_CERTIFICATE_PASSWORD`   | secret   | Password of that `.p12` export                             |
+| `APPLE_ID`                     | secret   | Apple ID used for notarization                             |
+| `APPLE_APP_SPECIFIC_PASSWORD`  | secret   | App-specific password of that Apple ID                     |
+| `APPLE_SIGNING_IDENTITY`       | variable | `Developer ID Application: <name> (<team ID>)`             |
+| `APPLE_TEAM_ID`                | variable | Apple Developer team ID                                    |
+
+Create the `.p12` value with `base64 -w0 certificate.p12` on Linux or `base64 -i certificate.p12` on macOS. The script imports the certificate into a temporary keychain and deletes that keychain when it ends.
 
 ### Build the Flatpak
 
