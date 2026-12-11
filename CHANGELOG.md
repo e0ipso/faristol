@@ -1,3 +1,9 @@
+## [0.22.0](https://github.com/e0ipso/faristol/compare/v0.21.0...v0.22.0) (2026-12-11)
+
+### Features
+
+* rename notebooks and fix display problems after the layout refresh ([#79](https://github.com/e0ipso/faristol/issues/79)) ([7cacfa6](https://github.com/e0ipso/faristol/commit/7cacfa6832c5d6a4bbd9ea1ed564e6e4ab2217b8))
+
 ## [0.21.0](https://github.com/e0ipso/faristol/compare/v0.20.0...v0.21.0) (2026-12-11)
 
 ### Features
