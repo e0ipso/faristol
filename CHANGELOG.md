@@ -1,3 +1,10 @@
+## [0.21.0](https://github.com/e0ipso/faristol/compare/v0.20.0...v0.21.0) (2026-12-11)
+
+### Features
+
+* refresh the layout of the main screens ([#75](https://github.com/e0ipso/faristol/issues/75)) ([b2fbddf](https://github.com/e0ipso/faristol/commit/b2fbddf76c25a9df5746c53fa01ebdf36ea07aa6)), closes [#74](https://github.com/e0ipso/faristol/issues/74)
+* sign and notarize the macOS disk image in releases ([#77](https://github.com/e0ipso/faristol/issues/77)) ([ea6b374](https://github.com/e0ipso/faristol/commit/ea6b3740af845fdbd29666db4ac5ac478bc0608c)), closes [#76](https://github.com/e0ipso/faristol/issues/76)
+
 ## [0.20.0](https://github.com/e0ipso/faristol/compare/v0.19.0...v0.20.0) (2026-12-10)
 
 ### Features
