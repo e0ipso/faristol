@@ -180,6 +180,8 @@ C.ApplicationWindow {
     property int searchNotebookRequestId: 0
     // The status bar's keyboard hint names a shortcut that works in the current mode. The first-run
     // page has no library to act on, so it shows none.
+    // The toolbar is short of space: its note actions show their icons only (see Action.shrinks).
+    readonly property bool compactToolbar: toolbar.compact
     readonly property string shortcutHint: editing ? qsTr("Ctrl+S  Save")
         : searchActive ? qsTr("Enter  Open · Esc  Close")
         : firstRun ? ""
@@ -1209,10 +1211,12 @@ C.ApplicationWindow {
         if (!searchPreviewNote || view.moving || view.contentY > 0)
             return
         previewMatches.refresh()
+        // The title's marks count too, but they lay out before the body's, so wait for a body mark.
+        const bodyMarks = previewMatches.count - previewMatches.leadingMarks().length
         const bodyOnly = !selectedSearchResult?.matchRanges?.title?.length
-        if (previewMatches.count && bodyOnly)
+        if (bodyMarks && bodyOnly)
             previewMatches.first()
-        else if (!previewMatches.count && ++previewMatchStart.tries < 20)
+        else if (!bodyMarks && ++previewMatchStart.tries < 20)
             previewMatchStart.restart()
     }
 
@@ -2184,6 +2188,15 @@ C.ApplicationWindow {
     // through Library's desktop trash wrapper: a writable sync folder or the Joplin service, never
     // the fixture, the Scratchpad or a read-only sync folder.
     readonly property bool canTrash: !inScratchpad && library.canTrash
+    // Rename… in the notebook actions. Library renames notebooks where it can trash them.
+    readonly property bool canRenameNotebooks: canTrash
+    // Why the notebook row `notebook` cannot be renamed, or "". Both backends refuse an encrypted,
+    // locked or shared notebook, as for notes moving into it.
+    function notebookRenameReason(notebook) {
+        if (!notebook?.id || notebookAcceptsNotes(notebook))
+            return ""
+        return qsTr("Faristol cannot rename an encrypted, locked or shared notebook.")
+    }
     // The note that the discard dialog moves to the Trash after Discard, or null.
     property var trashingNote: null
     // Trash and restore requests that have not finished, by retry key. Each is an operation
@@ -2356,9 +2369,22 @@ C.ApplicationWindow {
     // The second line of a note row: the updated date while notes sort by it, so the date
     // explains the order. Other orders show one line.
     function noteRowDate(note) {
+        const date = noteRowShortDate(note)
+        return date ? qsTr("Updated %1").arg(date) : ""
+    }
+    // The date of noteRowDate without its label, for a row too narrow for the whole text.
+    function noteRowShortDate(note) {
         const time = Number(note?.updated_time ?? 0)
-        return noteOrder.startsWith("updated") && time > 0
-            ? qsTr("Updated %1").arg(Qt.formatDate(new Date(time), "d MMM yyyy")) : ""
+        return noteOrder.startsWith("updated") && time > 0 ? Qt.formatDate(new Date(time), "d MMM yyyy") : ""
+    }
+    // The accessible description of a sidebar or shelf row: "Notebook" without a note, else the
+    // kind, the status of a note that Faristol cannot edit, and a date the row does not show.
+    function noteRowDescription(note, hiddenDate) {
+        if (!note)
+            return qsTr("Notebook")
+        const status = noteRowStatus(note)
+        const kind = status ? qsTr("Note, %1").arg(status.text) : qsTr("Note")
+        return hiddenDate ? qsTr("%1, %2").arg(kind).arg(hiddenDate) : kind
     }
     // Why the note row `note` cannot move to the Trash, or "" when it can.
     function noteTrashReason(note) {
@@ -2916,6 +2942,9 @@ C.ApplicationWindow {
         function onNoteMoveFinished(requestId, result) {
             win.finishMove(requestId, result)
         }
+        function onNotebookRenameFinished(requestId, result) {
+            notebookRename.finish(requestId, result)
+        }
     }
     Connections {
         target: win.viewLibrary
@@ -3113,7 +3142,7 @@ C.ApplicationWindow {
         sequences:[StandardKey.Undo]
         enabled:trashUndo.visible && trashUndoAction.visible && trashUndoAction.enabled && !win.editing
             && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !moveNoteDialog.visible && !connection.visible
-            && !importer.visible && !configure.visible && !notebookCreate.visible && !coverMenu.visible && !coverPicker.visible
+            && !importer.visible && !configure.visible && !notebookCreate.visible && !notebookRename.visible && !coverMenu.visible && !coverPicker.visible
             && !noteMenu.visible && !toolbarMenu.visible
             && !apiSettings.visible && !aboutDialog.visible && !mcpConsent.visible
         onActivated:trashUndoAction.trigger()
@@ -3256,9 +3285,12 @@ C.ApplicationWindow {
     // into view (the search preview and Find in Note). The sections mark matches with their
     // highlighter. A long body lays out only the parts near the view, so for one the count comes
     // from the Markdown of each part, and a step first scrolls to the part that holds the match.
+    // Marks in `leading` items, such as a marked title above the body, come first in the count.
     component MatchNavigator: QtObject {
         id:navigator
         property NoteSections sections:null
+        // Items above the sections whose marks count as matches, in reading order.
+        property list<Item> leading
         property Flickable view:null
         // Content above the matches that a step keeps in view when it can, such as a title.
         property real topMargin:0
@@ -3302,6 +3334,12 @@ C.ApplicationWindow {
             }
             return null
         }
+        function leadingMarks() {
+            const found = []
+            for (let i = 0; i < leading.length; ++i)
+                found.push(...marksIn(leading[i]))
+            return found
+        }
         function partCounts() {
             const highlighter = sections.highlighter
             return sections.partSources.map(text => highlighter ? highlighter(text).length : 0)
@@ -3311,7 +3349,8 @@ C.ApplicationWindow {
                 reset()
                 return
             }
-            count = sections.inParts ? partCounts().reduce((total, n) => total + n, 0) : marksIn(sections).length
+            count = leadingMarks().length
+                + (sections.inParts ? partCounts().reduce((total, n) => total + n, 0) : marksIn(sections).length)
             if (current >= count)
                 current = -1
         }
@@ -3342,13 +3381,20 @@ C.ApplicationWindow {
             if (index < 0 || index >= count)
                 return false
             current = index
+            const lead = leadingMarks()
+            if (index < lead.length) {
+                pending = -1
+                reveal(lead[index])
+                return true
+            }
+            const body = index - lead.length
             if (!sections.inParts) {
                 const entries = marksIn(sections)
-                reveal(entries[Math.min(index, entries.length - 1)])
+                reveal(entries[Math.min(body, entries.length - 1)])
                 return true
             }
             let part = 0
-            let local = index
+            let local = body
             const counts = partCounts()
             while (part < counts.length - 1 && local >= counts[part]) {
                 local -= counts[part]
@@ -3398,7 +3444,20 @@ C.ApplicationWindow {
         readonly property alias truncated:noteTitle.truncated
         readonly property var status:win.noteRowStatus(note)
         readonly property string date:win.noteRowDate(note)
+        readonly property string shortDate:win.noteRowShortDate(note)
+        // The title has priority: the date shows only in the space that the whole title leaves,
+        // in its short form ("28 May 2024") when the long one does not fit.
+        readonly property real titleSpace:width - (noteIcon.visible ? noteIcon.Layout.preferredWidth + spacing : 0)
+            - (statusIcon.visible ? statusIcon.Layout.preferredWidth + spacing : 0)
+        readonly property real dateSpace:titleSpace - noteTitle.implicitWidth - spacing
+        readonly property string shownDate:!date ? ""
+            : Math.ceil(dateMetrics.advanceWidth(date)) <= dateSpace ? date
+            : Math.ceil(dateMetrics.advanceWidth(shortDate)) <= dateSpace ? shortDate : ""
+        // The date that the row does not show, for its tooltip and accessible description.
+        readonly property string hiddenDate:date && !shownDate ? date : ""
+        FontMetrics {id:dateMetrics;font:win.smallFont}
         K.Icon {
+            id:noteIcon
             Layout.preferredWidth:noteLabel.iconSize
             Layout.preferredHeight:noteLabel.iconSize
             visible:!!noteLabel.iconName
@@ -3409,6 +3468,9 @@ C.ApplicationWindow {
             id:noteTitle
             objectName:"noteRowTitle"
             Layout.fillWidth:true
+            // A row with a date keeps the date's line height when the date gives way, so rows
+            // keep one height where the small font is taller than the title's, as on macOS.
+            Layout.minimumHeight:noteLabel.date ? dateText.implicitHeight : 0
             font:noteLabel.font
             text:noteLabel.text
             textFormat:Text.PlainText
@@ -3418,16 +3480,17 @@ C.ApplicationWindow {
         }
         // The date gives way to the title in a narrow row.
         Text {
+            id:dateText
             objectName:"noteRowDate"
-            Layout.maximumWidth:Math.max(0, noteLabel.width / 2 - noteLabel.iconSize)
             visible:!!text
             font:win.smallFont
-            text:noteLabel.date
+            text:noteLabel.shownDate
             textFormat:Text.PlainText
             elide:Text.ElideRight
             color:noteLabel.secondaryColor
         }
         K.Icon {
+            id:statusIcon
             objectName:"noteRowStatus"
             Layout.preferredWidth:noteLabel.iconSize
             Layout.preferredHeight:noteLabel.iconSize
@@ -4182,12 +4245,16 @@ C.ApplicationWindow {
     component Action: C.ToolButton {
         // The shortcut that triggers this action, shown in its tooltip.
         property Shortcut shortcut:null
-        display:C.AbstractButton.TextBesideIcon
+        // A toolbar action that shows its icon only when the toolbar is short of space. Its text
+        // stays its accessible name and becomes its tooltip.
+        property bool shrinks:false
+        display:shrinks && win.compactToolbar ? C.AbstractButton.IconOnly : C.AbstractButton.TextBesideIcon
         focusPolicy:Qt.StrongFocus
         icon.width:K.Units.iconSizes.sizeForLabels
         icon.height:K.Units.iconSizes.sizeForLabels
+        Accessible.name:text
         C.ToolTip.text:win.withShortcut(text, shortcut)
-        C.ToolTip.visible:!!shortcut && (hovered || visualFocus)
+        C.ToolTip.visible:(!!shortcut || display === C.AbstractButton.IconOnly) && (hovered || visualFocus)
     }
     // A menu that runs an action after it has closed and given the focus back, so that a dialog
     // the action opens, or the focus move after a trash, is not undone by the menu.
@@ -4219,10 +4286,14 @@ C.ApplicationWindow {
     }
     component Button: C.Button {
         property Shortcut shortcut:null
+        // As for Action.
+        property bool shrinks:false
+        display:shrinks && win.compactToolbar ? C.AbstractButton.IconOnly : C.AbstractButton.TextBesideIcon
         icon.width:K.Units.iconSizes.sizeForLabels
         icon.height:K.Units.iconSizes.sizeForLabels
+        Accessible.name:text
         C.ToolTip.text:win.withShortcut(text, shortcut)
-        C.ToolTip.visible:!!shortcut && (hovered || visualFocus)
+        C.ToolTip.visible:(!!shortcut || display === C.AbstractButton.IconOnly) && (hovered || visualFocus)
     }
     component ScratchpadButton: Action {
         text:qsTr("Scratchpad")
@@ -4283,6 +4354,9 @@ C.ApplicationWindow {
         anchors.fill:parent;spacing:0
         GridLayout {
             id:toolbar
+            // When the actions with their text do not fit beside the navigation, the actions
+            // that shrink show their icons only. If that is still too wide, they go below.
+            readonly property bool compact:width < navigation.implicitWidth + actions.wideWidth + columnSpacing
             readonly property bool stacked:width < navigation.implicitWidth + actions.naturalWidth + columnSpacing
             columns:stacked ? 1 : 2
             Layout.fillWidth:true
@@ -4344,12 +4418,21 @@ C.ApplicationWindow {
                 visible:!win.searchActive
                 readonly property real naturalWidth:visibleChildren.reduce(
                     (total, child) => total + Math.ceil(child.implicitWidth) + spacing, -spacing)
+                // The width with every action's text shown. It does not read the shown widths,
+                // which change with the toolbar's compact state.
+                readonly property real wideWidth:visibleChildren.reduce(
+                    (total, child) => total + Math.ceil(child.shrinks
+                        ? child.leftPadding + child.rightPadding + child.icon.width + child.spacing
+                          + actionMetrics.advanceWidth(child.text)
+                        : child.implicitWidth) + spacing, -spacing)
+                FontMetrics {id:actionMetrics;font:win.font}
                 spacing:K.Units.mediumSpacing
                 Layout.fillWidth:toolbar.stacked
                 Layout.preferredWidth:Math.max(0,naturalWidth)
                 // Hide navigation while a draft is open, so Save and Cancel keep the action space.
                 Action {
                     objectName:"backToSearchResults"
+                    shrinks:true
                     visible:win.searchOpened&&!win.editing
                     enabled:!win.pending
                     text:qsTr("Back to results")
@@ -4359,6 +4442,7 @@ C.ApplicationWindow {
                 Action {
                     id:searchAction
                     objectName:"searchAction"
+                    shrinks:true
                     shortcut:searchShortcut
                     visible:!win.searchOpened && !win.editing && (!!win.book || !!win.readerNote)
                     enabled:!win.pending
@@ -4368,11 +4452,12 @@ C.ApplicationWindow {
                 }
                 // The library shelf keeps the connection action, as in the Library design. Inside a
                 // notebook it is in the application menu. The first-run page has its own action.
-                Action {objectName:"connectionAction";visible:!win.book&&!win.editing&&!win.firstRun;enabled:!win.pending;text:win.connectionText;icon.name:win.themedIcon(win.serviceLibrary?"network-connect":"network-server");onClicked:connection.open()}
-                Action {objectName:"newNoteAction";shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
+                Action {objectName:"connectionAction";shrinks:true;visible:!win.book&&!win.editing&&!win.firstRun;enabled:!win.pending;text:win.connectionText;icon.name:win.themedIcon(win.serviceLibrary?"network-connect":"network-server");onClicked:connection.open()}
+                Action {objectName:"newNoteAction";shrinks:true;shortcut:newShortcut;visible:!!win.book&&!win.editing&&win.canSaveNotes;enabled:!win.pending;text:qsTr("New note");icon.name:win.themedIcon("list-add");onClicked:win.edit(true)}
                 Action {
                     id:newNotebookAction
                     objectName:"newNotebookAction"
+                    shrinks:true
                     // Inside a notebook it makes a child; at the shelf root, a top-level notebook.
                     // An open note keeps the toolbar for note actions: the tree menu has New notebook.
                     visible:!win.editing && !win.current && win.canCreateNotebooks
@@ -4381,7 +4466,7 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("folder-new")
                     onClicked:notebookCreate.choose(win.book ? win.book.id : "", newNotebookAction)
                 }
-                Button {objectName:"editNoteAction";shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
+                Button {objectName:"editNoteAction";shrinks:true;shortcut:editShortcut;visible:!!win.current&&!win.editing;enabled:win.canEdit&&!win.pending;text:qsTr("Edit note");icon.name:win.themedIcon("document-edit");onClicked:win.edit(false)
                     // A disabled button gets no hover, but its handler does, so the reason still shows.
                     HoverHandler {id:editHover}
                     C.ToolTip.text:win.readOnlyText || win.withShortcut(text, shortcut)
@@ -4389,6 +4474,7 @@ C.ApplicationWindow {
                     Accessible.description:win.readOnlyText}
                 Action {
                     objectName:"deleteScratchNote"
+                    shrinks:true
                     visible:win.inScratchpad && !!win.current && !win.editing
                     enabled:!win.pending
                     text:qsTr("Delete note…")
@@ -4402,8 +4488,8 @@ C.ApplicationWindow {
                     rightPadding:K.Units.smallSpacing
                     text:win.draftState
                 }
-                Action {objectName:"cancelDraft";visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");icon.name:win.themedIcon("dialog-cancel");onClicked:win.cancelEdit()}
-                Button {id:saveAction;objectName:"saveDraft";shortcut:saveShortcut;visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
+                Action {objectName:"cancelDraft";shrinks:true;visible:win.editing;enabled:!win.pending;text:qsTr("Cancel");icon.name:win.themedIcon("dialog-cancel");onClicked:win.cancelEdit()}
+                Button {id:saveAction;objectName:"saveDraft";shrinks:true;shortcut:saveShortcut;visible:win.editing;enabled:win.canSave;text:qsTr("Save");icon.name:win.themedIcon("document-save");onClicked:win.save()}
                 // More actions for the open note (issues #18 and #45). Every library shows it for
                 // Show in File Manager and Export as Markdown…; Move… and Move to Trash show only
                 // where notes can move to the Trash.
@@ -4706,7 +4792,17 @@ C.ApplicationWindow {
                             id:treePane
                             objectName:"notebookTreePane"
                             spacing:0
-                            C.SplitView.preferredHeight:Math.round(sidebarSections.height*(win.treeSharePreference || .36))
+                            // Without a stored share, the tree is as tall as its rows and the
+                            // Scratchpad when that leaves the notebook contents at least 45% of
+                            // the sidebar, so a small library shows without scrolling. A tree
+                            // that scrolls anyway keeps 36%, and the contents keep the rest.
+                            readonly property real fitHeight:notebookNavigation.contentHeight
+                                + notebookNavigation.topPadding + notebookNavigation.bottomPadding
+                                + (sidebarScratchpad.visible ? sidebarScratchpad.implicitHeight + 2*sidebarScratchpad.Layout.margins : 0)
+                            readonly property real defaultHeight:fitHeight <= sidebarSections.height*.55
+                                ? Math.max(sidebarSections.height*.36, fitHeight) : sidebarSections.height*.36
+                            C.SplitView.preferredHeight:Math.round(win.treeSharePreference
+                                ? sidebarSections.height*win.treeSharePreference : defaultHeight)
                             C.SplitView.minimumHeight:4*win.u + (sidebarScratchpad.visible ? sidebarScratchpad.implicitHeight : 0)
                             function resizeBy(delta) {
                                 C.SplitView.preferredHeight = Math.max(C.SplitView.minimumHeight,
@@ -4734,6 +4830,8 @@ C.ApplicationWindow {
                             canCreateNotebook:win.canCreateNotebooks
                             canTrash:win.canTrash
                             trashReason:win.notebookTrashReason
+                            canRename:win.canRenameNotebooks
+                            renameReason:notebookId => win.notebookRenameReason(win.bookById(notebookId))
                             refreshingIcons:win.refreshingIcons
                             // A sidebar note dropped on a notebook row moves there, by the Move dialog's rules.
                             canDropNote:(noteId, notebookId) => win.canMoveNoteTo(win.notes.get(noteId), notebookId)
@@ -4742,6 +4840,7 @@ C.ApplicationWindow {
                             onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
                             onTrashNotebookRequested: notebookId => win.trashNotebook(win.bookById(notebookId))
+                            onRenameNotebookRequested: notebookId => notebookRename.choose(win.bookById(notebookId), notebookNavigation.contentItem)
                         }
                         ScratchpadButton {
                             id:sidebarScratchpad
@@ -4812,7 +4911,7 @@ C.ApplicationWindow {
                                     objectName:"configureNotebook"
                                     anchors.top:parent.top;anchors.right:parent.right
                                     display:C.AbstractButton.IconOnly
-                                    // The notebook's actions: cover and Trash. The overflow icon
+                                    // The notebook's actions: cover, Rename and Trash. The overflow icon
                                     // keeps the configure icon for Configure Faristol.
                                     text:qsTr("Notebook actions")
                                     Accessible.name:text
@@ -4900,8 +4999,10 @@ C.ApplicationWindow {
                                         icon.name:win.themedIcon(row.folder ? "folder" : "document-open")
                                         // The icon shows the kind, so assistive technology gets it as text,
                                         // with the status of a note that Faristol cannot edit.
-                                        Accessible.description:row.folder ? qsTr("Notebook")
-                                            : win.noteRowStatus(row.note) ? qsTr("Note, %1").arg(win.noteRowStatus(row.note).text) : qsTr("Note")
+                                        Accessible.description:win.noteRowDescription(row.folder ? null : row.note, rowLabel.hiddenDate)
+                                        // A date that gives way to the title shows on hover.
+                                        C.ToolTip.text:qsTr("%1 · %2").arg(text).arg(rowLabel.hiddenDate)
+                                        C.ToolTip.visible:hovered && !!rowLabel.hiddenDate
                                         // The note being edited keeps its selection, so the writer sees which note changes.
                                         readonly property bool selected:!!row.note && win.current?.id===row.note.id && !win.creating
                                         // While the tree has the focus, the open note gets the quiet
@@ -4918,6 +5019,7 @@ C.ApplicationWindow {
                                         rightPadding:row.folder ? sidebar.forwardSize+2*K.Units.largeSpacing : leftPadding
                                         // The plain label and focus ring share the sidebar's theme.
                                         contentItem:NoteRowLabel {
+                                            id:rowLabel
                                             LayoutMirroring.enabled:rowEntry.mirrored
                                             spacing:rowEntry.spacing
                                             note:rowEntry.row.note ?? null
@@ -5391,8 +5493,11 @@ C.ApplicationWindow {
                             text:record?.title ?? ""
                             icon.name:win.themedIcon("document-open")
                             Accessible.name:text
-                            Accessible.description:win.noteRowStatus(record) ? qsTr("Note, %1").arg(win.noteRowStatus(record).text) : qsTr("Note")
+                            Accessible.description:win.noteRowDescription(record, shelfLabel.hiddenDate)
+                            C.ToolTip.text:qsTr("%1 · %2").arg(text).arg(shelfLabel.hiddenDate)
+                            C.ToolTip.visible:hovered && !!shelfLabel.hiddenDate
                             contentItem:NoteRowLabel {
+                                id:shelfLabel
                                 spacing:shelfNote.spacing
                                 note:shelfNote.record
                                 text:shelfNote.text
@@ -6133,6 +6238,8 @@ C.ApplicationWindow {
                         id:previewMatches
                         objectName:"previewMatches"
                         sections:previewSections
+                        // The title marks matches too, so the count and the steps include it.
+                        leading:[previewTitle]
                         view:previewScroll.contentItem as Flickable
                         topMargin:3*win.textHeight
                     }
@@ -6310,10 +6417,17 @@ C.ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth:true;Layout.leftMargin:K.Units.largeSpacing;Layout.rightMargin:K.Units.largeSpacing
                     Layout.topMargin:K.Units.smallSpacing;Layout.bottomMargin:K.Units.smallSpacing
-                    K.Icon {source:win.themedIcon(win.serviceLibrary?"network-connect":"folder");Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth}
+                    // With no library open (the first-run page), the status bar names no library.
+                    K.Icon {
+                        objectName:"libraryIcon"
+                        visible:!!win.libraryLabel
+                        source:win.themedIcon(win.serviceLibrary?"network-connect":"folder")
+                        Layout.preferredWidth:K.Units.iconSizes.sizeForLabels;Layout.preferredHeight:Layout.preferredWidth
+                    }
                     Txt {
                         id:libraryName
                         objectName:"libraryName"
+                        visible:!!text
                         text:win.libraryLabel
                         font:win.smallFont
                         elide:Text.ElideMiddle
@@ -6563,12 +6677,119 @@ C.ApplicationWindow {
             }
         }
     }
+    // Rename… from the notebook actions: the shelf card, the sidebar header and the tree menu.
+    C.Dialog {
+        id:notebookRename
+        objectName:"renameNotebookDialog"
+        modal:true
+        anchors.centerIn:parent
+        title:qsTr("Rename notebook")
+        closePolicy:busy ? C.Popup.NoAutoClose : C.Popup.CloseOnEscape
+
+        property string notebookId
+        property string currentTitle
+        property string requestId
+        property bool busy:false
+        property string problem
+        property Item returnFocus
+
+        function choose(notebook, focusTarget) {
+            const row = notebook?.id && win.hasBook(notebook.id) ? win.bookById(notebook.id) : null
+            if (!win.canRenameNotebooks || win.pending || win.editing || !row || win.notebookRenameReason(row))
+                return
+            notebookId = row.id
+            currentTitle = row.title
+            returnFocus = focusTarget
+            requestId = ""
+            problem = ""
+            renameNotebookTitle.text = currentTitle
+            open()
+        }
+        function submit() {
+            if (!renameNotebookButton.enabled)
+                return
+            problem = ""
+            busy = true
+            win.hideTrashMessages()
+            requestId = library.renameNotebook(notebookId, renameNotebookTitle.text.trim(), requestId)
+        }
+        function finish(id, result) {
+            if (id !== requestId || !busy)
+                return
+            busy = false
+            if (!result.unconfirmed)
+                requestId = ""
+            if (!result.ok) {
+                problem = result.reason || qsTr("Faristol could not rename the notebook.")
+                if (result.unconfirmed)
+                    renameNotebookButton.forceActiveFocus()
+                else
+                    renameNotebookTitle.forceActiveFocus()
+                return
+            }
+            // The rows have the new title. The open notebook is a copy of its row, so the window
+            // title, the headers and the breadcrumbs follow it once it is read again.
+            if (win.book?.id === notebookId)
+                win.book = win.bookById(notebookId)
+            close()
+            // The Undo message shows the result without Undo, and its Announcer speaks it, as after a move.
+            const text = qsTr("Renamed “%1” to “%2”").arg(currentTitle).arg(result.title)
+            win.showTrashNotice({text: text, spoken: text, undoable: false})
+        }
+        onOpened: {
+            renameNotebookTitle.forceActiveFocus()
+            renameNotebookTitle.selectAll()
+        }
+        onClosed:win.queueFocusMove(() => {
+            if (returnFocus?.visible)
+                returnFocus.forceActiveFocus(Qt.OtherFocusReason)
+        })
+
+        contentItem:ColumnLayout {
+            C.TextField {
+                id:renameNotebookTitle
+                objectName:"renameNotebookTitle"
+                Layout.fillWidth:true
+                placeholderText:qsTr("Notebook name")
+                Accessible.name:placeholderText
+                readOnly:notebookRename.busy || !!notebookRename.requestId
+                onAccepted:notebookRename.submit()
+            }
+            K.InlineMessage {
+                Layout.fillWidth:true
+                visible:!!notebookRename.problem
+                text:notebookRename.problem
+                type:K.MessageType.Error
+            }
+        }
+        width:Math.min(28*win.u,win.width-2*K.Units.largeSpacing)
+        footer:C.DialogButtonBox {
+            C.Button {
+                id:renameNotebookButton
+                objectName:"renameNotebookButton"
+                text:qsTr("Rename")
+                icon.name:win.themedIcon("edit-rename")
+                // An unconfirmed rename keeps its title, so the button retries it.
+                enabled:!notebookRename.busy && win.canRenameNotebooks
+                    && (!!notebookRename.requestId || (!!renameNotebookTitle.text.trim() && renameNotebookTitle.text.trim() !== notebookRename.currentTitle))
+                onClicked:notebookRename.submit()
+            }
+            C.Button {
+                text:qsTr("Cancel")
+                enabled:!notebookRename.busy
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.RejectRole
+            }
+        }
+    }
     DeferredMenu {
         id:coverMenu
         objectName:"coverMenu"
         property var book:null
+        // The control that opened the menu, which takes the focus back after a dialog.
+        property Item origin:null
         function show(notebook, item, x, y) {
             book = notebook
+            origin = item
             popup(item, x, y)
         }
         C.MenuItem {
@@ -6584,6 +6805,20 @@ C.ApplicationWindow {
             icon.name:win.themedIcon("edit-reset")
             enabled:!win.pending && win.hasCoverOverride(coverMenu.book)
             onTriggered:win.resetCover(coverMenu.book)
+        }
+        C.MenuSeparator {visible:win.canRenameNotebooks}
+        ReasonMenuItem {
+            objectName:"renameNotebookCover"
+            text:qsTr("Rename…")
+            icon.name:win.themedIcon("edit-rename")
+            visible:win.canRenameNotebooks
+            reason:win.notebookRenameReason(coverMenu.book)
+            enabled:!win.pending && !win.editing && !reason
+            onTriggered: {
+                const notebook = coverMenu.book
+                const returnFocus = coverMenu.origin
+                coverMenu.afterClose(() => notebookRename.choose(notebook, returnFocus))
+            }
         }
         // Move to Trash is the last group, apart from the cover actions (issue #18).
         C.MenuSeparator {visible:win.canTrash}

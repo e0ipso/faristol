@@ -20,6 +20,11 @@ C.ScrollView {
     // stays shown but disabled and says why.
     property bool canTrash: false
     property string trashReason: ""
+    // Whether the library can rename notebooks. A notebook that Faristol cannot write to keeps
+    // the item shown but disabled.
+    property bool canRename: false
+    // Why the notebook `notebookId` cannot be renamed, or "": a function (notebookId) => string.
+    property var renameReason: null
     property bool refreshingIcons: false
     // Whether a note dragged from a note list (NoteDragSource) can move into a notebook now:
     // a function (noteId, notebookId) => bool. Without it, the rows refuse note drags.
@@ -36,6 +41,7 @@ C.ScrollView {
     signal newNotebookRequested(string notebookId)
     signal newNoteRequested(string notebookId)
     signal trashNotebookRequested(string notebookId)
+    signal renameNotebookRequested(string notebookId)
     // A note was dropped on the row of a notebook that canDropNote accepts.
     signal noteMoveRequested(string noteId, string notebookId)
 
@@ -141,7 +147,7 @@ C.ScrollView {
     }
 
     function openContextMenu(row, item, x, y, focusReason) {
-        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook || canTrash))
+        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook || canRename || canTrash))
             return false
         const point = item.mapToItem(tree, x, y)
         cursorId = row.id
@@ -156,6 +162,7 @@ C.ScrollView {
         objectName: "notebookTreeMenu"
         property string notebookId
         property var creationAction: null
+        readonly property string renameRefusal: typeof tree.renameReason === "function" && notebookId ? tree.renameReason(notebookId) : ""
 
         function afterClose(action) {
             if (visible)
@@ -189,7 +196,20 @@ C.ScrollView {
             onTriggered: contextMenu.afterClose(tree.newNoteRequested)
         }
         C.MenuSeparator {
-            visible: tree.canTrash && (tree.canCreateNotebook || tree.canCreateNote)
+            visible: tree.canRename && (tree.canCreateNotebook || tree.canCreateNote)
+        }
+        C.MenuItem {
+            objectName: "treeRenameNotebook"
+            text: qsTr("Rename…")
+            icon.name: tree.icon("edit-rename")
+            visible: tree.canRename
+            enabled: tree.canNavigate && tree.canRename && !contextMenu.renameRefusal
+            Accessible.name: text
+            Accessible.description: contextMenu.renameRefusal
+            onTriggered: contextMenu.afterClose(tree.renameNotebookRequested)
+        }
+        C.MenuSeparator {
+            visible: tree.canTrash && (tree.canCreateNotebook || tree.canCreateNote || tree.canRename)
         }
         C.MenuItem {
             id: trashItem

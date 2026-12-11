@@ -872,6 +872,24 @@ TestCase {
         verify(notebook.Accessible.selected && note.Accessible.selected)
     }
 
+    // Without a stored share, a small library's tree shows all its rows, and the notebook
+    // contents below keep most of the sidebar.
+    function test_notebookTreeDefaultFitsASmallLibrary() {
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.book?.id === "proc" && win.current && !win.pending)
+        const tree = findChild(win.contentItem, "notebookTree")
+        const pane = findChild(win.contentItem, "notebookTreePane")
+        const sections = findChild(win.contentItem, "notebookSidebarSections")
+        const list = findChild(win.contentItem, "sidebarList")
+        tryVerify(() => tree.height > 0 && list.height > 0 && tree.contentHeight > 0)
+        verify(waitForPolish(win))
+        verify(tree.contentHeight <= tree.availableHeight + 1,
+               "The tree shows every row: " + tree.contentHeight + " in " + tree.availableHeight)
+        verify(pane.height <= sections.height * .55 + 1, "The tree leaves the notebook contents room")
+        compare(fixture.settingsValues()["Layout/treeShare"], undefined, "The default is not stored")
+    }
+
     function test_notebookTreeDividerResizesBothSections() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         win.openBook(win.byId.get("proc"))
@@ -1300,6 +1318,87 @@ TestCase {
 
     TextMetrics { id: promptMetrics }
     FontMetrics { id: titleMetrics }
+
+    // The title has priority in a note row: the date takes the space the whole title leaves, in
+    // its short form when the long one does not fit, and hides when neither fits. The row keeps
+    // a hidden date as its tooltip and accessible description. Rows keep one height.
+    function test_noteRowDateGivesWayToTitle() {
+        const notes = Sample.notes()
+        const brief = notes.find(note => note.id === "cache")
+        const medium = notes.find(note => note.id === "login")
+        const lengthy = notes.find(note => note.id === "sso")
+        brief.title = "Cache"
+        lengthy.title = "Password reset/change with Persona SSO for every regional support desk"
+        openWindow({fixtureBooks: Sample.books, fixtureNotes: notes})
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.book?.id === "proc" && win.current && !win.pending)
+        const sidebar = findChild(win.contentItem, "sidebarList")
+        const dateOf = note => Qt.formatDate(new Date(note.updated_time), "d MMM yyyy")
+        const rowOf = id => {
+            sidebar.positionViewAtIndex(win.sidebarIndex(id), ListView.Contain)
+            return sidebarEntry(id, sidebar)
+        }
+
+        const briefRow = rowOf("cache")
+        compare(findChild(briefRow, "noteRowDate").text, "Updated " + dateOf(brief), "A brief title keeps the long date")
+        verify(findChild(briefRow, "noteRowDate").visible)
+        compare(briefRow.Accessible.description, "Note")
+
+        const mediumRow = rowOf("login")
+        const label = mediumRow.contentItem
+        verify(label.dateSpace < Math.ceil(dateMetrics.advanceWidth("Updated " + dateOf(medium))),
+               "The fixture title leaves too little room for the long date")
+        compare(findChild(mediumRow, "noteRowDate").text, dateOf(medium), "A mid-length title gets the short date")
+        verify(!findChild(mediumRow, "noteRowTitle").truncated, "The mid-length title shows whole")
+        compare(mediumRow.Accessible.description, "Note")
+
+        const longRow = rowOf("sso")
+        const date = "Updated " + dateOf(lengthy)
+        compare(longRow.contentItem.date, date)
+        verify(!findChild(longRow, "noteRowDate").visible, "The date gives way to the lengthy title")
+        compare(longRow.Accessible.description, "Note, " + date)
+        compare(longRow.Controls.ToolTip.text, lengthy.title + " · " + date)
+        compare(longRow.height, briefRow.height)
+        compare(mediumRow.height, briefRow.height)
+    }
+    FontMetrics {id: dateMetrics; font: win ? win.smallFont : Qt.application.font}
+
+    function test_toolbarKeepsOneRow_data() {
+        return [
+            {tag: "default window", properties: {}, compact: false},
+            {tag: "720 px at 16 pt", properties: {width: 720, height: 600, font: Qt.font({pointSize: 16})}, compact: true}
+        ]
+    }
+
+    // At a narrow width the note actions show their icons only, so the toolbar keeps one row.
+    // Their text stays the accessible name and becomes the tooltip.
+    function test_toolbarKeepsOneRow(data) {
+        openSizedWindow(Object.assign({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()}, data.properties))
+        win.openBook(win.byId.get("proc"))
+        tryVerify(() => win.book?.id === "proc" && win.current && !win.pending)
+        win.searchOpened = true
+        const library = visibleItem(item => item.objectName === "libraryAction", "Library action")
+        const edit = visibleItem(item => item.objectName === "editNoteAction", "Edit note")
+        const back = visibleItem(item => item.objectName === "backToSearchResults", "Back to results")
+        const newNote = visibleItem(item => item.objectName === "newNoteAction", "New note")
+        const toolbar = library.parent.parent
+        compare(toolbar.compact, data.compact)
+        verify(!toolbar.stacked, "The toolbar keeps one row")
+        const libraryY = library.mapToItem(win.contentItem, 0, library.height / 2).y
+        const editY = edit.mapToItem(win.contentItem, 0, edit.height / 2).y
+        // A stacked toolbar puts the actions a whole row lower. Styles may center buttons of
+        // different heights a pixel or two apart, as Fusion does on macOS.
+        verify(Math.abs(libraryY - editY) < library.height / 2, "The actions share the navigation's row: " + libraryY + " vs " + editY)
+        const display = data.compact ? Controls.AbstractButton.IconOnly : Controls.AbstractButton.TextBesideIcon
+        for (const [action, text] of [[edit, "Edit note"], [back, "Back to results"], [newNote, "New note"]]) {
+            compare(action.display, display, text + " display")
+            compare(action.text, text)
+            compare(action.Accessible.name, text)
+            verify(action.Controls.ToolTip.text.startsWith(text), text + " tooltip: " + action.Controls.ToolTip.text)
+        }
+        back.forceActiveFocus(Qt.TabFocusReason)
+        tryCompare(back.Controls.ToolTip, "visible", data.compact, 5000, "An icon-only action names itself on focus")
+    }
 
     function test_toolbarSpacing_data() {
         return [
