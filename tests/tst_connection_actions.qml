@@ -154,10 +154,14 @@ TestCase {
         closeMenu(menu)
         return shown
     }
-    // Disconnect from the application menu, as a user does.
+    // Disconnect from the application menu, as a user does. The menu runs the action after it
+    // has closed, which can be after its visible changes, for example on macOS without a transition.
+    // With a changed draft, Disconnect first asks to discard it.
     function clickDisconnect() {
         const menu = openAppMenu()
         clickMenuItem(menu, menuItem(menu, "disconnectAction"))
+        tryVerify(() => !win.serviceLibrary || dialog("Discard this draft?")?.visible, 5000,
+                  "Disconnect closed the service library or asks about the draft")
     }
     // Disconnect with the keyboard only: Tab to the application menu, open it, and choose Disconnect.
     function disconnectWithKeyboard() {
@@ -171,6 +175,8 @@ TestCase {
         compare(menu.itemAt(menu.currentIndex), entry, "Disconnect is reachable with the arrow keys")
         keyClick(Qt.Key_Return)
         tryCompare(menu, "visible", false)
+        tryVerify(() => !win.serviceLibrary || dialog("Discard this draft?")?.visible, 5000,
+                  "Disconnect closed the service library or asks about the draft")
     }
 
     function readSampleNote() {
