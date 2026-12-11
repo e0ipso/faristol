@@ -723,6 +723,15 @@ quint64 LibraryOperations::createFromApi(quint64 expectedLibrary,
     return id;
 }
 
+std::optional<bool> LibraryOperations::apiKeyRecorded(const QString &clientId, const QByteArray &key)
+{
+    // The same scope that createFromApi and patchFromApi admit a key in.
+    const auto identity = active && active->supportsApiWrites() ? active->mutationIdentity() : QByteArray();
+    if (identity.isEmpty())
+        return std::nullopt;
+    return createJournal->holds(clientId, identity, key);
+}
+
 void LibraryOperations::patchFromApi(quint64 expectedLibrary,
                                      const QString &clientId,
                                      const QByteArray &key,

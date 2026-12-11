@@ -278,7 +278,7 @@ QJsonObject attachmentSchema(AttachmentKind kind)
         return {{typeKey, u"integer"_s},
                 {u"minimum"_s, 1},
                 {u"maximum"_s, LibrarySource::maxResourceSize},
-                {descriptionKey, u"The exact size of the file in bytes."_s}};
+                {descriptionKey, u"The maximum size of the upload body in bytes. The upload refuses a larger body."_s}};
     }
     Q_UNREACHABLE();
 }

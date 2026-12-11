@@ -341,6 +341,100 @@ void showHttpLogs(QLoggingCategory *category)
     if (name == "qt.httpserver" || name.startsWith("qt.httpserver."))
         category->setEnabled(QtDebugMsg, true);
 }
+
+// A response read by rawHttps. continued is true when the listener sent 100 Continue first.
+struct RawResponse {
+    bool continued = false;
+    int status = 0;
+    QHttpHeaders headers;
+    QByteArray body;
+};
+
+// The body of the message whose head ends at data[from], or nullopt until all of it arrived.
+std::optional<QByteArray> messageBody(const QByteArray &data, qsizetype from, const QHttpHeaders &headers)
+{
+    if (headers.value(Header::TransferEncoding).compare("chunked", Qt::CaseInsensitive) != 0) {
+        const auto length = headers.value(Header::ContentLength).toLongLong();
+        return data.size() - from >= length ? std::optional(data.sliced(from, length)) : std::nullopt;
+    }
+    QByteArray body;
+    for (;;) {
+        const auto lineEnd = data.indexOf("\r\n", from);
+        if (lineEnd < 0)
+            return std::nullopt;
+        const auto size = data.sliced(from, lineEnd - from).split(';').constFirst().toLongLong(nullptr, 16);
+        if (size == 0)
+            return body;
+        if (data.size() < lineEnd + 2 + size + 2)
+            return std::nullopt;
+        body += data.sliced(lineEnd + 2, size);
+        from = lineEnd + 2 + size + 2;
+    }
+}
+
+// One HTTP/1.1 exchange on a new TLS connection, with request framing that QNetworkAccessManager does not send.
+// head is the request line and its header lines, each ending in CRLF. When head has Expect: 100-continue, the body
+// goes only after the listener sends 100 Continue, and not at all when a final response comes first.
+RawResponse rawHttps(const QJsonObject &connection, const QByteArray &head, const QByteArray &body = {})
+{
+    const QUrl origin(connection.value(u"url"_s).toString());
+    QSslSocket socket;
+    socket.setProxy(QNetworkProxy::NoProxy);
+    auto tls = QSslConfiguration::defaultConfiguration();
+    tls.setCaCertificates({exportedCertificate(connection)});
+    tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    socket.setSslConfiguration(tls);
+    socket.connectToHostEncrypted(origin.host(), quint16(origin.port()));
+    if (!QTest::qWaitFor([&socket] {
+            return socket.isEncrypted();
+        }))
+        return {};
+    socket.write(head + "Host: " + origin.authority().toLatin1() + "\r\n\r\n");
+    if (!head.toLower().contains("\nexpect: 100-continue\r\n"))
+        socket.write(body);
+
+    QByteArray data;
+    RawResponse response;
+    const auto complete = [&] {
+        data += socket.readAll();
+        for (;;) {
+            const auto headEnd = data.indexOf("\r\n\r\n");
+            if (headEnd < 0)
+                return false;
+            auto lines = data.first(headEnd).split('\n');
+            const auto status = lines.takeFirst().split(' ').value(1).toInt();
+            if (status == 100 && !response.continued) {
+                response.continued = true;
+                data.remove(0, headEnd + 4);
+                socket.write(body);
+                continue;
+            }
+            QHttpHeaders headers;
+            for (const auto &line : std::as_const(lines)) {
+                const auto colon = line.indexOf(':');
+                if (colon > 0)
+                    headers.append(line.first(colon).trimmed(), line.sliced(colon + 1).trimmed());
+            }
+            const auto payload = messageBody(data, headEnd + 4, headers);
+            if (!payload)
+                return false;
+            response = {response.continued, status, std::move(headers), *payload};
+            return true;
+        }
+    };
+    return QTest::qWaitFor(complete) ? response : RawResponse{};
+}
+
+// bytes in chunked transfer coding, in chunks of at most size bytes.
+QByteArray chunked(const QByteArray &bytes, qsizetype size)
+{
+    QByteArray encoded;
+    for (qsizetype from = 0; from < bytes.size(); from += size) {
+        const auto chunk = bytes.sliced(from, qMin(size, bytes.size() - from));
+        encoded += QByteArray::number(chunk.size(), 16) + "\r\n" + chunk + "\r\n";
+    }
+    return encoded + "0\r\n\r\n";
+}
 } // namespace
 
 class FaristolApiServerTest : public QObject
@@ -3337,6 +3431,215 @@ void FaristolApiServerTest::mcpAttachmentTools()
     QVERIFY(std::any_of(mutations.cbegin(), mutations.cend(), [&firstNote](const Mutation &mutation) {
         return mutation.itemId == firstNote && mutation.outcome == Mutation::Outcome::Succeeded;
     }));
+
+    // PUT /transfers/upload takes the file as the raw body, with the ticket in its header. The ingress consumes
+    // the ticket before it reads the body, and asks for the body with 100 Continue only after the ticket passed.
+    // A response is the same as a REST upload's.
+    const QByteArray notes("Transfer\nnotes\0bytes\r\n", 22);
+    const auto notesLength = "Content-Length: " + QByteArray::number(notes.size()) + "\r\n";
+    const auto continued = QByteArray("Expect: 100-continue\r\n");
+    const auto chunkedFraming = "Transfer-Encoding: chunked\r\n" + continued;
+    // The create_attachment_upload arguments for notes.txt at the note's current revision.
+    const auto notesArgs = [&](const QString &key, qint64 size = 22) {
+        auto args = upload;
+        args.insert(revisionKey, readNote(firstNote).value(revisionKey));
+        args.insert(u"mediaType"_s, u"text/plain"_s);
+        args.insert(u"size"_s, size);
+        args.insert(u"idempotencyKey"_s, key);
+        return args;
+    };
+    // The fixture writer asks for the ticket unless authorization is set.
+    const auto ticketFor = [&](const QJsonObject &args, const QByteArray &authorization = {}) {
+        return uploadTicket(args, authorization.isEmpty() ? writer : authorization).value(u"ticket"_s).toString().toLatin1();
+    };
+    const auto notesTicket = [&](const QString &key, qint64 size = 22, const QByteArray &authorization = {}) {
+        return ticketFor(notesArgs(key, size), authorization);
+    };
+    // headers replaces the Content-Length of bytes.
+    const auto put = [&](const QByteArray &ticket, const QByteArray &bytes, const QByteArray &headers = {}) {
+        QByteArray head = "PUT /transfers/upload HTTP/1.1\r\n";
+        if (!ticket.isEmpty())
+            head += "Faristol-Transfer-Ticket: " + ticket + "\r\n";
+        head += headers.isNull() ? "Content-Length: " + QByteArray::number(bytes.size()) + "\r\n" : headers;
+        return rawHttps(connection, head, bytes);
+    };
+    const auto get = [&](const QByteArray &ticket, const QByteArray &authorization = {}) {
+        QByteArray head = "GET /transfers/download HTTP/1.1\r\n";
+        if (!ticket.isEmpty())
+            head += "Faristol-Transfer-Ticket: " + ticket + "\r\n";
+        if (!authorization.isEmpty())
+            head += "Authorization: " + authorization + "\r\n";
+        return rawHttps(connection, head);
+    };
+    const auto json = [](const RawResponse &response) {
+        return QJsonDocument::fromJson(response.body).object();
+    };
+    const auto refused = [&json](const RawResponse &response, int status, const QString &code) {
+        return response.status == status && json(response).value(u"code"_s).toString() == code;
+    };
+    const auto header = [](const RawResponse &response, const auto &name) {
+        return response.headers.value(name).toByteArray();
+    };
+
+    // Two tickets at the current revision, each with its own idempotency key.
+    const auto before = readNote(firstNote);
+    const auto originalArgs = notesArgs(u"transfer-notes"_s);
+    const auto firstTicket = ticketFor(originalArgs);
+    const auto lateTicket = notesTicket(u"transfer-late"_s);
+    QVERIFY(!firstTicket.isEmpty() && !lateTicket.isEmpty());
+
+    // Qt's request debug output is on for this upload, and it still never shows the ticket: Qt never sees it.
+    QLoggingCategory::setFilterRules(u"qt.httpserver*.debug=true"_s);
+    listenerLogFilter = QLoggingCategory::installFilter(showHttpLogs);
+    capturedLogs.clear();
+    auto previousHandler = qInstallMessageHandler(captureLog);
+    const auto stored = put(firstTicket, chunked(notes, 8), chunkedFraming);
+    qInstallMessageHandler(previousHandler);
+    QLoggingCategory::installFilter(listenerLogFilter);
+    QLoggingCategory::setFilterRules({});
+    const auto uploadLogs = capturedLogs.join(u'\n');
+    QVERIFY(uploadLogs.contains(u"/transfers/upload"_s));
+    QVERIFY(!uploadLogs.contains(QString::fromLatin1(firstTicket)));
+
+    QVERIFY(stored.continued);
+    QCOMPARE(stored.status, 201);
+    const auto record = json(stored);
+    const auto notesId = record.value(itemKey).toString();
+    QVERIFY(LibrarySource::validResourceId(notesId));
+    const QString notesPath = u"/v1/notes/"_s + firstNote + u"/attachments/"_s + notesId;
+    QCOMPARE(record,
+             (QJsonObject{{itemKey, notesId},
+                          {titleKey, u"notes.txt"_s},
+                          {u"mediaType"_s, u"text/plain"_s},
+                          {u"sizeBytes"_s, qint64(notes.size())},
+                          {u"downloadPath"_s, notesPath}}));
+    QCOMPARE(header(stored, Header::Location), notesPath.toLatin1());
+    QCOMPARE(header(stored, Header::ContentType), QByteArray("application/json"));
+    QCOMPARE(header(stored, Header::CacheControl), QByteArray("no-store"));
+    QVERIFY(!header(stored, "X-Request-ID").isEmpty());
+    const auto noteEtag = header(stored, "Faristol-Note-ETag");
+    // The note links the file, and the response gives its new revision.
+    const auto linked = readNote(firstNote);
+    QCOMPARE(linked.value(bodyKey).toString(), before.value(bodyKey).toString() + u"\n\n[notes.txt](:/"_s + notesId + u')');
+    QCOMPARE(linked.value(revisionKey).toString().toLatin1(), noteEtag);
+
+    // A used ticket is refused before the body is read: no 100 Continue, and the connection closes.
+    const auto reused = put(firstTicket, notes, notesLength + continued);
+    QVERIFY(!reused.continued);
+    QVERIFY(refused(reused, 403, u"invalid_ticket"_s));
+    QCOMPARE(header(reused, Header::Connection), QByteArray("close"));
+    // To retry after a lost response, the client asks again with the same key and the original arguments. The
+    // note has a new revision, but the journal holds the key's upload, so the tool issues a ticket. The PUT with
+    // the same bytes replays the saved 201 and does not link the file again. Other bytes are another upload.
+    const auto retryTicket = ticketFor(originalArgs);
+    QVERIFY(!retryTicket.isEmpty());
+    const auto replay = put(retryTicket, notes);
+    QCOMPARE(replay.status, 201);
+    QCOMPARE(json(replay), record);
+    QCOMPARE(header(replay, Header::Location), notesPath.toLatin1());
+    QCOMPARE(header(replay, "Faristol-Note-ETag"), noteEtag);
+    QCOMPARE(readNote(firstNote).value(bodyKey).toString(), linked.value(bodyKey).toString());
+    const auto otherBytesTicket = ticketFor(originalArgs);
+    QVERIFY(!otherBytesTicket.isEmpty());
+    QVERIFY(refused(put(otherBytesTicket, QByteArray(notes.size(), 'x')), 409, u"idempotency_key_reused"_s));
+    // A key that the journal does not hold gets no ticket for an old revision. A ticket issued before the note
+    // changed is refused at the PUT.
+    auto newKeyArgs = originalArgs;
+    newKeyArgs.insert(u"idempotencyKey"_s, u"transfer-new"_s);
+    QCOMPARE(errorText(call(u"create_attachment_upload"_s, newKeyArgs, writer)), u"stale_revision: Read the note again before making changes."_s);
+    QVERIFY(refused(put(lateTicket, notes), 412, u"stale_revision"_s));
+    QCOMPARE(readNote(firstNote).value(bodyKey).toString(), linked.value(bodyKey).toString());
+
+    // The body needs Content-Length or chunked framing. A body over the ticket's size is refused at once when its
+    // Content-Length declares it, and while it is read when its chunks bring it.
+    const auto declared = put(notesTicket(u"transfer-declared"_s, notes.size() - 1), notes, notesLength + continued);
+    QVERIFY(!declared.continued);
+    QVERIFY(refused(declared, 413, u"attachment_too_large"_s));
+    QCOMPARE(header(declared, Header::Connection), QByteArray("close"));
+    const auto overflow = put(notesTicket(u"transfer-overflow"_s, notes.size() - 1), chunked(notes, 8), chunkedFraming);
+    QVERIFY(overflow.continued);
+    QVERIFY(refused(overflow, 413, u"attachment_too_large"_s));
+    QVERIFY(refused(put(notesTicket(u"transfer-unframed"_s), {}, ""), 411, u"length_required"_s));
+    QCOMPARE(readNote(firstNote).value(revisionKey).toString().toLatin1(), noteEtag);
+
+    // A ticket binds its note. A note outside the client's grant, and a resource that the note does not link, fail
+    // with the REST codes.
+    const auto grant = [&](bool notesWrite) {
+        return FaristolClientCredentials::Grant{source.mutationIdentity(), grantRoot, notesWrite, false};
+    };
+    const auto hiddenUpload = tickets->issueUpload({{writerId, grant(true)}, false}, {hiddenNote, noteEtag, 22, u"text/plain"_s, u"notes.txt"_s, "hidden"});
+    QVERIFY(hiddenUpload);
+    QVERIFY(refused(put(hiddenUpload->value, notes), 404, u"not_found"_s));
+    const auto unlinkedDownload = tickets->issueDownload({{readerId, grant(false)}, false}, {peerNote, photo});
+    QVERIFY(unlinkedDownload);
+    QVERIFY(refused(get(unlinkedDownload->value), 404, u"not_found"_s));
+
+    // A ticket of the other kind is refused, and the attempt uses it up. A bearer token authorizes no transfer.
+    const auto downloadTicket = [&] {
+        return structured(readAttachment(firstNote, notesId)).value(u"ticket"_s).toString().toLatin1();
+    };
+    const auto wrongUpload = downloadTicket();
+    QVERIFY(refused(put(wrongUpload, notes), 403, u"invalid_ticket"_s));
+    QVERIFY(refused(get(wrongUpload), 403, u"invalid_ticket"_s));
+    const auto wrongDownload = notesTicket(u"transfer-kind"_s);
+    QVERIFY(refused(get(wrongDownload), 403, u"invalid_ticket"_s));
+    QVERIFY(refused(put(wrongDownload, notes), 403, u"invalid_ticket"_s));
+    QVERIFY(refused(get({}, reader), 403, u"invalid_ticket"_s));
+    QVERIFY(refused(put({}, notes, "Authorization: " + writer + "\r\n" + notesLength), 403, u"invalid_ticket"_s));
+
+    // /mcp and /v1 grant nothing for a ticket, as a bearer token or in its header, and leave it unused.
+    const auto fetchTicket = downloadTicket();
+    QHttpHeaders bearerTicket;
+    bearerTicket.append(Header::Authorization, "Bearer " + fetchTicket);
+    QHttpHeaders ticketHeader;
+    ticketHeader.append(FaristolTransferTickets::header, fetchTicket);
+    auto mcpWithTicket = mcpHeaders(u"tools/list"_s);
+    mcpWithTicket.append(FaristolTransferTickets::header, fetchTicket);
+    QCOMPARE(requestMcp(connection, u"tools/list"_s, bearerTicket.value(Header::Authorization).toByteArray()).status, 401);
+    QCOMPARE(requestHttps(connection, u"/mcp"_s, mcpWithTicket, mcpRequestBody(u"tools/list"_s, mcpProtocol, 1)).status, 401);
+    QCOMPARE(requestHttps(connection, u"/v1/notes/"_s + firstNote, bearerTicket).status, 401);
+    QCOMPARE(requestHttps(connection, u"/v1/notes/"_s + firstNote, ticketHeader).status, 401);
+
+    // GET /transfers/download streams the file with the REST download headers. The listener's log filter keeps
+    // Qt's request debug output, and with it the ticket header, out of the logs.
+    QLoggingCategory::setFilterRules(u"qt.httpserver*.debug=true"_s);
+    capturedLogs.clear();
+    previousHandler = qInstallMessageHandler(captureLog);
+    const auto fetched = get(fetchTicket);
+    qInstallMessageHandler(previousHandler);
+    QLoggingCategory::setFilterRules({});
+    QVERIFY(!capturedLogs.join(u'\n').contains(QString::fromLatin1(fetchTicket)));
+    QCOMPARE(fetched.status, 200);
+    QCOMPARE(fetched.body, notes);
+    QCOMPARE(header(fetched, Header::ContentType), QByteArray("application/octet-stream"));
+    QCOMPARE(header(fetched, Header::ContentDisposition), QByteArray("attachment; filename=\"notes.txt\"; filename*=UTF-8''notes.txt"));
+    QCOMPARE(header(fetched, Header::CacheControl), QByteArray("no-store"));
+    QVERIFY(!header(fetched, "X-Request-ID").isEmpty());
+    QVERIFY(refused(get(fetchTicket), 403, u"invalid_ticket"_s));
+
+    // Revoking a registered client ends its upload ticket.
+    const auto revocable = credentials.createClient(u"Revoked uploader"_s, {source.mutationIdentity(), grantRoot, true, false}, error);
+    QVERIFY2(!revocable.isEmpty(), qPrintable(error));
+    const auto revocableId = revocable.value(u"id"_s).toString();
+    const auto revocableToken = requestToken(connection, revocableId, revocable.value(u"secret"_s).toByteArray(), listener.mcpUrl(), {});
+    QCOMPARE(revocableToken.status, 200);
+    const auto revokedTicket = notesTicket(u"transfer-revoked"_s, notes.size(), bearer(revocableToken).value(Header::Authorization).toByteArray());
+    QVERIFY(!revokedTicket.isEmpty());
+    QVERIFY2(credentials.revokeClient(revocableId, error), qPrintable(error));
+    QVERIFY(refused(put(revokedTicket, notes), 403, u"invalid_ticket"_s));
+    QCOMPARE(readNote(firstNote).value(revisionKey).toString().toLatin1(), noteEtag);
+
+    // The mutation sink saw each upload that a valid ticket authorized, under the ticket's client.
+    const auto uploads = [&](const QString &note, Mutation::Outcome outcome) {
+        return std::count_if(mutations.cbegin(), mutations.cend(), [&](const Mutation &mutation) {
+            return mutation.operation == Mutation::Operation::UploadAttachment && mutation.clientId == writerId && mutation.itemId == note
+                && mutation.outcome == outcome;
+        });
+    };
+    QCOMPARE(uploads(firstNote, Mutation::Outcome::Succeeded), 2);
+    QCOMPARE(uploads(firstNote, Mutation::Outcome::Conflict), 2);
+    QCOMPARE(uploads(firstNote, Mutation::Outcome::Denied), 3);
+    QCOMPARE(uploads(hiddenNote, Mutation::Outcome::Denied), 1);
 }
 
 // Transfer tickets are single use, live five minutes and bind one kind of transfer. They end with the
@@ -3465,6 +3768,28 @@ void FaristolApiServerTest::transferTickets()
     QVERIFY(tickets->consumeDownload(early->value));
     credentialTime += 1s;
     QVERIFY(!tickets->consumeDownload(late->value));
+
+    // The transfer endpoints refuse an expired ticket. Until then the ticket passes, and the fixture's missing note
+    // gives the REST not_found.
+    const auto put = [&](const std::optional<Tickets::Issued> &ticket) {
+        return rawHttps(connection, "PUT /transfers/upload HTTP/1.1\r\nFaristol-Transfer-Ticket: " + valueOf(ticket) + "\r\nContent-Length: 4\r\n", "file");
+    };
+    const auto get = [&](const std::optional<Tickets::Issued> &ticket) {
+        return rawHttps(connection, "GET /transfers/download HTTP/1.1\r\nFaristol-Transfer-Ticket: " + valueOf(ticket) + "\r\n");
+    };
+    const auto code = [](const RawResponse &response) {
+        return QString::number(response.status) + u' ' + QJsonDocument::fromJson(response.body).object().value(u"code"_s).toString();
+    };
+    const auto lastUpload = tickets->issueUpload(writer, upload);
+    const auto expiredUpload = tickets->issueUpload(writer, upload);
+    const auto lastDownload = tickets->issueDownload(writer, download);
+    const auto expiredDownload = tickets->issueDownload(writer, download);
+    credentialTime += 5min - 1s;
+    QCOMPARE(code(put(lastUpload)), u"404 not_found"_s);
+    QCOMPARE(code(get(lastDownload)), u"404 not_found"_s);
+    credentialTime += 1s;
+    QCOMPARE(code(put(expiredUpload)), u"403 invalid_ticket"_s);
+    QCOMPARE(code(get(expiredDownload)), u"403 invalid_ticket"_s);
 
     // A client holds at most 16 tickets. The 17th ends its oldest one.
     QList<Tickets::Issued> held;
