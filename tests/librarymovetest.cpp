@@ -72,6 +72,22 @@ QVariantMap moveNote(Library &library, const QString &id, const QString &noteboo
     return arguments.at(0).toString() == requestId ? arguments.at(1).toMap() : QVariantMap();
 }
 
+// Renames the notebook `id` to `title` and returns the one notebookRenameFinished entry for the
+// request, or an empty map.
+QVariantMap renameNotebook(Library &library, const QString &id, const QString &title, const QString &key)
+{
+    QSignalSpy finished(&library, &Library::notebookRenameFinished);
+    const auto requestId = library.renameNotebook(id, title, key);
+    if (!QTest::qWaitFor(
+            [&finished] {
+                return !finished.isEmpty();
+            },
+            signalTimeout))
+        return {};
+    const auto arguments = finished.takeFirst();
+    return arguments.at(0).toString() == requestId ? arguments.at(1).toMap() : QVariantMap();
+}
+
 // A move that Faristol refused with `status` and a reason the person reads.
 bool refused(const QVariantMap &entry, Status status)
 {
@@ -147,6 +163,10 @@ private Q_SLOTS:
     void syncFolderRefusesDestination();
     void readOnlySyncFolderRefuses();
     void clipperMove();
+    void syncFolderRename();
+    void syncFolderRenameRefusals();
+    void readOnlySyncFolderRefusesRename();
+    void clipperRename();
 };
 
 // A move writes the new parent and a later updated_time, moves the counts, refuses the current
@@ -292,6 +312,120 @@ void LibraryMoveTest::clipperMove()
     QVERIFY2(refused(pending, Status::OperationInProgress), qPrintable(pending.value(u"status"_s).toString()));
     QCOMPARE(clipper.mutationRequests, writes);
     QCOMPARE(clipper.notes.value(otherNoteId).value(parentKey).toString(), folderId);
+}
+
+// A rename writes the trimmed title and a later updated_time, as Joplin does, keeps the other
+// fields, updates the notebook rows, and a retry with the same key replays the result.
+void LibraryMoveTest::syncFolderRename()
+{
+    SyncFolder folder;
+    QVERIFY(folder.seed());
+    QVERIFY(folder.addNote(noteId, folderId));
+    Library library(nullptr, nullptr, folder.index);
+    QVERIFY(open(library, folder));
+    const auto file = folder.path(folderId);
+    const auto before = updatedTime(file);
+    QVERIFY(before.isValid());
+
+    const auto renamed = renameNotebook(library, folderId, u"  Renamed notebook  "_s, u"sync-rename"_s);
+    QVERIFY2(renamed.value(u"ok"_s).toBool(), qPrintable(renamed.value(u"status"_s).toString()));
+    QCOMPARE(renamed.value(u"status"_s).toString(), u"Confirmed"_s);
+    QCOMPARE(renamed.value(u"reason"_s).toString(), QString());
+    QCOMPARE(renamed.value(u"unconfirmed"_s).toBool(), false);
+    QCOMPARE(renamed.value(u"id"_s).toString(), folderId);
+    QCOMPARE(renamed.value(u"title"_s).toString(), u"Renamed notebook"_s);
+    const auto bytes = readFile(file);
+    QVERIFY2(bytes.startsWith("Renamed notebook\n\n"), bytes.constData());
+    QCOMPARE(metadata(file, u"id"_s), folderId);
+    QCOMPARE(metadata(file, parentKey), QString());
+    QCOMPARE(metadata(file, u"type_"_s), u"2"_s);
+    QVERIFY2(updatedTime(file) > before, qPrintable(metadata(file, u"updated_time"_s)));
+    QCOMPARE(metadata(file, u"user_updated_time"_s), metadata(file, u"updated_time"_s));
+    QCOMPARE(library.notebooks()->get(folderId).toMap().value(u"title"_s).toString(), u"Renamed notebook"_s);
+    QCOMPARE(library.notes()->childCount(folderId), 1);
+
+    QCOMPARE(renameNotebook(library, folderId, u"  Renamed notebook  "_s, u"sync-rename"_s), renamed);
+    QCOMPARE(readFile(file), bytes);
+}
+
+// Empty and multi-line titles, a missing notebook and a notebook that Faristol must not write to
+// are refused before anything is written.
+void LibraryMoveTest::syncFolderRenameRefusals()
+{
+    SyncFolder folder;
+    QVERIFY(folder.seed());
+    QVERIFY(folder.addNotebook(refusedId, u"Shared notebook"_s, 0, u"share_id: 0123456789abcdef0123456789abcdef"_s));
+    Library library(nullptr, nullptr, folder.index);
+    QVERIFY(open(library, folder));
+    const auto before = readFile(folder.path(folderId));
+    const auto shared = readFile(folder.path(refusedId));
+
+    QVERIFY(refused(renameNotebook(library, folderId, QString(), u"empty"_s), Status::InvalidRequest));
+    QVERIFY(refused(renameNotebook(library, folderId, u" \t "_s, u"blank"_s), Status::InvalidRequest));
+    QVERIFY(refused(renameNotebook(library, folderId, u"Two\nlines"_s, u"lines"_s), Status::InvalidRequest));
+    QVERIFY(refused(renameNotebook(library, otherNoteId, u"Missing"_s, u"missing"_s), Status::ItemNotFound));
+    QVERIFY(refused(renameNotebook(library, refusedId, u"Renamed"_s, u"shared"_s), Status::ReadOnly));
+    QCOMPARE(readFile(folder.path(folderId)), before);
+    QCOMPARE(readFile(folder.path(refusedId)), shared);
+    QCOMPARE(library.notebooks()->get(folderId).toMap().value(u"title"_s).toString(), u"Fixture notebook"_s);
+}
+
+void LibraryMoveTest::readOnlySyncFolderRefusesRename()
+{
+    SyncFolder folder;
+    QVERIFY(folder.seed(true));
+    Library library(nullptr, nullptr, folder.index);
+    QCOMPARE(library.openSyncFolder(folder.files.path()), QString());
+    QTRY_COMPARE(library.source(), u"folder"_s);
+    QVERIFY(library.syncFolderReadOnly());
+    const auto before = readFile(folder.path(folderId));
+
+    const auto entry = renameNotebook(library, folderId, u"Renamed"_s, u"read-only-rename"_s);
+    QVERIFY2(refused(entry, Status::ReadOnly), qPrintable(entry.value(u"status"_s).toString()));
+    QCOMPARE(readFile(folder.path(folderId)), before);
+}
+
+// The Web Clipper service renames a notebook with one PUT /folders/:id that carries the title. A
+// failed PUT reports an unconfirmed rename and leaves the rows alone; a retry with the same key
+// finishes it.
+void LibraryMoveTest::clipperRename()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    FaristolClientCredentials credentials(directory.filePath(u"clients.json"_s));
+    ClipperFixture clipper;
+    QVERIFY(clipper.start(credentials));
+    clipper.seedItem(u"folders"_s, destinationId, {{parentKey, folderId}, {u"title"_s, u"Child notebook"_s}});
+    Api service;
+    Library library(&service, nullptr, directory.filePath(u"index"_s));
+    library.connectService(u"loopback-clipper-fixture"_s, clipper.port());
+    QTRY_VERIFY_WITH_TIMEOUT(library.apiMetadataReady(), signalTimeout);
+    QCOMPARE(library.source(), u"service"_s);
+
+    auto writes = clipper.mutationRequests;
+    clipper.refuseLink = true;
+    const auto failed = renameNotebook(library, destinationId, u"Renamed child"_s, u"clipper-rename"_s);
+    QVERIFY2(!failed.value(u"ok"_s).toBool(), qPrintable(failed.value(u"status"_s).toString()));
+    QCOMPARE(failed.value(u"status"_s).toString(), u"WriteUnconfirmed"_s);
+    QCOMPARE(failed.value(u"unconfirmed"_s).toBool(), true);
+    QCOMPARE(failed.value(u"reason"_s).toString(), Library::renameReason(Status::WriteUnconfirmed));
+    QCOMPARE(clipper.mutationRequests, writes + 1);
+    QCOMPARE(clipper.folders.value(destinationId).value(u"title"_s).toString(), u"Child notebook"_s);
+    QCOMPARE(library.notebooks()->get(destinationId).toMap().value(u"title"_s).toString(), u"Child notebook"_s);
+
+    const auto puts = clipper.links;
+    const auto renamed = renameNotebook(library, destinationId, u"Renamed child"_s, u"clipper-rename"_s);
+    QVERIFY2(renamed.value(u"ok"_s).toBool(), qPrintable(renamed.value(u"status"_s).toString()));
+    QCOMPARE(clipper.links, puts + 1);
+    QCOMPARE(clipper.folders.value(destinationId).value(u"title"_s).toString(), u"Renamed child"_s);
+    QCOMPARE(clipper.folders.value(destinationId).value(parentKey).toString(), folderId);
+    const auto row = library.notebooks()->get(destinationId).toMap();
+    QCOMPARE(row.value(u"title"_s).toString(), u"Renamed child"_s);
+    QCOMPARE(row.value(parentKey).toString(), folderId);
+
+    writes = clipper.mutationRequests;
+    QCOMPARE(renameNotebook(library, destinationId, u"Renamed child"_s, u"clipper-rename"_s), renamed);
+    QCOMPARE(clipper.mutationRequests, writes);
 }
 
 QTEST_GUILESS_MAIN(LibraryMoveTest)

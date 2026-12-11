@@ -135,6 +135,18 @@ public:
     // The text that tells the person why a move ended with `status`; empty for Confirmed.
     static QString moveReason(LibrarySource::WriteStatus status);
 
+    // Rename notebook: gives the notebook `notebookId` of the open library the title `title`,
+    // trimmed, through the journaled patch pipeline. Faristol renames notebooks where it can trash
+    // them (canTrash). It refuses an empty title, a title with a line break, and an encrypted,
+    // locked, shared or trashed notebook. A retry passes the `retryKey` of an unconfirmed request;
+    // an empty key starts a new request. Returns the request ID (the key, or a new one) and emits
+    // notebookRenameFinished once with it, never before control returns to the event loop. The
+    // result has `ok`, `id`, `title` (the new title), `status` (the WriteStatus
+    // key), `reason` (empty on success) and `unconfirmed` (retry with the same key).
+    Q_INVOKABLE QString renameNotebook(const QString &notebookId, const QString &title, const QString &retryKey);
+    // The text that tells the person why a rename ended with `status`; empty for Confirmed.
+    static QString renameReason(LibrarySource::WriteStatus status);
+
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
     // image's source is a data URL. A video or another file is copied, read-only, into a private
@@ -214,6 +226,7 @@ Q_SIGNALS:
     void trashFinished(QString requestId, QVariantMap result);
     void trashInspected(QString requestId, QVariantMap result);
     void noteMoveFinished(QString requestId, QVariantMap entry);
+    void notebookRenameFinished(QString requestId, QVariantMap entry);
     void notebookCreateFinished(QString id, QString reason, bool unconfirmed);
     void resourceChanged(QString id);
     void resourceCreated(int requestId, QVariantMap resource);
@@ -297,6 +310,17 @@ private:
     // them. Empty IDs are the root. Answers Confirmed or ItemNotFound, or LibraryChanged.
     void verifyNotebookPaths(quint64 libraryId, const QStringList &notebookIds, const std::function<void(LibrarySource::WriteStatus)> &done);
     void finishMove(const QString &requestId, const MoveRequest &request, LibrarySource::WriteStatus status, const QString &reason);
+    struct RenameRequest {
+        QString id;
+        QString title;
+    };
+    // The notebook revision that each renameNotebook request was sent with, by request ID, for
+    // this session, as in moveRevisions.
+    QHash<QString, QByteArray> renameRevisions;
+    // Why Faristol refuses a rename before it reads anything, or Confirmed.
+    LibrarySource::WriteStatus renameRefusal(const QString &notebookId, const QString &title);
+    void changeTitle(quint64 libraryId, const QString &requestId, RenameRequest request, const QByteArray &ifMatch);
+    void finishRename(const QString &requestId, const RenameRequest &request, LibrarySource::WriteStatus status, const QString &reason);
     static QVariantMap trashInspection(LibrarySource::WriteStatus status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id);
 
     void connectPresentation();

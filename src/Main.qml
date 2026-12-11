@@ -2184,6 +2184,15 @@ C.ApplicationWindow {
     // through Library's desktop trash wrapper: a writable sync folder or the Joplin service, never
     // the fixture, the Scratchpad or a read-only sync folder.
     readonly property bool canTrash: !inScratchpad && library.canTrash
+    // Rename… in the notebook actions. Library renames notebooks where it can trash them.
+    readonly property bool canRenameNotebooks: canTrash
+    // Why the notebook row `notebook` cannot be renamed, or "". Both backends refuse an encrypted,
+    // locked or shared notebook, as for notes moving into it.
+    function notebookRenameReason(notebook) {
+        if (!notebook?.id || notebookAcceptsNotes(notebook))
+            return ""
+        return qsTr("Faristol cannot rename an encrypted, locked or shared notebook.")
+    }
     // The note that the discard dialog moves to the Trash after Discard, or null.
     property var trashingNote: null
     // Trash and restore requests that have not finished, by retry key. Each is an operation
@@ -2916,6 +2925,9 @@ C.ApplicationWindow {
         function onNoteMoveFinished(requestId, result) {
             win.finishMove(requestId, result)
         }
+        function onNotebookRenameFinished(requestId, result) {
+            notebookRename.finish(requestId, result)
+        }
     }
     Connections {
         target: win.viewLibrary
@@ -3113,7 +3125,7 @@ C.ApplicationWindow {
         sequences:[StandardKey.Undo]
         enabled:trashUndo.visible && trashUndoAction.visible && trashUndoAction.enabled && !win.editing
             && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !moveNoteDialog.visible && !connection.visible
-            && !importer.visible && !configure.visible && !notebookCreate.visible && !coverMenu.visible && !coverPicker.visible
+            && !importer.visible && !configure.visible && !notebookCreate.visible && !notebookRename.visible && !coverMenu.visible && !coverPicker.visible
             && !noteMenu.visible && !toolbarMenu.visible
             && !apiSettings.visible && !aboutDialog.visible && !mcpConsent.visible
         onActivated:trashUndoAction.trigger()
@@ -4734,6 +4746,8 @@ C.ApplicationWindow {
                             canCreateNotebook:win.canCreateNotebooks
                             canTrash:win.canTrash
                             trashReason:win.notebookTrashReason
+                            canRename:win.canRenameNotebooks
+                            renameReason:notebookId => win.notebookRenameReason(win.bookById(notebookId))
                             refreshingIcons:win.refreshingIcons
                             // A sidebar note dropped on a notebook row moves there, by the Move dialog's rules.
                             canDropNote:(noteId, notebookId) => win.canMoveNoteTo(win.notes.get(noteId), notebookId)
@@ -4742,6 +4756,7 @@ C.ApplicationWindow {
                             onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
                             onTrashNotebookRequested: notebookId => win.trashNotebook(win.bookById(notebookId))
+                            onRenameNotebookRequested: notebookId => notebookRename.choose(win.bookById(notebookId), notebookNavigation.contentItem)
                         }
                         ScratchpadButton {
                             id:sidebarScratchpad
@@ -4812,7 +4827,7 @@ C.ApplicationWindow {
                                     objectName:"configureNotebook"
                                     anchors.top:parent.top;anchors.right:parent.right
                                     display:C.AbstractButton.IconOnly
-                                    // The notebook's actions: cover and Trash. The overflow icon
+                                    // The notebook's actions: cover, Rename and Trash. The overflow icon
                                     // keeps the configure icon for Configure Faristol.
                                     text:qsTr("Notebook actions")
                                     Accessible.name:text
@@ -6563,12 +6578,119 @@ C.ApplicationWindow {
             }
         }
     }
+    // Rename… from the notebook actions: the shelf card, the sidebar header and the tree menu.
+    C.Dialog {
+        id:notebookRename
+        objectName:"renameNotebookDialog"
+        modal:true
+        anchors.centerIn:parent
+        title:qsTr("Rename notebook")
+        closePolicy:busy ? C.Popup.NoAutoClose : C.Popup.CloseOnEscape
+
+        property string notebookId
+        property string currentTitle
+        property string requestId
+        property bool busy:false
+        property string problem
+        property Item returnFocus
+
+        function choose(notebook, focusTarget) {
+            if (!win.canRenameNotebooks || win.pending || win.editing || !notebook?.id || !win.hasBook(notebook.id)
+                    || win.notebookRenameReason(win.bookById(notebook.id)))
+                return
+            notebookId = notebook.id
+            currentTitle = win.bookById(notebook.id).title
+            returnFocus = focusTarget
+            requestId = ""
+            problem = ""
+            renameNotebookTitle.text = currentTitle
+            open()
+        }
+        function submit() {
+            if (!renameNotebookButton.enabled)
+                return
+            problem = ""
+            busy = true
+            win.hideTrashMessages()
+            requestId = library.renameNotebook(notebookId, renameNotebookTitle.text.trim(), requestId)
+        }
+        function finish(id, result) {
+            if (id !== requestId || !busy)
+                return
+            busy = false
+            if (!result.unconfirmed)
+                requestId = ""
+            if (!result.ok) {
+                problem = result.reason || qsTr("Faristol could not rename the notebook.")
+                if (result.unconfirmed)
+                    renameNotebookButton.forceActiveFocus()
+                else
+                    renameNotebookTitle.forceActiveFocus()
+                return
+            }
+            // The rows have the new title. The open notebook is a copy of its row, so the window
+            // title, the headers and the breadcrumbs follow it once it is read again.
+            if (win.book?.id === notebookId)
+                win.book = win.bookById(notebookId)
+            close()
+            // The Undo message shows the result without Undo, and its Announcer speaks it, as after a move.
+            const text = qsTr("Renamed “%1” to “%2”").arg(currentTitle).arg(result.title)
+            win.showTrashNotice({text: text, spoken: text, undoable: false})
+        }
+        onOpened: {
+            renameNotebookTitle.forceActiveFocus()
+            renameNotebookTitle.selectAll()
+        }
+        onClosed:win.queueFocusMove(() => {
+            if (returnFocus?.visible)
+                returnFocus.forceActiveFocus(Qt.OtherFocusReason)
+        })
+
+        contentItem:ColumnLayout {
+            C.TextField {
+                id:renameNotebookTitle
+                objectName:"renameNotebookTitle"
+                Layout.fillWidth:true
+                placeholderText:qsTr("Notebook name")
+                Accessible.name:placeholderText
+                readOnly:notebookRename.busy || !!notebookRename.requestId
+                onAccepted:notebookRename.submit()
+            }
+            K.InlineMessage {
+                Layout.fillWidth:true
+                visible:!!notebookRename.problem
+                text:notebookRename.problem
+                type:K.MessageType.Error
+            }
+        }
+        width:Math.min(28*win.u,win.width-2*K.Units.largeSpacing)
+        footer:C.DialogButtonBox {
+            C.Button {
+                id:renameNotebookButton
+                objectName:"renameNotebookButton"
+                text:qsTr("Rename")
+                icon.name:win.themedIcon("edit-rename")
+                // An unconfirmed rename keeps its title, so the button retries it.
+                enabled:!notebookRename.busy && win.canRenameNotebooks
+                    && (!!notebookRename.requestId || (!!renameNotebookTitle.text.trim() && renameNotebookTitle.text.trim() !== notebookRename.currentTitle))
+                onClicked:notebookRename.submit()
+            }
+            C.Button {
+                text:qsTr("Cancel")
+                enabled:!notebookRename.busy
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.RejectRole
+            }
+        }
+    }
     DeferredMenu {
         id:coverMenu
         objectName:"coverMenu"
         property var book:null
+        // The control that opened the menu, which takes the focus back after a dialog.
+        property Item origin:null
         function show(notebook, item, x, y) {
             book = notebook
+            origin = item
             popup(item, x, y)
         }
         C.MenuItem {
@@ -6584,6 +6706,20 @@ C.ApplicationWindow {
             icon.name:win.themedIcon("edit-reset")
             enabled:!win.pending && win.hasCoverOverride(coverMenu.book)
             onTriggered:win.resetCover(coverMenu.book)
+        }
+        C.MenuSeparator {visible:win.canRenameNotebooks}
+        ReasonMenuItem {
+            objectName:"renameNotebookCover"
+            text:qsTr("Rename…")
+            icon.name:win.themedIcon("edit-rename")
+            visible:win.canRenameNotebooks
+            reason:win.notebookRenameReason(coverMenu.book)
+            enabled:!win.pending && !win.editing && !reason
+            onTriggered: {
+                const notebook = coverMenu.book
+                const returnFocus = coverMenu.origin
+                coverMenu.afterClose(() => notebookRename.choose(notebook, returnFocus))
+            }
         }
         // Move to Trash is the last group, apart from the cover actions (issue #18).
         C.MenuSeparator {visible:win.canTrash}

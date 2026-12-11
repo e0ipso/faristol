@@ -30,6 +30,7 @@ edit-copy
 edit-delete
 edit-move
 edit-none
+edit-rename
 edit-reset
 edit-undo
 emblem-shared
