@@ -1,3 +1,9 @@
+## [0.23.1](https://github.com/e0ipso/faristol/compare/v0.23.0...v0.23.1) (2026-12-13)
+
+### Bug Fixes
+
+* remove the parent notebook row from the sidebar ([#82](https://github.com/e0ipso/faristol/issues/82)) ([b3cc611](https://github.com/e0ipso/faristol/commit/b3cc611d94188cb31b0696dcc9372a7a360fc59a))
+
 ## [0.23.0](https://github.com/e0ipso/faristol/compare/v0.22.0...v0.23.0) (2026-12-11)
 
 ### Features
