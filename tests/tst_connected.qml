@@ -1427,8 +1427,6 @@ TestCase {
         const search = checkShortcutTooltip("searchAction", "searchShortcut")
         checkShortcutTooltip("newNoteAction", "newShortcut")
         checkShortcutTooltip("editNoteAction", "editShortcut")
-        const parent = checkShortcutTooltip("sidebarParent", "parentShortcut")
-        verify(parent.Controls.ToolTip.text.includes("Library"), "The parent tooltip keeps the full label")
 
         // Keyboard focus shows the tooltip, as hovering does.
         for (let step = 0; step < 40 && !search.activeFocus; ++step)
@@ -2669,7 +2667,7 @@ TestCase {
         tryVerify(() => !win.pending && win.current?.id === newerId)
         clickVisibleText("Known title")
         tryVerify(() => !win.pending && win.current?.id === noteId)
-        clickVisibleText("Library", "parentLabel")
+        clickVisibleText("Library")
         tryCompare(win, "onShelf", true)
         clickVisibleText("Resume · Known title", "resumeLabel")
         tryVerify(() => !win.pending && win.current?.id === noteId)

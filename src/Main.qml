@@ -362,11 +362,11 @@ C.ApplicationWindow {
         if (focusInSidebar && !sidebarShown)
             focusNote()
     }
-    // Focuses the open note's row, else the first row, else the parent action.
+    // Focuses the open note's row, else the first row, else the notebook actions.
     function focusSidebar() {
         const row = sidebarIndex(current?.id)
         if (!focusSidebarRow(row >= 0 ? row : sidebarRows.step(-1, 1), Qt.OtherFocusReason))
-            focusFirstOf([parentAction])
+            focusFirstOf([notebookSettings])
     }
     // The last sidebar change, for assistive technology.
     property string sidebarAnnouncement: ""
@@ -1351,7 +1351,7 @@ C.ApplicationWindow {
         if (focusSidebarRow(row >= 0 ? row : sidebarRows.step(-1, 1)))
             return
         // With the sidebar hidden (JOPL-0202), the note takes the focus.
-        focusFirstOf([shelfEntry(0), writeFirstNote, parentAction, readerScroll, findBox, libraryAction])
+        focusFirstOf([shelfEntry(0), writeFirstNote, notebookSettings, readerScroll, findBox, libraryAction])
     }
     function within(item, ancestor) {
         for (let node = item; node; node = node.parent) {
@@ -4732,7 +4732,6 @@ C.ApplicationWindow {
                     id:sidebar
                     objectName:"notebookSidebar"
                     readonly property var artwork:win.book ? win.artworkFor(win.book) : null
-                    readonly property var parentBook:win.bookById(win.book?.parent_id)
                     readonly property color entryTextColor:K.Theme.textColor
                     readonly property color entryDisabledColor:K.Theme.disabledTextColor
                     readonly property color entrySelectedColor:K.Theme.highlightedTextColor
@@ -4856,27 +4855,6 @@ C.ApplicationWindow {
                             C.SplitView.fillHeight:true
                             C.SplitView.minimumHeight:Math.min(12*win.u, sidebarSections.height*.6)
                             spacing:0
-                            RowLayout {
-                                id:notebookActions
-                                Layout.fillWidth:true
-                                Layout.margins:K.Units.smallSpacing
-                                spacing:K.Units.smallSpacing
-                                Action {
-                                    id:parentAction
-                                    readonly property string parentLabel:sidebar.parentBook ? win.label(sidebar.parentBook) : qsTr("Library")
-                                    objectName:"sidebarParent"
-                                    Layout.maximumWidth:sidebar.width-2*notebookActions.Layout.margins
-                                    text:parentMetrics.elidedText(parentLabel,Text.ElideRight,
-                                                                  Layout.maximumWidth-icon.width-2*K.Units.largeSpacing)
-                                    Accessible.name:parentLabel
-                                    shortcut:parentShortcut
-                                    C.ToolTip.text:win.withShortcut(parentLabel, parentShortcut)
-                                    FontMetrics {id:parentMetrics;font:parentAction.font}
-                                    icon.name:win.themedIcon("go-up");enabled:!win.editing&&!win.pending
-                                    onClicked:win.pickFromSidebar(win.up)
-                                }
-                                Item {Layout.fillWidth:true}
-                            }
                             Jacket {
                                 objectName:"sidebarJacket"
                                 Layout.fillWidth:true
