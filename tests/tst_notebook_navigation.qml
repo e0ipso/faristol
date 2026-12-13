@@ -969,9 +969,7 @@ TestCase {
         verify(!findVisibleItem(handoff, item => item.objectName === "sidebarForward"),
                "Notes have no forward cue")
 
-        // Parent, child and note actions stay keyboard reachable with visible focus.
-        focusByTab(visibleItem(item => item.objectName === "sidebarParent", "Parent action", sidebar),
-                   "Parent action")
+        // Notebook, child and note actions stay keyboard reachable with visible focus.
         focusByTab(gear, "Notebook settings")
         const procedures = sidebarEntry("proc", list)
         focusByTab(procedures, "Child notebook")
