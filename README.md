@@ -26,7 +26,7 @@ Right-click a note or open **More actions** in the toolbar to choose **Show in F
 
 ## Write it. See it in full colour.
 
-Press **F2** and edit the note where you read it. Format a heading, make a list, or add a link with the toolbar. Press **Ctrl+Shift+M** to edit the Markdown source instead. **Ctrl+S** saves your work as Markdown in Joplin.
+Press **F2** and edit the note where you read it. Format a heading, make a list, or add a link with the toolbar. Press **Ctrl+Shift+M** to edit the Markdown source instead. **Ctrl+S** saves your work as Markdown in Joplin. A new note starts in the text, so you don’t have to name it first. Leave the title empty and Faristol names the note after its first heading or first line. The title field shows that name before you save.
 
 [![Studio notes in the visual editor with an italic blockquote and a CSS code block with a blue left edge. Beside it, the dark reader shows Chromatic study.](docs/media/faristol-editor-reader.webp)](docs/media/faristol-editor-reader.webp)
 

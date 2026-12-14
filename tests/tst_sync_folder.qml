@@ -1591,7 +1591,7 @@ TestCase {
         tryCompare(win, "editing", true)
         compare(win.book.id, other)
         const title = control("draftTitle")
-        tryCompare(title, "activeFocus", true)
+        tryCompare(control("draftBody"), "activeFocus", true)
         title.text = "Keyboard note"
         control("draftBody").text = "Written through the tree."
         saveDraftWithShortcut()
@@ -1721,7 +1721,7 @@ TestCase {
         // Create a note with New note.
         mouseClick(visibleControl("newNoteAction"))
         const title = control("draftTitle")
-        tryCompare(title, "activeFocus", true)
+        tryCompare(control("draftBody"), "activeFocus", true)
         title.text = "Ferry times"
         body.text = "Morning boat at 09:15."
         saveDraftWithShortcut()

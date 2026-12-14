@@ -167,6 +167,55 @@ TestCase {
         compare(MarkdownSections.importTitle(data.body, data.fileName), data.expected)
     }
 
+    // The title of a draft saved with an empty title field.
+    function test_draftTitle_data() {
+        const longLine = "word ".repeat(30).trim()
+        return [
+            {tag: "first line", body: "\n\n  Groceries for **Saturday**  \n- eggs", expected: "Groceries for Saturday"},
+            {tag: "heading near the top wins", body: "Some intro line\n\n# Trip to *Mallorca*\n\nText", expected: "Trip to Mallorca"},
+            {tag: "setext heading", body: "Intro\n\nPlan\n====", expected: "Plan"},
+            {tag: "late heading loses", body: "One\n\nTwo\n\nThree\n\nFour\n\nFive\n\n## Details", expected: "One"},
+            {tag: "list item", body: "- [ ] buy milk\n- eggs", expected: "buy milk"},
+            {tag: "attachment link", body: "[report.pdf](:/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1)", expected: "report.pdf"},
+            {tag: "image only", body: "![](:/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1)", expected: ""},
+            {tag: "code is skipped", body: "```\ncode first\n```\nThen prose", expected: "Then prose"},
+            {tag: "rule is skipped", body: "***\n\nAfter the rule", expected: "After the rule"},
+            {tag: "empty", body: "  \n\t\n", expected: ""},
+            {tag: "long line ends at a word", body: longLine, expected: "word ".repeat(16).trim() + "…"},
+            {tag: "long word is cut", body: "x".repeat(100), expected: "x".repeat(80) + "…"},
+            {tag: "80 characters stay", body: "y".repeat(80), expected: "y".repeat(80)}
+        ]
+    }
+
+    function test_draftTitle(data) {
+        compare(MarkdownSections.draftTitle(data.body), data.expected)
+    }
+
+    function test_withoutTitleLine_data() {
+        return [
+            {tag: "paragraph line", body: "Groceries for **Saturday**\n\n- eggs", title: "Groceries for Saturday", expected: "\n- eggs"},
+            {tag: "blank lines first", body: "\r\n\r\nTitle\r\n\r\nText", title: "Title", expected: "\r\nText"},
+            {tag: "atx heading", body: "# Trip plan #\nText", title: "Trip plan", expected: "Text"},
+            {tag: "setext heading", body: "Trip plan\n---------\nText", title: "Trip plan", expected: "Text"},
+            {tag: "only the line", body: "Title", title: "Title", expected: ""},
+            {tag: "paragraph goes on", body: "Title\nmore of it", title: "Title", expected: "Title\nmore of it"},
+            {tag: "list item stays", body: "- Title\n- next", title: "Title", expected: "- Title\n- next"},
+            {tag: "quote stays", body: "> Title", title: "Title", expected: "> Title"},
+            {tag: "indented code stays", body: "    Title", title: "Title", expected: "    Title"},
+            {tag: "other text stays", body: "Intro\n\nTitle", title: "Title", expected: "Intro\n\nTitle"},
+            {tag: "no title", body: "Title", title: "", expected: "Title"},
+            {tag: "tag line is not a heading", body: "#Title\nText", title: "#Title", expected: "#Title\nText"}
+        ]
+    }
+
+    function test_withoutTitleLine(data) {
+        compare(MarkdownSections.withoutTitleLine(data.body, data.title, 1), data.expected)
+    }
+
+    function test_withoutTitleLineKeepsHtml() {
+        compare(MarkdownSections.withoutTitleLine("Title\n\n<p>x</p>", "Title", 2), "Title\n\n<p>x</p>")
+    }
+
     function test_resourceLinks() {
         const a = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", b = "B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2"
         const body = "![x](:/" + a + ") [y](:/" + b + ") <img src=\":/" + a + "\">\n\n[ref]: :/" + b + "\n" +
