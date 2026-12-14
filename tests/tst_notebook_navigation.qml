@@ -928,11 +928,9 @@ TestCase {
         const reopenedSections = findChild(win.contentItem, "notebookSidebarSections")
         tryVerify(() => reopenedSections.height > 0 && Math.abs(reopened.height / reopenedSections.height - share) < 0.02,
                   5000, "The tree takes its stored share again")
-        // The Scratchpad sits at the foot of the tree, below its rows.
-        const scratch = findChild(win.contentItem, "sidebarScratchpad")
-        verify(scratch.visible)
-        compare(scratch.parent, reopened)
-        verify(scratch.mapToItem(reopened, 0, 0).y > findChild(win.contentItem, "notebookTree").mapToItem(reopened, 0, 0).y)
+        // The Scratchpad is a toolbar action, not part of the sidebar.
+        verify(!findChild(win.contentItem, "sidebarScratchpad"))
+        verify(findChild(win.contentItem, "toolbarScratchpad").visible)
     }
 
     function test_sidebarHierarchy() {

@@ -189,7 +189,7 @@ TestCase {
         tryVerify(() => win.books.has(folderId))
         win.openBook(win.books.get(folderId))
         compare(win.book.id, folderId)
-        keyboardOpen("sidebarScratchpad")
+        keyboardOpen("toolbarScratchpad")
         click("writeFirstNote")
         saveDraftWithFile()
         const savedId = win.current.id
