@@ -1,3 +1,9 @@
+## [0.24.0](https://github.com/e0ipso/faristol/compare/v0.23.1...v0.24.0) (2026-12-14)
+
+### Features
+
+* move the Scratchpad button to the toolbar ([#84](https://github.com/e0ipso/faristol/issues/84)) ([db968cf](https://github.com/e0ipso/faristol/commit/db968cf0fb21e771096eb10713eb411526696fd9)), closes [#83](https://github.com/e0ipso/faristol/issues/83)
+
 ## [0.23.1](https://github.com/e0ipso/faristol/compare/v0.23.0...v0.23.1) (2026-12-13)
 
 ### Bug Fixes
