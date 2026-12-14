@@ -1,3 +1,9 @@
+## [0.26.0](https://github.com/e0ipso/faristol/compare/v0.25.1...v0.26.0) (2026-12-14)
+
+### Features
+
+* read skill credentials from a fixed settings directory ([73f8fc3](https://github.com/e0ipso/faristol/commit/73f8fc36ba81e1c947bfdfed4c5ec1ba682072fe))
+
 ## [0.25.1](https://github.com/e0ipso/faristol/compare/v0.25.0...v0.25.1) (2026-12-14)
 
 ### Bug Fixes
