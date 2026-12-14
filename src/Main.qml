@@ -4439,6 +4439,14 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("go-previous")
                     onClicked:win.returnToSearch()
                 }
+                // Inside a notebook the Scratchpad sits with the toolbar actions. The root shelf
+                // has its own button beside Resume.
+                ScratchpadButton {
+                    objectName:"toolbarScratchpad"
+                    shrinks:true
+                    visible:!!win.book && !win.inScratchpad && !win.editing
+                    C.ToolTip.text:qsTr("Scratchpad · Local drafts")
+                }
                 Action {
                     id:searchAction
                     objectName:"searchAction"
@@ -4786,23 +4794,22 @@ C.ApplicationWindow {
                                 color:treeDivider.activeFocus || C.SplitHandle.pressed ? K.Theme.focusColor : K.Theme.hoverColor
                             }
                         }
-                        // The notebook tree, with the Scratchpad pinned at its foot.
+                        // The notebook tree.
                         ColumnLayout {
                             id:treePane
                             objectName:"notebookTreePane"
                             spacing:0
-                            // Without a stored share, the tree is as tall as its rows and the
-                            // Scratchpad when that leaves the notebook contents at least 45% of
+                            // Without a stored share, the tree is as tall as its rows when that
+                            // leaves the notebook contents at least 45% of
                             // the sidebar, so a small library shows without scrolling. A tree
                             // that scrolls anyway keeps 36%, and the contents keep the rest.
                             readonly property real fitHeight:notebookNavigation.contentHeight
                                 + notebookNavigation.topPadding + notebookNavigation.bottomPadding
-                                + (sidebarScratchpad.visible ? sidebarScratchpad.implicitHeight + 2*sidebarScratchpad.Layout.margins : 0)
                             readonly property real defaultHeight:fitHeight <= sidebarSections.height*.55
                                 ? Math.max(sidebarSections.height*.36, fitHeight) : sidebarSections.height*.36
                             C.SplitView.preferredHeight:Math.round(win.treeSharePreference
                                 ? sidebarSections.height*win.treeSharePreference : defaultHeight)
-                            C.SplitView.minimumHeight:4*win.u + (sidebarScratchpad.visible ? sidebarScratchpad.implicitHeight : 0)
+                            C.SplitView.minimumHeight:4*win.u
                             function resizeBy(delta) {
                                 C.SplitView.preferredHeight = Math.max(C.SplitView.minimumHeight,
                                     Math.min(height + delta, sidebarSections.height - notebookContents.C.SplitView.minimumHeight - K.Units.smallSpacing))
@@ -4840,14 +4847,6 @@ C.ApplicationWindow {
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
                             onTrashNotebookRequested: notebookId => win.trashNotebook(win.bookById(notebookId))
                             onRenameNotebookRequested: notebookId => notebookRename.choose(win.bookById(notebookId), notebookNavigation.contentItem)
-                        }
-                        ScratchpadButton {
-                            id:sidebarScratchpad
-                            objectName:"sidebarScratchpad"
-                            visible:!win.inScratchpad
-                            Layout.margins:K.Units.smallSpacing
-                            display:win.narrow ? C.AbstractButton.IconOnly : C.AbstractButton.TextBesideIcon
-                            C.ToolTip.text:qsTr("Scratchpad · Local drafts")
                         }
                         }
                         ColumnLayout {
