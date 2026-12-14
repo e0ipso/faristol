@@ -1,17 +1,25 @@
 # Connect and recover
 
-In Faristol, open the intended library and select **Configure Faristol… → API Server → Use current library**. Choose an address the runner can reach, click **Start**, and click **Export connection settings…**. Keep the default loopback address for a runner on the same machine. Confirm the origin and export with the Faristol owner before using them.
+## What the runner needs
 
-Under **Registered clients**, create a named client scoped to the notebook the runner needs. Enable the two write grants separately as needed. Place the one-time client secret in the runner's secret store under the client ID. The runner needs the client ID and the path to the connection export.
+- **Connection settings.** The path to the owner's connection export, or the environment variables below. The export is a JSON object with `url`, the HTTPS origin, and `certificate`, the listener's public PEM certificate. It holds no credentials. Get it from the owner through a channel you trust, because a replaced certificate would let another server pose as Faristol.
+- **Client ID.** The ID of a client that the owner registered for this runner. It is not secret, but keep it separate from the export.
+- **Client secret.** The owner shows it once, at registration or rotation. Get it outside the conversation: through the runner's secret prompt, or as a file that only the runner's user can read. Keep it out of command arguments, scripts, environment variables, transcripts and the connection export.
 
-With Python 3 and the skill's `scripts/` directory on the import path, pass the runner's secret lookup to the bundled client. `get_faristol_secret(client_id)` is a runner-supplied callable that returns the matching secret in memory. Keep the secret out of command arguments, code, transcripts and the connection export. If the runner uses a different HTTPS client, configure its destination and trust from the same export and retain the same credential handling.
+Ask the owner for anything that is missing. If they have no listener or client yet, give them [owner setup](#owner-setup).
+
+## Create the client
+
+Put the skill's `scripts/` directory on the Python 3 import path. The client takes a secret lookup: a callable that takes the client ID and returns the secret. `secret_from_file(path)` reads a file that holds only the secret. It refuses a file that the group or others can read, and it keeps the secret only in memory. If the runner has its own secret store, pass a lookup that reads from it instead.
 
 ```python
-from faristol import Faristol
+from faristol import Faristol, secret_from_file
 
-faristol = Faristol(export_path, client_id, get_faristol_secret)
+faristol = Faristol(export_path, client_id, secret_from_file(secret_path))
 faristol.authenticate()
 ```
+
+If the runner uses a different HTTPS client, configure its destination and trust from the same export and handle the credentials the same way.
 
 ## Use environment variables
 
@@ -35,7 +43,11 @@ A non-`None` export path always wins. The client then reads only that file and i
 
 Use the certificate from the Faristol export. The client trusts only that certificate. It never uses system CAs and never turns off certificate or hostname checks. The certificate has an IP address as its only subject alternative name. Use the IP address, not `localhost`. `FARISTOL_CA_CERT_FILE` can point at the same file as `NODE_EXTRA_CA_CERTS`. The client never reads `NODE_EXTRA_CA_CERTS`.
 
-By default the exchange uses the full registration grants. To narrow a session, call `authenticate(scope="library:read")` or pass a space-separated set of granted scopes that includes `library:read`. Obtain a fresh token before it expires or after `401 invalid_token`. For a pending mutation, reauthenticate as the same client and keep the original request. If the exchange is throttled, honor `Retry-After`. An invalid client response calls for checking the saved credentials with the owner, including whether the client was revoked or its secret rotated.
+## Tokens and errors
+
+By default the exchange uses the full registration grants. To narrow a session, call `authenticate(scope="library:read")` or pass a space-separated set of granted scopes that includes `library:read`. A token lives 900 seconds. The client renews it 30 seconds before it expires, with the same scope. After `401` the client renews the token once and sends the same request again, so a pending mutation keeps its key, condition and payload. A second `401` reaches the caller.
+
+A failed token exchange raises `FaristolError`. Pass a failed `/v1/` response to `FaristolError.from_response(operation, response)` to get the same error. The error has `status`, `code`, `request_id` and `retry_after`. Its message holds only those values. Token errors use the OAuth `error` field, such as `invalid_client`, `invalid_scope` or `rate_limited`, and `/v1/` errors use `code`. `code` is in both cases in `FaristolError.code`. If the exchange is throttled, wait `retry_after` seconds. After `invalid_client`, check the saved credentials with the owner, including whether the client was revoked or its secret rotated.
 
 | What happened | What to do |
 | --- | --- |
@@ -45,4 +57,16 @@ By default the exchange uses the full registration grants. To narrow a session, 
 | `409 idempotency_key_reused` or `409 recovery_required` | Stop and inspect the saved request. For `recovery_required`, give the owner the request ID for reconciliation. Completed outcomes are retained for 24 hours. If that window may have elapsed, inspect the library before attempting another create. |
 | `403 permission_denied` or `404 not_found` | Check the selected library, item or attachment link, and the grant. For an authorized change that needs wider access, the owner can review the registration in **Edit grants…**. IDs outside the visible scope can return the same `404` as absent IDs. |
 
-Store pending request payloads and download files in the runner's private task storage. The replay record may need note Markdown or attachment data. Keep it separate from operational logs.
+## Private task storage
+
+Store pending request payloads and downloaded files in private task storage: a directory that only the runner's user can read, such as one from `tempfile.mkdtemp()`, outside the project, the logs and any synced folder. The replay record may need note Markdown or attachment data. Delete the directory when the task ends and no request is pending.
+
+## Owner setup
+
+Give these steps to the Faristol owner.
+
+1. In Faristol, open the intended library and select **Configure Faristol… → API Server → Use current library**.
+2. Choose an address that the runner can reach. Keep the default loopback address, `127.0.0.1`, for a runner on the same computer. For a runner on another computer of the same tailnet, select the Faristol computer's Tailscale IP.
+3. Click **Start**, then **Export connection settings…**, and give the file to the runner's operator.
+4. Under **Registered clients**, create a named client scoped to the notebook the runner needs. Turn on each write grant only if the runner needs it.
+5. Copy the client ID to the runner. Give the client secret to the runner's secret store or put it in a file that only the runner's user can read. Faristol shows the secret only once.

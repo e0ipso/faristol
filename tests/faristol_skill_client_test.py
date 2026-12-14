@@ -1,4 +1,4 @@
-"""Tests for the settings resolution and TLS trust of the Faristol skill client."""
+"""Tests for the settings, TLS trust, errors, token renewal and secret lookup of the Faristol skill client."""
 
 import http.server
 import importlib.util
@@ -245,28 +245,52 @@ class SettingsTest(unittest.TestCase):
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
-    def _reply(self, status, payload):
+    """A fake listener. The server object holds the state that each test sets."""
+
+    def _reply(self, status, payload, headers=()):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Request-ID", "req-1")
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+    def _issue_token(self):
+        state = self.server.state
+        if state["token_error"]:
+            self._reply(*state["token_error"])
+            return
+        state["tokens_issued"] += 1
+        token = f"{_TOKEN}{state['tokens_issued']}"
+        self._reply(200, {"access_token": token, "token_type": "Bearer", "expires_in": state["expires_in"]})
+
+    def _authorized(self):
+        state = self.server.state
+        return (
+            not state["reject_all"]
+            and self.headers.get("Authorization") == f"Bearer {_TOKEN}{state['tokens_issued']}"
+            and not (state["reject_first"] and state["tokens_issued"] == 1)
+        )
+
+    def _handle(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
         if self.path == "/oauth/token":
-            self._reply(200, {"access_token": _TOKEN, "token_type": "Bearer"})
+            self._issue_token()
+        elif self.path == "/v1/missing":
+            self._reply(404, {"code": "not_found", "message": "No.", "requestId": "req-404"})
+        elif not self._authorized():
+            self._reply(401, {"code": "invalid_token", "message": "No.", "requestId": "req-401"})
+        elif self.path == "/v1/notebooks":
+            self.server.state["v1_requests"].append((self.headers.get("Idempotency-Key"), body))
+            self._reply(200, {"items": []})
         else:
             self._reply(404, {})
 
-    def do_GET(self):
-        if self.path != "/v1/notebooks":
-            self._reply(404, {})
-        elif self.headers.get("Authorization") == f"Bearer {_TOKEN}":
-            self._reply(200, {"items": []})
-        else:
-            self._reply(401, {})
+    do_GET = do_POST = _handle
 
     def log_message(self, *_args):
         pass
@@ -289,6 +313,19 @@ class LoopbackTest(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join()
 
+    def setUp(self):
+        self.server.state = {
+            "tokens_issued": 0,
+            "expires_in": 900,
+            "reject_first": False,
+            "reject_all": False,
+            "token_error": None,
+            "v1_requests": [],
+        }
+
+    def client(self, get_secret=_secret):
+        return faristol.Faristol(_export(self.url, PEM), "client", get_secret, environ={})
+
     def assertListsNotebooks(self, client):
         client.authenticate()
         with client.request("GET", "/v1/notebooks") as response:
@@ -298,7 +335,7 @@ class LoopbackTest(unittest.TestCase):
     def test_export_and_env_settings_reach_the_server(self):
         port = str(self.server.server_address[1])
         clients = {
-            "export": faristol.Faristol(_export(self.url, PEM), "client", _secret, environ={}),
+            "export": self.client(),
             "url": faristol.Faristol(
                 None, "client", _secret, environ={"FARISTOL_URL": self.url, "FARISTOL_CA_CERT_FILE": str(CERT)}
             ),
@@ -317,6 +354,73 @@ class LoopbackTest(unittest.TestCase):
         )
         with self.assertRaises(ssl.SSLCertVerificationError):
             client.authenticate()
+
+    def test_token_error_reports_code_and_request_id_without_the_secret(self):
+        self.server.state["token_error"] = (401, {"error": "invalid_client"})
+        with self.assertRaises(faristol.FaristolError) as caught:
+            self.client().authenticate()
+        error = caught.exception
+        self.assertEqual((error.status, error.code, error.request_id), (401, "invalid_client", "req-1"))
+        self.assertNotIn("secret", str(error))
+
+    def test_token_throttle_reports_retry_after(self):
+        self.server.state["token_error"] = (429, {"error": "rate_limited"}, [("Retry-After", "7")])
+        with self.assertRaises(faristol.FaristolError) as caught:
+            self.client().authenticate()
+        self.assertEqual((caught.exception.code, caught.exception.retry_after), ("rate_limited", 7))
+        self.assertIn("Wait 7 seconds", str(caught.exception))
+
+    def test_v1_error_reports_code_and_body_request_id(self):
+        client = self.client()
+        client.authenticate()
+        with client.request("GET", "/v1/missing") as response:
+            error = faristol.FaristolError.from_response("Read note", response)
+        self.assertEqual((error.status, error.code, error.request_id), (404, "not_found", "req-404"))
+        self.assertEqual(str(error), "Read note returned HTTP 404, code not_found, request req-404.")
+
+    def test_renews_after_401_and_replays_the_same_request(self):
+        self.server.state["reject_first"] = True
+        client = self.client()
+        client.authenticate()
+        headers = {"Idempotency-Key": "key-1", "Content-Type": "application/json"}
+        with client.request("POST", "/v1/notebooks", headers=headers, body=b'{"title":"x"}') as response:
+            self.assertEqual(response.status, 200)
+            response.read()
+        self.assertEqual(self.server.state["tokens_issued"], 2)
+        self.assertEqual(self.server.state["v1_requests"], [("key-1", b'{"title":"x"}')])
+
+    def test_second_401_reaches_the_caller(self):
+        client = self.client()
+        client.authenticate()
+        self.server.state["reject_all"] = True
+        with client.request("GET", "/v1/notebooks") as response:
+            self.assertEqual(response.status, 401)
+            response.read()
+        self.assertEqual(self.server.state["tokens_issued"], 2)
+
+    def test_renews_an_expiring_token_before_the_request(self):
+        self.server.state["expires_in"] = 1
+        client = self.client()
+        client.authenticate(scope="library:read")
+        with client.request("GET", "/v1/notebooks") as response:
+            self.assertEqual(response.status, 200)
+            response.read()
+        self.assertEqual(self.server.state["tokens_issued"], 2)
+        self.assertEqual(client._scope, "library:read")
+
+
+class SecretFileTest(unittest.TestCase):
+    def test_reads_an_owner_only_file(self):
+        path = _write("secret-owner", "s3cret\n")
+        path.chmod(0o600)
+        self.assertEqual(faristol.secret_from_file(path)("client"), "s3cret")
+
+    def test_refuses_a_file_that_others_can_read(self):
+        path = _write("secret-shared", "s3cret\n")
+        path.chmod(0o644)
+        with self.assertRaises(PermissionError) as caught:
+            faristol.secret_from_file(path)("client")
+        self.assertNotIn("s3cret", str(caught.exception))
 
 
 if __name__ == "__main__":

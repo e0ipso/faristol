@@ -6,6 +6,8 @@ import ipaddress
 import json
 import os
 import ssl
+import stat
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote_plus, urlencode, urlsplit
@@ -157,6 +159,64 @@ def _settings_from_env(environ):
     return host, port, _validate_certificate(text, "FARISTOL_CA_CERT_FILE")
 
 
+_REFRESH_MARGIN = 30
+
+
+class FaristolError(RuntimeError):
+    """A failed Faristol response. Carries no secrets, tokens or response text."""
+
+    def __init__(self, operation, status, code=None, request_id=None, retry_after=None):
+        self.operation = operation
+        self.status = status
+        self.code = code
+        self.request_id = request_id
+        self.retry_after = retry_after
+        parts = [f"{operation} returned HTTP {status}"]
+        if code:
+            parts.append(f"code {code}")
+        if request_id:
+            parts.append(f"request {request_id}")
+        message = ", ".join(parts) + "."
+        if retry_after is not None:
+            message += f" Wait {retry_after} seconds before retrying."
+        super().__init__(message)
+
+    @classmethod
+    def from_response(cls, operation, response):
+        """Read the error code from a v1 or OAuth error body. Consumes the response."""
+        try:
+            body = json.load(response)
+        except (ValueError, UnicodeDecodeError):
+            body = None
+        code = request_id = None
+        if isinstance(body, dict):
+            code = body.get("code") or body.get("error")
+            request_id = body.get("requestId")
+        code = code if isinstance(code, str) and code.isascii() and code.isprintable() else None
+        request_id = request_id or response.getheader("X-Request-ID")
+        if not (isinstance(request_id, str) and request_id.isascii() and request_id.isprintable()):
+            request_id = None
+        retry_after = response.getheader("Retry-After")
+        retry_after = int(retry_after) if retry_after and retry_after.isascii() and retry_after.isdecimal() else None
+        return cls(operation, response.status, code, request_id, retry_after)
+
+
+def secret_from_file(path):
+    """Return a secret lookup that reads one file that only its owner can read.
+
+    The file holds the client secret alone. The lookup reads it on each call and
+    keeps it only in memory. It refuses a file that the group or others can read.
+    """
+
+    def lookup(_client_id):
+        mode = os.stat(path).st_mode
+        if mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise PermissionError("The Faristol secret file must not be readable by group or others.")
+        return Path(path).read_text(encoding="utf-8").strip()
+
+    return lookup
+
+
 class Faristol:
     def __init__(self, export_path, client_id, get_secret, environ=None):
         """Read the export file, or FARISTOL_* variables when export_path is None."""
@@ -170,6 +230,8 @@ class Faristol:
         self._client_id = client_id
         self._get_secret = get_secret
         self._token = None
+        self._scope = None
+        self._expires_at = 0.0
 
     @contextmanager
     def _send(self, method, target, headers, body):
@@ -185,13 +247,18 @@ class Faristol:
             connection.close()
 
     def authenticate(self, scope=None):
-        """Exchange the stored client secret; keep the token only in memory."""
+        """Exchange the stored client secret for a REST token. Keep it only in memory.
+
+        scope narrows the token to a space-separated subset of the granted scopes
+        that includes library:read. Omit it for every granted scope. The client
+        reuses the same scope when it renews an expiring token.
+        """
         self._token = None
         secret = self._get_secret(self._client_id)
         if not secret:
             raise RuntimeError("The runner has no secret for this Faristol client.")
         credentials = f"{quote_plus(self._client_id)}:{quote_plus(secret)}"
-        basic = base64.b64encode(credentials.encode("ascii")).decode("ascii")
+        basic = base64.b64encode(credentials.encode("utf-8")).decode("ascii")
         form = {"grant_type": "client_credentials"}
         if scope is not None:
             form["scope"] = scope
@@ -201,15 +268,27 @@ class Faristol:
         }
         with self._send("POST", "/oauth/token", headers, urlencode(form)) as response:
             if response.status != 200:
-                retry_after = response.getheader("Retry-After")
-                detail = ""
-                if retry_after and retry_after.isascii() and retry_after.isdecimal():
-                    detail = f" Wait {retry_after} seconds before retrying."
-                raise RuntimeError(f"Faristol token exchange returned HTTP {response.status}.{detail}")
-            self._token = json.load(response)["access_token"]
+                raise FaristolError.from_response("Token exchange", response)
+            token = json.load(response)
+        self._token = token["access_token"]
+        self._scope = scope
+        lifetime = token.get("expires_in")
+        lifetime = lifetime if isinstance(lifetime, int) and lifetime > 0 else 0
+        self._expires_at = time.monotonic() + max(lifetime - _REFRESH_MARGIN, 0)
 
+    def _renew_if_expiring(self):
+        if self._token is not None and time.monotonic() >= self._expires_at:
+            self.authenticate(self._scope)
+
+    @contextmanager
     def request(self, method, target, *, headers=None, body=None):
-        """Open a response on this Faristol origin. Consume it inside a with block."""
+        """Open a response on this Faristol origin. Consume it inside a with block.
+
+        The client renews a token that is about to expire. After 401 it renews the
+        token once and sends the same request again, with the same headers and body,
+        so a mutation keeps its Idempotency-Key and If-Match. The body must be bytes,
+        a str or None for that retry.
+        """
         if not target.startswith("/v1/") or "#" in target or any(c.isspace() for c in target):
             raise ValueError("Expected an origin-relative Faristol /v1/ path.")
         if self._token is None:
@@ -217,5 +296,13 @@ class Faristol:
         headers = dict(headers or {})
         if any(name.lower() == "authorization" for name in headers):
             raise ValueError("The Faristol client supplies the Authorization header.")
-        headers["Authorization"] = f"Bearer {self._token}"
-        return self._send(method, target, headers, body)
+        self._renew_if_expiring()
+        replayable = body is None or isinstance(body, (bytes, str))
+        for attempt in (1, 2):
+            sent = dict(headers, Authorization=f"Bearer {self._token}")
+            with self._send(method, target, sent, body) as response:
+                if response.status != 401 or attempt == 2 or not replayable:
+                    yield response
+                    return
+                response.read()
+            self.authenticate(self._scope)

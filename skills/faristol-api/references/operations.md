@@ -1,20 +1,23 @@
-# Exercise the Faristol API on a disposable library
+# Faristol API operations
 
-Use a disposable file-system sync target with a dedicated scope notebook and both write grants. Take `scope_root_id` from the visible roots and match it to the notebook the owner selected. Run the examples in order with the authenticated `faristol` client from [Connect and recover](connection.md). The variables hold private task data. Execute the snippets in a script or runner without echoing requests, responses, or local variables.
+Run the snippets with the authenticated `faristol` client from [Connect and recover](connection.md). The variables hold private task data. Run the snippets in a script without echoing requests, responses or local variables.
 
-## Browse the grant
+## Helpers
+
+`send` raises `FaristolError` on an unexpected status. The error names the method and the path without its query, so search text stays out of logs.
 
 ```python
 import json
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from faristol import FaristolError
+
 def send(request, expected=200):
     method, path, headers, body = request
     with faristol.request(method, path, headers=headers, body=body) as response:
         if response.status != expected:
-            request_id = response.getheader("X-Request-ID")
-            raise RuntimeError(f"{method} returned HTTP {response.status}, request {request_id}")
+            raise FaristolError.from_response(f"{method} {path.split('?')[0]}", response)
         return json.load(response), response.headers
 
 def get(path):
@@ -38,7 +41,30 @@ def mutation(method, path, payload=None, *, etag=None):
         headers["Content-Type"] = "application/json"
         body = json.dumps(payload).encode("utf-8")
     return method, path, headers, body
+```
 
+## Read and search
+
+These calls need only `library:read` and change nothing.
+
+```python
+roots = list(items("/v1/notebooks"))
+titles = {notebook["id"]: notebook["title"] for notebook in roots}
+
+hits = list(items("/v1/search", q="meeting", field="noteTitle"))
+note, note_headers = get(f"/v1/notes/{hits[0]['id']}")
+markdown = note["body"]
+```
+
+`field` is `all`, `notebookTitle`, `noteTitle` or `noteBody`. The default is `all`. A visible root may be the boundary of the grant, not the library root. Read `path.complete` on an item before you treat its path as the full library path. Follow child IDs through `/v1/notebooks/{id}/contents`. Keep all filters and the limit the same as you follow `nextCursor`. If Faristol returns `400 invalid_cursor`, discard the cursor and restart the listing.
+
+## Exercise every write on a disposable library
+
+Use a disposable file-system sync target with a dedicated scope notebook and both write grants. Take `scope_root_id` from the visible roots and match it to the notebook the owner selected. Run the rest of the examples in order.
+
+### Browse the grant
+
+```python
 roots = list(items("/v1/notebooks"))
 root = next(item for item in roots if item["id"] == scope_root_id)
 notebook_path = f"/v1/notebooks/{root['id']}"
@@ -46,9 +72,7 @@ notebook, _ = get(notebook_path)
 contents = list(items(f"{notebook_path}/contents"))
 ```
 
-A visible root may be the boundary of the grant. Read `path.complete` before treating it as the library root. Follow child IDs through their `/contents` routes. Keep all filters and the limit the same as you follow `nextCursor`. If Faristol returns `400 invalid_cursor`, discard the cursor and restart the listing.
-
-## Create and organize notes and notebooks
+### Create and organize notes and notebooks
 
 ```python
 shelves = "/v1/notebooks"
@@ -78,7 +102,7 @@ original, original_headers = get(note_path)
 
 A subtree client creates notebooks under an authorized parent. Creating or moving a notebook at the library root with `parentId: null` requires a library-wide grant. A note uses `notebookId` for its destination. Search results can include private excerpts.
 
-## Retry and reconcile an edit
+### Retry and reconcile an edit
 
 Save the complete request in private task storage before the first send. This example discards the first response to simulate the caller losing it, then replays the saved request within Faristol's retry window.
 
@@ -90,7 +114,7 @@ edited, edited_headers = send(edit)
 
 stale = mutation("PATCH", note_path, {"title": "Disposable revised"},
                  etag=original_headers["ETag"])
-error, _ = send(stale, 412)
+error, _ = send(stale, 412)  # The 412 body is the error, with code and requestId.
 if error["code"] != "stale_revision":
     raise RuntimeError("Expected stale_revision.")
 
@@ -118,7 +142,7 @@ if denied["code"] != "permission_denied":
 faristol.authenticate()
 ```
 
-## Upload, download and unlink an attachment
+### Upload, download and unlink an attachment
 
 Upload one multipart `file` part. This example uses a small synthetic payload in memory. For larger transfers, use bounded buffers and specify the total multipart `Content-Length` for a streamed upload. Keep the original file bytes and part metadata for a retry. Download through the note's `downloadPath` and choose the local destination yourself. The connection helper uses the exported origin even when handling a path from a response.
 
@@ -156,13 +180,13 @@ with TemporaryFile() as downloaded, faristol.request("GET", listed["downloadPath
     if downloaded.read(len(data) + 1) != data:
         raise RuntimeError("The disposable download differs from the upload.")
 
-unlinked, _ = send(mutation("DELETE", listed["downloadPath"],
+unlinked, _ = send(mutation("DELETE", f"{attachments}/{listed['id']}",
                              etag=upload_headers["Faristol-Note-ETag"]))
 ```
 
-Unlink removes the references in this note and leaves the resource bytes and any other note's links in place. It returns the saved note.
+Unlink uses the attachment route `/v1/notes/{noteId}/attachments/{resourceId}`. Do not build it from `downloadPath`. Unlink removes the references in this note and leaves the resource bytes and any other note's links in place. It returns the saved note.
 
-## Trash and restore
+### Trash and restore
 
 Use the live revision to trash. Use the trash entry's quoted `etag` to restore. The empty JSON object asks Faristol to use the original parent. If that parent is no longer available, resolve an authorized live notebook and pass its ID as `parentId` in a new restore request.
 
