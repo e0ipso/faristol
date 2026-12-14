@@ -26,6 +26,9 @@ public:
     // from visible candidates and pass details through the guarded reads.
     QVariantList notebooks() const;
     QVariantList noteSummaries() const;
+    // Whether a notebook row, or the parent of a note row, is notebookId or a descendant of it in the mounted
+    // catalog, with every notebook on its path live. It does not check the grant, so use it only on visible rows.
+    bool withinNotebook(const QString &notebookId, const QVariantMap &item, bool notebook) const;
     void readNotebook(const QString &id, ReadDone done, bool withRevision = false) const;
     void readNote(const QString &id, ReadDone done) const;
     // The injected reader is called only after the current note proves the reference.

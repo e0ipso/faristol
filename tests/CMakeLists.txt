@@ -27,6 +27,8 @@ add_test(NAME faristol.headless-desktop-move COMMAND "${CMAKE_COMMAND}" -E env -
 
 qt_add_executable(faristol-api-server-tests faristolapiservertest.cpp)
 target_link_libraries(faristol-api-server-tests PRIVATE Qt6::Test Qt6::HttpServer faristol-desktop-library)
+# The source-tree contract that GET /v1/openapi.yaml must serve byte for byte.
+target_compile_definitions(faristol-api-server-tests PRIVATE FARISTOL_OPENAPI_FILE="${PROJECT_SOURCE_DIR}/docs/api/openapi.yaml")
 add_test(NAME faristol.headless-api-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-api-server-tests>")
 

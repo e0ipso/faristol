@@ -41,6 +41,12 @@ qt_add_resources(faristol-library "faristol_license"
     BASE "${PROJECT_SOURCE_DIR}"
     FILES "${PROJECT_SOURCE_DIR}/LICENSE"
 )
+# The REST API contract that GET /v1/openapi.yaml serves, at :/faristol/api/openapi.yaml.
+qt_add_resources(faristol-library "faristol_openapi"
+    PREFIX "/faristol/api"
+    BASE "${PROJECT_SOURCE_DIR}/docs/api"
+    FILES "${PROJECT_SOURCE_DIR}/docs/api/openapi.yaml"
+)
 # The app icon at :/faristol/icons. The About Faristol page shows it on every platform, and macOS,
 # which has no freedesktop icon theme, also uses it as the window icon (main.cpp).
 qt_add_resources(faristol-library "faristol_app_icon"

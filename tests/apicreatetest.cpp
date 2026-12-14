@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThreadPool>
+#include <QTimeZone>
 #include <QTimer>
 #include <QUrlQuery>
 #include <memory>
@@ -272,15 +273,19 @@ struct HttpsLibraryFixture {
         return directory.isValid() && (remote ? clipper.start(server.clientCredentials()) : seed(files));
     }
 
-    bool addNote(const QString &id, const QString &parent, const QString &body, qint64 deleted = 0)
+    bool addNote(const QString &id, const QString &parent, const QString &body, qint64 deleted = 0, std::optional<qint64> updated = {})
     {
         if (remote) {
             clipper.seedItem(u"notes"_s, id, {{parentKey, parent}, {titleKey, u"Fixture note"_s}, {bodyKey, body}, {deletedKey, deleted}});
+            // The clipper fixture gives every seeded item a new time, so an exact time is set after seeding.
+            if (updated)
+                clipper.notes[id].insert(u"updated_time"_s, *updated);
             return true;
         }
+        const auto time = QDateTime::fromMSecsSinceEpoch(updated.value_or(1700000000000), QTimeZone::UTC).toString(Qt::ISODateWithMs);
         return writeFile(files.filePath(id + u".md"_s),
-                         u"Fixture note\n\n%1\n\nid: %2\nparent_id: %3\nupdated_time: 2023-11-14T22:13:20.000Z\n"
-                         "deleted_time: %4\nmarkup_language: 1\ntype_: 1"_s.arg(body, id, parent)
+                         u"Fixture note\n\n%1\n\nid: %2\nparent_id: %3\nupdated_time: %4\n"
+                         "deleted_time: %5\nmarkup_language: 1\ntype_: 1"_s.arg(body, id, parent, time)
                              .arg(deleted)
                              .toUtf8());
     }
@@ -338,6 +343,67 @@ void addLibraryBackendRows()
     QTest::newRow("sync folder") << false;
     QTest::newRow("Web Clipper") << true;
 }
+
+// A granted root with a child and a grandchild notebook, a hidden sibling notebook outside the grant, and a trashed
+// note. The root and grandchild notes share one updatedAt at midnight UTC and land on different pages with limit=1. The
+// child note is the newest, so ID order differs from ascending and descending updatedAt order.
+struct NestedLibrary {
+    static inline const auto hidden = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
+    static inline const auto child = u"cccccccccccccccccccccccccccccccc"_s;
+    static inline const auto grandchild = u"dddddddddddddddddddddddddddddddd"_s;
+    static inline const auto rootNote = u"11111111111111111111111111111111"_s;
+    static inline const auto childNote = u"22222222222222222222222222222222"_s;
+    static inline const auto grandchildNote = u"33333333333333333333333333333333"_s;
+    static inline const auto trashedNote = u"44444444444444444444444444444444"_s;
+    static inline const auto hiddenNote = u"55555555555555555555555555555555"_s;
+    static constexpr qint64 sharedUpdated = 1700006400000;
+    static constexpr qint64 childUpdated = 1700006410000;
+
+    static bool seed(HttpsLibraryFixture &fixture)
+    {
+        const auto body = u"The orchard report"_s;
+        return fixture.addNotebook(hidden, QString()) && fixture.addNotebook(child, folderId) && fixture.addNotebook(grandchild, child)
+            && fixture.addNote(rootNote, folderId, body, 0, sharedUpdated) && fixture.addNote(childNote, child, body, 0, childUpdated)
+            && fixture.addNote(grandchildNote, grandchild, body, 0, sharedUpdated) && fixture.addNote(trashedNote, child, body, sharedUpdated, sharedUpdated)
+            && fixture.addNote(hiddenNote, hidden, body, 0, sharedUpdated);
+    }
+};
+
+QString rfc3339(qint64 milliseconds)
+{
+    return QDateTime::fromMSecsSinceEpoch(milliseconds, QTimeZone::UTC).toString(Qt::ISODateWithMs);
+}
+
+QString errorCode(const HttpsResponse &response)
+{
+    return QString::number(response.status) + u' ' + response.body.value(u"code"_s).toString();
+}
+
+// Follows nextCursor from the first page and returns the item IDs in response order. A failed page or a page with
+// more items than its limit ends the list with a marker, so the caller's comparison fails.
+QStringList pagedIds(FixtureHttpsClient &client, const QString &path, const QString &query, QStringView itemMember = {})
+{
+    QStringList ids;
+    QString cursor;
+    for (int page = 0; page < 20; ++page) {
+        QUrlQuery parameters(query);
+        if (!cursor.isEmpty())
+            parameters.addQueryItem(u"cursor"_s, cursor);
+        const auto response = client.send("GET", path, parameters);
+        const auto items = response.body.value(u"items"_s).toArray();
+        const auto pageLimit = parameters.queryItemValue(u"limit"_s).toInt();
+        if (response.status != 200 || (pageLimit > 0 && items.size() > pageLimit))
+            return ids << u"failed page: "_s + errorCode(response);
+        for (const auto &entry : items) {
+            const auto row = entry.toObject();
+            ids.append((itemMember.isEmpty() ? row : row.value(itemMember).toObject()).value(itemKey).toString());
+        }
+        cursor = response.body.value(u"nextCursor"_s).toString();
+        if (cursor.isEmpty())
+            return ids;
+    }
+    return ids << u"too many pages"_s;
+}
 }
 
 class ApiCreateTest : public QObject
@@ -355,6 +421,10 @@ private Q_SLOTS:
     void httpsAttachments();
     void httpsTrashAndRestore_data();
     void httpsTrashAndRestore();
+    void httpsNoteListing_data();
+    void httpsNoteListing();
+    void httpsNotebookFilter_data();
+    void httpsNotebookFilter();
 };
 
 class ApiCreateWorker : public QObject
@@ -1362,6 +1432,159 @@ void ApiCreateTest::httpsTrashAndRestore()
     QCOMPARE(client.send("GET", oldNotePath).status, 404);
     QVERIFY(!trashTag(oldNote).isEmpty());
     QCOMPARE(readFile(oldNoteFile), oldNoteBytes);
+}
+
+void ApiCreateTest::httpsNoteListing_data()
+{
+    addLibraryBackendRows();
+}
+
+void ApiCreateTest::httpsNoteListing()
+{
+    QFETCH(bool, remote);
+    using Layout = NestedLibrary;
+    HttpsLibraryFixture fixture(remote);
+    QVERIFY(fixture.prepare());
+    QVERIFY(Layout::seed(fixture));
+    fixture.open();
+    QTRY_VERIFY(fixture.library.apiMetadataReady());
+    QString error;
+    const auto reader = fixture.registerWriter(error);
+    QVERIFY2(!reader.isEmpty(), qPrintable(error));
+    error = fixture.server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    FixtureHttpsClient client(fixture.listener.connectionSettings());
+    QCOMPARE(signIn(client, reader), 200);
+    const auto notes = u"/v1/notes"_s;
+    const auto get = [&client, &notes](const QString &query) {
+        return client.send("GET", notes, QUrlQuery(query));
+    };
+
+    // Every page holds NoteSummary items in ascending ID order. Hidden and trashed notes never appear.
+    const QStringList visible{Layout::rootNote, Layout::childNote, Layout::grandchildNote};
+    QCOMPARE(pagedIds(client, notes, u"limit=1"_s), visible);
+    const auto listing = get({});
+    QCOMPARE(listing.status, 200);
+    QVERIFY(listing.body.value(u"nextCursor"_s).isNull());
+    const QSet<QString> summaryFields{u"kind"_s, itemKey, titleKey, u"notebookId"_s, u"notebookPath"_s, u"updatedAt"_s};
+    const auto items = listing.body.value(u"items"_s).toArray();
+    QCOMPARE(items.size(), visible.size());
+    for (const auto &entry : items) {
+        const auto item = entry.toObject();
+        const auto keys = item.keys();
+        QCOMPARE(QSet<QString>(keys.cbegin(), keys.cend()), summaryFields);
+        QCOMPARE(item.value(u"kind"_s).toString(), u"note"_s);
+    }
+    const auto grandchildSummary = items.at(2).toObject();
+    QCOMPARE(grandchildSummary.value(u"notebookId"_s).toString(), Layout::grandchild);
+    QCOMPARE(grandchildSummary.value(u"updatedAt"_s).toString(), rfc3339(Layout::sharedUpdated));
+
+    // updatedSince is inclusive in milliseconds, so equal times on different pages are all returned.
+    const QString since = u"limit=1&updatedSince="_s + rfc3339(Layout::sharedUpdated);
+    const QStringList newest{Layout::childNote};
+    QCOMPARE(pagedIds(client, notes, since), visible);
+    QCOMPARE(pagedIds(client, notes, u"limit=1&updatedSince="_s + rfc3339(Layout::sharedUpdated + 1)), newest);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince="_s + rfc3339(Layout::childUpdated + 1)), QStringList());
+    // An explicit offset names the same instant. A literal plus in a query is a space, so it is percent-encoded.
+    const auto offsetTime = QDateTime::fromMSecsSinceEpoch(Layout::sharedUpdated, QTimeZone::fromSecondsAheadOfUtc(3600));
+    QCOMPARE(pagedIds(client, notes, u"updatedSince="_s + offsetTime.toString(Qt::ISODateWithMs).replace(u'+', u"%2B"_s)), visible);
+    // RFC 3339 allows offsets up to 23:59 and a leap second, which counts as the next second.
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-15T23:00:00%2B23:00"_s), visible);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-15T23:00:00.001%2B23:00"_s), newest);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-14T23:59:60Z"_s), visible);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-14T23:59:60.001Z"_s), newest);
+    for (const auto &invalid : {u"2023-11-14T22:13:40"_s,
+                                u"2023-11-14T22:13:40.000"_s,
+                                u"2023-02-30T00:00:00Z"_s,
+                                u"2023-11-14T24:00:00Z"_s,
+                                u"2023-11-14T23:59:61Z"_s,
+                                u"2023-11-14T23:00:00%2B24:00"_s,
+                                u"yesterday"_s,
+                                QString()}) {
+        const auto rejected = get(u"updatedSince="_s + invalid);
+        QCOMPARE(errorCode(rejected), u"400 invalid_request"_s);
+    }
+
+    // A cursor continues only the updatedSince bound it was issued for.
+    const auto first = get(since);
+    QCOMPARE(first.status, 200);
+    const auto cursor = u"&cursor="_s + first.body.value(u"nextCursor"_s).toString();
+    QCOMPARE(get(since + cursor).status, 200);
+    QCOMPARE(errorCode(get(u"limit=1&updatedSince="_s + rfc3339(Layout::childUpdated) + cursor)), u"400 invalid_cursor"_s);
+    QCOMPARE(errorCode(get(u"limit=1"_s + cursor)), u"400 invalid_cursor"_s);
+
+    // A client revoked between pages cannot fetch the next page.
+    QVERIFY2(fixture.server.clientCredentials().revokeClient(reader.value(itemKey).toString(), error), qPrintable(error));
+    QCOMPARE(errorCode(get(since + cursor)), u"401 invalid_token"_s);
+}
+
+void ApiCreateTest::httpsNotebookFilter_data()
+{
+    addLibraryBackendRows();
+}
+
+void ApiCreateTest::httpsNotebookFilter()
+{
+    QFETCH(bool, remote);
+    using Layout = NestedLibrary;
+    HttpsLibraryFixture fixture(remote);
+    QVERIFY(fixture.prepare());
+    QVERIFY(Layout::seed(fixture));
+    fixture.open();
+    QTRY_VERIFY(fixture.library.apiMetadataReady());
+    QString error;
+    const auto reader = fixture.registerWriter(error);
+    QVERIFY2(!reader.isEmpty(), qPrintable(error));
+    error = fixture.server.start();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    FixtureHttpsClient client(fixture.listener.connectionSettings());
+    QCOMPARE(signIn(client, reader), 200);
+    const auto notes = u"/v1/notes"_s;
+    const auto search = u"/v1/search"_s;
+    const auto inChild = u"notebookId="_s + Layout::child;
+    const auto inGrandchild = u"notebookId="_s + Layout::grandchild;
+    const auto get = [&client](const QString &path, const QString &query) {
+        return client.send("GET", path, QUrlQuery(query));
+    };
+
+    // Both routes are limited to the notebook subtree, and the scope notebook itself is a search hit.
+    const QStringList childSubtree{Layout::childNote, Layout::grandchildNote};
+    QCOMPARE(pagedIds(client, notes, u"limit=1&notebookId="_s + folderId), (QStringList{Layout::rootNote, Layout::childNote, Layout::grandchildNote}));
+    QCOMPARE(pagedIds(client, notes, u"limit=1&"_s + inChild), childSubtree);
+    QCOMPARE(pagedIds(client, notes, inGrandchild), QStringList{Layout::grandchildNote});
+    QCOMPARE(pagedIds(client, search, u"q=orchard&limit=1&"_s + inChild, u"item"), childSubtree);
+    QCOMPARE(pagedIds(client, search, u"q=orchard&"_s + inGrandchild, u"item"), QStringList{Layout::grandchildNote});
+    QCOMPARE(pagedIds(client, search, u"q=nested&field=notebookTitle&"_s + inChild, u"item"), (QStringList{Layout::child, Layout::grandchild}));
+    QCOMPARE(pagedIds(client, search, u"q=nested&field=notebookTitle&"_s + inGrandchild, u"item"), QStringList{Layout::grandchild});
+
+    // A hidden sibling, a missing ID and a malformed ID are not found on both routes.
+    for (const auto &scope : {Layout::hidden, u"99999999999999999999999999999999"_s, u"not-a-notebook"_s, Layout::child.toUpper()}) {
+        QCOMPARE(errorCode(get(notes, u"notebookId="_s + scope)), u"404 not_found"_s);
+        QCOMPARE(errorCode(get(search, u"q=orchard&notebookId="_s + scope)), u"404 not_found"_s);
+    }
+
+    // A cursor continues only the notebookId it was issued for.
+    const auto listed = get(notes, u"limit=1&"_s + inChild);
+    QCOMPARE(listed.status, 200);
+    const auto listCursor = u"&cursor="_s + listed.body.value(u"nextCursor"_s).toString();
+    QCOMPARE(get(notes, u"limit=1&"_s + inChild + listCursor).status, 200);
+    QCOMPARE(errorCode(get(notes, u"limit=1&"_s + inGrandchild + listCursor)), u"400 invalid_cursor"_s);
+    QCOMPARE(errorCode(get(notes, u"limit=1"_s + listCursor)), u"400 invalid_cursor"_s);
+    const auto searched = get(search, u"q=orchard&limit=1&"_s + inChild);
+    QCOMPARE(searched.status, 200);
+    const auto searchCursor = u"&cursor="_s + searched.body.value(u"nextCursor"_s).toString();
+    QCOMPARE(get(search, u"q=orchard&limit=1&"_s + inChild + searchCursor).status, 200);
+    QCOMPARE(errorCode(get(search, u"q=orchard&limit=1&"_s + inGrandchild + searchCursor)), u"400 invalid_cursor"_s);
+    QCOMPARE(errorCode(get(search, u"q=orchard&limit=1"_s + searchCursor)), u"400 invalid_cursor"_s);
+
+    // The fresh read is checked again, so a note moved out of the scope after the catalog loaded is not emitted.
+    // Only the clipper fixture can change a backend row without the catalog seeing it.
+    if (remote) {
+        fixture.clipper.notes[Layout::childNote].insert(parentKey, folderId);
+        QCOMPARE(fixture.library.notes()->get(Layout::childNote).toMap().value(parentKey).toString(), Layout::child);
+        QCOMPARE(pagedIds(client, notes, inChild), QStringList{Layout::grandchildNote});
+        QCOMPARE(pagedIds(client, search, u"q=orchard&"_s + inChild, u"item"), QStringList{Layout::grandchildNote});
+    }
 }
 
 int main(int argc, char **argv)

@@ -82,6 +82,29 @@ bool validItemId(const QString &id)
     return pattern.match(id).hasMatch();
 }
 
+// The UTC milliseconds of an RFC 3339 date-time. The value must end in `Z` or a `±hh:mm` offset, because a local
+// time names no instant. Only the calendar date goes through Qt, which rejects a leap second and offsets past ±14:00.
+// Second 60 follows POSIX and counts as the next second, so `23:59:60Z` is the next day's midnight. Digits after the
+// milliseconds are dropped, not rounded, so an inclusive bound never skips an item saved in the same millisecond.
+std::optional<qint64> rfc3339Milliseconds(const QString &value)
+{
+    static const QRegularExpression pattern(
+        uR"(\A([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(?:\.([0-9]+))?(?:[Zz]|([+-])([01][0-9]|2[0-3]):([0-5][0-9]))\z)"_s);
+    const auto match = pattern.match(value);
+    if (!match.hasMatch())
+        return std::nullopt;
+    const auto number = [&match](int group) {
+        return match.capturedView(group).toInt();
+    };
+    const QDate date(number(1), number(2), number(3));
+    if (!date.isValid())
+        return std::nullopt;
+    const auto offsetMinutes = (number(9) * 60 + number(10)) * (match.capturedView(8) == u"-" ? -1 : 1);
+    const qint64 seconds = (number(4) * 60 + number(5) - offsetMinutes) * 60 + number(6);
+    const auto milliseconds = match.captured(7).left(3).leftJustified(3, u'0').toInt();
+    return QDateTime(date, QTime(0, 0), QTimeZone::UTC).toMSecsSinceEpoch() + seconds * 1000 + milliseconds;
+}
+
 QHash<QString, QVariantMap> notebookCatalog(const FaristolApiAccess &access)
 {
     QHash<QString, QVariantMap> notebooks;
@@ -681,6 +704,24 @@ void downloadAttachment(const FaristolApiAccess &access, const QString &note, co
     });
 }
 
+// GET /v1/openapi.yaml: the embedded docs/api/openapi.yaml, unchanged. Any authenticated client may read it; the
+// contract does not depend on the grant or the library state.
+Response openApiContract(const FaristolApiAccess &access)
+{
+    const auto requestId = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    if (!access.authenticatedClient())
+        return errorResponse(writeFailure(Status::AuthenticationRequired, false), requestId);
+    QFile contract(u":/faristol/api/openapi.yaml"_s);
+    if (!contract.open(QIODevice::ReadOnly)) // Only a broken build lacks the resource.
+        return errorResponse(writeFailure(Status::BackendUnavailable, false), requestId);
+    Response response("application/yaml", contract.readAll());
+    auto headers = response.headers();
+    headers.append("X-Request-ID", requestId);
+    headers.append(QHttpHeaders::WellKnownHeader::CacheControl, "no-store");
+    response.setHeaders(std::move(headers));
+    return response;
+}
+
 // A missing, unknown, used, expired or revoked transfer ticket, or a ticket for the other transfer. Every case gets
 // the same refusal, so a response tells nothing about a ticket.
 WriteFailure invalidTicket()
@@ -852,6 +893,7 @@ enum class ReadRoute {
     Notebook,
     Contents,
     Note,
+    Notes,
     Search,
     Attachments,
     Trash,
@@ -1282,8 +1324,18 @@ public:
                     return self->reject(status);
                 self->startTrash(std::move(candidates));
             });
-        } else {
+        } else if (!scopeNotebook) {
             startPage();
+        } else if (!validItemId(*scopeNotebook)) {
+            reject(Status::ItemNotFound);
+        } else {
+            // As with Contents, a notebook the client cannot read is not found before the query parameters are checked.
+            access.readNotebook(*scopeNotebook, [self = shared_from_this()](LibrarySource::WriteResult result) {
+                if (result.status == Status::Confirmed)
+                    self->startPage();
+                else
+                    self->directRead(std::move(result), true);
+            });
         }
         return future;
     }
@@ -1309,6 +1361,10 @@ private:
     QString query;
     QString field = allFields;
     int limit = 50;
+    // The updatedSince filter of the note listing, in UTC milliseconds.
+    std::optional<qint64> updatedSince;
+    // The notebookId filter of the note listing and search.
+    const std::optional<QString> scopeNotebook = notebookFilter(route, parameters);
     QByteArray cursorContext;
     QString lastPosition;
     QJsonArray items;
@@ -1330,11 +1386,11 @@ private:
         if (!client->grant || !latest->grant || latest->grant->root != client->grant->root || latest->grant->library != client->grant->library)
             return Status::ItemNotFound;
         using Intersection = FaristolApiAccess::TrashIntersection;
-        const auto intersection = route == ReadRoute::Contents        ? Intersection::Contents
-            : route == ReadRoute::Roots                               ? Intersection::Roots
-            : route == ReadRoute::Search || route == ReadRoute::Trash ? Intersection::ScopedList
-            : route == ReadRoute::Notebook                            ? Intersection::Notebook
-                                                                      : Intersection::Note;
+        const auto intersection = route == ReadRoute::Contents                                     ? Intersection::Contents
+            : route == ReadRoute::Roots                                                            ? Intersection::Roots
+            : route == ReadRoute::Search || route == ReadRoute::Notes || route == ReadRoute::Trash ? Intersection::ScopedList
+            : route == ReadRoute::Notebook                                                         ? Intersection::Notebook
+                                                                                                   : Intersection::Note;
         if (const auto pending = access.checkPendingTrash(id, intersection); pending != Status::Confirmed)
             return pending;
         if (library->notebooks()->revision() != notebooksRevision || library->notes()->revision() != notesRevision)
@@ -1426,12 +1482,39 @@ private:
         return true;
     }
 
+    bool acceptsParameter(const QString &name) const
+    {
+        if (name == u"limit"_s || name == u"cursor"_s)
+            return true;
+        if (route == ReadRoute::Search)
+            return name == u"q"_s || name == u"field"_s || name == u"notebookId"_s;
+        if (route == ReadRoute::Notes)
+            return name == u"updatedSince"_s || name == u"notebookId"_s;
+        return false;
+    }
+
+    // The notebookId filter of a route that accepts it. A repeated filter stays unset, so parsePage() rejects it
+    // with the other repeated parameters.
+    static std::optional<QString> notebookFilter(ReadRoute route, const ReadParameters &parameters)
+    {
+        std::optional<QString> filter;
+        if (route != ReadRoute::Notes && route != ReadRoute::Search)
+            return filter;
+        for (const auto &[name, value] : parameters) {
+            if (name != u"notebookId"_s)
+                continue;
+            if (filter)
+                return std::nullopt;
+            filter = value;
+        }
+        return filter;
+    }
+
     bool parsePage(const QVariantMap &attachmentNote)
     {
         QHash<QString, QString> values;
         for (const auto &[name, value] : parameters) {
-            if (values.contains(name)
-                || (name != u"limit"_s && name != u"cursor"_s && (route != ReadRoute::Search || (name != u"q"_s && name != u"field"_s)))) {
+            if (values.contains(name) || !acceptsParameter(name)) {
                 error(HttpStatus::BadRequest, u"invalid_request"_s, u"The query parameters are invalid."_s);
                 return false;
             }
@@ -1442,22 +1525,30 @@ private:
             limit = values.value(u"limit"_s).toInt(&numeric);
         query = values.value(u"q"_s).trimmed();
         field = values.value(u"field"_s, allFields);
-        if (!numeric || limit < 1 || limit > 100
+        const bool filtersUpdates = values.contains(u"updatedSince"_s);
+        if (filtersUpdates)
+            updatedSince = rfc3339Milliseconds(values.value(u"updatedSince"_s));
+        if (!numeric || limit < 1 || limit > 100 || (filtersUpdates && !updatedSince)
             || (route == ReadRoute::Search
                 && (query.isEmpty() || query.toUcs4().size() > 256
                     || (field != allFields && field != notebookTitle && field != noteTitle && field != noteBody)))) {
             error(HttpStatus::BadRequest, u"invalid_request"_s, u"The query parameters are invalid."_s);
             return false;
         }
-        cursorContext = QJsonDocument(QJsonArray{requestPath,
-                                                 client->id,
-                                                 QString::fromLatin1(client->grant->library.toBase64()),
-                                                 client->grant->root,
-                                                 QString::number(library->mutationLibraryId()),
-                                                 query,
-                                                 field,
-                                                 limit})
-                            .toJson(QJsonDocument::Compact);
+        QJsonArray cursorFields{requestPath,
+                                client->id,
+                                QString::fromLatin1(client->grant->library.toBase64()),
+                                client->grant->root,
+                                QString::number(library->mutationLibraryId()),
+                                query,
+                                field,
+                                limit};
+        // A cursor continues only the filters it was issued for. Null stands for no filter, a string for the bound.
+        if (route == ReadRoute::Notes)
+            cursorFields.append(updatedSince ? QJsonValue(QString::number(*updatedSince)) : QJsonValue(QJsonValue::Null));
+        if (route == ReadRoute::Notes || route == ReadRoute::Search)
+            cursorFields.append(scopeNotebook ? QJsonValue(*scopeNotebook) : QJsonValue(QJsonValue::Null));
+        cursorContext = QJsonDocument(cursorFields).toJson(QJsonDocument::Compact);
         if (route == ReadRoute::Attachments)
             cursorContext.append(LibrarySource::noteETag(attachmentNote));
         if (route == ReadRoute::Trash)
@@ -1472,6 +1563,19 @@ private:
     bool matches(const QString &selected) const
     {
         return field == allFields || field == selected;
+    }
+
+    // Whether a notebook or note row is inside the route's filters. startPage() applies it to the catalog rows, and
+    // collect() applies it again to the fresh read, so a change between the two is not emitted.
+    bool inScope(const QVariantMap &row, bool notebook) const
+    {
+        if (scopeNotebook && !access.withinNotebook(*scopeNotebook, row, notebook))
+            return false;
+        if (route == ReadRoute::Contents)
+            return row.value(parentKey).toString() == id;
+        if (route == ReadRoute::Notes)
+            return !updatedSince || row.value(u"updated_time"_s).toLongLong() >= *updatedSince;
+        return true;
     }
 
     static QMap<QString, QVariantMap> orderedTrash(const QVariantList &rows)
@@ -1534,15 +1638,18 @@ private:
             for (const auto &resource : FaristolResourceLinks::ids(attachmentNote))
                 candidates.append({resource, false});
         } else {
+            // The note listing has no notebook items, but its note paths use the catalog.
             loadNotebooks();
-            for (auto it = notebooks.cbegin(); it != notebooks.cend(); ++it) {
-                if (route == ReadRoute::Search ? matches(notebookTitle) : it.value().value(parentKey).toString() == id)
-                    candidates.append({it.key(), true});
+            if (route != ReadRoute::Notes) {
+                for (auto it = notebooks.cbegin(); it != notebooks.cend(); ++it) {
+                    if (route == ReadRoute::Search ? matches(notebookTitle) && inScope(it.value(), true) : it.value().value(parentKey).toString() == id)
+                        candidates.append({it.key(), true});
+                }
             }
-            if (route == ReadRoute::Contents || (route == ReadRoute::Search && (matches(noteTitle) || matches(noteBody)))) {
+            if (route == ReadRoute::Contents || route == ReadRoute::Notes || (route == ReadRoute::Search && (matches(noteTitle) || matches(noteBody)))) {
                 for (const auto &value : access.noteSummaries()) {
                     const auto row = value.toMap();
-                    if (route == ReadRoute::Search || row.value(parentKey).toString() == id)
+                    if (inScope(row, false))
                         candidates.append({row.value(idKey).toString(), false});
                 }
             }
@@ -1596,7 +1703,7 @@ private:
             return reject(result.status);
         if (route == ReadRoute::Trash && result.status != Status::Confirmed)
             return reject(Status::BackendUnavailable);
-        if (result.status == Status::Confirmed && (route != ReadRoute::Contents || result.note.value(parentKey).toString() == id)) {
+        if (result.status == Status::Confirmed && inScope(result.note, candidate.notebook)) {
             const auto item = route == ReadRoute::Attachments ? projectAttachment(id, result.note)
                 : route == ReadRoute::Search                  ? searchHit(result.note, candidate.notebook)
                 : route == ReadRoute::Trash                   ? trashItem(candidate, result.note, result.etag)
@@ -1854,14 +1961,26 @@ QString FaristolHttpsListener::start(LibraryOperations &library,
                             return read(ReadRoute::Attachments, request, id);
                         })
         || !http->route(u"/v1/notes/<arg>/attachments/<arg>"_s, get, context, download)
+        || !http->route(u"/v1/notes"_s,
+                        get,
+                        context,
+                        [read](const QHttpServerRequest &request) {
+                            return read(ReadRoute::Notes, request);
+                        })
         || !http->route(u"/v1/search"_s,
                         get,
                         context,
                         [read](const QHttpServerRequest &request) {
                             return read(ReadRoute::Search, request);
                         })
-        || !http->route(u"/v1/trash"_s, get, context, [read](const QHttpServerRequest &request) {
-               return read(ReadRoute::Trash, request);
+        || !http->route(u"/v1/trash"_s,
+                        get,
+                        context,
+                        [read](const QHttpServerRequest &request) {
+                            return read(ReadRoute::Trash, request);
+                        })
+        || !http->route(u"/v1/openapi.yaml"_s, get, context, [&library, &credentials](const QHttpServerRequest &request) {
+               return openApiContract(FaristolApiAccess(library, credentials, request.headers()));
            })) {
         return QCoreApplication::translate("FaristolServer", "Could not register the HTTPS library read endpoints.");
     }

@@ -137,6 +137,16 @@ bool FaristolApiAccess::visibleNote(const FaristolClientCredentials::Grant &gran
     return live(note) && visibleNotebook(grant, note.value(parentKey).toString());
 }
 
+bool FaristolApiAccess::withinNotebook(const QString &notebookId, const QVariantMap &item, bool notebook) const
+{
+    // The ancestor walk reads an empty root as the whole library, so an empty filter matches nothing.
+    if (notebookId.isEmpty() || !library)
+        return false;
+    return visibleNotebookUsing(notebookId, item.value(notebook ? idKey : parentKey).toString(), [this](const QString &id) {
+        return row(library->notebooks(), id);
+    });
+}
+
 void FaristolApiAccess::verifyPaths(const QStringList &notebookIds, Checked done) const
 {
     const auto access = scope();
