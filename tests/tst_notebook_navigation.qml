@@ -626,6 +626,79 @@ TestCase {
         verify(rows() < 100, "The shelf made " + rows() + " note rows after scrolling")
     }
 
+    // A library whose notebooks give the shelf and the sidebar different rows (issue #89).
+    function switchingLibrary() {
+        const books = [
+            {id: "community", title: "Community"}, {id: "events", title: "Events", parent_id: "community"},
+            {id: "mcp", title: "MCP", parent_id: "community"}, {id: "servers", title: "Servers", parent_id: "mcp"},
+            {id: "clients", title: "Clients", parent_id: "mcp"}, {id: "many", title: "Many"}
+        ]
+        for (let index = 0; index < 9; ++index)
+            books.push({id: "many-" + index, title: "Many " + index, parent_id: "many"})
+        const notes = []
+        for (const [parent, count] of [["community", 60], ["many", 3], ["events", 30], ["servers", 5]]) {
+            for (let index = 0; index < count; ++index) {
+                notes.push({id: parent + "-note-" + index, parent_id: parent, title: parent + " note " + index,
+                            body: "Body", updated_time: 1000 + index, markup_language: 1})
+            }
+        }
+        return {fixtureBooks: books, fixtureNotes: notes}
+    }
+
+    // The notebooks and the note of a shelf line or a sidebar row, or its heading.
+    function rowIds(entry) {
+        const rows = (entry.folders ?? [entry.folder]).concat(entry.note).filter(row => !!row)
+        return rows.length ? rows.map(row => row.id).join(" ") : "heading " + entry.heading
+    }
+
+    // What the rows that `list` shows hold, and what the model has at their indexes.
+    function shownRows(list, entryAt) {
+        const items = list.contentItem.children.filter(item => item.entry !== undefined && item.visible && item.index >= 0)
+        return {
+            shown: items.map(item => item.index + ": " + rowIds(item.entry)),
+            model: items.map(item => item.index + ": " + rowIds(entryAt(item.index)))
+        }
+    }
+
+    // Issue #89: the shelf shows the lines of the open notebook. A change of notebook can take
+    // the model from the list and give it back, and Qt then reused lines of an earlier notebook
+    // without their new values.
+    function test_shelfShowsTheOpenNotebookAfterSwitches() {
+        openSizedWindow(Object.assign({height: 510}, switchingLibrary()))
+        const list = findChild(win.contentItem, "shelfList")
+        for (const id of ["many", "mcp", "community"]) {
+            win.openBook(win.byId.get(id))
+            tryVerify(() => win.book?.id === id)
+            verify(waitForPolish(win))
+            const rows = shownRows(list, index => win.viewLibrary.shelfLines.entry(index))
+            verify(rows.shown.length > 0, "The shelf of " + id + " shows lines")
+            compare(rows.shown, rows.model, "The shelf of " + id)
+        }
+    }
+
+    // Issue #89: the sidebar has no model while it waits for the first frame of a notebook that
+    // has only notes. Rows that waited for reuse from an earlier notebook then showed that
+    // notebook in the next one.
+    function test_sidebarShowsTheOpenNotebookAfterSwitches() {
+        openSizedWindow(Object.assign({height: 510}, switchingLibrary()))
+        const list = findChild(win.contentItem, "sidebarList")
+        const settle = id => {
+            tryVerify(() => win.book?.id === id && !win.notebookSidebarDeferred && !win.pending)
+            verify(waitForPolish(win))
+        }
+        win.openBook(win.byId.get("events"))
+        settle("events")
+        // The rows at the start of the list now wait for reuse.
+        list.positionViewAtEnd()
+        verify(waitForPolish(win))
+        win.openBook(win.byId.get("servers"))
+        win.openBook(win.byId.get("community"))
+        settle("community")
+        const rows = shownRows(list, index => win.sidebarRows.entry(index))
+        verify(rows.shown.length > 0, "The sidebar shows rows")
+        compare(rows.shown, rows.model)
+    }
+
     function countItems(root, predicate) {
         let count = 0
         const visit = item => {
