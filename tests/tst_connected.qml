@@ -1487,7 +1487,7 @@ TestCase {
 
         const title = findChild(win.contentItem, "draftTitle")
         keyClick(Qt.Key_N, Qt.ControlModifier)
-        tryCompare(title, "activeFocus", true)
+        tryCompare(body, "activeFocus", true)
         compare(title.text, "")
         compare(body.text, "")
         title.text = "Created with the keyboard"
@@ -1596,8 +1596,12 @@ TestCase {
         verify(save.enabled)
         const title = findChild(win.contentItem, "draftTitle")
         title.text = "  "
-        compare(state.text, "Add a title to save")
+        compare(state.text, "Unsaved changes", "an empty title comes from the body")
+        verify(save.enabled)
+        body.text = " "
+        compare(state.text, "Write something to save")
         verify(!save.enabled)
+        body.text = "Changed Markdown"
         title.text = "Known title"
         keyClick(Qt.Key_S, Qt.ControlModifier)
         compare(state.text, "Saving…")
@@ -1607,9 +1611,10 @@ TestCase {
         compare(fixture.storedNote().body, "Changed Markdown")
 
         keyClick(Qt.Key_N, Qt.ControlModifier)
-        tryCompare(title, "activeFocus", true)
+        tryCompare(body, "activeFocus", true)
         compare(findChild(win.contentItem, "draftContext").text, "New note in Fixture notebook")
-        compare(state.text, "Add a title to save")
+        compare(state.text, "Write something to save")
+        verify(!save.enabled)
         const sidebarNotes = findChild(win.contentItem, "sidebarList")
         verify(!findVisibleItem(sidebarNotes, item => item instanceof Controls.ItemDelegate && item.highlighted))
         title.text = "Draft title"
@@ -1759,6 +1764,42 @@ TestCase {
         // The labeled Markdown source button shows the mode, so no caption repeats the name.
         verify(!findVisibleText(findChild(win.contentItem, "draftTools"), body.Accessible.name), "no caption beside the format bar")
         compare(body.placeholderText, "Write your note…")
+    }
+
+    // A note saves without a typed title: the title comes from the start of the body, and the
+    // field shows it before Save. A typed title wins.
+    function test_newNoteTitleFromBody() {
+        resetFixture("Original Markdown")
+        connectFixture()
+        openFixtureNotebook()
+        const title = findChild(win.contentItem, "draftTitle")
+        const body = findChild(win.contentItem, "draftBody")
+        const save = draftAction("saveDraft")
+        keyClick(Qt.Key_N, Qt.ControlModifier)
+        tryCompare(body, "activeFocus", true)
+        compare(title.placeholderText, "Note title")
+        compare(title.Accessible.description, "")
+        verify(!title.font.italic)
+
+        body.text = "Groceries for **Saturday**\n\n- eggs\n- leeks"
+        compare(title.placeholderText, "Groceries for Saturday")
+        verify(title.font.italic, "the title from the body is in italics")
+        compare(title.Accessible.name, "Note title")
+        verify(title.Accessible.description.includes("Groceries for Saturday"))
+        compare(draftAction("draftState").text, "Not saved yet")
+        title.text = "Typed"
+        compare(title.placeholderText, "Note title")
+        verify(!title.font.italic)
+        title.text = ""
+        verify(save.enabled)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+        tryCompare(win, "editing", false)
+        compare(fixture.createdNoteCount, 1)
+        compare(win.current.title, "Groceries for Saturday")
+        compare(win.current.body, "Groceries for **Saturday**\n\n- eggs\n- leeks")
+        // The reader shows the first line only as the title.
+        compare(win.readerBodyNote.body, "\n- eggs\n- leeks")
+        compare(win.current.body, "Groceries for **Saturday**\n\n- eggs\n- leeks", "the stored body keeps the line")
     }
 
     function openFidelityNote() {

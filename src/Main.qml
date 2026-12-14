@@ -94,6 +94,15 @@ C.ApplicationWindow {
     property int pendingSaveId: 0
     readonly property bool noteOpenFailed: openingNote?.failed === true
     readonly property var readerNote: current ?? openingNote?.summary ?? null
+    // The current note as the reader draws its body: a first line that repeats the title, such as
+    // one that Save took the title from, does not show again under the title.
+    readonly property var readerBodyNote: {
+        const note = current
+        if (typeof note?.body !== "string")
+            return note ?? null
+        const body = MarkdownSections.withoutTitleLine(note.body, note.title, note.markup_language ?? 1)
+        return body === note.body ? note : Object.assign({}, note, {body: body})
+    }
     // The note last read in the open library, for Resume. A sync folder or Joplin service library
     // keeps it in resumePrefs under resumeKey, so Resume survives a restart (JOPL-0188); a fixture
     // library keeps it for the session only.
@@ -1792,15 +1801,23 @@ C.ApplicationWindow {
     // Keep the draft comparison in the document so QML does not hash the whole body.
     readonly property bool bodyChanged: bodyInput.differsFromSaved
     readonly property bool draftChanged: titleChanged || bodyChanged
+    // The draft has text other than white space. The test stops at the first such character.
+    readonly property bool draftHasText: /\S/.test(titleInput.text) || /\S/.test(bodyInput.text)
+    // The title that a draft with an empty title field saves, from the start of its body. Only the
+    // start is read, so a long body costs nothing more per key press.
+    readonly property string derivedTitle: editing && !titleInput.text.trim()
+        ? MarkdownSections.draftTitle(bodyInput.text.slice(0, 4096)) : ""
+    // The title that Save writes: the one typed, or else the one from the body.
+    readonly property string draftSaveTitle: titleInput.text.trim() || derivedTitle
     readonly property bool canSave: editing && !pending && !attaching && (creating || draftChanged)
         && canSaveNotes && (creating || canEdit)
-        && ((!creating && !titleChanged) || !!titleInput.text.trim())
+        && ((!creating && !titleChanged) || draftHasText)
     // Tells the writer why Save is or is not available.
     readonly property string draftState: !editing ? ""
         : pending ? qsTr("Saving…")
         : attaching ? qsTr("Attaching files…")
         : !canSaveNotes || (!creating && !canEdit) ? (!creating && readOnlyText) || qsTr("Saving is unavailable")
-        : (creating || titleChanged) && !titleInput.text.trim() ? qsTr("Add a title to save")
+        : (creating || titleChanged) && !draftHasText ? qsTr("Write something to save")
         : creating ? qsTr("Not saved yet")
         : draftChanged ? qsTr("Unsaved changes")
         : qsTr("No changes to save")
@@ -1833,9 +1850,8 @@ C.ApplicationWindow {
     }
     function showDraft(isNew) {
         editing=true;problem="";clearReload()
-        if (isNew)
-            titleInput.forceActiveFocus()
-        else if (bodyInput.loading) {
+        // A new note starts in the body; an empty title comes from it on save.
+        if (!isNew && bodyInput.loading) {
             longDraftFocus.previous = activeFocusItem
             longDraftFocus.restart()
         } else
@@ -1934,7 +1950,7 @@ C.ApplicationWindow {
     function save(){
         if(!canSave)return
         const changes={}
-        if(creating||titleChanged)changes.title=titleInput.text.trim()
+        if(creating||titleChanged)changes.title=draftSaveTitle
         if(creating||bodyChanged)changes.body=bodyInput.text
         const original=creating?{}:current
         submitSave(book.id, original, changes)
@@ -1946,7 +1962,7 @@ C.ApplicationWindow {
     }
     // Library has already put the saved note in the note rows and the search index.
     function applySave(n){
-        if(creating && (n.title !== titleInput.text.trim() || n.body !== bodyInput.text)) {
+        if(creating && (n.title !== draftSaveTitle || n.body !== bodyInput.text)) {
             current=n;creating=false
             draftTitleBaseline=n.title
             draftBodyBaseline=n.body
@@ -5736,7 +5752,7 @@ C.ApplicationWindow {
                             }
                             NoteSections {
                                 id:readerSections
-                                note:win.current
+                                note:win.readerBodyNote
                                 view:readerScroll.contentItem as Flickable
                                 keyboardLinks:true
                                 highlighter:readerFind.highlighter
@@ -5812,8 +5828,12 @@ C.ApplicationWindow {
                         Layout.leftMargin:-leftPadding;Layout.rightMargin:-rightPadding
                         font.family:"serif";font.pixelSize:draftColumn.titlePixelSize;font.weight:Font.Normal
                         color:enabled ? K.Theme.textColor : K.Theme.disabledTextColor
-                        placeholderText:qsTr("Note title");enabled:draftColumn.draftEnabled
-                        Accessible.name:placeholderText
+                        // An empty title shows, in italics, the title that Save takes from the body.
+                        placeholderText:win.derivedTitle || qsTr("Note title");enabled:draftColumn.draftEnabled
+                        font.italic:!text && !!win.derivedTitle
+                        Accessible.name:qsTr("Note title")
+                        Accessible.description:win.derivedTitle
+                            ? qsTr("Empty. Saving uses “%1” from the note text.").arg(win.derivedTitle) : ""
                         KeyNavigation.tab:formatBar.firstControl
                         background:Rectangle {
                             objectName:"draftTitleFrame"

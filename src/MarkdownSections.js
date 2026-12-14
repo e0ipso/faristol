@@ -306,25 +306,102 @@ function readableText(body, markup) {
     return readableParts(body, markup).map(part => part.text).join(" ")
 }
 
-// The title of an imported Markdown file (JOPL-0138): the text of its first heading outside code,
-// or else the file name without its extension.
-function importTitle(body, fileName) {
+// The text of the first heading outside code in a Markdown body, or "". With `textLines`, only a
+// heading in the first `textLines` lines with text counts.
+function headingTitle(body, textLines = Infinity) {
+    let seen = 0
     for (const section of sections(body, 1)) {
         if (section.kind !== "markdown")
             continue
         const lines = section.text.split("\n")
         for (let i = 0; i < lines.length; i++) {
+            if (!lines[i].trim())
+                continue
+            if (++seen > textLines)
+                return ""
             const atx = /^ {0,3}#{1,6}[ \t]+(.*)$/.exec(lines[i])
-            const setext = i + 1 < lines.length && lines[i].trim() && /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[i + 1])
+            const setext = i + 1 < lines.length && /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[i + 1])
                 && !/^ {0,3}(?:[-*+>]|\d{1,9}[.)]|#)/.test(lines[i])
             const title = atx || setext ? plainLine(atx ? lines[i] : lines[i].trim()).trim() : ""
             if (title)
                 return title
         }
     }
+    return ""
+}
+
+// The title of an imported Markdown file (JOPL-0138): the text of its first heading outside code,
+// or else the file name without its extension.
+function importTitle(body, fileName) {
+    const title = headingTitle(body)
+    if (title)
+        return title
     const name = String(fileName ?? "")
     const dot = name.lastIndexOf(".")
     return (dot > 0 ? name.slice(0, dot) : name).trim()
+}
+
+// The most characters in a title that draftTitle() makes.
+var draftTitleLength = 80
+
+// Text on one line with runs of white space as single spaces.
+function oneLine(text) {
+    return String(text ?? "").replace(/\s+/g, " ").trim()
+}
+
+// The plain text of the first line with text outside code in a Markdown body, or "".
+function firstTextLine(body) {
+    for (const section of sections(body, 1)) {
+        if (section.kind !== "markdown")
+            continue
+        for (const line of section.text.split("\n")) {
+            const text = oneLine(plainLine(line))
+            if (text)
+                return text
+        }
+    }
+    return ""
+}
+
+// `text` cut to draftTitleLength characters. A cut ends at a word when one ends in the second half,
+// and an ellipsis marks it.
+function shortTitle(text) {
+    const characters = Array.from(text)
+    if (characters.length <= draftTitleLength)
+        return text
+    const cut = characters.slice(0, draftTitleLength).join("")
+    const space = cut.lastIndexOf(" ")
+    return (space >= cut.length / 2 ? cut.slice(0, space) : cut).replace(/\s+$/, "") + "…"
+}
+
+// The title for a draft saved without one: a heading in the first five lines with text, or else
+// the first line with text, as plain text. A link keeps its text, so a body that starts with an
+// attachment takes the attachment's name. "" when the body has no such text, such as only images.
+function draftTitle(body) {
+    return shortTitle(oneLine(headingTitle(body, 5)) || firstTextLine(body))
+}
+
+// A Markdown body without its first line with text when that line repeats `title`, because the
+// reader shows the title above the body. The line must be a heading or a paragraph of one line;
+// a list item, a quote, a table row or code stays. Other bodies come back unchanged.
+function withoutTitleLine(body, title, markup) {
+    const wanted = oneLine(title)
+    if (markup === 2 || !wanted || typeof body !== "string")
+        return body
+    const first = /^(?:[ \t]*(?:\r\n?|\n))*([^\r\n]*)(?:\r\n?|\n|$)/.exec(body)
+    const line = first[1]
+    if (/^(?: {4}|\t)/.test(line) || /^ {0,3}(?:[-*+>|]|\d{1,9}[.)]|`{3}|~{3})/.test(line)
+        || oneLine(plainLine(line)) !== wanted)
+        return body
+    let rest = body.slice(first[0].length)
+    if (!/^ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) {
+        const next = /^([^\r\n]*)(?:\r\n?|\n|$)/.exec(rest)
+        if (/^ {0,3}(?:=+|-+)[ \t]*$/.test(next[1]))
+            rest = rest.slice(next[0].length)
+        else if (next[1].trim())
+            return body
+    }
+    return rest
 }
 
 // The distinct Joplin resource IDs that a Markdown body links or embeds as :/<32 hex digits>, in
