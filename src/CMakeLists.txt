@@ -194,6 +194,7 @@ qt_add_qml_module(faristol
         NoteStyle.qml
         ScaledHeading.qml
         NoteVideo.qml
+        ReuseListView.qml
         AnnouncementQueue.js
         MarkdownSections.js
         NoteLink.js

@@ -4919,15 +4919,14 @@ C.ApplicationWindow {
                                     }
                                 }
                             }
-                            ListView {
+                            ReuseListView {
                                 id:toc
                                 objectName:"sidebarList"
                                 Layout.fillHeight:true;Layout.fillWidth:true;clip:true
                                 bottomMargin:sidebar.inset
                                 // Library's sidebar rows: the list makes and reuses rows near the view only, so a
                                 // notebook with many notes opens and scrolls without a delegate for each (JOPL-0210).
-                                model:win.notebookSidebarDeferred ? null : win.sidebarRows
-                                reuseItems:true
+                                rows:win.notebookSidebarDeferred ? null : win.sidebarRows
                                 // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
                                 acceptedButtons:Qt.NoButton
                                 C.ScrollBar.vertical:C.ScrollBar {id:tocBar;objectName:"sidebarScrollBar"}
@@ -5208,7 +5207,7 @@ C.ApplicationWindow {
                 // Library's shelf lines: rows of covers, then the notes of a notebook with child
                 // notebooks. The list makes and reuses lines near its view only, so a shelf with many
                 // notebooks or notes opens without a delegate for each (JOPL-0214).
-                ListView {
+                ReuseListView {
                     id:shelfList
                     objectName:"shelfList"
                     clip:true
@@ -5225,8 +5224,7 @@ C.ApplicationWindow {
                     property string focusedId:""
                     bottomMargin:margin
                     // The hidden shelf has no covers or note rows to lay out.
-                    model:win.onShelf ? win.viewLibrary.shelfLines : null
-                    reuseItems:true
+                    rows:win.onShelf ? win.viewLibrary.shelfLines : null
                     Connections {
                         target:win.viewLibrary.shelfLines
                         function onRevisionChanged() {
@@ -6349,7 +6347,7 @@ C.ApplicationWindow {
                                     Layout.fillWidth:true
                                     Layout.preferredHeight:previewContents.folder ? previewContents.lines.count*rowHeight : 0
                                     C.ItemDelegate {id:rowProbe;visible:false;text:"X";icon.name:win.themedIcon("folder")}
-                                    ListView {
+                                    ReuseListView {
                                         id:previewContentsList
                                         objectName:"previewContentsList"
                                         // The part of the rows inside the preview's view.
@@ -6360,8 +6358,7 @@ C.ApplicationWindow {
                                         height:Math.min(previewContentsArea.height, previewContentsArea.outer.height)
                                         contentY:shownTop
                                         interactive:false
-                                        reuseItems:true
-                                        model:previewContents.folder ? previewContents.lines : null
+                                        rows:previewContents.folder ? previewContents.lines : null
                                         delegate:C.ItemDelegate {
                                             id:previewRow
                                             // "folders" with one notebook, or "note"; see ShelfRows.
