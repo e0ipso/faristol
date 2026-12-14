@@ -201,6 +201,15 @@ class FaristolError(RuntimeError):
         return cls(operation, response.status, code, request_id, retry_after)
 
 
+def _check_owner_only(path):
+    """Refuse a secret file that the group or others can access. Never reads it."""
+    if os.stat(path).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise PermissionError(
+            f"The Faristol secret file {path} must not be readable by group or others. "
+            f"Run: chmod 600 {path}"
+        )
+
+
 def secret_from_file(path):
     """Return a secret lookup that reads one file that only its owner can read.
 
@@ -209,12 +218,20 @@ def secret_from_file(path):
     """
 
     def lookup(_client_id):
-        mode = os.stat(path).st_mode
-        if mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise PermissionError("The Faristol secret file must not be readable by group or others.")
+        _check_owner_only(path)
         return Path(path).read_text(encoding="utf-8").strip()
 
     return lookup
+
+
+def default_config_dir(environ=None):
+    """Return the settings directory: $XDG_CONFIG_HOME/faristol, else ~/.config/faristol.
+
+    A relative or empty XDG_CONFIG_HOME is ignored, as the XDG base directory
+    specification requires.
+    """
+    base = (os.environ if environ is None else environ).get("XDG_CONFIG_HOME", "")
+    return (Path(base) if os.path.isabs(base) else Path.home() / ".config") / "faristol"
 
 
 class Faristol:
@@ -232,6 +249,27 @@ class Faristol:
         self._token = None
         self._scope = None
         self._expires_at = 0.0
+
+    @classmethod
+    def from_config(cls, config_dir=None):
+        """Create a client from config.json, client-id and client-secret in config_dir.
+
+        config_dir defaults to default_config_dir(). Errors name the missing or
+        unsafe files and never contain their content.
+        """
+        directory = default_config_dir() if config_dir is None else Path(config_dir)
+        export, id_file, secret = (directory / n for n in ("config.json", "client-id", "client-secret"))
+        missing = [str(path) for path in (export, id_file, secret) if not path.is_file()]
+        if missing:
+            raise FileNotFoundError(
+                f"Missing Faristol settings files: {', '.join(missing)}. "
+                "Ask the Faristol owner to save them there; see the faristol-api skill."
+            )
+        _check_owner_only(secret)
+        client_id = id_file.read_text(encoding="utf-8").strip()
+        if not client_id:
+            raise ValueError(f"The Faristol client ID file {id_file} is empty.")
+        return cls(export, client_id, secret_from_file(secret))
 
     @contextmanager
     def _send(self, method, target, headers, body):

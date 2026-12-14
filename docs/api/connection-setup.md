@@ -27,7 +27,7 @@ In the Flatpak, use KDE's save dialog to export to a host file. Faristol keeps l
 
 ## Connect the agent and exchange credentials
 
-For an agent runner, load the [Faristol API skill](../../skills/faristol-api/SKILL.md) and configure its secret lookup for the named client.
+For an agent runner, save the export, client ID and client secret in the skill's settings directory, `${XDG_CONFIG_HOME:-~/.config}/faristol/`, with the steps in [Save the settings](../../skills/faristol-api/references/connection.md#save-the-settings). Then load the [Faristol API skill](../../skills/faristol-api/SKILL.md).
 
 Import the export into the agent's Faristol connection settings. Configure its HTTPS client to trust the export's `certificate` for this connection and verify the host in the exported `url`. Use that URL as written for loopback, LAN and tailnet connections. Faristol's certificate covers the selected IP address, so using a hostname or another IP can fail verification.
 

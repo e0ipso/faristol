@@ -423,5 +423,56 @@ class SecretFileTest(unittest.TestCase):
         self.assertNotIn("s3cret", str(caught.exception))
 
 
+class ConfigDirTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name) / "faristol"
+        self.dir.mkdir()
+        (self.dir / "config.json").write_text(
+            json.dumps({"url": "https://127.0.0.1:8443", "certificate": PEM}), encoding="utf-8"
+        )
+        (self.dir / "client-id").write_text("client-1\n", encoding="utf-8")
+        self.secret = self.dir / "client-secret"
+        self.secret.write_text("s3cret\n", encoding="utf-8")
+        self.secret.chmod(0o600)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_default_dir_follows_xdg_config_home(self):
+        absolute = str(Path(self._tmp.name))
+        self.assertEqual(faristol.default_config_dir({"XDG_CONFIG_HOME": absolute}), Path(absolute) / "faristol")
+        for value in ({}, {"XDG_CONFIG_HOME": ""}, {"XDG_CONFIG_HOME": "relative"}):
+            self.assertEqual(faristol.default_config_dir(value), Path.home() / ".config" / "faristol")
+
+    def test_reads_the_three_files(self):
+        client = faristol.Faristol.from_config(self.dir)
+        self.assertEqual((client._host, client._port), ("127.0.0.1", 8443))
+        self.assertEqual(client._client_id, "client-1")
+        self.assertEqual(client._get_secret("client-1"), "s3cret")
+
+    def test_names_every_missing_file(self):
+        (self.dir / "config.json").unlink()
+        self.secret.unlink()
+        with self.assertRaises(FileNotFoundError) as caught:
+            faristol.Faristol.from_config(self.dir)
+        message = str(caught.exception)
+        self.assertIn(str(self.dir / "config.json"), message)
+        self.assertIn(str(self.secret), message)
+        self.assertNotIn("client-id", message)
+
+    def test_refuses_a_shared_secret_file_before_any_request(self):
+        self.secret.chmod(0o640)
+        with self.assertRaises(PermissionError) as caught:
+            faristol.Faristol.from_config(self.dir)
+        self.assertIn("chmod 600", str(caught.exception))
+        self.assertNotIn("s3cret", str(caught.exception))
+
+    def test_refuses_an_empty_client_id(self):
+        (self.dir / "client-id").write_text("\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "client ID file .* is empty"):
+            faristol.Faristol.from_config(self.dir)
+
+
 if __name__ == "__main__":
     unittest.main()
