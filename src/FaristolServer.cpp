@@ -82,22 +82,27 @@ bool validItemId(const QString &id)
     return pattern.match(id).hasMatch();
 }
 
-// The UTC milliseconds of an RFC 3339 date-time. The value must end in `Z` or a `±hh:mm` offset, because Qt reads a
-// value without an offset as local time. Digits after the milliseconds are dropped, not rounded, so an inclusive
-// bound never skips an item saved in the same millisecond.
+// The UTC milliseconds of an RFC 3339 date-time. The value must end in `Z` or a `±hh:mm` offset, because a local
+// time names no instant. Only the calendar date goes through Qt, which rejects a leap second and offsets past ±14:00.
+// Second 60 follows POSIX and counts as the next second, so `23:59:60Z` is the next day's midnight. Digits after the
+// milliseconds are dropped, not rounded, so an inclusive bound never skips an item saved in the same millisecond.
 std::optional<qint64> rfc3339Milliseconds(const QString &value)
 {
     static const QRegularExpression pattern(
-        uR"(\A([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt]((?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])(?:\.([0-9]+))?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])\z)"_s);
+        uR"(\A([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)(?:\.([0-9]+))?(?:[Zz]|([+-])([01][0-9]|2[0-3]):([0-5][0-9]))\z)"_s);
     const auto match = pattern.match(value);
     if (!match.hasMatch())
         return std::nullopt;
-    const auto milliseconds = match.captured(3).left(3).leftJustified(3, u'0');
-    const auto time =
-        QDateTime::fromString(match.captured(1) + u'T' + match.captured(2) + u'.' + milliseconds + match.captured(4).toUpper(), Qt::ISODateWithMs);
-    if (!time.isValid())
+    const auto number = [&match](int group) {
+        return match.capturedView(group).toInt();
+    };
+    const QDate date(number(1), number(2), number(3));
+    if (!date.isValid())
         return std::nullopt;
-    return time.toMSecsSinceEpoch();
+    const auto offsetMinutes = (number(9) * 60 + number(10)) * (match.capturedView(8) == u"-" ? -1 : 1);
+    const qint64 seconds = (number(4) * 60 + number(5) - offsetMinutes) * 60 + number(6);
+    const auto milliseconds = match.captured(7).left(3).leftJustified(3, u'0').toInt();
+    return QDateTime(date, QTime(0, 0), QTimeZone::UTC).toMSecsSinceEpoch() + seconds * 1000 + milliseconds;
 }
 
 QHash<QString, QVariantMap> notebookCatalog(const FaristolApiAccess &access)

@@ -345,7 +345,8 @@ void addLibraryBackendRows()
 }
 
 // A granted root with a child and a grandchild notebook, a hidden sibling notebook outside the grant, and a trashed
-// note. The child and grandchild notes share one updatedAt and land on different pages with limit=1.
+// note. The root and grandchild notes share one updatedAt at midnight UTC and land on different pages with limit=1. The
+// child note is the newest, so ID order differs from ascending and descending updatedAt order.
 struct NestedLibrary {
     static inline const auto hidden = u"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"_s;
     static inline const auto child = u"cccccccccccccccccccccccccccccccc"_s;
@@ -355,14 +356,14 @@ struct NestedLibrary {
     static inline const auto grandchildNote = u"33333333333333333333333333333333"_s;
     static inline const auto trashedNote = u"44444444444444444444444444444444"_s;
     static inline const auto hiddenNote = u"55555555555555555555555555555555"_s;
-    static constexpr qint64 rootUpdated = 1700000010000;
-    static constexpr qint64 sharedUpdated = 1700000020000;
+    static constexpr qint64 sharedUpdated = 1700006400000;
+    static constexpr qint64 childUpdated = 1700006410000;
 
     static bool seed(HttpsLibraryFixture &fixture)
     {
         const auto body = u"The orchard report"_s;
         return fixture.addNotebook(hidden, QString()) && fixture.addNotebook(child, folderId) && fixture.addNotebook(grandchild, child)
-            && fixture.addNote(rootNote, folderId, body, 0, rootUpdated) && fixture.addNote(childNote, child, body, 0, sharedUpdated)
+            && fixture.addNote(rootNote, folderId, body, 0, sharedUpdated) && fixture.addNote(childNote, child, body, 0, childUpdated)
             && fixture.addNote(grandchildNote, grandchild, body, 0, sharedUpdated) && fixture.addNote(trashedNote, child, body, sharedUpdated, sharedUpdated)
             && fixture.addNote(hiddenNote, hidden, body, 0, sharedUpdated);
     }
@@ -1480,14 +1481,26 @@ void ApiCreateTest::httpsNoteListing()
 
     // updatedSince is inclusive in milliseconds, so equal times on different pages are all returned.
     const QString since = u"limit=1&updatedSince="_s + rfc3339(Layout::sharedUpdated);
-    const QStringList shared{Layout::childNote, Layout::grandchildNote};
-    QCOMPARE(pagedIds(client, notes, since), shared);
-    QCOMPARE(pagedIds(client, notes, u"limit=1&updatedSince="_s + rfc3339(Layout::rootUpdated + 1)), shared);
-    QCOMPARE(pagedIds(client, notes, u"updatedSince="_s + rfc3339(Layout::sharedUpdated + 1)), QStringList());
+    const QStringList newest{Layout::childNote};
+    QCOMPARE(pagedIds(client, notes, since), visible);
+    QCOMPARE(pagedIds(client, notes, u"limit=1&updatedSince="_s + rfc3339(Layout::sharedUpdated + 1)), newest);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince="_s + rfc3339(Layout::childUpdated + 1)), QStringList());
     // An explicit offset names the same instant. A literal plus in a query is a space, so it is percent-encoded.
     const auto offsetTime = QDateTime::fromMSecsSinceEpoch(Layout::sharedUpdated, QTimeZone::fromSecondsAheadOfUtc(3600));
-    QCOMPARE(pagedIds(client, notes, u"updatedSince="_s + offsetTime.toString(Qt::ISODateWithMs).replace(u'+', u"%2B"_s)), shared);
-    for (const auto &invalid : {u"2023-11-14T22:13:40"_s, u"2023-11-14T22:13:40.000"_s, u"yesterday"_s, QString()}) {
+    QCOMPARE(pagedIds(client, notes, u"updatedSince="_s + offsetTime.toString(Qt::ISODateWithMs).replace(u'+', u"%2B"_s)), visible);
+    // RFC 3339 allows offsets up to 23:59 and a leap second, which counts as the next second.
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-15T23:00:00%2B23:00"_s), visible);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-15T23:00:00.001%2B23:00"_s), newest);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-14T23:59:60Z"_s), visible);
+    QCOMPARE(pagedIds(client, notes, u"updatedSince=2023-11-14T23:59:60.001Z"_s), newest);
+    for (const auto &invalid : {u"2023-11-14T22:13:40"_s,
+                                u"2023-11-14T22:13:40.000"_s,
+                                u"2023-02-30T00:00:00Z"_s,
+                                u"2023-11-14T24:00:00Z"_s,
+                                u"2023-11-14T23:59:61Z"_s,
+                                u"2023-11-14T23:00:00%2B24:00"_s,
+                                u"yesterday"_s,
+                                QString()}) {
         const auto rejected = get(u"updatedSince="_s + invalid);
         QCOMPARE(errorCode(rejected), u"400 invalid_request"_s);
     }
@@ -1497,7 +1510,7 @@ void ApiCreateTest::httpsNoteListing()
     QCOMPARE(first.status, 200);
     const auto cursor = u"&cursor="_s + first.body.value(u"nextCursor"_s).toString();
     QCOMPARE(get(since + cursor).status, 200);
-    QCOMPARE(errorCode(get(u"limit=1&updatedSince="_s + rfc3339(Layout::rootUpdated) + cursor)), u"400 invalid_cursor"_s);
+    QCOMPARE(errorCode(get(u"limit=1&updatedSince="_s + rfc3339(Layout::childUpdated) + cursor)), u"400 invalid_cursor"_s);
     QCOMPARE(errorCode(get(u"limit=1"_s + cursor)), u"400 invalid_cursor"_s);
 
     // A client revoked between pages cannot fetch the next page.

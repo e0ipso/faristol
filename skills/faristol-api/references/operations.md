@@ -52,8 +52,9 @@ roots = list(items("/v1/notebooks"))
 titles = {notebook["id"]: notebook["title"] for notebook in roots}
 
 hits = list(items("/v1/search", q="meeting", field="noteTitle"))
-note, note_headers = get(f"/v1/notes/{hits[0]['id']}")
-markdown = note["body"]
+if hits:
+    note, note_headers = get(f"/v1/notes/{hits[0]['item']['id']}")
+    markdown = note["body"]
 
 recent = list(items("/v1/notes", updatedSince="2026-12-01T00:00:00Z"))
 in_project = list(items("/v1/notes", notebookId=roots[0]["id"]))
@@ -62,7 +63,7 @@ project_hits = list(items("/v1/search", q="meeting", notebookId=roots[0]["id"]))
 
 `GET /v1/notes` lists every visible live note in ID order. `updatedSince` is RFC 3339 with `Z` or an offset and keeps notes updated at or after that time. `urlencode` encodes a `+` in an offset for you. `notebookId` limits results to that notebook and its visible descendants, and works on `/v1/search` too. A bad or hidden `notebookId` returns `404 not_found`. The listing cannot show deletions, so read `/v1/trash` for those.
 
-`field` is `all`, `notebookTitle`, `noteTitle` or `noteBody`. The default is `all`. A visible root may be the boundary of the grant, not the library root. Read `path.complete` on an item before you treat its path as the full library path. Follow child IDs through `/v1/notebooks/{id}/contents`. Keep all filters and the limit the same as you follow `nextCursor`. If Faristol returns `400 invalid_cursor`, discard the cursor and restart the listing.
+Each search hit has the note or notebook in `item` and the matched fields in `matchedFields`. `field` is `all`, `notebookTitle`, `noteTitle` or `noteBody`. The default is `all`. A visible root may be the boundary of the grant, not the library root. Read `path.complete` on an item before you treat its path as the full library path. Follow child IDs through `/v1/notebooks/{id}/contents`. Keep all filters and the limit the same as you follow `nextCursor`. If Faristol returns `400 invalid_cursor`, discard the cursor and restart the listing.
 
 ## Exercise every write on a disposable library
 
