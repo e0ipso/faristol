@@ -68,11 +68,18 @@ describe('CI release jobs', () => {
     const { release } = jobs;
     assert.equal(release.if, `${MAIN_PUSH} && needs.select.outputs.publish == 'true' && needs.package.result == 'success'`
       + " && needs.flatpak.result == 'success' && needs.macos.result == 'success'");
-    const testJobs = Object.keys(jobs).filter(name => !['analyze-release', 'release'].includes(name));
+    const testJobs = Object.keys(jobs).filter(name => !['analyze-release', 'release', 'ci-ok'].includes(name));
     assert.deepEqual([...release.needs].sort(), testJobs.sort());
     assert.deepEqual(release.concurrency, { group: 'release', 'cancel-in-progress': false });
     assert.equal(release.steps.find(step => step.name === 'Release').env.FARISTOL_RELEASE_VERSION,
       '${{ needs.select.outputs.version }}');
+  });
+  it('gates merges on every job except the release, even when one fails', () => {
+    const gate = jobs['ci-ok'];
+    assert.equal(gate.if, 'always()');
+    const gated = Object.keys(jobs).filter(name => !['ci-ok', 'release'].includes(name));
+    assert.deepEqual([...gate.needs].sort(), gated.sort());
+    assert.equal(gate.steps.at(-1).if, "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')");
   });
   it('builds the Flatpak in a digest-pinned privileged container and hands it to the release', () => {
     const { flatpak } = jobs;
