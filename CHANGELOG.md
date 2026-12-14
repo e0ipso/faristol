@@ -1,3 +1,9 @@
+## [0.25.1](https://github.com/e0ipso/faristol/compare/v0.25.0...v0.25.1) (2026-12-14)
+
+### Bug Fixes
+
+* improve skills ([fb231e6](https://github.com/e0ipso/faristol/commit/fb231e6445c92556b8c287f54004a7b295910828))
+
 ## [0.25.0](https://github.com/e0ipso/faristol/compare/v0.24.0...v0.25.0) (2026-12-14)
 
 ### Features
