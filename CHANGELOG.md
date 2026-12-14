@@ -1,3 +1,9 @@
+## [0.25.0](https://github.com/e0ipso/faristol/compare/v0.24.0...v0.25.0) (2026-12-14)
+
+### Features
+
+* name new notes after their first line ([#86](https://github.com/e0ipso/faristol/issues/86)) ([ba06e69](https://github.com/e0ipso/faristol/commit/ba06e69bc6b90efd1dd4e7e51e2c9f0acec3443d)), closes [#85](https://github.com/e0ipso/faristol/issues/85)
+
 ## [0.24.0](https://github.com/e0ipso/faristol/compare/v0.23.1...v0.24.0) (2026-12-14)
 
 ### Features
