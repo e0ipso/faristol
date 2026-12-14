@@ -503,6 +503,7 @@ jobs:
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 5
+    permissions: {}
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
