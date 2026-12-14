@@ -493,3 +493,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FARISTOL_RELEASE_VERSION: ${{ needs.select.outputs.version }}
         run: npx --no -- semantic-release
+
+  # The only check the main ruleset requires. It depends on every job that a pull request runs,
+  # so add each new CI job to its needs list. always() runs it when a dependency fails, because
+  # GitHub counts a skipped required check as passing. A skipped dependency counts as a pass.
+  # release stays out: it runs only after a merge.
+  ci-ok:
+    needs: [test, analyze-release, select, package, flatpak, macos]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
