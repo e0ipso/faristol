@@ -1319,8 +1319,18 @@ public:
                     return self->reject(status);
                 self->startTrash(std::move(candidates));
             });
-        } else {
+        } else if (!scopeNotebook) {
             startPage();
+        } else if (!validItemId(*scopeNotebook)) {
+            reject(Status::ItemNotFound);
+        } else {
+            // As with Contents, a notebook the client cannot read is not found before the query parameters are checked.
+            access.readNotebook(*scopeNotebook, [self = shared_from_this()](LibrarySource::WriteResult result) {
+                if (result.status == Status::Confirmed)
+                    self->startPage();
+                else
+                    self->directRead(std::move(result), true);
+            });
         }
         return future;
     }
@@ -1348,6 +1358,8 @@ private:
     int limit = 50;
     // The updatedSince filter of the note listing, in UTC milliseconds.
     std::optional<qint64> updatedSince;
+    // The notebookId filter of the note listing and search.
+    const std::optional<QString> scopeNotebook = notebookFilter(route, parameters);
     QByteArray cursorContext;
     QString lastPosition;
     QJsonArray items;
@@ -1470,10 +1482,27 @@ private:
         if (name == u"limit"_s || name == u"cursor"_s)
             return true;
         if (route == ReadRoute::Search)
-            return name == u"q"_s || name == u"field"_s;
+            return name == u"q"_s || name == u"field"_s || name == u"notebookId"_s;
         if (route == ReadRoute::Notes)
-            return name == u"updatedSince"_s;
+            return name == u"updatedSince"_s || name == u"notebookId"_s;
         return false;
+    }
+
+    // The notebookId filter of a route that accepts it. A repeated filter stays unset, so parsePage() rejects it
+    // with the other repeated parameters.
+    static std::optional<QString> notebookFilter(ReadRoute route, const ReadParameters &parameters)
+    {
+        std::optional<QString> filter;
+        if (route != ReadRoute::Notes && route != ReadRoute::Search)
+            return filter;
+        for (const auto &[name, value] : parameters) {
+            if (name != u"notebookId"_s)
+                continue;
+            if (filter)
+                return std::nullopt;
+            filter = value;
+        }
+        return filter;
     }
 
     bool parsePage(const QVariantMap &attachmentNote)
@@ -1512,6 +1541,8 @@ private:
         // A cursor continues only the filters it was issued for. Null stands for no filter, a string for the bound.
         if (route == ReadRoute::Notes)
             cursorFields.append(updatedSince ? QJsonValue(QString::number(*updatedSince)) : QJsonValue(QJsonValue::Null));
+        if (route == ReadRoute::Notes || route == ReadRoute::Search)
+            cursorFields.append(scopeNotebook ? QJsonValue(*scopeNotebook) : QJsonValue(QJsonValue::Null));
         cursorContext = QJsonDocument(cursorFields).toJson(QJsonDocument::Compact);
         if (route == ReadRoute::Attachments)
             cursorContext.append(LibrarySource::noteETag(attachmentNote));
@@ -1529,10 +1560,12 @@ private:
         return field == allFields || field == selected;
     }
 
-    // Whether a row is inside the route's filters. startPage() applies it to the catalog rows, and collect() applies
-    // it again to the fresh read, so a change between the two is not emitted.
-    bool inScope(const QVariantMap &row) const
+    // Whether a notebook or note row is inside the route's filters. startPage() applies it to the catalog rows, and
+    // collect() applies it again to the fresh read, so a change between the two is not emitted.
+    bool inScope(const QVariantMap &row, bool notebook) const
     {
+        if (scopeNotebook && !access.withinNotebook(*scopeNotebook, row, notebook))
+            return false;
         if (route == ReadRoute::Contents)
             return row.value(parentKey).toString() == id;
         if (route == ReadRoute::Notes)
@@ -1604,14 +1637,14 @@ private:
             loadNotebooks();
             if (route != ReadRoute::Notes) {
                 for (auto it = notebooks.cbegin(); it != notebooks.cend(); ++it) {
-                    if (route == ReadRoute::Search ? matches(notebookTitle) : it.value().value(parentKey).toString() == id)
+                    if (route == ReadRoute::Search ? matches(notebookTitle) && inScope(it.value(), true) : it.value().value(parentKey).toString() == id)
                         candidates.append({it.key(), true});
                 }
             }
             if (route == ReadRoute::Contents || route == ReadRoute::Notes || (route == ReadRoute::Search && (matches(noteTitle) || matches(noteBody)))) {
                 for (const auto &value : access.noteSummaries()) {
                     const auto row = value.toMap();
-                    if (inScope(row))
+                    if (inScope(row, false))
                         candidates.append({row.value(idKey).toString(), false});
                 }
             }
@@ -1665,7 +1698,7 @@ private:
             return reject(result.status);
         if (route == ReadRoute::Trash && result.status != Status::Confirmed)
             return reject(Status::BackendUnavailable);
-        if (result.status == Status::Confirmed && inScope(result.note)) {
+        if (result.status == Status::Confirmed && inScope(result.note, candidate.notebook)) {
             const auto item = route == ReadRoute::Attachments ? projectAttachment(id, result.note)
                 : route == ReadRoute::Search                  ? searchHit(result.note, candidate.notebook)
                 : route == ReadRoute::Trash                   ? trashItem(candidate, result.note, result.etag)
