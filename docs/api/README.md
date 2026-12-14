@@ -477,9 +477,15 @@ Faristol checks the source, destination and all affected descendants before a tr
 
 ## Browse and search
 
-List the visible roots with `GET /v1/notebooks`. List a notebook's immediate child notebooks and note summaries with `GET /v1/notebooks/{notebookId}/contents`, then follow child IDs to descend. Notes and notebooks have separate direct lookup URLs. Paths show IDs and titles in root-to-leaf order. When an ancestor is outside the grant, the path starts at the first visible notebook and reports `complete: false`. Use IDs to distinguish duplicate titles. A projected root has `parentId: null` even if it has a parent outside the grant.
+List the visible roots with `GET /v1/notebooks`. List a notebook's immediate child notebooks and note summaries with `GET /v1/notebooks/{notebookId}/contents`, then follow child IDs to descend. List every visible live note with `GET /v1/notes`, without walking notebooks. Notes and notebooks have separate direct lookup URLs. Paths show IDs and titles in root-to-leaf order. When an ancestor is outside the grant, the path starts at the first visible notebook and reports `complete: false`. Use IDs to distinguish duplicate titles. A projected root has `parentId: null` even if it has a parent outside the grant.
 
 Listings and search use `limit` and an opaque `nextCursor`. Start with no cursor. Keep the same URL, filters and limit when following it. Results use ascending item ID order, with item kind as the tie-breaker in mixed lists. Cursors are bound to the client, library, grant and query. If the dataset changes during a listing, Faristol may invalidate its cursor with `400 invalid_cursor`. Restart from the first page when a cursor is invalid. The final page returns `nextCursor: null`.
+
+`GET /v1/notes` accepts two optional filters. `updatedSince` keeps notes whose `updatedAt` is at or after the given time. Use RFC 3339 with `Z` or an explicit offset, such as `2026-12-01T00:00:00Z` or `2026-12-01T09:00:00%2B01:00`, and URL-encode a `+`. Faristol compares in milliseconds. `notebookId` keeps notes inside that notebook and its visible descendants. The list stays in ID order, not `updatedAt` order. It lists live visible notes only and cannot report deletions or lost access. Use `GET /v1/trash` for trash. On the Web Clipper backend, a note changed outside Faristol after the last catalog load can be missing from the list.
+
+`GET /v1/search` also accepts `notebookId`. The scope notebook counts as inside its own scope, so its title can be a hit. A `notebookId` that is malformed, missing, in trash or outside the grant returns `404 not_found`. A cursor reused with a different `updatedSince` or `notebookId` returns `400 invalid_cursor`.
+
+Fetch the contract that your Faristol release implements with `GET /v1/openapi.yaml`. It returns `application/yaml` and needs only a valid REST token. Read the raw body, not JSON. An older release returns `404`. Use `docs/api/openapi.yaml` at that release's tag instead.
 
 Search trims leading and trailing whitespace, then looks for a case-insensitive Unicode substring in the selected notebook title, note title or Markdown body. An empty trimmed query is invalid. `field=all` searches all three fields and returns each matching item once. A body match may include a plain-text excerpt of up to 240 characters. Faristol filters permissions before it matches or builds paths and excerpts. Normal browse, search, direct reads and attachment URLs exclude trash, including items under an ancestor in trash. Use `GET /v1/trash` to discover trash entries and their revisions.
 
@@ -525,13 +531,13 @@ Except for OAuth token errors, errors return `code`, `message` and `requestId`. 
 
 | HTTP status | Code | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_request` | Invalid arguments, request body or conditional header syntax. |
-| 400 | `invalid_cursor` | Continuation is invalid for this request. Fetch the first page. |
+| 400 | `invalid_request` | Invalid arguments, request body or conditional header syntax. This includes an `updatedSince` value that is not RFC 3339 with `Z` or an offset. |
+| 400 | `invalid_cursor` | Continuation is invalid for this request, including a cursor reused with a changed `updatedSince` or `notebookId`. Fetch the first page. |
 | 401 | `invalid_token` | The token is missing, invalid, expired or revoked. |
 | 403 | `invalid_ticket` | A transfer ticket is missing, unknown, used, expired, revoked or for the other transfer. See [MCP attachment transfers](#mcp-attachment-transfers). |
 | 403 | `permission_denied` | The current grant forbids the operation. |
 | 403 | `content_restricted` | Library content rules forbid the operation. |
-| 404 | `not_found` | The requested item or note-scoped link is absent or not visible. |
+| 404 | `not_found` | The requested item or note-scoped link is absent or not visible. This includes a `notebookId` filter that is malformed, absent, in trash or outside the grant. |
 | 409 | `invalid_state` | The item cannot make the requested transition from its current state. |
 | 409 | `idempotency_key_reused` | The key belongs to a different mutation. |
 | 409 | `operation_in_progress` | The matching mutation is still running. Retry with the same key. |

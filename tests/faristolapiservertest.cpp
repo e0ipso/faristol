@@ -471,6 +471,7 @@ private Q_SLOTS:
     void mcpAttachmentTools_data();
     void mcpAttachmentTools();
     void transferTickets();
+    void servedOpenApiContract();
 };
 
 void FaristolApiServerTest::persistentIdentityAndCertificateRefresh()
@@ -3937,6 +3938,57 @@ void FaristolApiServerTest::transferTickets()
     server.stop();
     QVERIFY(!listener.transferTickets);
     QVERIFY(!tickets->consumeDownload(beforeStop->value));
+}
+
+// GET /v1/openapi.yaml serves the source-tree contract to any authenticated client, with MCP off and on. The
+// client has no grant, so the route must not depend on the grant or the library state.
+void FaristolApiServerTest::servedOpenApiContract()
+{
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const QDir root(fixture.path());
+    const auto paths = statePaths(root);
+    const auto contract = readFile(QStringLiteral(FARISTOL_OPENAPI_FILE));
+    QVERIFY(!contract.isEmpty());
+    const auto path = u"/v1/openapi.yaml"_s;
+    SyncFolderSource source;
+    LibraryOperations library(source, root.filePath(u"search"_s), u"fixture"_s);
+    QVERIFY(root.mkpath(u"library"_s));
+    source.open(root.filePath(u"library"_s), false);
+    QTRY_VERIFY(library.apiMetadataReady());
+    const auto verifyContract = [&](FaristolHttpsListener &listener, const QString &clientName) {
+        FaristolServer server(library, listener, {}, paths);
+        QString error = server.start();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto connection = listener.connectionSettings();
+        const auto anonymous = requestHttps(connection, path, {});
+        QCOMPARE(anonymous.status, 401);
+        QCOMPARE(anonymous.body.value(u"code"_s).toString(), u"invalid_token"_s);
+        QCOMPARE(anonymous.wwwAuthenticate, QByteArrayLiteral("Bearer"));
+        QHttpHeaders forged;
+        forged.append(Header::Authorization, "Bearer " + QByteArray(64, '0'));
+        QCOMPARE(requestHttps(connection, path, forged).status, 401);
+        const auto registered = server.clientCredentials().createClient(clientName, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const auto token = requestToken(connection, registered.value(u"id"_s).toString(), registered.value(u"secret"_s).toByteArray());
+        QCOMPARE(token.status, 200);
+        const auto served = requestHttps(connection, path, bearer(token));
+        QCOMPARE(served.status, 200);
+        QCOMPARE(served.contentType, QByteArrayLiteral("application/yaml"));
+        QCOMPARE(served.cacheControl, QByteArrayLiteral("no-store"));
+        QVERIFY(served.payload == contract);
+        // The contract has no /.well-known/ alias.
+        QCOMPARE(requestHttps(connection, u"/.well-known/openapi.yaml"_s, bearer(token)).status, 404);
+        server.stop();
+    };
+    FaristolHttpsListener defaultListener;
+    verifyContract(defaultListener, u"Contract fixture without MCP"_s);
+    if (QTest::currentTestFailed())
+        return;
+    FaristolHttpsListener mcpListener({}, [](const QHttpHeaders &) -> std::optional<FaristolClientCredentials::Client> {
+        return std::nullopt;
+    });
+    verifyContract(mcpListener, u"Contract fixture with MCP"_s);
 }
 
 QTEST_GUILESS_MAIN(FaristolApiServerTest)
