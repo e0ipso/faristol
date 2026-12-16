@@ -25,6 +25,9 @@ C.ScrollView {
     property bool canRename: false
     // Why the notebook `notebookId` cannot be renamed, or "": a function (notebookId) => string.
     property var renameReason: null
+    // Whether the menu offers Copy Notebook ID, which copies the ID that the automation API uses
+    // (issue #93).
+    property bool canCopyId: false
     property bool refreshingIcons: false
     // Whether a note dragged from a note list (NoteDragSource) can move into a notebook now:
     // a function (noteId, notebookId) => bool. Without it, the rows refuse note drags.
@@ -42,6 +45,7 @@ C.ScrollView {
     signal newNoteRequested(string notebookId)
     signal trashNotebookRequested(string notebookId)
     signal renameNotebookRequested(string notebookId)
+    signal copyIdRequested(string notebookId)
     // A note was dropped on the row of a notebook that canDropNote accepts.
     signal noteMoveRequested(string noteId, string notebookId)
 
@@ -147,7 +151,7 @@ C.ScrollView {
     }
 
     function openContextMenu(row, item, x, y, focusReason) {
-        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook || canRename || canTrash))
+        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook || canRename || canTrash || canCopyId))
             return false
         const point = item.mapToItem(tree, x, y)
         cursorId = row.id
@@ -196,7 +200,7 @@ C.ScrollView {
             onTriggered: contextMenu.afterClose(tree.newNoteRequested)
         }
         C.MenuSeparator {
-            visible: tree.canRename && (tree.canCreateNotebook || tree.canCreateNote)
+            visible: (tree.canRename || tree.canCopyId) && (tree.canCreateNotebook || tree.canCreateNote)
         }
         C.MenuItem {
             objectName: "treeRenameNotebook"
@@ -208,8 +212,16 @@ C.ScrollView {
             Accessible.description: contextMenu.renameRefusal
             onTriggered: contextMenu.afterClose(tree.renameNotebookRequested)
         }
+        C.MenuItem {
+            objectName: "treeCopyNotebookId"
+            text: qsTr("Copy Notebook ID")
+            icon.name: tree.icon("edit-copy")
+            visible: tree.canCopyId
+            enabled: tree.canCopyId && !!contextMenu.notebookId
+            onTriggered: contextMenu.afterClose(tree.copyIdRequested)
+        }
         C.MenuSeparator {
-            visible: tree.canTrash && (tree.canCreateNotebook || tree.canCreateNote || tree.canRename)
+            visible: tree.canTrash && (tree.canCreateNotebook || tree.canCreateNote || tree.canRename || tree.canCopyId)
         }
         C.MenuItem {
             id: trashItem

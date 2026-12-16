@@ -2832,6 +2832,21 @@ C.ApplicationWindow {
         return serviceLibrary ? qsTr("Joplin keeps the notes of its Web Clipper service in its database, not in files.")
             : qsTr("This note has no file on this computer.")
     }
+    // Copies the ID of `item`, a note or a notebook, for the automation API and its agents (issue
+    // #93). The ID goes on the clipboard bare, without a link or a prefix. The status message says
+    // which item it was, and its Announcer speaks it.
+    function copyItemId(item, isNotebook) {
+        if (!item?.id)
+            return
+        const title = isNotebook ? label(item) : item.title || qsTr("Untitled note")
+        if (!Clipboard.copyText(item.id)) {
+            showTrashProblem(qsTr("Faristol could not copy the ID of “%1”.").arg(title))
+            return
+        }
+        const text = isNotebook ? qsTr("Copied the notebook ID of “%1”").arg(title)
+            : qsTr("Copied the note ID of “%1”").arg(title)
+        showTrashNotice({text: text, spoken: text, undoable: false})
+    }
     // The menus do not learn that a note file went away, so the file is checked again here and a
     // missing one is reported.
     function showNoteInFileManager(note) {
@@ -4567,6 +4582,14 @@ C.ApplicationWindow {
                                 toolbarMenu.afterClose(() => win.exportNote(target))
                             }
                         }
+                        C.MenuItem {
+                            objectName:"toolbarCopyNoteId"
+                            text:qsTr("Copy Note ID")
+                            icon.name:win.themedIcon("edit-copy")
+                            visible:!win.editing
+                            enabled:!!win.current?.id
+                            onTriggered:win.copyItemId(win.current, false)
+                        }
                         C.MenuSeparator {visible:!win.editing && win.canTrash}
                         ReasonMenuItem {
                             objectName:"toolbarMoveNote"
@@ -4854,6 +4877,7 @@ C.ApplicationWindow {
                             trashReason:win.notebookTrashReason
                             canRename:win.canRenameNotebooks
                             renameReason:notebookId => win.notebookRenameReason(win.bookById(notebookId))
+                            canCopyId:true
                             refreshingIcons:win.refreshingIcons
                             // A sidebar note dropped on a notebook row moves there, by the Move dialog's rules.
                             canDropNote:(noteId, notebookId) => win.canMoveNoteTo(win.notes.get(noteId), notebookId)
@@ -4863,6 +4887,7 @@ C.ApplicationWindow {
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
                             onTrashNotebookRequested: notebookId => win.trashNotebook(win.bookById(notebookId))
                             onRenameNotebookRequested: notebookId => notebookRename.choose(win.bookById(notebookId), notebookNavigation.contentItem)
+                            onCopyIdRequested: notebookId => win.copyItemId(win.bookById(notebookId), true)
                         }
                         }
                         ColumnLayout {
@@ -6800,7 +6825,7 @@ C.ApplicationWindow {
             enabled:!win.pending && win.hasCoverOverride(coverMenu.book)
             onTriggered:win.resetCover(coverMenu.book)
         }
-        C.MenuSeparator {visible:win.canRenameNotebooks}
+        C.MenuSeparator {}
         ReasonMenuItem {
             objectName:"renameNotebookCover"
             text:qsTr("Rename…")
@@ -6813,6 +6838,13 @@ C.ApplicationWindow {
                 const returnFocus = coverMenu.origin
                 coverMenu.afterClose(() => notebookRename.choose(notebook, returnFocus))
             }
+        }
+        C.MenuItem {
+            objectName:"copyNotebookIdCover"
+            text:qsTr("Copy Notebook ID")
+            icon.name:win.themedIcon("edit-copy")
+            enabled:!!coverMenu.book?.id
+            onTriggered:win.copyItemId(coverMenu.book, true)
         }
         // Move to Trash is the last group, apart from the cover actions (issue #18).
         C.MenuSeparator {visible:win.canTrash}
@@ -6879,6 +6911,14 @@ C.ApplicationWindow {
                 const target = noteMenu.note
                 noteMenu.afterClose(() => win.exportNote(target))
             }
+        }
+        C.MenuItem {
+            objectName:"noteMenuCopyId"
+            text:qsTr("Copy Note ID")
+            icon.name:win.themedIcon("edit-copy")
+            visible:!win.editing
+            enabled:!!noteMenu.note?.id
+            onTriggered:win.copyItemId(noteMenu.note, false)
         }
         C.MenuSeparator {visible:!win.editing && win.canTrash}
         // Move… shows exactly where Move to Trash shows (issue #19).

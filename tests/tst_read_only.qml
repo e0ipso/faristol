@@ -21,6 +21,8 @@ TestCase {
     readonly property string folderId: "22222222222222222222222222222222"
 
     Component { id: faristol; Faristol.Main {} }
+    // Reads the clipboard: a paste here inserts what the clipboard holds.
+    TextEdit { id: pasteTarget; visible: false }
 
     function init() {
         fixture.clearSettings()
@@ -269,6 +271,10 @@ TestCase {
         verify(menuItem(notes, "noteMenuShowInFileManager").enabled)
         verify(menuItem(notes, "noteMenuExportMarkdown").enabled)
         closeMenu(notes)
+        // The tree menu opens for Copy Notebook ID alone, which changes nothing (issue #93).
+        const tree = openTreeMenu(folderId)
+        compare(menuItems(tree).filter(item => item?.visible).map(item => item.objectName), ["treeCopyNotebookId"])
+        verifyCopyId(tree, "treeCopyNotebookId", folderId, "Copied the notebook ID of “" + win.label(win.book) + "”")
     }
 
     function test_sampleLibraryHidesTrash() {
@@ -279,6 +285,75 @@ TestCase {
         tryVerify(() => win.current?.id === first.id && !win.pending)
         verify(!win.canOpenInJoplin)
         verifyTrashHidden()
+    }
+
+    // Right-clicks the sidebar tree row of the notebook `notebookId` and returns its open menu.
+    function openTreeMenu(notebookId) {
+        const tree = control("notebookTree")
+        const list = control("notebookTreeList")
+        tryVerify(() => tree.visibleRows.some(row => row.id === notebookId))
+        const index = tree.visibleRows.findIndex(row => row.id === notebookId)
+        tryVerify(() => !!list.itemAtIndex(index))
+        const entry = findChild(list.itemAtIndex(index), "notebookTreeEntry")
+        verify(waitForPolish(win))
+        mouseClick(entry, entry.width / 2, entry.height / 2, Qt.RightButton)
+        let item
+        tryVerify(() => !!(item = findChild(overlayOf(win.contentItem), "treeCopyNotebookId")))
+        const menu = item.menu
+        tryCompare(menu, "opened", true)
+        compare(menu.notebookId, notebookId)
+        return menu
+    }
+    function overlayOf(content: Item): Item {
+        return content.Controls.Overlay.overlay
+    }
+    // The text that a paste would insert now.
+    function clipboardText() {
+        pasteTarget.clear()
+        pasteTarget.paste()
+        return pasteTarget.text
+    }
+    // Triggers the Copy ID item `name` of the open `menu`, then checks that the clipboard holds
+    // `id` alone and that the status message names `title`.
+    function verifyCopyId(menu, name, id, message) {
+        const item = menuItem(menu, name)
+        verify(item.visible && item.enabled, name)
+        item.click()
+        tryCompare(menu, "visible", false)
+        // The tree menu sends its request after it closes.
+        tryVerify(() => clipboardText() === id, 5000, clipboardText())
+        tryCompare(win, "trashNotice", {text: message, spoken: message, undoable: false})
+        tryCompare(control("trashUndo"), "visible", true)
+    }
+
+    // Copy Note ID and Copy Notebook ID (issue #93) put the bare ID on the clipboard from every
+    // menu that acts on one note or notebook, also in a library that Faristol cannot change.
+    function test_copyIds() {
+        win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
+        verify(win)
+        const note = win.notes.rows()[0]
+        win.openNoteInNotebook(note)
+        tryVerify(() => win.current?.id === note.id && !win.pending)
+        const noteMessage = "Copied the note ID of “" + (note.title || "Untitled note") + "”"
+        const bookMessage = "Copied the notebook ID of “" + win.label(win.book) + "”"
+
+        const toolbar = openToolbarMenu()
+        verifySeparators(toolbar)
+        verifyCopyId(toolbar, "toolbarCopyNoteId", note.id, noteMessage)
+
+        const notes = openNoteMenu()
+        verifySeparators(notes)
+        verifyCopyId(notes, "noteMenuCopyId", note.id, noteMessage)
+
+        const covers = windowObject("coverMenu")
+        covers.show(win.book, control("readerScroll"), 0, 0)
+        tryCompare(covers, "opened", true)
+        verifySeparators(covers)
+        verifyCopyId(covers, "copyNotebookIdCover", win.book.id, bookMessage)
+
+        const tree = openTreeMenu(win.book.id)
+        verifySeparators(tree)
+        verifyCopyId(tree, "treeCopyNotebookId", win.book.id, bookMessage)
     }
 
     // The Web Clipper service moves notes to the Trash, but refuses notebooks, so the notebook
