@@ -20,6 +20,8 @@ To put a note in another notebook, choose **Move…** next to **Move to Trash**,
 
 Right-click a note or open **More actions** in the toolbar to choose **Show in File Manager**, which isn’t available with Joplin’s Web Clipper service, or **Export as Markdown…**, which saves the note’s text without its attachments.
 
+To give a note or notebook to an agent or an API call, choose **Copy Note ID** from the same menus, or **Copy Notebook ID** from a notebook’s cover menu or the notebook tree. Faristol copies the ID on its own, ready to paste.
+
 | Choose artwork for Motion lab | Find it again by its cover |
 | --- | --- |
 | ![Cover picker with patterned covers and the Import image button](docs/screenshots/notebook-cover-picker.png) | ![Motion lab on the shelf with the imported iridescent knot as its cover](docs/screenshots/notebook-custom-cover.png) |
