@@ -1,3 +1,14 @@
+## [0.27.0](https://github.com/e0ipso/faristol/compare/v0.26.0...v0.27.0) (2026-12-16)
+
+### Features
+
+* add Copy Note ID and Copy Notebook ID to the menus ([#93](https://github.com/e0ipso/faristol/issues/93)) ([#94](https://github.com/e0ipso/faristol/issues/94)) ([298b102](https://github.com/e0ipso/faristol/commit/298b102e957c1f2f654f410e2d6fdfde265150d9))
+* add note listing, notebook-scoped search and the API contract to the REST API ([#92](https://github.com/e0ipso/faristol/issues/92)) ([47ade5a](https://github.com/e0ipso/faristol/commit/47ade5ac78445fd091f7496614f9aa147965607d)), closes [#90](https://github.com/e0ipso/faristol/issues/90)
+
+### Bug Fixes
+
+* show the open notebook's rows after a notebook change ([#91](https://github.com/e0ipso/faristol/issues/91)) ([7cf5c62](https://github.com/e0ipso/faristol/commit/7cf5c62612b23a8043246b865aa00876f1ddf954)), closes [#89](https://github.com/e0ipso/faristol/issues/89)
+
 ## [0.26.0](https://github.com/e0ipso/faristol/compare/v0.25.1...v0.26.0) (2026-12-14)
 
 ### Features
