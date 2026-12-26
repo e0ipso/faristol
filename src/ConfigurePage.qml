@@ -25,6 +25,10 @@ K.Page {
     required property string noteOrder
     // Whether the port can change now. An open draft keeps its original port.
     property bool portEditable: true
+    // The stored Joplin Server account as "email on host", or an empty string (plan 10).
+    property string serverAccount: ""
+    // Whether the Joplin Server account can change now.
+    property bool serverEditable: true
     // Whether another sync folder can be chosen now.
     property bool syncFolderEditable: true
     // Why the port or the sync folder cannot change now. Shown under a disabled control.
@@ -45,6 +49,10 @@ K.Page {
     signal noteOrderEdited(string order)
     // The user asks to choose another sync folder (JOPL-0104). Main opens the folder dialog.
     signal chooseSyncFolder()
+    // The user asks to sign in to a Joplin Server account, or to sign out of the stored one. Main
+    // opens the sign-in dialog, or removes the stored sign-in and closes that library.
+    signal signInServer()
+    signal signOutServer()
 
     readonly property var sortOrders: [
         {value: "title-asc", text: qsTr("Title, A to Z")},
@@ -256,6 +264,37 @@ K.Page {
                             Accessible.name: qsTr("Choose sync folder")
                             Accessible.description: syncFolderSetting.description
                             onClicked: page.chooseSyncFolder()
+                        }
+                    }
+                    FormCard.FormDelegateSeparator {}
+                    Setting {
+                        id: serverSetting
+                        objectName: "serverAccountPreference"
+                        label: qsTr("Joplin Server")
+                        description: !page.serverEditable && page.lockedReason ? page.lockedReason
+                            : page.serverAccount ? qsTr("Signed in as %1.").arg(page.serverAccount)
+                            : qsTr("Read the notes of your Joplin Server account. Its password stays out of Faristol's settings.")
+                        // One action at a time, so the row fits a narrow dialog: sign in without a stored
+                        // account, sign out with one.
+                        C.Button {
+                            objectName: "serverSignInPreference"
+                            visible: !page.serverAccount
+                            text: qsTr("Sign in…")
+                            icon.name: "network-connect"
+                            enabled: page.serverEditable
+                            Accessible.name: qsTr("Sign in to Joplin Server")
+                            Accessible.description: serverSetting.description
+                            onClicked: page.signInServer()
+                        }
+                        C.Button {
+                            objectName: "serverSignOutPreference"
+                            visible: !!page.serverAccount
+                            text: qsTr("Sign out")
+                            icon.name: "network-disconnect"
+                            enabled: page.serverEditable
+                            Accessible.name: qsTr("Sign out of Joplin Server")
+                            Accessible.description: serverSetting.description
+                            onClicked: page.signOutServer()
                         }
                     }
                     FormCard.FormDelegateSeparator {}

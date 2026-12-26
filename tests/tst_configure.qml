@@ -1161,7 +1161,7 @@ TestCase {
         const dialog = openWithShortcut()
         verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
         verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
-        for (const name of ["syncFolderPreference", "chooseSyncFolderPreference", "portPreference",
+        for (const name of ["syncFolderPreference", "chooseSyncFolderPreference", "serverSignInPreference", "portPreference",
                 "cardSizePreference", "textSizeChoice", "notebookOrderPreference", "noteOrderPreference",
                 "restoreDefaultsScope", "aboutButton"]) {
             const control = findChild(dialog.contentItem, name)
@@ -1274,6 +1274,7 @@ TestCase {
         const reason = "Wait until Faristol finishes loading or saving."
         verify(!findChild(dialog.contentItem, "portPreference").enabled)
         verify(!findChild(dialog.contentItem, "chooseSyncFolderPreference").enabled)
+        verify(!findChild(dialog.contentItem, "serverSignInPreference").enabled)
         let shown = 0
         const count = item => {
             if (item.visible && item.text === reason)
@@ -1282,7 +1283,7 @@ TestCase {
                 count(child)
         }
         count(dialog.contentItem)
-        compare(shown, 2, "the sync folder and the port both state the reason")
+        compare(shown, 3, "the sync folder, the Joplin Server account and the port state the reason")
         win.pending = false
         verify(findChild(dialog.contentItem, "portPreference").enabled)
         verify(!visibleText(dialog.contentItem, reason))

@@ -36,6 +36,9 @@ class Library : public LibraryOperations
     Q_PROPERTY(bool canOpenInJoplin READ canOpenInJoplin NOTIFY capabilitiesChanged)
     // The open sync folder uses end-to-end encryption, so Faristol must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
+    // The open Joplin Server library shows its offline cache because the server cannot be reached
+    // (see JoplinServerSource::offline). It stays true until a request to the server succeeds.
+    Q_PROPERTY(bool serverOffline READ serverOffline NOTIFY serverOfflineChanged)
     // Faristol can move items of the open library to the trash: a writable sync folder or the
     // service. False for the fixture, Scratchpad, a read-only sync folder and no library.
     Q_PROPERTY(bool canTrash READ canTrash NOTIFY canTrashChanged)
@@ -77,6 +80,7 @@ public:
     bool canTrashNotebooks() const;
     bool canOpenInJoplin() const;
     bool syncFolderReadOnly() const;
+    bool serverOffline() const;
     bool canTrash() const;
     LibraryRows *noteRows();
     LibraryRows *notebookRows();
@@ -121,6 +125,11 @@ public:
     Q_INVOKABLE QString connectServer(const QString &serverUrl, const QString &email, const QString &password = QString());
     // Applies the changes that the open Joplin Server account has had since its last read.
     Q_INVOKABLE void refreshServer();
+    // Signs out of the Joplin Server account `email` on `serverUrl`: removes its session and
+    // password from the credential store and, when connectServer last opened that account, closes
+    // the library. Then deletes the account's offline cache and search index, also when it was not
+    // open. An address that joplinServerUrlProblem refuses changes nothing.
+    Q_INVOKABLE void signOutServer(const QString &serverUrl, const QString &email);
     // Replaces the one store of Joplin Server sign-ins that this library uses. Without a call, the
     // library makes the default store (the OS keyring and the app data folder) on its first
     // connectServer. Tests give a store with a keyring in memory.
@@ -252,6 +261,11 @@ Q_SIGNALS:
     // The Joplin Server account cannot be used now (see JoplinServerSource::connectionFailed).
     // `passwordRequired` asks the person for the password: give it to connectServer.
     void serverConnectionFailed(LibrarySource::WriteStatus status, QString reason, bool passwordRequired);
+    // The server accepted the sign-in of the account that connectServer opened (see
+    // JoplinServerSource::signedIn). Store the account for the next start only then: rows from
+    // the offline cache come before it, and also when the server cannot be reached.
+    void serverSignedIn();
+    void serverOfflineChanged();
     void capabilitiesChanged();
     void canTrashChanged();
     void trashRevisionRead(QString requestId, QString revision);
@@ -293,6 +307,9 @@ private:
     // store. It outlives `server`, which only points to it.
     std::unique_ptr<JoplinServerCredentials> serverStore;
     JoplinServerSource server;
+    // The normalized server URL and the email that connectServer last opened, or empty.
+    QString serverAccountUrl;
+    QString serverAccountEmail;
     const QString scratchDirectory;
     const QString coverDirectory;
     std::unique_ptr<ScratchpadSource> scratchSource;

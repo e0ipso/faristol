@@ -2,9 +2,13 @@
 #include "JoplinItemCodec.h"
 #include "JoplinServerCredentials.h"
 #include "Library.h"
+#include "SearchIndex.h"
 #include "joplinserverfixture.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QNetworkProxy>
 #include <QSignalSpy>
@@ -12,6 +16,7 @@
 #include <QTest>
 #include <memory>
 #include <optional>
+#include <sys/stat.h>
 
 using namespace Qt::StringLiterals;
 using FaristolTest::JoplinServerFixture;
@@ -62,9 +67,79 @@ private:
     std::shared_ptr<QHash<QString, QByteArray>> m_entries;
 };
 
-std::unique_ptr<JoplinServerCredentials> memoryStore(const QString &directory, bool keyring)
+using KeyringEntries = std::shared_ptr<QHash<QString, QByteArray>>;
+
+// A store whose keyring keeps `entries`, so a later store with the same entries finds the sign-in,
+// as the keyring keeps it across runs of the app.
+std::unique_ptr<JoplinServerCredentials>
+memoryStore(const QString &directory, bool keyring, KeyringEntries entries = std::make_shared<QHash<QString, QByteArray>>())
 {
-    return std::make_unique<JoplinServerCredentials>(directory, std::make_unique<MemoryKeyring>(keyring, std::make_shared<QHash<QString, QByteArray>>()));
+    return std::make_unique<JoplinServerCredentials>(directory, std::make_unique<MemoryKeyring>(keyring, std::move(entries)));
+}
+
+// The credentials that `store` keeps for the account, once the store answers.
+std::optional<JoplinServerCredentials::Result> storedCredentials(JoplinServerCredentials &store, const QString &serverUrl, const QString &account = email)
+{
+    std::optional<JoplinServerCredentials::Result> result;
+    store.load(serverUrl, account, [&result](const JoplinServerCredentials::Result &answer) {
+        result = answer;
+    });
+    if (!QTest::qWaitFor(
+            [&result]() {
+                return result.has_value();
+            },
+            timeout))
+        return std::nullopt;
+    return result;
+}
+
+// The permission bits of every file and folder under `root`, and of `root` itself, by path.
+QHash<QString, mode_t> fileModes(const QString &root)
+{
+    QHash<QString, mode_t> modes;
+    QStringList paths{root};
+    QDirIterator entries(root, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (entries.hasNext())
+        paths.append(entries.next());
+    for (const auto &path : std::as_const(paths)) {
+        struct stat info{};
+        if (lstat(QFile::encodeName(path).constData(), &info) == 0)
+            modes.insert(path, info.st_mode);
+    }
+    return modes;
+}
+
+// The note IDs that a search for `term` finds in the open library.
+QStringList searchHits(Library &library, const QString &term)
+{
+    auto *index = library.searchIndex();
+    QSignalSpy results(index, &SearchIndex::resultsReady);
+    const auto generation = index->search(term, 10, 0);
+    if (!QTest::qWaitFor(
+            [&results]() {
+                return !results.isEmpty();
+            },
+            timeout)
+        || results.first().at(0).toInt() != generation)
+        return {};
+    QStringList ids;
+    for (const auto &hit : results.first().at(2).toList())
+        ids.append(hit.toMap().value(u"id"_s).toString());
+    return ids;
+}
+
+// Asks for the resource `id` and returns its entry once it is no longer loading.
+QVariantMap loadedResource(Library &library, const QString &id)
+{
+    QVariantMap entry = library.resource(id);
+    if (!QTest::qWaitFor(
+            [&library, &entry, &id]() {
+                entry = library.resource(id);
+                return entry.value(u"state"_s) != u"loading"_s;
+            },
+            timeout))
+        return {};
+    return entry;
 }
 
 QString itemName(const QString &id)
@@ -120,17 +195,7 @@ struct Client {
     // The credentials that the store keeps for the account, once the store answers.
     std::optional<JoplinServerCredentials::Result> stored(const QString &serverUrl, const QString &account = email)
     {
-        std::optional<JoplinServerCredentials::Result> result;
-        store->load(serverUrl, account, [&result](const JoplinServerCredentials::Result &answer) {
-            result = answer;
-        });
-        if (!QTest::qWaitFor(
-                [&result]() {
-                    return result.has_value();
-                },
-                timeout))
-            return std::nullopt;
-        return result;
+        return storedCredentials(*store, serverUrl, account);
     }
 
     QTemporaryDir directory;
@@ -475,6 +540,311 @@ private Q_SLOTS:
         QCOMPARE(client.source.open(u"http://localhost:%1"_s.arg(server.url().port()), email, password), QString());
         QVERIFY(client.source.mutationIdentity() != identity);
         client.source.close();
+    }
+
+    void scopesTheCacheToTheAccount()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        Client client;
+        const auto root = client.directory.filePath(u"cache"_s);
+        client.source.setCacheDirectory(root);
+        const auto url = server.url().toString();
+
+        QCOMPARE(client.source.open(url + u'/', email, password), QString());
+        const auto folder = client.source.cacheDirectory();
+        QCOMPARE(QFileInfo(folder).absolutePath(), QFileInfo(root).absoluteFilePath());
+        QVERIFY(!folder.contains(email));
+        QCOMPARE(client.source.open(url, email, password), QString());
+        QCOMPARE(client.source.cacheDirectory(), folder);
+        // Two accounts never share a cache folder.
+        QCOMPARE(client.source.open(url, u"other@faristol.test"_s, password), QString());
+        QVERIFY(!client.source.cacheDirectory().isEmpty());
+        QVERIFY(client.source.cacheDirectory() != folder);
+        QCOMPARE(client.source.open(u"http://localhost:%1"_s.arg(server.url().port()), email, password), QString());
+        QVERIFY(client.source.cacheDirectory() != folder);
+        client.source.close();
+        QVERIFY(client.source.cacheDirectory().isEmpty());
+    }
+
+    void readsTheCacheOffline()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        const auto ids = JoplinServerFixture::noteIds();
+        const auto resourceId = JoplinServerFixture::resourceId();
+        QTemporaryDir directory;
+        const auto cacheRoot = directory.filePath(u"joplin-server"_s);
+        auto keyring = std::make_shared<QHash<QString, QByteArray>>();
+        QVERIFY(server.editNoteRemotely(ids.at(1), u"Lighthouse note"_s, u"Offline lighthouse keeper"_s));
+
+        // Without a cache, an unreachable server fails as before.
+        server.setOnline(false);
+        {
+            Library library(nullptr, nullptr, directory.path());
+            library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+            QSignalSpy refused(&library, &Library::serverConnectionFailed);
+            QCOMPARE(library.connectServer(url, email, password), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(refused.count(), 1, timeout);
+            QCOMPARE(refused.first().at(0).value<Status>(), Status::BackendUnavailable);
+            QVERIFY(!library.serverOffline());
+            QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
+        }
+        server.setOnline(true);
+
+        // An online load fills the cache, and the reader opens the attachment.
+        QString token;
+        {
+            Library library(nullptr, nullptr, directory.path());
+            auto store = memoryStore(directory.filePath(u"sign-in"_s), true, keyring);
+            auto &kept = *store;
+            library.setServerCredentials(std::move(store));
+            QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+            QCOMPARE(library.connectServer(url, email, password), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+            QVERIFY(finished.first().at(0).toBool());
+            QVERIFY(!library.serverOffline());
+            QCOMPARE(searchHits(library, u"lighthouse"_s), QStringList{ids.at(1)});
+            QCOMPARE(loadedResource(library, resourceId).value(u"state"_s).toString(), u"ready"_s);
+            const auto credentials = storedCredentials(kept, url);
+            QVERIFY(credentials && !credentials->credentials.sessionToken.isEmpty());
+            token = credentials->credentials.sessionToken;
+        }
+
+        // A new library opens from the cache with the server gone. Its search index starts empty,
+        // so the bodies come from the cache.
+        server.setOnline(false);
+        const auto indexFiles = QDir(directory.path()).entryList({u"server-*"_s}, QDir::Files);
+        QVERIFY(!indexFiles.isEmpty());
+        for (const auto &name : indexFiles)
+            QVERIFY(QFile::remove(directory.filePath(name)));
+        {
+            Library library(nullptr, nullptr, directory.path());
+            library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+            QSignalSpy listed(&library, &LibraryOperations::libraryListed);
+            QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+            QSignalSpy offline(&library, &Library::serverOfflineChanged);
+            QSignalSpy refused(&library, &Library::serverConnectionFailed);
+            QSignalSpy failures(&library, &LibraryOperations::failed);
+            QCOMPARE(library.connectServer(url, email), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, timeout);
+            QCOMPARE(library.sourceKind(), LibrarySource::Kind::Server);
+            QCOMPARE(library.notebooks()->count(), 1);
+            QCOMPARE(library.notes()->count(), 3);
+            QCOMPARE(library.notes()->get(ids.at(1)).toMap().value(u"title"_s).toString(), u"Lighthouse note"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(library.serverOffline(), timeout);
+            QCOMPARE(offline.count(), 1);
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+            QVERIFY(finished.first().at(0).toBool());
+            QCOMPARE(searchHits(library, u"lighthouse"_s), QStringList{ids.at(1)});
+
+            QSignalSpy noteReady(&library, &LibraryOperations::noteReady);
+            library.loadNote(ids.at(1), 5);
+            QTRY_COMPARE_WITH_TIMEOUT(noteReady.count(), 1, timeout);
+            QCOMPARE(noteReady.first().at(1).toMap().value(u"body"_s).toString(), u"Offline lighthouse keeper"_s);
+            const auto attachment = loadedResource(library, resourceId);
+            QCOMPARE(attachment.value(u"state"_s).toString(), u"ready"_s);
+            QFile copy(QUrl(attachment.value(u"source"_s).toString()).toLocalFile());
+            QVERIFY(copy.open(QIODevice::ReadOnly));
+            QCOMPARE(copy.readAll(), QByteArray("Fixture attachment text"));
+            QVERIFY(refused.isEmpty());
+            QVERIFY(failures.isEmpty());
+
+            // The cache is the owner's only, and holds neither the password nor the session.
+            const auto modes = fileModes(cacheRoot);
+            QVERIFY(modes.size() > 5);
+            for (auto mode = modes.cbegin(); mode != modes.cend(); ++mode) {
+                QVERIFY2(S_ISDIR(*mode) || S_ISREG(*mode), qPrintable(mode.key()));
+                QVERIFY2((*mode & 07777) == (S_ISDIR(*mode) ? 0700 : 0600), qPrintable(mode.key()));
+                if (S_ISREG(*mode)) {
+                    QFile file(mode.key());
+                    QVERIFY(file.open(QIODevice::ReadOnly));
+                    const auto content = file.readAll();
+                    QVERIFY2(!content.contains(password.toUtf8()) && !content.contains(token.toUtf8()), qPrintable(mode.key()));
+                }
+            }
+
+            // Once the server is back, a refresh applies what changed while it was gone.
+            QVERIFY(server.editNoteRemotely(ids.at(0), u"Back online"_s, u"Changed while offline"_s));
+            server.setOnline(true);
+            library.refreshServer();
+            QTRY_COMPARE_WITH_TIMEOUT(library.notes()->get(ids.at(0)).toMap().value(u"title"_s).toString(), u"Back online"_s, timeout);
+            QVERIFY(!library.serverOffline());
+            QCOMPARE(offline.count(), 2);
+            QVERIFY(refused.isEmpty());
+        }
+    }
+
+    void opensFromTheCacheThenAppliesTheDelta()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        const auto ids = JoplinServerFixture::noteIds();
+        QTemporaryDir directory;
+        auto keyring = std::make_shared<QHash<QString, QByteArray>>();
+        {
+            Library library(nullptr, nullptr, directory.path());
+            library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+            QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+            QCOMPARE(library.connectServer(url, email, password), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        }
+
+        QVERIFY(server.editNoteRemotely(ids.at(2), u"Edited elsewhere"_s, u"Edited body"_s));
+        Library library(nullptr, nullptr, directory.path());
+        library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+        QSignalSpy listed(&library, &LibraryOperations::libraryListed);
+        // The rows as they are when the library is listed, before any later change arrives.
+        int listedNotes = 0;
+        QString listedTitle;
+        QObject::connect(&library, &LibraryOperations::libraryListed, &library, [&]() {
+            listedNotes = library.notes()->count();
+            listedTitle = library.notes()->get(ids.at(2)).toMap().value(u"title"_s).toString();
+        });
+        const auto requests = server.requestCount();
+        QCOMPARE(library.connectServer(url, email), QString());
+        // The cached rows show first, then the delta from the cached cursor updates them.
+        QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, timeout);
+        QCOMPARE(listedNotes, 3);
+        QCOMPARE(listedTitle, u"Server note 3"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(library.notes()->get(ids.at(2)).toMap().value(u"title"_s).toString(), u"Edited elsewhere"_s, timeout);
+        // info.json, one delta page and the one changed item: no sign-in and no full walk.
+        QTRY_COMPARE_WITH_TIMEOUT(server.requestCount() - requests, 3, timeout);
+        QCOMPARE(server.signInCount(), 1);
+        QVERIFY(!library.serverOffline());
+        QCOMPARE(listed.count(), 1);
+    }
+
+    // Signing out deletes what the account left on this computer: its offline cache and its search
+    // index, also for an account that is not open. The files of another account stay, and so do the
+    // files that a link in the cache points to.
+    void signOutRemovesTheAccountData()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        QTemporaryDir directory;
+        QTemporaryDir outside;
+        const QDir index(directory.path());
+        const QDir cacheRoot(directory.filePath(u"joplin-server"_s));
+        const auto digest = JoplinServerSource::accountDigest(url + u'/', u' ' + email);
+        const auto indexFile = [&index](const QByteArray &accountDigest) {
+            const auto identity = JoplinServerSource::accountIdentity(accountDigest);
+            return index.filePath(u"server-"_s + QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha1).toHex()) + u".sqlite"_s);
+        };
+        const auto folder = cacheRoot.filePath(QString::fromLatin1(digest));
+        const auto gone = [](const QString &path) {
+            const QFileInfo info(path);
+            return !info.exists() && !info.isSymLink();
+        };
+        QVERIFY(QFile(outside.filePath(u"keep.txt"_s)).open(QIODevice::WriteOnly));
+        auto keyring = std::make_shared<QHash<QString, QByteArray>>();
+        {
+            Library library(nullptr, nullptr, directory.path());
+            library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+            QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+            QCOMPARE(library.connectServer(url, email, password), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+            QCOMPARE(library.notes()->count(), 3);
+            QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(QDir(folder).filePath(u"library.cache"_s)), timeout);
+            QVERIFY(QFileInfo::exists(indexFile(digest)));
+
+            // Another account: its cache and index stay. A third account's folder is a link out of
+            // the cache: the link goes, never what it points to.
+            const auto other = JoplinServerSource::accountDigest(url, u"other@faristol.test"_s);
+            const auto third = JoplinServerSource::accountDigest(url, u"third@faristol.test"_s);
+            QVERIFY(QDir().mkpath(cacheRoot.filePath(QString::fromLatin1(other))));
+            QVERIFY(QFile(cacheRoot.filePath(QString::fromLatin1(other) + u"/library.cache"_s)).open(QIODevice::WriteOnly));
+            QVERIFY(QFile(indexFile(other)).open(QIODevice::WriteOnly));
+            QVERIFY(QFile::link(outside.path(), cacheRoot.filePath(QString::fromLatin1(third))));
+            QVERIFY(QFile(indexFile(third)).open(QIODevice::WriteOnly));
+            QVERIFY(QFile::link(outside.path(), QDir(folder).filePath(u"outside"_s)));
+
+            library.signOutServer(url, email);
+            QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
+            QCOMPARE(library.notes()->count(), 0);
+            library.signOutServer(url, u"third@faristol.test"_s);
+            QTRY_VERIFY_WITH_TIMEOUT(gone(folder), timeout);
+            for (const auto &suffix : {u""_s, u"-wal"_s, u"-shm"_s, u"-journal"_s})
+                QTRY_VERIFY_WITH_TIMEOUT(gone(indexFile(digest) + suffix), timeout);
+            QTRY_VERIFY_WITH_TIMEOUT(gone(cacheRoot.filePath(QString::fromLatin1(third))), timeout);
+            QTRY_VERIFY_WITH_TIMEOUT(gone(indexFile(third)), timeout);
+            QVERIFY(QFileInfo::exists(outside.filePath(u"keep.txt"_s)));
+            QVERIFY(QFileInfo::exists(cacheRoot.filePath(QString::fromLatin1(other) + u"/library.cache"_s)));
+            QVERIFY(QFileInfo::exists(indexFile(other)));
+            const auto credentials = storedCredentials(*memoryStore(directory.filePath(u"sign-in"_s), true, keyring), url);
+            QVERIFY(credentials);
+            QCOMPARE(credentials->status, JoplinServerCredentials::Status::NotFound);
+        }
+
+        // A sign-in with a wrong password then finds nothing to show.
+        Library library(nullptr, nullptr, directory.path());
+        library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+        QSignalSpy ready(&library, &LibraryOperations::libraryReady);
+        QSignalSpy refused(&library, &Library::serverConnectionFailed);
+        QCOMPARE(library.connectServer(url, email, u"not-the-password"_s), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(refused.count(), 1, timeout);
+        QCOMPARE(refused.first().at(0).value<Status>(), Status::AuthenticationRequired);
+        QVERIFY(refused.first().at(2).toBool());
+        QCOMPARE(ready.count(), 0);
+        QCOMPARE(library.notes()->count(), 0);
+        QCOMPARE(library.notebooks()->count(), 0);
+        QVERIFY(gone(folder));
+    }
+
+    // A password that the server refuses shows none of the cached library, even for an account that
+    // never signed out. A password that cannot reach the server shows the cache offline, but only
+    // the server confirms the sign-in.
+    void refusedPasswordShowsNoCache()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        QTemporaryDir directory;
+        auto keyring = std::make_shared<QHash<QString, QByteArray>>();
+        {
+            Library library(nullptr, nullptr, directory.path());
+            library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+            QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+            QSignalSpy signedIn(&library, &Library::serverSignedIn);
+            QCOMPARE(library.connectServer(url, email, password), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+            QCOMPARE(signedIn.count(), 1);
+        }
+
+        Library library(nullptr, nullptr, directory.path());
+        library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true, keyring));
+        QSignalSpy ready(&library, &LibraryOperations::libraryReady);
+        QSignalSpy refused(&library, &Library::serverConnectionFailed);
+        QSignalSpy signedIn(&library, &Library::serverSignedIn);
+        QCOMPARE(library.connectServer(url, email, u"not-the-password"_s), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(refused.count(), 1, timeout);
+        QCOMPARE(refused.first().at(0).value<Status>(), Status::AuthenticationRequired);
+        QVERIFY(refused.first().at(2).toBool());
+        QCOMPARE(ready.count(), 0);
+        QCOMPARE(library.notes()->count(), 0);
+        QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
+        QCOMPARE(signedIn.count(), 0);
+
+        server.setOnline(false);
+        QSignalSpy listed(&library, &LibraryOperations::libraryListed);
+        QCOMPARE(library.connectServer(url, email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, timeout);
+        QCOMPARE(library.notes()->count(), 3);
+        QTRY_VERIFY_WITH_TIMEOUT(library.serverOffline(), timeout);
+        QCOMPARE(refused.count(), 1);
+        QCOMPARE(signedIn.count(), 0);
+
+        // Once the server is back, a refresh signs in with the password that never reached it.
+        server.setOnline(true);
+        const auto signIns = server.signInCount();
+        library.refreshServer();
+        QTRY_COMPARE_WITH_TIMEOUT(signedIn.count(), 1, timeout);
+        QVERIFY(!library.serverOffline());
+        QCOMPARE(server.signInCount(), signIns + 1);
+        QCOMPARE(refused.count(), 1);
     }
 
     void refusesEncryptedItems()

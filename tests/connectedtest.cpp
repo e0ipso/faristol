@@ -1948,6 +1948,7 @@ public:
             qFatal("Could not start the fake Joplin Server");
         service = std::make_unique<Api>();
         library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
+        useDisposableServerCredentials();
     }
 
     ~ConnectedSetup() override
@@ -2007,6 +2008,7 @@ public:
         library.reset();
         const auto removed = !removeTemporaryFiles || (QDir(directory).removeRecursively() && !QFileInfo::exists(directory));
         library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
+        useDisposableServerCredentials();
         engine->rootContext()->setContextProperty(u"library"_s, library.get());
         engine->rootContext()->setContextProperty(u"aboutInfo"_s, &aboutInfo);
         return removed;
@@ -2080,6 +2082,14 @@ private:
     QString scratchpadDirectory() const
     {
         return indexDir.filePath(u"scratchpad"_s);
+    }
+
+    // Joplin Server sign-ins go to owner-only files in the disposable folder, never to the OS
+    // keyring or the user's data folder. With no keyring the store keeps no password, as the
+    // fallback store does, so an expired session asks for the password again.
+    void useDisposableServerCredentials()
+    {
+        library->setServerCredentials(std::make_unique<JoplinServerCredentials>(indexDir.filePath(u"joplin-server"_s), nullptr));
     }
 
     QQmlEngine *engine = nullptr;

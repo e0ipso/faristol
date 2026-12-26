@@ -42,6 +42,10 @@ constexpr int transferTimeout = 30000;
 constexpr int deletedType = 3;
 // Encrypted data that Faristol cannot read. It never reaches QML.
 const auto cipherText = u"encryption_cipher_text"_s;
+// During a walk, the cache gets the whole library at most this often, and at the end of the walk.
+// A first walk of a large library takes minutes, and each write holds every row, so a short
+// interval writes the same rows many times; a walk that stops goes on from the last write.
+constexpr qint64 snapshotInterval = 30000;
 
 // The only delta names that are notebooks and notes. locks/, temp/, .resource/ and info.json are not.
 const QRegularExpression &deltaItemName()
@@ -59,6 +63,17 @@ QString contentPath(const QString &name)
 bool flag(const QVariantMap &item, const QString &key)
 {
     return item.value(key).toLongLong() != 0;
+}
+
+// The search index stamp of a note version.
+QString bodyStamp(qint64 updatedTime)
+{
+    return u"server:"_s + QString::number(updatedTime);
+}
+
+qint64 stampTime(const QVariantMap &entry)
+{
+    return entry.value(u"stamp"_s).toString().mid(7).toLongLong();
 }
 }
 
@@ -92,6 +107,8 @@ struct JoplinServerSource::Problem {
     int httpStatus = 0;
     // The `code` of a JSON error answer, such as "resyncRequired".
     QString code{};
+    // No answer came, other than a certificate failure, or the server failed with 5xx.
+    bool unreachable = false;
 };
 
 struct JoplinServerSource::Walk {
@@ -119,6 +136,8 @@ struct JoplinServerSource::Page {
     QStringList downloads;
     int running = 0;
     QHash<QString, Item> items;
+    // The raw note items for the cache, by ID.
+    QHash<QString, QByteArray> raw;
     // Downloaded IDs that the server no longer has, and the ones that are not valid items.
     QSet<QString> missing;
     QSet<QString> invalid;
@@ -141,6 +160,42 @@ void JoplinServerSource::setCredentialStore(JoplinServerCredentials *credentials
     store = credentials;
 }
 
+void JoplinServerSource::setCacheDirectory(const QString &directory)
+{
+    cache.setRoot(directory);
+}
+
+QString JoplinServerSource::cacheDirectory() const
+{
+    return cache.directory();
+}
+
+void JoplinServerSource::removeCachedAccount(const QByteArray &digest)
+{
+    if (!digest.isEmpty() && digest == accountDigest())
+        close();
+    cache.removeAccount(digest);
+}
+
+bool JoplinServerSource::offline() const
+{
+    return isOffline;
+}
+
+void JoplinServerSource::setOffline(bool value)
+{
+    if (std::exchange(isOffline, value) != value)
+        Q_EMIT offlineChanged();
+}
+
+bool JoplinServerSource::goOffline(const Problem &problem)
+{
+    if (!listed || !cache.enabled() || !problem.unreachable)
+        return false;
+    setOffline(true);
+    return true;
+}
+
 QString JoplinServerSource::accountProblem(const QString &serverUrl, const QString &email)
 {
     if (const auto problem = joplinServerUrlProblem(serverUrl); !problem.isEmpty())
@@ -153,27 +208,79 @@ QString JoplinServerSource::open(const QString &serverUrl, const QString &email,
     if (const auto problem = accountProblem(serverUrl, email); !problem.isEmpty())
         return problem;
     close();
-    account = {normalizedJoplinServerUrl(serverUrl), email.trimmed(), {}, {}};
-    if (!password.isEmpty()) {
-        // The password stays in memory only until the store says where it keeps it.
-        account.password = password;
+    // The password stays in memory only until the store says where it keeps it.
+    account = {normalizedJoplinServerUrl(serverUrl), email.trimmed(), {}, password};
+    cache.setAccount(accountDigest());
+    // With the kept session, the cached library shows before any request, and the walk then goes
+    // on from its cursor. A password goes to the server first, so a refused one shows nothing.
+    if (password.isEmpty()) {
+        showCache([this]() {
+            connectAccount();
+        });
+    } else {
+        connectAccount();
+    }
+    return {};
+}
+
+void JoplinServerSource::showCache(std::function<void()> then)
+{
+    if (!cache.enabled() || started) {
+        then();
+        return;
+    }
+    cache.readLibrary(
+        [canWrite = writable()](const JoplinServerCache::Library &library, QVariantList &folderRows, QVariantList &noteRows) {
+            folderRows = shownFolders(library.folders);
+            noteRows = shownNotes(library.notes, canWrite && !library.encrypted);
+        },
+        [this, expected = generation, then = std::move(then)](std::optional<JoplinServerCache::Library> library,
+                                                              QVariantList folderRows,
+                                                              QVariantList noteRows) {
+            if (expected != generation)
+                return;
+            if (library)
+                showCachedLibrary(std::move(*library), std::move(folderRows), std::move(noteRows));
+            if (expected == generation)
+                then();
+        });
+}
+
+void JoplinServerSource::connectAccount()
+{
+    connecting = true;
+    if (!account.password.isEmpty()) {
         signIn(
-            password,
+            account.password,
             [this]() {
                 saveSession();
-                loadInfo();
+                // The server accepted the password, so the cached library may show.
+                showCache([this]() {
+                    loadInfo();
+                });
             },
             [this](const Problem &problem) {
-                account.password.clear();
-                failLoad(problem);
+                const auto fail = [this, problem]() {
+                    // A password that never reached the server stays for the next try while the
+                    // cached library is open.
+                    if (!listed || !cache.enabled() || !problem.unreachable)
+                        account.password.clear();
+                    failLoad(problem);
+                };
+                // A server that cannot be reached did not refuse the password: the cached library
+                // shows offline. A refused password shows nothing.
+                if (problem.unreachable)
+                    showCache(fail);
+                else
+                    fail();
             });
-        return {};
+        return;
     }
     if (!store) {
         later([this]() {
             failLoad(passwordProblem());
         });
-        return {};
+        return;
     }
     QPointer<JoplinServerSource> self(this);
     store->load(account.serverUrl, account.email, [self, expected = generation](const CredentialResult &result) {
@@ -187,7 +294,72 @@ QString JoplinServerSource::open(const QString &serverUrl, const QString &email,
         self->account.password = result.credentials.password;
         self->loadInfo();
     });
-    return {};
+}
+
+void JoplinServerSource::showCachedLibrary(JoplinServerCache::Library library, QVariantList folderRows, QVariantList noteRows)
+{
+    cursor = savedCursor = library.cursor;
+    encrypted = library.encrypted;
+    folders = std::move(library.folders);
+    notes = std::move(library.notes);
+    otherItems = std::move(library.otherItems);
+    started = true;
+    const auto expected = generation;
+    Q_EMIT libraryStarted(folderRows, noteRows);
+    if (expected != generation)
+        return;
+    listed = true;
+    Q_EMIT libraryListed();
+    if (expected == generation)
+        loadCachedBodies();
+}
+
+void JoplinServerSource::loadCachedBodies()
+{
+    // Only notes with a readable body go to the index, as LibraryOperations::openIndex keeps them.
+    QList<JoplinServerCache::BodyRequest> wanted;
+    wanted.reserve(notes.size());
+    for (auto note = notes.cbegin(); note != notes.cend(); ++note) {
+        if (listedJoplinNote(*note) && !flag(*note, u"encryption_applied"_s) && !flag(*note, u"is_locked"_s))
+            wanted.append({note.key(), bodyStamp(note->value(u"updated_time"_s).toLongLong())});
+    }
+    searchIncomplete = false;
+    cache.readBodies(
+        std::move(wanted),
+        indexedStamps,
+        [canWrite = writable() && !encrypted](const Item &item) {
+            return bodyEntry(joplinNoteForReader(item.fields, canWrite));
+        },
+        [this, expected = generation](QVariantMap entries, const QStringList &missing, bool finished) {
+            if (expected != generation)
+                return;
+            // A walk may have given a newer version, or removed the note, since the read began.
+            entries.removeIf([this](const QVariantMap::iterator &entry) {
+                const auto note = notes.constFind(entry.key());
+                return note == notes.cend() || stampTime(entry->toMap()) < note->value(u"updated_time"_s).toLongLong();
+            });
+            searchIncomplete = searchIncomplete || !missing.isEmpty();
+            if (!entries.isEmpty())
+                Q_EMIT searchBodiesReady(entries);
+            if (finished && expected == generation)
+                Q_EMIT searchLoadFinished(!searchIncomplete);
+        });
+}
+
+void JoplinServerSource::saveToCache(JoplinServerCache::Batch batch, bool final)
+{
+    if (!cache.enabled())
+        return;
+    const bool changed = unsaved || cursor != savedCursor;
+    if (changed && (final || !lastSnapshot.isValid() || lastSnapshot.hasExpired(snapshotInterval))) {
+        // The containers share their data with the copy until the next change here.
+        batch.library = JoplinServerCache::Library{cursor, encrypted, folders, notes, otherItems};
+        savedCursor = cursor;
+        unsaved = false;
+        lastSnapshot.start();
+    }
+    if (!batch.items.isEmpty() || !batch.removed.isEmpty() || batch.library)
+        cache.write(std::move(batch));
 }
 
 void JoplinServerSource::close()
@@ -204,14 +376,24 @@ void JoplinServerSource::close()
     reported = false;
     encrypted = false;
     started = false;
+    listed = false;
+    linked = false;
+    connecting = false;
+    searchIncomplete = false;
     cursor.clear();
+    savedCursor.clear();
+    unsaved = false;
+    lastSnapshot.invalidate();
     refreshAgain = false;
     folders.clear();
     notes.clear();
     otherItems.clear();
     bodies.clear();
+    // Jobs that run keep the folder of this account; their answers are dropped.
+    cache.setAccount({});
     if (loading)
         Q_EMIT loadProgress(false, 0, 0);
+    setOffline(false);
 }
 
 void JoplinServerSource::refresh()
@@ -220,6 +402,12 @@ void JoplinServerSource::refresh()
         return;
     if (walking) {
         refreshAgain = true;
+        return;
+    }
+    // A library that opened from the cache without the server signs in and checks info.json first.
+    if (!linked) {
+        if (!connecting)
+            connectAccount();
         return;
     }
     startWalk(false, cursor.isEmpty());
@@ -291,7 +479,9 @@ void JoplinServerSource::call(Request request, ReplyDone done, ProblemDone faile
         }
         if (reply.error == QNetworkReply::NoError && reply.status / 100 == 2 && !reply.tooLarge) {
             reported = false;
-            done(reply);
+            setOffline(false);
+            if (expected == generation)
+                done(reply);
             return;
         }
         failed(problemFor(reply));
@@ -399,6 +589,7 @@ JoplinServerSource::Problem JoplinServerSource::problemFor(const Reply &reply) c
     Problem problem;
     problem.httpStatus = reply.status;
     problem.code = QJsonDocument::fromJson(reply.body).object().value(u"code"_s).toString();
+    problem.unreachable = !reply.tooLarge && (reply.status / 100 == 5 || (reply.status == 0 && reply.error != QNetworkReply::SslHandshakeFailedError));
     if (reply.tooLarge) {
         problem.status = WriteStatus::PayloadTooLarge;
         problem.reason = tr("The Joplin Server sent more data than Faristol reads for one item.");
@@ -449,6 +640,10 @@ void JoplinServerSource::connectionProblem(const Problem &problem)
 
 void JoplinServerSource::failLoad(const Problem &problem)
 {
+    connecting = false;
+    // A library listed from the cache stays open while the server cannot be reached.
+    if (goOffline(problem))
+        return;
     const auto expected = generation;
     connectionProblem(problem);
     if (expected == generation)
@@ -494,17 +689,29 @@ void JoplinServerSource::loadInfo()
                 return;
             }
             encrypted = info.encrypted;
-            startWalk(true, true);
+            linkedWalk();
         },
         [this](const Problem &problem) {
             // A new account has no info.json until a Joplin client syncs to it. Faristol can read
             // such an account (docs/research/joplin-server-sync.md, "info.json, encryption and shares").
             if (problem.httpStatus == 404) {
-                startWalk(true, true);
+                linkedWalk();
                 return;
             }
             failLoad(problem);
         });
+}
+
+void JoplinServerSource::linkedWalk()
+{
+    linked = true;
+    connecting = false;
+    const auto expected = generation;
+    Q_EMIT signedIn();
+    if (expected != generation)
+        return;
+    // A library from the cache walks on from the cached cursor; a new one walks from the start.
+    startWalk(!started, !started || cursor.isEmpty());
 }
 
 void JoplinServerSource::startWalk(bool initial, bool fromStart)
@@ -592,10 +799,12 @@ void JoplinServerSource::downloadItems(const std::shared_ptr<Walk> &walk, const 
         ++page->running;
         fetchItem(
             id,
-            [this, walk, page, id](std::optional<Item> item, bool found) {
+            [this, walk, page, id](std::optional<Item> item, bool found, const QByteArray &content) {
                 if (walking != walk)
                     return;
                 --page->running;
+                if (item && item->type == noteType && cache.enabled())
+                    page->raw.insert(id, content);
                 if (item)
                     page->items.insert(id, std::move(*item));
                 else
@@ -620,7 +829,7 @@ void JoplinServerSource::forgetItem(const QString &id, QStringList &removed)
         removed.append(id);
 }
 
-void JoplinServerSource::applyItem(const QString &id, const Item &item, QVariantList &folderRows, QVariantList &noteRows, QStringList &removed)
+void JoplinServerSource::applyItem(const QString &id, const Item &item, bool keepBody, QVariantList &folderRows, QVariantList &noteRows, QStringList &removed)
 {
     if (item.type == folderType) {
         notes.remove(id);
@@ -642,13 +851,10 @@ void JoplinServerSource::applyItem(const QString &id, const Item &item, QVariant
         otherItems.remove(id);
         auto row = forReader(item.fields);
         // The body goes to the search index once; the library keeps the metadata only (JOPL-0208).
-        if (row.contains(u"body"_s) && !flag(row, u"deleted_time"_s)) {
-            auto entry = searchBodyEntry(row);
-            entry.insert(u"stamp"_s, QString(u"server:"_s + QString::number(row.value(u"updated_time"_s).toLongLong())));
+        if (const auto entry = keepBody ? bodyEntry(row) : QVariantMap(); !entry.isEmpty())
             bodies.insert(id, entry);
-        } else {
+        else
             bodies.remove(id);
-        }
         auto metadata = item.fields;
         metadata.remove(u"body"_s);
         metadata.remove(cipherText);
@@ -672,11 +878,16 @@ void JoplinServerSource::applyPage(const std::shared_ptr<Walk> &walk, const std:
     QVariantList folderRows;
     QVariantList noteRows;
     QStringList removed;
+    // With a cache, the first walk holds no bodies: the cache gives them to the search index once
+    // the library is listed.
+    const bool keepBodies = !walk->initial || !cache.enabled();
+    JoplinServerCache::Batch batch;
     for (const auto &id : std::as_const(page->order)) {
         if (page->deleted.value(id) || page->missing.contains(id)) {
             // A download that finds no item comes after a delete that the next delta lists.
             walk->seen.remove(id);
             forgetItem(id, removed);
+            batch.removed.append(id);
             continue;
         }
         walk->seen.insert(id);
@@ -685,8 +896,15 @@ void JoplinServerSource::applyPage(const std::shared_ptr<Walk> &walk, const std:
             ++walk->skipped;
             continue;
         }
-        if (const auto item = page->items.constFind(id); item != page->items.cend())
-            applyItem(id, *item, folderRows, noteRows, removed);
+        const auto item = page->items.constFind(id);
+        if (item == page->items.cend())
+            continue;
+        applyItem(id, *item, keepBodies, folderRows, noteRows, removed);
+        if (item->type == noteType)
+            batch.items.insert(id, page->raw.value(id));
+        else if (item->type != folderType)
+            // A changed resource may have a new file; the cached one goes.
+            batch.removed.append(id);
     }
     walk->loaded += int(page->items.size());
     walk->cursor = page->next;
@@ -694,6 +912,9 @@ void JoplinServerSource::applyPage(const std::shared_ptr<Walk> &walk, const std:
     // not see keeps it at the end, once those rows have left.
     if (!walk->removesUnseen)
         cursor = page->next;
+    unsaved = unsaved || !page->order.isEmpty();
+    // The cache gets the page before any receiver can open another account.
+    saveToCache(std::move(batch), false);
 
     if (walk->initial && !started) {
         started = true;
@@ -727,6 +948,8 @@ void JoplinServerSource::finishWalk(const std::shared_ptr<Walk> &walk)
     }
     cursor = walk->cursor;
     walking.reset();
+    unsaved = unsaved || !gone.isEmpty();
+    saveToCache({{}, gone, std::nullopt}, true);
     const auto expected = generation;
     if (!gone.isEmpty())
         Q_EMIT libraryChanged({}, {}, gone);
@@ -734,13 +957,19 @@ void JoplinServerSource::finishWalk(const std::shared_ptr<Walk> &walk)
         return;
     if (walk->initial) {
         Q_EMIT loadProgress(false, 0, 0);
-        if (expected == generation)
+        if (expected == generation) {
+            listed = true;
             Q_EMIT libraryListed();
+        }
         // The search index opens when the library is listed, so the bodies follow.
-        if (expected == generation && !bodies.isEmpty())
-            Q_EMIT searchBodiesReady(std::exchange(bodies, {}));
-        if (expected == generation)
-            Q_EMIT searchLoadFinished(true);
+        if (expected == generation && cache.enabled()) {
+            loadCachedBodies();
+        } else {
+            if (expected == generation && !bodies.isEmpty())
+                Q_EMIT searchBodiesReady(std::exchange(bodies, {}));
+            if (expected == generation)
+                Q_EMIT searchLoadFinished(true);
+        }
     } else if (!bodies.isEmpty()) {
         Q_EMIT searchBodiesReady(std::exchange(bodies, {}));
     }
@@ -758,6 +987,8 @@ void JoplinServerSource::walkFailed(const std::shared_ptr<Walk> &walk, const Pro
 {
     walking.reset();
     refreshAgain = false;
+    // The rows of the pages applied so far stay in the cache, and the next walk goes on after them.
+    saveToCache({}, true);
     const auto expected = generation;
     if (walk->initial) {
         // The library was never listed, so the search index never takes these bodies.
@@ -778,13 +1009,13 @@ void JoplinServerSource::fetchItem(const QString &id, ItemDone done, ProblemDone
     call(
         request,
         [id, done](const Reply &reply) {
-            done(parseItem(reply.body, id), true);
+            done(parseItem(reply.body, id), true, reply.body);
         },
         [done, failed](const Problem &problem) {
             if (problem.httpStatus == 404)
-                done(std::nullopt, false);
+                done(std::nullopt, false, {});
             else if (problem.status == WriteStatus::PayloadTooLarge)
-                done(std::nullopt, true);
+                done(std::nullopt, true, {});
             else
                 failed(problem);
         });
@@ -800,27 +1031,60 @@ void JoplinServerSource::later(std::function<void()> call)
 
 void JoplinServerSource::readNote(const QString &id, std::function<void(QVariantMap)> loaded, std::function<void(QString)> failed)
 {
-    const auto missing = tr("Joplin Server has no note with this ID. It may have been deleted.");
     if (account.serverUrl.isEmpty() || !itemId().match(id).hasMatch()) {
-        QTimer::singleShot(0, this, [failed, missing]() {
+        QTimer::singleShot(0, this, [failed, missing = tr("Joplin Server has no note with this ID. It may have been deleted.")]() {
             failed(missing);
         });
         return;
     }
+    // Offline, the cache answers first; a note that it does not have is asked from the server.
+    if (isOffline && cache.enabled()) {
+        readCachedNote(id, loaded, [this, id, loaded, failed]() {
+            fetchNote(id, loaded, failed, false);
+        });
+        return;
+    }
+    fetchNote(id, loaded, failed, true);
+}
+
+void JoplinServerSource::fetchNote(const QString &id, std::function<void(QVariantMap)> loaded, std::function<void(QString)> failed, bool fromCache)
+{
     fetchItem(
         id,
-        [this, loaded, failed, missing](std::optional<Item> item, bool found) {
-            if (!found || (item && item->type != noteType))
-                failed(missing);
-            else if (!item)
+        [this, id, loaded, failed](std::optional<Item> item, bool found, const QByteArray &content) {
+            if (!found || (item && item->type != noteType)) {
+                failed(tr("Joplin Server has no note with this ID. It may have been deleted."));
+            } else if (!item) {
                 failed(tr("Faristol cannot read this note on the Joplin Server. It is not a valid Joplin item."));
-            else
+            } else {
+                // The cache keeps what the reader read, for the next time the server is gone.
+                cache.write({{{id, content}}, {}, std::nullopt});
                 loaded(forReader(item->fields));
+            }
         },
-        [this, failed](const Problem &problem) {
-            connectionProblem(problem);
-            failed(problem.reason);
+        [this, id, loaded, failed, fromCache](const Problem &problem) {
+            if (!goOffline(problem))
+                connectionProblem(problem);
+            if (!fromCache || !problem.unreachable || !cache.enabled()) {
+                failed(problem.reason);
+                return;
+            }
+            readCachedNote(id, loaded, [failed, reason = problem.reason]() {
+                failed(reason);
+            });
         });
+}
+
+void JoplinServerSource::readCachedNote(const QString &id, std::function<void(QVariantMap)> loaded, std::function<void()> missing)
+{
+    cache.readItem(id, [this, expected = generation, loaded, missing](std::optional<Item> item) {
+        if (expected != generation)
+            return;
+        if (item && item->type == noteType)
+            loaded(forReader(item->fields));
+        else
+            missing();
+    });
 }
 
 void JoplinServerSource::loadNote(QString id, int requestId)
@@ -861,8 +1125,12 @@ void JoplinServerSource::loadNotebook(QString id, int requestId)
 
 void JoplinServerSource::retrySearchLoad()
 {
-    // A walk gives every body it downloads to the index, so nothing waits for a retry.
-    Q_EMIT searchLoadFinished(true);
+    // A cached library reads the bodies that the index does not hold again. Without a cache, a
+    // walk gives every body it downloads to the index, so nothing waits for a retry.
+    if (listed && cache.enabled())
+        loadCachedBodies();
+    else
+        Q_EMIT searchLoadFinished(true);
 }
 
 void JoplinServerSource::saveNote(QString folder, QVariantMap original, QVariantMap edits)
@@ -894,12 +1162,28 @@ LibrarySource::Capabilities JoplinServerSource::capabilities() const
     return {.saveNotes = writes, .createNotebooks = writes, .trashNotebooks = writes, .openInJoplin = true};
 }
 
+QByteArray JoplinServerSource::accountDigest(const QString &serverUrl, const QString &email)
+{
+    const auto url = normalizedJoplinServerUrl(serverUrl);
+    if (url.isEmpty())
+        return {};
+    // A digest, so the API journal and the cache folder name hold no email.
+    return QCryptographicHash::hash((url + u'\n' + email.trimmed()).toUtf8(), QCryptographicHash::Sha256).toHex();
+}
+
+QByteArray JoplinServerSource::accountDigest() const
+{
+    return account.serverUrl.isEmpty() ? QByteArray() : accountDigest(account.serverUrl, account.email);
+}
+
+QByteArray JoplinServerSource::accountIdentity(const QByteArray &digest)
+{
+    return digest.isEmpty() ? QByteArray() : "joplin-server:" + digest;
+}
+
 QByteArray JoplinServerSource::mutationIdentity() const
 {
-    if (account.serverUrl.isEmpty())
-        return {};
-    // A digest, so the API journal that keeps the identity holds no email.
-    return "joplin-server:" + QCryptographicHash::hash((account.serverUrl + u'\n' + account.email).toUtf8(), QCryptographicHash::Sha256).toHex();
+    return accountIdentity(accountDigest());
 }
 
 void JoplinServerSource::discardCreateDraft()
@@ -928,36 +1212,80 @@ QVariantMap JoplinServerSource::forReader(QVariantMap note) const
 
 void JoplinServerSource::loadResource(QString id)
 {
-    const auto fail = [this, id](const QString &title, const QString &reason) {
-        Q_EMIT resourceFailed(id, title, reason);
-    };
-    const auto missing = tr("Joplin Server has no attachment with this ID.");
     if (account.serverUrl.isEmpty() || !validResourceId(id)) {
-        QTimer::singleShot(0, this, [fail, missing]() {
-            fail({}, missing);
+        QTimer::singleShot(0, this, [this, id]() {
+            Q_EMIT resourceFailed(id, {}, tr("Joplin Server has no attachment with this ID."));
         });
         return;
     }
+    // Offline, the cache answers first; a resource that it does not have is asked from the server.
+    if (isOffline && cache.enabled()) {
+        readCachedResource(id, [this, id]() {
+            fetchResource(id, false);
+        });
+        return;
+    }
+    fetchResource(id, true);
+}
+
+void JoplinServerSource::fetchResource(const QString &id, bool fromCache)
+{
+    const auto fail = [this, id](const QString &title, const QString &reason) {
+        Q_EMIT resourceFailed(id, title, reason);
+    };
     fetchItem(
         id,
-        [this, id, fail, missing](std::optional<Item> item, bool) {
+        [this, id, fail, fromCache](std::optional<Item> item, bool, const QByteArray &content) {
             if (!item || item->type != resourceType) {
-                fail({}, missing);
+                fail({}, tr("Joplin Server has no attachment with this ID."));
                 return;
             }
             if (flag(item->fields, u"encryption_applied"_s) || flag(item->fields, u"encryption_blob_encrypted"_s)) {
                 fail(resourceEntry(id, item->fields, {}).value(u"title"_s).toString(), tr("This attachment is encrypted."));
                 return;
             }
-            readBlob(id, item->fields);
+            readBlob(id, item->fields, content, fromCache);
         },
-        [this, fail](const Problem &problem) {
-            connectionProblem(problem);
+        [this, id, fail, fromCache](const Problem &problem) {
+            if (fromCache && problem.unreachable && cache.enabled()) {
+                resourceUnreachable(id, problem);
+                return;
+            }
+            if (!goOffline(problem))
+                connectionProblem(problem);
             fail({}, problem.reason);
         });
 }
 
-void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields)
+void JoplinServerSource::resourceUnreachable(const QString &id, const Problem &problem)
+{
+    if (!goOffline(problem))
+        connectionProblem(problem);
+    readCachedResource(id, [this, id, reason = problem.reason]() {
+        Q_EMIT resourceFailed(id, {}, reason);
+    });
+}
+
+void JoplinServerSource::readCachedResource(const QString &id, std::function<void()> missing)
+{
+    cache.readResource(id, [this, id, missing, expected = generation](const JoplinServerCache::Resource &resource) {
+        if (expected != generation)
+            return;
+        if (!resource.item || resource.item->type != resourceType || (resource.data.isEmpty() && resource.file.isEmpty())) {
+            missing();
+            return;
+        }
+        // The cache keeps only files that were not encrypted when the reader loaded them, and Library
+        // copies a cached file without removing it.
+        const auto &fields = resource.item->fields;
+        if (resource.file.isEmpty())
+            Q_EMIT resourceLoaded(id, resourceEntry(id, fields, resource.data));
+        else
+            Q_EMIT resourceLoaded(id, resourceFileEntry(id, fields, resource.file, false));
+    });
+}
+
+void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields, const QByteArray &item, bool fromCache)
 {
     const auto title = resourceEntry(id, fields, {}).value(u"title"_s).toString();
     const auto fail = [this, id, title](const QString &reason) {
@@ -996,7 +1324,7 @@ void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields)
     }
     call(
         request,
-        [this, id, fields, fail, download, head, writeFailed](const Reply &reply) {
+        [this, id, fields, item, fail, download, head, writeFailed](const Reply &reply) {
             if (head->size() < 5)
                 head->append(reply.body.left(5 - head->size()));
             if (head->startsWith("JED01")) {
@@ -1004,6 +1332,7 @@ void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields)
                 return;
             }
             if (!download) {
+                cache.storeResource(id, item, reply.body);
                 Q_EMIT resourceLoaded(id, resourceEntry(id, fields, reply.body));
                 return;
             }
@@ -1012,19 +1341,34 @@ void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields)
                 return;
             }
             download->close();
-            // Library takes the file over and removes it after the copy.
-            download->setAutoRemove(false);
-            Q_EMIT resourceLoaded(id, resourceFileEntry(id, fields, download->fileName(), true));
+            const auto loaded = [this, id, fields, download]() {
+                // Library takes the file over and removes it after the copy.
+                download->setAutoRemove(false);
+                Q_EMIT resourceLoaded(id, resourceFileEntry(id, fields, download->fileName(), true));
+            };
+            if (!cache.enabled()) {
+                loaded();
+                return;
+            }
+            // The cache copies the file before Library takes it over. When the account changes
+            // first, the temporary file goes with the last copy of `loaded`.
+            cache.storeResourceFile(id, item, download->fileName(), [this, loaded, expected = generation]() {
+                if (expected == generation)
+                    loaded();
+            });
         },
-        [this, fail, writeFailed](const Problem &problem) {
+        [this, id, fail, writeFailed, fromCache](const Problem &problem) {
             if (*writeFailed)
                 fail(tr("Faristol cannot make a copy of this attachment to show it."));
             else if (problem.status == WriteStatus::PayloadTooLarge)
                 fail(tr("This attachment is too large to show."));
             else if (problem.httpStatus == 404)
                 fail(tr("The Joplin Server does not have this attachment’s file yet."));
+            else if (fromCache && problem.unreachable && cache.enabled())
+                resourceUnreachable(id, problem);
             else {
-                connectionProblem(problem);
+                if (!goOffline(problem))
+                    connectionProblem(problem);
                 fail(problem.reason);
             }
         });
@@ -1044,24 +1388,43 @@ void JoplinServerSource::deleteUnlinkedResource(QString id, QString)
     });
 }
 
-void JoplinServerSource::listFolders(RowsReady ready, Failure)
+QVariantList JoplinServerSource::shownFolders(const QHash<QString, QVariantMap> &folders)
 {
     QVariantList rows;
-    for (const auto &folder : std::as_const(folders)) {
+    for (const auto &folder : folders) {
         if (!flag(folder, u"deleted_time"_s))
             rows.append(folder);
     }
-    ready(rows);
+    return rows;
+}
+
+QVariantList JoplinServerSource::shownNotes(const QHash<QString, QVariantMap> &notes, bool canWrite)
+{
+    QVariantList rows;
+    for (const auto &note : notes) {
+        if (listedJoplinNote(note))
+            rows.append(joplinNoteForReader(note, canWrite));
+    }
+    return rows;
+}
+
+QVariantMap JoplinServerSource::bodyEntry(const QVariantMap &row)
+{
+    if (!row.contains(u"body"_s) || flag(row, u"deleted_time"_s))
+        return {};
+    auto entry = searchBodyEntry(row);
+    entry.insert(u"stamp"_s, bodyStamp(row.value(u"updated_time"_s).toLongLong()));
+    return entry;
+}
+
+void JoplinServerSource::listFolders(RowsReady ready, Failure)
+{
+    ready(shownFolders(folders));
 }
 
 void JoplinServerSource::listNotes(RowsReady ready, Failure)
 {
-    QVariantList rows;
-    for (const auto &note : std::as_const(notes)) {
-        if (listedJoplinNote(note))
-            rows.append(forReader(note));
-    }
-    ready(rows);
+    ready(shownNotes(notes, writable() && !encrypted));
 }
 
 void JoplinServerSource::searchBodies(QVariantList rows)

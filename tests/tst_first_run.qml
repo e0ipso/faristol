@@ -171,6 +171,10 @@ TestCase {
         const connect = control("connectServiceAction")
         compare(connect.text, "Connect to Joplin service")
         compare(connect.icon.name, "network-server")
+        const server = control("connectServerAction")
+        compare(server.text, "Sign in to Joplin Server…")
+        compare(server.icon.name, "network-workgroup")
+        compare(control("connectServerHelp").text, server.Accessible.description)
     }
 
     function test_helpTextNamesTheFileSystemSetting() {
@@ -195,9 +199,12 @@ TestCase {
         keyClick(Qt.Key_Tab)
         tryCompare(control("connectServiceAction"), "activeFocus", true)
         keyClick(Qt.Key_Tab)
+        tryCompare(control("connectServerAction"), "activeFocus", true)
+        keyClick(Qt.Key_Tab)
         tryCompare(control("firstRunScratchpad"), "activeFocus", true)
         keyClick(Qt.Key_Tab)
         tryCompare(control("firstRunHelp"), "activeFocus", true)
+        keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Space)
@@ -278,12 +285,12 @@ TestCase {
     function test_actionsStackWhenTheyDoNotFit() {
         openFirstRunWindow()
         verify(control("chooseSyncFolder").highlighted, "Choose sync folder is the primary action")
-        for (const name of ["startNewLibrary", "connectServiceAction", "firstRunScratchpad"])
+        for (const name of ["startNewLibrary", "connectServiceAction", "connectServerAction", "firstRunScratchpad"])
             verify(!control(name).highlighted, name + " is a secondary action")
         compare(control("startNewLibraryHelp").text, control("startNewLibrary").Accessible.description,
                 "The empty-folder rule shows as text")
         win.width = win.minimumWidth
-        const names = ["startNewLibrary", "connectServiceAction", "firstRunScratchpad"]
+        const names = ["startNewLibrary", "connectServiceAction", "connectServerAction", "firstRunScratchpad"]
         const actions = control(names[0]).parent
         // A longer label, as a translation could have.
         control("startNewLibrary").text = "Start a new library in an empty folder on this computer, with a much longer label…"

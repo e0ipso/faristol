@@ -44,6 +44,13 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+// The search index name of a Joplin Server account. One index for each account; the identity names
+// no URL or email.
+QString serverIndexName(const QByteArray &identity)
+{
+    return u"server-"_s + QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha1).toHex());
+}
+
 const auto attachmentDirectoryPrefix = u"faristol-attachments-"_s;
 
 QString coverStorage(const QString &directory)
@@ -231,8 +238,11 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     connect(&server, &JoplinServerSource::connectionFailed, this, [this](LibrarySource::WriteStatus status, const QString &reason) {
         Q_EMIT serverConnectionFailed(status, reason, server.passwordRequired());
     });
+    connect(&server, &JoplinServerSource::offlineChanged, this, &Library::serverOfflineChanged);
+    connect(&server, &JoplinServerSource::signedIn, this, &Library::serverSignedIn);
     const auto cacheRoot = indexDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : indexDirectory;
     folder.setCacheDirectory(cacheRoot.isEmpty() ? QString() : cacheRoot + u"/library"_s);
+    server.setCacheDirectory(cacheRoot.isEmpty() ? QString() : cacheRoot + u"/joplin-server"_s);
     previewLineRows.setNoteHeading(false);
 }
 
@@ -480,8 +490,7 @@ QString Library::indexName(const LibrarySource *source) const
         return u"folder-"_s + QString::fromLatin1(QCryptographicHash::hash((path.isEmpty() ? syncFolder : path).toUtf8(), QCryptographicHash::Sha1).toHex());
     }
     case LibrarySource::Kind::Server:
-        // One index for each server account; the identity names no URL or email.
-        return u"server-"_s + QString::fromLatin1(QCryptographicHash::hash(source->mutationIdentity(), QCryptographicHash::Sha1).toHex());
+        return serverIndexName(source->mutationIdentity());
     case LibrarySource::Kind::Fixture:
         return u"fixture"_s;
     case LibrarySource::Kind::None:
@@ -949,6 +958,11 @@ bool Library::syncFolderReadOnly() const
     return !syncFolder.isEmpty() && syncFolderEncrypted;
 }
 
+bool Library::serverOffline() const
+{
+    return server.offline();
+}
+
 LibrarySource::Kind Library::sourceKind() const
 {
     const auto *source = activeSource();
@@ -993,6 +1007,8 @@ void Library::close()
     LibraryOperations::close();
     folder.close();
     server.close();
+    serverAccountUrl.clear();
+    serverAccountEmail.clear();
     setSyncFolder({}, false);
 }
 
@@ -1051,12 +1067,41 @@ QString Library::connectServer(const QString &serverUrl, const QString &email, c
     LibraryOperations::close();
     folder.close();
     setSyncFolder({}, false);
+    serverAccountUrl = normalizedJoplinServerUrl(serverUrl);
+    serverAccountEmail = email.trimmed();
     return server.open(serverUrl, email, password);
 }
 
 void Library::refreshServer()
 {
     server.refresh();
+}
+
+void Library::signOutServer(const QString &serverUrl, const QString &email)
+{
+    const auto url = normalizedJoplinServerUrl(serverUrl);
+    const auto account = email.trimmed();
+    if (url.isEmpty() || account.isEmpty())
+        return;
+    if (!serverStore)
+        setServerCredentials(std::make_unique<JoplinServerCredentials>());
+    serverStore->clear(url, account, [](const JoplinServerCredentials::Result &) { });
+    if (url == serverAccountUrl && account == serverAccountEmail) {
+        // The account's rows, or its load that has not finished, go with it. Another source that
+        // opened after it, or a sync folder that is still opening, stays open.
+        if (activeSource() == &server || (!activeSource() && syncFolder.isEmpty()))
+            close();
+        else
+            server.close();
+        serverAccountUrl.clear();
+        serverAccountEmail.clear();
+    }
+    // The notes that the account left on this computer go too, whether it was open or not: its
+    // offline cache and its search index. Each worker deletes them after its earlier jobs, once
+    // the closed account no longer uses them.
+    const auto digest = JoplinServerSource::accountDigest(url, account);
+    server.removeCachedAccount(digest);
+    searchIndex()->removeIndex(serverIndexName(JoplinServerSource::accountIdentity(digest)));
 }
 
 void Library::setServerCredentials(std::unique_ptr<JoplinServerCredentials> store)

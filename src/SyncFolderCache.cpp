@@ -1,11 +1,11 @@
 #include "SyncFolderCache.h"
+#include "OwnerOnlyFile.h"
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QIODevice>
-#include <QSaveFile>
 
 using namespace Qt::StringLiterals;
 
@@ -82,14 +82,8 @@ std::optional<SyncFolderCache::Entries> SyncFolderCache::read(const QString &fil
 
 bool SyncFolderCache::write(const QString &file, const QString &folder, const Entries &entries)
 {
-    if (file.isEmpty())
+    if (file.isEmpty() || !OwnerOnlyFile::makePrivateDirectory(QFileInfo(file).absolutePath()))
         return false;
-    const auto directory = QFileInfo(file).absolutePath();
-    if (!QDir(directory).exists()) {
-        if (!QDir().mkpath(directory))
-            return false;
-        QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-    }
     QByteArray payload;
     {
         QDataStream stream(&payload, QIODevice::WriteOnly);
@@ -100,12 +94,10 @@ bool SyncFolderCache::write(const QString &file, const QString &folder, const En
         if (stream.status() != QDataStream::Ok)
             return false;
     }
-    QSaveFile output(file);
-    if (!output.open(QIODevice::WriteOnly))
-        return false;
-    output.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    QDataStream stream(&output);
-    stream.setVersion(streamVersion);
-    stream << magic << format << payload << digest(payload);
-    return stream.status() == QDataStream::Ok && output.commit();
+    return OwnerOnlyFile::write(file, [&payload](QIODevice &output) {
+        QDataStream stream(&output);
+        stream.setVersion(streamVersion);
+        stream << magic << format << payload << digest(payload);
+        return stream.status() == QDataStream::Ok;
+    });
 }

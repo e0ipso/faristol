@@ -1,13 +1,16 @@
 #pragma once
 
 #include <QFileDevice>
+#include <functional>
 
 class QByteArray;
 class QFileInfo;
+class QIODevice;
 class QString;
 
 // Files and folders that only the effective user can read or change: the API client registry, the
-// HTTPS identity and the Joplin Server session fallback.
+// HTTPS identity, the Joplin Server session fallback, and the library caches (SyncFolderCache and
+// JoplinServerCache).
 namespace OwnerOnlyFile
 {
 constexpr QFileDevice::Permissions filePermissions = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
@@ -25,4 +28,7 @@ bool read(const QFileInfo &file, qsizetype maxSize, QByteArray &data);
 // Replaces path atomically with data, through QSaveFile, and gives the file owner-only
 // permissions before it writes data.
 bool write(const QString &path, const QByteArray &data);
+// Like write, but `content` writes the new file to the device it gets, so a large file streams.
+// Returns false when `content` returns false or a step fails; the previous file then stays.
+bool write(const QString &path, const std::function<bool(QIODevice &)> &content);
 }

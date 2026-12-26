@@ -31,6 +31,13 @@ bool OwnerOnlyFile::read(const QFileInfo &file, qsizetype maxSize, QByteArray &d
 
 bool OwnerOnlyFile::write(const QString &path, const QByteArray &data)
 {
+    return write(path, [&data](QIODevice &out) {
+        return out.write(data) == data.size();
+    });
+}
+
+bool OwnerOnlyFile::write(const QString &path, const std::function<bool(QIODevice &)> &content)
+{
     QSaveFile out(path);
-    return out.open(QIODevice::WriteOnly) && out.setPermissions(filePermissions) && out.write(data) == data.size() && out.commit();
+    return out.open(QIODevice::WriteOnly) && out.setPermissions(filePermissions) && content(out) && out.commit();
 }

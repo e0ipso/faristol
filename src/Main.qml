@@ -223,13 +223,96 @@ C.ApplicationWindow {
         : sourceName
     readonly property string sourceName: librarySource === LibrarySource.Folder ? qsTr("Sync folder")
         : serviceLibrary ? qsTr("Local Joplin")
+        : librarySource === LibrarySource.Server ? qsTr("Joplin Server")
         : ""
     // Faristol never reads or writes the legacy "SampleLibrary" category (JOPL-0105).
     // Connection preferences: the sync folder path and the port of
     // the last successful connection. Tokens and other credentials are never stored, and the host is
     // always the loopback address. Keys are read and written explicitly: declared Settings properties
     // would write every default back whenever one key is missing, which erases stored values.
+    // A Joplin Server account (plan 10) adds "source" ("server" while the account is the library
+    // that opens at start, "folder" once a sync folder replaces it), "serverUrl" and "serverEmail".
+    // Its session and password stay in Library's credential store, never here.
     Settings { id: connectionPrefs; category: "Connection" }
+    // The stored Joplin Server account, as {url, email}. Both are empty without one.
+    function storedServerAccount() {
+        return {url: String(connectionPrefs.value("serverUrl", "")), email: String(connectionPrefs.value("serverEmail", ""))}
+    }
+    // The stored account as Configure shows it, "email on host", or "". Settings values do not
+    // notify, so the functions that write the account set it.
+    property string serverAccountLabel: ""
+    function readServerAccountLabel() {
+        const account = storedServerAccount()
+        let host = account.url
+        const match = /^[a-z]+:\/\/([^/]+)/i.exec(account.url)
+        if (match)
+            host = match[1]
+        serverAccountLabel = account.url && account.email ? qsTr("%1 on %2").arg(account.email).arg(host) : ""
+    }
+    // The account of the last sign-in that Library accepted, as {url, email}, until the server
+    // accepts the sign-in and the account is stored, or null.
+    property var serverAttempt: null
+    // Opens the Joplin Server account `email` on `url`. Without a password, Library uses the session
+    // that its credential store keeps. Returns why Library refuses the address or the email, and
+    // then the open library stays; otherwise the rows arrive later, or serverConnectionFailed.
+    function connectServer(url, email, password) {
+        const reason = library.connectServer(url, email, password)
+        if (reason)
+            return reason
+        leaveScratchpad()
+        serverAttempt = {url: url, email: email}
+        syncFolderPath = ""
+        librarySource = LibrarySource.None
+        lastReadId = ""
+        resumeKey = ""
+        book = null
+        current = null
+        problem = ""
+        return ""
+    }
+    // Stores the account once the server accepts the sign-in (Library.serverSignedIn), so the next
+    // start opens it. Rows from the offline cache are not enough: they also show while the server
+    // cannot be reached.
+    function storeServerAccount() {
+        if (!serverAttempt)
+            return
+        connectionPrefs.setValue("source", "server")
+        connectionPrefs.setValue("serverUrl", serverAttempt.url)
+        connectionPrefs.setValue("serverEmail", serverAttempt.email)
+        serverAttempt = null
+        readServerAccountLabel()
+    }
+    // Sign out (plan 10): Library removes the stored session and password of the account and closes
+    // its library. Faristol forgets the account, then opens the configured sync folder, or shows the
+    // first-run state, as disconnectLibrary does.
+    function signOutServer() {
+        if (pending || editing)
+            return
+        const account = storedServerAccount()
+        const closesLibrary = !inScratchpad && (library.sourceKind === LibrarySource.Server || librarySource === LibrarySource.None)
+        library.signOutServer(account.url, account.email)
+        serverAttempt = null
+        for (const key of ["source", "serverUrl", "serverEmail"])
+            connectionPrefs.setValue(key, "")
+        readServerAccountLabel()
+        if (!closesLibrary)
+            return
+        closeSearch()
+        searchNotebookRequests = new Map()
+        searchState = "complete"
+        openingNote = null
+        lastReadId = ""
+        resumeKey = ""
+        problem = ""
+        const folder = String(connectionPrefs.value("syncFolder", ""))
+        // home() clears the problem, so it runs before a refused folder sets its reason.
+        home()
+        if (folder) {
+            openSyncFolder(folder)
+            return
+        }
+        librarySource = library.sourceKind
+    }
     // The window's size and maximized state, read and written explicitly like connectionPrefs.
     // The size is the windowed size, so a maximized window keeps the size it restores to.
     Settings { id: windowPrefs; category: "Window" }
@@ -696,6 +779,14 @@ C.ApplicationWindow {
         const storedSidebarWidth = Number(layoutPrefs.value("sidebarWidth", 0))
         sidebarWidthPreference = Number.isFinite(storedSidebarWidth) && storedSidebarWidth > 0 ? storedSidebarWidth : 0
         treeSharePreference = validTreeShare(layoutPrefs.value("treeShare", 0))
+        readServerAccountLabel()
+        const account = storedServerAccount()
+        if (connectionPrefs.value("source", "") === "server" && account.url && account.email) {
+            // The stored session opens the account. When the server wants the password, the
+            // sign-in dialog asks for it (see onServerConnectionFailed).
+            problem = connectServer(account.url, account.email, "")
+            return
+        }
         const folder = connectionPrefs.value("syncFolder", "")
         if (folder)
             openSyncFolder(String(folder))
@@ -713,8 +804,12 @@ C.ApplicationWindow {
     // Sets the state after the library tried to open a sync folder. `reason` is empty when the
     // folder opened, which remembers it, or why it did not, which leaves an empty library.
     function applySyncFolderResult(folder, reason) {
-        if (!reason)
+        if (!reason) {
             connectionPrefs.setValue("syncFolder", folder)
+            if (connectionPrefs.value("source", "") === "server")
+                connectionPrefs.setValue("source", "folder")
+            serverAttempt = null
+        }
         syncFolderPath = reason ? "" : folder
         librarySource = reason ? LibrarySource.None : LibrarySource.Folder
         lastReadId = ""
@@ -2961,6 +3056,25 @@ C.ApplicationWindow {
     }
     Connections {
         target: library
+        // The Joplin Server account cannot be used now (plan 10). The sign-in dialog shows why and
+        // retries: when the server wants the password, while no library shows, and while the dialog
+        // is open. An open library keeps its rows and shows the reason instead.
+        function onServerConnectionFailed(status, reason, passwordRequired) {
+            win.pending = false
+            if (passwordRequired || win.firstRun || serverSignIn.visible) {
+                win.problem = ""
+                serverSignIn.ask(reason)
+            } else {
+                win.problem = reason
+            }
+        }
+        // The server accepted the sign-in. Without an offline cache this comes before the rows.
+        function onServerSignedIn() {
+            if (!win.serverAttempt)
+                return
+            win.storeServerAccount()
+            serverSignIn.close()
+        }
         function onResourceDeleted(id, deleted) {
             win.finishDelete(id, deleted)
         }
@@ -3008,6 +3122,9 @@ C.ApplicationWindow {
             // (issue #18). A library that arrives in parts is ready more than once.
             win.libraryReadyForTrash()
             if(connected)connection.close()
+            // The account's rows show: after the server accepted the sign-in, or from the offline
+            // cache while the server cannot be reached. Only onServerSignedIn stores the account.
+            if(win.viewLibrary.sourceKind === LibrarySource.Server && win.serverAttempt)serverSignIn.close()
         }
         // A library that arrives in parts may list the last read note only after it shows
         // (JOPL-0211, JOPL-0213).
@@ -3153,15 +3270,16 @@ C.ApplicationWindow {
             if(win.importing){win.failImport(reason);return}
             win.pending=false
             if(connection.visible)connection.problem=reason
+            else if(serverSignIn.visible)serverSignIn.problem=reason
             else win.problem=reason
         }
     }
-    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.firstRun&&!win.editing&&!win.pending&&!connection.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.startSearch()}
+    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.firstRun&&!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.startSearch()}
     Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.up()}
     Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
     Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
-    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:configure.open()}
+    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:configure.open()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
     Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.toggleSidebar()}
@@ -4758,6 +4876,7 @@ C.ApplicationWindow {
             onChooseFolder:win.showSyncFolderDialog()
             onStartLibrary:win.showNewLibraryDialog()
             onConnectService:connection.open()
+            onConnectServer:serverSignIn.open()
             onOpenScratchpad:win.openScratchpad()
         }
         RowLayout {
@@ -6582,6 +6701,68 @@ C.ApplicationWindow {
         onOpened:token.forceActiveFocus()
         onClosed:{token.clear();connection.problem=""}
     }
+    // Sign in to a self-hosted Joplin Server account (plan 10), as the Web Clipper dialog above.
+    // Faristol stores the address and the email once the server accepts the sign-in. The password
+    // goes to Library's credential store, and the field is cleared once Library takes it.
+    C.Dialog {
+        id:serverSignIn;objectName:"serverSignInDialog";modal:true;anchors.centerIn:parent
+        width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Sign in to Joplin Server")
+        property string problem: ""
+        readonly property bool canSubmit: !!serverUrlField.text.trim()&&!!serverEmailField.text.trim()&&!win.pending
+        // Shows why the account cannot be used, for the stored account when the dialog is closed.
+        function ask(reason) {
+            problem=reason
+            if(!visible)open()
+            else serverPasswordField.forceActiveFocus()
+        }
+        function submit() {
+            if(!canSubmit)return
+            problem=""
+            const reason=win.connectServer(serverUrlField.text.trim(), serverEmailField.text.trim(), serverPasswordField.text)
+            if(reason){
+                problem=reason
+                serverUrlField.forceActiveFocus()
+                return
+            }
+            serverPasswordField.clear()
+            win.pending=true
+        }
+        closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
+        contentItem:ColumnLayout {
+            spacing:K.Units.mediumSpacing
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Enter the address of your Joplin Server and the email and password of your account. The address must start with https://, except for a server on this computer.")}
+            C.TextField {id:serverUrlField;objectName:"serverUrlField";Layout.fillWidth:true;placeholderText:qsTr("Server address");enabled:!win.pending
+                inputMethodHints:Qt.ImhUrlCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
+            C.TextField {id:serverEmailField;objectName:"serverEmailField";Layout.fillWidth:true;placeholderText:qsTr("Email");enabled:!win.pending
+                inputMethodHints:Qt.ImhEmailCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
+            C.TextField {id:serverPasswordField;objectName:"serverPasswordField";Layout.fillWidth:true;placeholderText:qsTr("Password");echoMode:TextInput.Password;enabled:!win.pending
+                inputMethodHints:Qt.ImhSensitiveData|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Faristol remembers the address and the email. The system keyring keeps the password; without a keyring, Faristol asks for it again when the session ends.")}
+            Alert {objectName:"serverSignInError";visible:!!serverSignIn.problem;text:serverSignIn.problem;Layout.fillWidth:true}
+            RowLayout {Layout.alignment:Qt.AlignRight
+                C.Button {objectName:"serverSignInCancel";text:qsTr("Cancel");enabled:!win.pending;Accessible.name:text;onClicked:serverSignIn.close()}
+                C.Button {
+                    objectName:"serverSignInButton"
+                    text:win.pending?qsTr("Signing in…"):qsTr("Sign in")
+                    Accessible.name:text
+                    enabled:serverSignIn.canSubmit
+                    onClicked:serverSignIn.submit()
+                }
+            }
+        }
+        // The stored account fills the fields; the password is never stored.
+        onAboutToShow:{
+            const account=win.storedServerAccount()
+            if(account.url)serverUrlField.text=account.url
+            if(account.email)serverEmailField.text=account.email
+        }
+        onOpened:{
+            if(!serverUrlField.text)serverUrlField.forceActiveFocus()
+            else if(!serverEmailField.text)serverEmailField.forceActiveFocus()
+            else serverPasswordField.forceActiveFocus()
+        }
+        onClosed:{serverPasswordField.clear();serverSignIn.problem=""}
+    }
     // The desktop's folder dialog. On KDE and in a sandbox it is the portal's native dialog.
     D.FolderDialog {
         id:syncFolderDialog
@@ -7290,6 +7471,13 @@ C.ApplicationWindow {
             onOpenAbout:win.openAbout(null)
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
+            serverAccount:win.serverAccountLabel
+            serverEditable:!win.editing&&!win.pending
+            onSignInServer:{
+                configure.close()
+                serverSignIn.open()
+            }
+            onSignOutServer:win.signOutServer()
             lockedReason:win.editing ? qsTr("Save or discard the open note first.")
                 : win.pending ? qsTr("Wait until Faristol finishes loading or saving.") : ""
             onPortEdited: port => win.setPortPreference(port)

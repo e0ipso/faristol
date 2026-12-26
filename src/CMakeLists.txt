@@ -15,6 +15,7 @@ qt_add_library(faristol-library STATIC
     FaristolTransferTickets.cpp FaristolTransferTickets.h
     FaristolTrashTree.cpp FaristolTrashTree.h
     JoplinItemCodec.cpp JoplinItemCodec.h
+    JoplinServerCache.cpp JoplinServerCache.h
     JoplinServerCredentials.cpp JoplinServerCredentials.h
     JoplinServerSource.cpp JoplinServerSource.h
     LibraryModel.cpp LibraryModel.h
