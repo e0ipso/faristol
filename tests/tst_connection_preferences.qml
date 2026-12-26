@@ -158,7 +158,7 @@ TestCase {
     }
 
     function tokenField() {
-        return findVisibleItem(overlay(), item => item.placeholderText === "Authorization token")
+        return findVisibleItem(overlay(), item => item.objectName === "connectionTokenField")
     }
 
     // Opens the connect dialog and returns the port it offers.

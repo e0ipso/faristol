@@ -83,7 +83,7 @@ TestCase {
     }
 
     function tokenField() {
-        return findVisibleItem(overlay(), item => item.placeholderText === "Authorization token")
+        return findVisibleItem(overlay(), item => item.objectName === "connectionTokenField")
     }
 
     function portField() {
@@ -475,9 +475,9 @@ TestCase {
 
     function test_portFieldHasAccessibleName() {
         openConnectionDialog()
-        const label = findVisibleItem(overlay(), item => item instanceof Controls.Label && item.text === "Local port")
+        const label = findVisibleItem(overlay(), item => item instanceof Controls.Label && item.text === "Local port:")
         verify(label)
-        compare(portField().Accessible.name, label.text)
+        compare(portField().Accessible.name, "Local port")
         compare(tokenField().Accessible.name, "Authorization token")
     }
 

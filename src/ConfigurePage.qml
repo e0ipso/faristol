@@ -275,7 +275,7 @@ K.Page {
                         label: qsTr("Joplin Server")
                         description: !page.serverEditable && page.lockedReason ? page.lockedReason
                             : page.serverAccount ? qsTr("Signed in as %1.").arg(page.serverAccount)
-                            : qsTr("Read the notes of your Joplin Server account. Its password stays out of Faristol's settings.")
+                            : qsTr("Use the notes of your Joplin Server account as the library.")
                         // One action at a time, so the row fits a narrow dialog: sign in without a stored
                         // account, sign out with one.
                         C.Button {
@@ -303,7 +303,7 @@ K.Page {
                         objectName: "serverSignOutProblem"
                         Layout.fillWidth: true
                         Layout.margins: K.Units.smallSpacing
-                        type: K.MessageType.Error
+                        type: K.MessageType.Warning
                         visible: page.serverProblem !== ""
                         text: page.serverProblem
                         Accessible.role: Accessible.AlertMessage

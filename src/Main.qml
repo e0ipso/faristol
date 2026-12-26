@@ -6724,7 +6724,11 @@ C.ApplicationWindow {
         onTriggered:trashUndo.visible = false
     }
     C.Dialog {
-        id:connection;objectName:"connectionDialog";modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
+        id:connection;objectName:"connectionDialog";modal:true;anchors.centerIn:parent;width:Math.min(32*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
+        padding:K.Units.gridUnit
+        // A heading aligned with the form, as in the Joplin Server sign-in dialog.
+        header:K.Heading {level:3;text:connection.title;wrapMode:Text.Wrap
+            leftPadding:K.Units.gridUnit;rightPadding:K.Units.gridUnit;topPadding:K.Units.gridUnit;bottomPadding:0}
         property string problem: ""
         readonly property bool canConnect: !!token.text.trim()&&!win.pending
         function submit() {
@@ -6736,14 +6740,24 @@ C.ApplicationWindow {
         }
         closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
         contentItem:ColumnLayout {
-            spacing:K.Units.mediumSpacing
+            spacing:K.Units.largeSpacing
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service, then copy its authorization token and check its port.")}
-            C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText;onAccepted:connection.submit()}
-            RowLayout {Txt {id:portLabel;text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:portLabel.text
-                    Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}}
-            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Faristol remembers the port. It keeps the token only for this session.")}
+            // Labelled rows: the labels align right and the fields take the rest of the width.
+            GridLayout {
+                Layout.fillWidth:true
+                columns:2;columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.mediumSpacing
+                Txt {text:qsTr("Authorization token:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:token;objectName:"connectionTokenField";Layout.fillWidth:true;echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:qsTr("Authorization token");onAccepted:connection.submit()}
+                Txt {id:portLabel;text:qsTr("Local port:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:qsTr("Local port")
+                    // A port shows as typed, without digit grouping, as in Configure.
+                    textFromValue:(value, locale) => String(value);valueFromText:(text, locale) => Number(text)
+                    Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}
+            }
             Alert {objectName:"connectionError";visible:!!connection.problem;text:connection.problem;Layout.fillWidth:true}
-            RowLayout {Layout.alignment:Qt.AlignRight
+            Caption {Layout.fillWidth:true;Layout.topMargin:K.Units.smallSpacing;wrapMode:Text.Wrap
+                text:qsTr("Faristol remembers the port. It keeps the token only for this session.")}
+            RowLayout {Layout.alignment:Qt.AlignRight;Layout.topMargin:K.Units.largeSpacing;spacing:K.Units.mediumSpacing
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
                 C.Button {
                     text:win.pending?qsTr("Connecting…"):qsTr("Connect")
@@ -6761,7 +6775,11 @@ C.ApplicationWindow {
     // goes to Library's credential store, and the field is cleared once Library takes it.
     C.Dialog {
         id:serverSignIn;objectName:"serverSignInDialog";modal:true;anchors.centerIn:parent
-        width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Sign in to Joplin Server")
+        width:Math.min(32*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Sign in to Joplin Server")
+        padding:K.Units.gridUnit
+        // A heading aligned with the form, in place of the style's small title bar.
+        header:K.Heading {level:3;text:serverSignIn.title;wrapMode:Text.Wrap
+            leftPadding:K.Units.gridUnit;rightPadding:K.Units.gridUnit;topPadding:K.Units.gridUnit;bottomPadding:0}
         property string problem: ""
         // The open account signs in again (Library.reauthenticateServer) and keeps its library.
         // Cancel stays available meanwhile.
@@ -6802,17 +6820,35 @@ C.ApplicationWindow {
         }
         closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
         contentItem:ColumnLayout {
-            spacing:K.Units.mediumSpacing
-            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Enter the address of your Joplin Server and the email and password of your account. The address must start with https://, except for a server on this computer.")}
-            C.TextField {id:serverUrlField;objectName:"serverUrlField";Layout.fillWidth:true;placeholderText:qsTr("Server address");enabled:!serverSignIn.busy
-                inputMethodHints:Qt.ImhUrlCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
-            C.TextField {id:serverEmailField;objectName:"serverEmailField";Layout.fillWidth:true;placeholderText:qsTr("Email");enabled:!serverSignIn.busy
-                inputMethodHints:Qt.ImhEmailCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
-            C.TextField {id:serverPasswordField;objectName:"serverPasswordField";Layout.fillWidth:true;placeholderText:qsTr("Password");echoMode:TextInput.Password;enabled:!serverSignIn.busy
-                inputMethodHints:Qt.ImhSensitiveData|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
-            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Faristol remembers the address and the email. The system keyring keeps the password; without a keyring, Faristol asks for it again when the session ends.")}
+            spacing:K.Units.largeSpacing
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Use the Joplin Server account that your other devices sync with.")}
+            // Labelled rows: a field keeps its name once it has text. The labels align right and
+            // the fields take the rest of the width.
+            GridLayout {
+                Layout.fillWidth:true
+                columns:2;columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.mediumSpacing
+                Txt {text:qsTr("Server address:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:serverUrlField;objectName:"serverUrlField";Layout.fillWidth:true
+                    placeholderText:qsTr("https://joplin.example.com");enabled:!serverSignIn.busy
+                    inputMethodHints:Qt.ImhUrlCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:qsTr("Server address")
+                    Accessible.description:serverUrlHint.text;onAccepted:serverSignIn.submit()}
+                Item {Layout.preferredWidth:0;Layout.preferredHeight:0}
+                Caption {id:serverUrlHint;Layout.fillWidth:true;Layout.topMargin:-K.Units.smallSpacing;wrapMode:Text.Wrap
+                    text:qsTr("Use https://. Plain http:// works only for a server on this computer.")}
+                Txt {text:qsTr("Email:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:serverEmailField;objectName:"serverEmailField";Layout.fillWidth:true
+                    placeholderText:qsTr("name@example.com");enabled:!serverSignIn.busy
+                    inputMethodHints:Qt.ImhEmailCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:qsTr("Email")
+                    onAccepted:serverSignIn.submit()}
+                Txt {text:qsTr("Password:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:serverPasswordField;objectName:"serverPasswordField";Layout.fillWidth:true
+                    echoMode:TextInput.Password;enabled:!serverSignIn.busy
+                    inputMethodHints:Qt.ImhSensitiveData|Qt.ImhNoPredictiveText;Accessible.name:qsTr("Password");onAccepted:serverSignIn.submit()}
+            }
             Alert {objectName:"serverSignInError";visible:!!serverSignIn.problem;text:serverSignIn.problem;Layout.fillWidth:true}
-            RowLayout {Layout.alignment:Qt.AlignRight
+            Caption {Layout.fillWidth:true;Layout.topMargin:K.Units.smallSpacing;wrapMode:Text.Wrap
+                text:qsTr("Faristol remembers the address and the email. The system keyring keeps the password; without a keyring, Faristol asks for it again when the session ends.")}
+            RowLayout {Layout.alignment:Qt.AlignRight;Layout.topMargin:K.Units.largeSpacing;spacing:K.Units.mediumSpacing
                 C.Button {objectName:"serverSignInCancel";text:qsTr("Cancel");enabled:!win.pending;Accessible.name:text;onClicked:serverSignIn.close()}
                 C.Button {
                     objectName:"serverSignInButton"
