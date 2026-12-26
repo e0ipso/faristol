@@ -230,11 +230,9 @@ C.ApplicationWindow {
     // the last successful connection. Tokens and other credentials are never stored, and the host is
     // always the loopback address. Keys are read and written explicitly: declared Settings properties
     // would write every default back whenever one key is missing, which erases stored values.
-    // A Joplin Server account (plan 10) adds "source" ("server" while the account is the library
-    // that opens at start, "folder" once a sync folder replaces it), "serverUrl" and "serverEmail".
-    // Its session and password stay in Library's credential store, never here.
+    // A Joplin Server account adds "source" ("server" while it opens at start, "folder" once a sync
+    // folder replaces it), "serverUrl" and "serverEmail". Its session and password stay in Library.
     Settings { id: connectionPrefs; category: "Connection" }
-    // The stored Joplin Server account, as {url, email}. Both are empty without one.
     function storedServerAccount() {
         return {url: String(connectionPrefs.value("serverUrl", "")), email: String(connectionPrefs.value("serverEmail", ""))}
     }
@@ -243,47 +241,34 @@ C.ApplicationWindow {
     property string serverAccountLabel: ""
     function readServerAccountLabel() {
         const account = storedServerAccount()
-        let host = account.url
-        const match = /^[a-z]+:\/\/([^/]+)/i.exec(account.url)
-        if (match)
-            host = match[1]
+        const host = /^[a-z]+:\/\/([^/]+)/i.exec(account.url)?.[1] ?? account.url
         serverAccountLabel = account.url && account.email ? qsTr("%1 on %2").arg(account.email).arg(host) : ""
     }
-    // The account of the last sign-in that Library accepted, as {url, email}, until the server
-    // accepts the sign-in and the account is stored, or null.
+    // The account that Library is signing in to, as {url, email}, until the server accepts it, or null.
     property var serverAttempt: null
-    // Why the last sign-out could not remove the saved sign-in (Library.serverSignOutFailed), until
-    // the next sign-out or sign-in. Configure shows it under the account.
-    property string serverSignOutProblem: ""
-    // Whether the open Joplin Server library may read the changes of other clients now (plan 10).
-    // A refresh leaves the open note and a draft as they are; it waits while a draft is open,
-    // while Faristol loads, reads the first walk or saves, and while the sign-in dialog asks for
-    // the password.
-    readonly property bool canRefreshServer: librarySource === LibrarySource.Server && !inScratchpad && !editing && !pending
-        && !library.loading && !serverSignIn.visible
-    // Applies the changes that other clients, such as Joplin mobile, made on the server. While the
-    // server cannot be reached, it tries again and the library stays offline.
+    readonly property bool serverLibrary: librarySource === LibrarySource.Server && !inScratchpad
+    // Reads the changes of other clients, such as Joplin mobile. It waits while a draft is open, while
+    // Faristol loads or saves, and while the sign-in dialog asks for the password.
+    readonly property bool canRefreshServer: serverLibrary && !editing && !pending && !library.loading && !serverSignIn.visible
     function refreshServerLibrary() {
         if (canRefreshServer)
             library.refreshServer()
     }
-    // While the window is active, the server library refreshes every minute, and at once when the
-    // window becomes active again (onActiveChanged). An inactive window sends no requests.
+    // The server library refreshes every minute while the window is active, and when it becomes
+    // active again. An inactive window sends no requests.
     Timer {
         id: serverRefreshTimer
         objectName: "serverRefreshTimer"
         interval: 60000
         repeat: true
-        running: win.active && win.librarySource === LibrarySource.Server && !win.inScratchpad
+        running: win.active && win.serverLibrary
         onTriggered: win.refreshServerLibrary()
     }
     onActiveChanged: {
         if (active)
             refreshServerLibrary()
     }
-    // Opens the Joplin Server account `email` on `url`. Without a password, Library uses the session
-    // that its credential store keeps. Returns why Library refuses the address or the email, and
-    // then the open library stays; otherwise the rows arrive later, or serverConnectionFailed.
+    // See Library.connectServer. Returns why Library refuses the account, and then the open library stays.
     function connectServer(url, email, password) {
         const reason = library.connectServer(url, email, password)
         if (reason)
@@ -299,9 +284,8 @@ C.ApplicationWindow {
         problem = ""
         return ""
     }
-    // Stores the account once the server accepts the sign-in (Library.serverSignedIn), so the next
-    // start opens it. Rows from the offline cache are not enough: they also show while the server
-    // cannot be reached.
+    // Stores the account for the next start once the server accepts the sign-in. Rows from the
+    // offline cache are not enough: they also show while the server cannot be reached.
     function storeServerAccount() {
         if (!serverAttempt)
             return
@@ -309,16 +293,13 @@ C.ApplicationWindow {
         connectionPrefs.setValue("serverUrl", serverAttempt.url)
         connectionPrefs.setValue("serverEmail", serverAttempt.email)
         serverAttempt = null
-        serverSignOutProblem = ""
         readServerAccountLabel()
     }
-    // Sign out (plan 10): Library removes the stored session and password of the account and closes
-    // its library. Faristol forgets the account, then opens the configured sync folder, or shows the
-    // first-run state, as disconnectLibrary does.
+    // Forgets the account, then opens the configured sync folder or the first-run state, as
+    // disconnectLibrary does.
     function signOutServer() {
         if (pending || editing)
             return
-        serverSignOutProblem = ""
         const account = storedServerAccount()
         const closesLibrary = !inScratchpad && (library.sourceKind === LibrarySource.Server || librarySource === LibrarySource.None)
         library.signOutServer(account.url, account.email)
@@ -813,8 +794,7 @@ C.ApplicationWindow {
         readServerAccountLabel()
         const account = storedServerAccount()
         if (connectionPrefs.value("source", "") === "server" && account.url && account.email) {
-            // The stored session opens the account. When the server wants the password, the
-            // sign-in dialog asks for it (see onServerConnectionFailed).
+            // The stored session opens the account; onServerConnectionFailed asks for a password.
             problem = connectServer(account.url, account.email, "")
             return
         }
@@ -3087,9 +3067,8 @@ C.ApplicationWindow {
     }
     Connections {
         target: library
-        // The Joplin Server account cannot be used now (plan 10). The sign-in dialog shows why and
-        // retries: when the server wants the password, while no library shows, and while the dialog
-        // is open. An open library keeps its rows and shows the reason instead.
+        // The sign-in dialog shows why and retries when the server wants the password, while no
+        // library shows, and while the dialog is open. An open library shows the reason instead.
         function onServerConnectionFailed(status, reason, passwordRequired) {
             win.pending = false
             serverSignIn.reauthenticating = false
@@ -3100,9 +3079,7 @@ C.ApplicationWindow {
                 win.problem = reason
             }
         }
-        // The server accepted the sign-in. Without an offline cache this comes before the rows.
-        // After a new sign-in to the open account, the library, the open note and a draft stay,
-        // and the problem that asked for the password is over.
+        // After a new sign-in to the open account, the library, the open note and a draft stay.
         function onServerSignedIn() {
             if (serverSignIn.reauthenticating) {
                 serverSignIn.reauthenticating = false
@@ -3110,13 +3087,10 @@ C.ApplicationWindow {
             } else if (!win.serverAttempt) {
                 return
             }
-            if (win.serverAttempt)
-                win.storeServerAccount()
+            win.storeServerAccount()
             serverSignIn.close()
         }
-        // Sign-out closed the account, but the keyring or the file can still keep its sign-in.
         function onServerSignOutFailed(reason) {
-            win.serverSignOutProblem = reason
             win.problem = reason
         }
         function onResourceDeleted(id, deleted) {
@@ -3166,8 +3140,7 @@ C.ApplicationWindow {
             // (issue #18). A library that arrives in parts is ready more than once.
             win.libraryReadyForTrash()
             if(connected)connection.close()
-            // The account's rows show: after the server accepted the sign-in, or from the offline
-            // cache while the server cannot be reached. Only onServerSignedIn stores the account.
+            // Rows also show from the offline cache, so only onServerSignedIn stores the account.
             if(win.viewLibrary.sourceKind === LibrarySource.Server && win.serverAttempt)serverSignIn.close()
         }
         // A library that arrives in parts may list the last read note only after it shows
@@ -4839,16 +4812,15 @@ C.ApplicationWindow {
                             })
                         }
                         C.MenuSeparator {visible:win.serviceLibrary}
-                        // The server library also refreshes by itself (serverRefreshTimer).
                         C.MenuItem {
                             objectName:"refreshServerAction"
-                            visible:win.librarySource === LibrarySource.Server && !win.inScratchpad
+                            visible:win.serverLibrary
                             enabled:win.canRefreshServer
                             text:win.withShortcut(qsTr("Refresh"), refreshServerShortcut)
                             icon.name:win.themedIcon("view-refresh")
                             onTriggered:appMenu.afterClose(() => win.refreshServerLibrary())
                         }
-                        C.MenuSeparator {visible:win.librarySource === LibrarySource.Server && !win.inScratchpad}
+                        C.MenuSeparator {visible:win.serverLibrary}
                         C.MenuItem {
                             objectName:"importAction"
                             visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing
@@ -6770,23 +6742,18 @@ C.ApplicationWindow {
         onOpened:token.forceActiveFocus()
         onClosed:{token.clear();connection.problem=""}
     }
-    // Sign in to a self-hosted Joplin Server account (plan 10), as the Web Clipper dialog above.
-    // Faristol stores the address and the email once the server accepts the sign-in. The password
-    // goes to Library's credential store, and the field is cleared once Library takes it.
+    // Sign in to a self-hosted Joplin Server account. The password field is cleared once Library takes it.
     C.Dialog {
         id:serverSignIn;objectName:"serverSignInDialog";modal:true;anchors.centerIn:parent
         width:Math.min(32*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Sign in to Joplin Server")
         padding:K.Units.gridUnit
-        // A heading aligned with the form, in place of the style's small title bar.
         header:K.Heading {level:3;text:serverSignIn.title;wrapMode:Text.Wrap
             leftPadding:K.Units.gridUnit;rightPadding:K.Units.gridUnit;topPadding:K.Units.gridUnit;bottomPadding:0}
         property string problem: ""
-        // The open account signs in again (Library.reauthenticateServer) and keeps its library.
-        // Cancel stays available meanwhile.
+        // The open account signs in again and keeps its library. Cancel stays available meanwhile.
         property bool reauthenticating: false
         readonly property bool busy: win.pending||reauthenticating
         readonly property bool canSubmit: !!serverUrlField.text.trim()&&!!serverEmailField.text.trim()&&!busy
-        // Shows why the account cannot be used, for the stored account when the dialog is closed.
         function ask(reason) {
             problem=reason
             if(!visible)open()
@@ -6796,8 +6763,6 @@ C.ApplicationWindow {
             if(!canSubmit)return
             problem=""
             const url=serverUrlField.text.trim(), email=serverEmailField.text.trim()
-            // After the session of the open account ended, the account signs in again and keeps its
-            // library, so the open note and a draft stay.
             if(library.reauthenticateServer(url, email, serverPasswordField.text)){
                 serverPasswordField.clear()
                 reauthenticating=true
@@ -6822,8 +6787,6 @@ C.ApplicationWindow {
         contentItem:ColumnLayout {
             spacing:K.Units.largeSpacing
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Use the Joplin Server account that your other devices sync with.")}
-            // Labelled rows: a field keeps its name once it has text. The labels align right and
-            // the fields take the rest of the width.
             GridLayout {
                 Layout.fillWidth:true
                 columns:2;columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.mediumSpacing
@@ -7585,7 +7548,6 @@ C.ApplicationWindow {
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             serverAccount:win.serverAccountLabel
-            serverProblem:win.serverSignOutProblem
             serverEditable:!win.editing&&!win.pending
             onSignInServer:{
                 configure.close()

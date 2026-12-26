@@ -1,4 +1,6 @@
 #include "OwnerOnlyFile.h"
+#include <QCryptographicHash>
+#include <QDataStream>
 #include <QDir>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -8,6 +10,12 @@ namespace
 {
 constexpr auto sharedPermissions =
     QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
+constexpr auto streamVersion = QDataStream::Qt_6_5;
+
+QByteArray digest(const QByteArray &payload)
+{
+    return QCryptographicHash::hash(payload, QCryptographicHash::Sha256);
+}
 }
 
 bool OwnerOnlyFile::isPrivate(const QFileInfo &info)
@@ -40,4 +48,29 @@ bool OwnerOnlyFile::write(const QString &path, const std::function<bool(QIODevic
 {
     QSaveFile out(path);
     return out.open(QIODevice::WriteOnly) && out.setPermissions(filePermissions) && content(out) && out.commit();
+}
+
+bool OwnerOnlyFile::writeChecked(const QString &path, quint32 magic, quint32 format, const QByteArray &payload)
+{
+    return write(path, [&](QIODevice &output) {
+        QDataStream stream(&output);
+        stream.setVersion(streamVersion);
+        stream << magic << format << payload << digest(payload);
+        return stream.status() == QDataStream::Ok;
+    });
+}
+
+std::optional<QByteArray> OwnerOnlyFile::readChecked(QIODevice &input, quint32 magic, quint32 format)
+{
+    QDataStream stream(&input);
+    stream.setVersion(streamVersion);
+    quint32 fileMagic = 0, fileFormat = 0;
+    QByteArray payload, check;
+    stream >> fileMagic >> fileFormat;
+    if (stream.status() != QDataStream::Ok || fileMagic != magic || fileFormat != format)
+        return std::nullopt;
+    stream >> payload >> check;
+    if (stream.status() != QDataStream::Ok || !input.atEnd() || check != digest(payload))
+        return std::nullopt;
+    return payload;
 }

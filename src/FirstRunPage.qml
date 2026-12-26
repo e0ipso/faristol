@@ -16,7 +16,6 @@ C.ScrollView {
     signal chooseFolder()
     signal startLibrary()
     signal connectService()
-    // The user asks to sign in to a self-hosted Joplin Server. Main opens the sign-in dialog.
     signal connectServer()
     signal openScratchpad()
 

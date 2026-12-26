@@ -116,32 +116,24 @@ public:
     // Makes the empty folder a new Joplin sync target, then opens it like openSyncFolder. Returns
     // why Faristol cannot create or open it, or an empty string.
     Q_INVOKABLE QString createSyncFolder(const QString &path);
-    // Opens the Joplin Server account `email` on the server `serverUrl` (see
-    // JoplinServerSource::open). With a password, it signs in and keeps the session and the
-    // password in the credential store; without one, it uses the session that the store keeps.
-    // Returns why Faristol refuses the address or the email, and then the open library stays.
-    // Otherwise it closes the open library and returns an empty string; the rows arrive later, or
-    // failed and serverConnectionFailed.
+    // Opens the Joplin Server account `email` on `serverUrl` (see JoplinServerSource::open). With a
+    // password, it signs in and stores the session and password; without one, it uses the stored
+    // session. Returns why Faristol refuses the address or the email, and the open library stays.
+    // Otherwise it closes the open library; the rows or serverConnectionFailed follow.
     Q_INVOKABLE QString connectServer(const QString &serverUrl, const QString &email, const QString &password = QString());
     // Applies the changes that the open Joplin Server account has had since its last read.
     Q_INVOKABLE void refreshServer();
-    // Signs in again to the Joplin Server account that connectServer last opened, after its
-    // session ended, and keeps its library: the rows stay, so the open note and a draft stay too
-    // (see JoplinServerSource::signInAgain). The answer comes as serverSignedIn, or as
-    // serverConnectionFailed. When the server stops answering after it accepted the password, the
-    // library goes offline instead (serverOfflineChanged). Returns false, and does nothing, when
-    // `serverUrl` and `email` name another account, when no library of the account shows, or when
-    // `password` is empty: then use connectServer.
+    // Signs in again to the account that connectServer last opened and keeps its rows, so the open
+    // note and a draft stay (see JoplinServerSource::signInAgain). serverSignedIn or
+    // serverConnectionFailed follows. Returns false, and does nothing, for another account, when no
+    // library of the account shows, or with no password: then use connectServer.
     Q_INVOKABLE bool reauthenticateServer(const QString &serverUrl, const QString &email, const QString &password);
-    // Signs out of the Joplin Server account `email` on `serverUrl`: removes its session and
-    // password from the credential store and, when connectServer last opened that account, closes
-    // the library. Then deletes the account's offline cache and search index, also when it was not
-    // open. An address that joplinServerUrlProblem refuses changes nothing. When the store cannot
-    // remove the session or the password, serverSignOutFailed follows.
+    // Removes the stored session and password of the account, closes its library if connectServer
+    // last opened it, and deletes its offline cache and search index. An invalid address changes
+    // nothing. When the store cannot remove the sign-in, serverSignOutFailed follows.
     Q_INVOKABLE void signOutServer(const QString &serverUrl, const QString &email);
-    // Replaces the one store of Joplin Server sign-ins that this library uses. Without a call, the
-    // library makes the default store (the OS keyring and the app data folder) on its first
-    // connectServer. Tests give a store with a keyring in memory.
+    // Replaces the store of Joplin Server sign-ins. Without a call, the first connectServer makes
+    // the default store (the OS keyring and the app data folder).
     void setServerCredentials(std::unique_ptr<JoplinServerCredentials> store);
 
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0) override;
@@ -267,15 +259,12 @@ public:
 
 Q_SIGNALS:
     void syncFolderChanged();
-    // The Joplin Server account cannot be used now (see JoplinServerSource::connectionFailed).
-    // `passwordRequired` asks the person for the password: give it to connectServer.
+    // See JoplinServerSource::connectionFailed. `passwordRequired` asks the person for the password.
     void serverConnectionFailed(LibrarySource::WriteStatus status, QString reason, bool passwordRequired);
-    // The server accepted the sign-in of the account that connectServer opened (see
-    // JoplinServerSource::signedIn). Store the account for the next start only then: rows from
-    // the offline cache come before it, and also when the server cannot be reached.
+    // The server accepted the sign-in (see JoplinServerSource::signedIn). Rows from the offline
+    // cache can come before it, or without it.
     void serverSignedIn();
-    // signOutServer closed the account, but the credential store can still keep its session or
-    // password (see JoplinServerCredentials::clear). `reason` tells the person what to do.
+    // signOutServer closed the account, but the credential store may still keep its sign-in.
     void serverSignOutFailed(QString reason);
     void serverOfflineChanged();
     void capabilitiesChanged();

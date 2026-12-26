@@ -43,6 +43,9 @@ public:
     };
     // Checks the content of an info.json file: its sync version, appMinVersion and e2ee flag.
     static Info checkInfo(const QByteArray &data);
+    // Why Faristol does not use a target with this problem, or an empty string for None. `target`
+    // starts the sentence, such as "The sync folder /x"; `invalid` is the text for Invalid.
+    static QString infoProblemReason(InfoProblem problem, const QString &target, const QString &invalid);
 
     // Reads info.json, or .sync/version.txt for an older target. Messages name the folder but
     // never quote file contents.

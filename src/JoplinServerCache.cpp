@@ -2,7 +2,6 @@
 #include "LibrarySource.h"
 #include "OwnerOnlyFile.h"
 #include "SearchIndex.h"
-#include <QCryptographicHash>
 #include <QDataStream>
 #include <QDir>
 #include <QFile>
@@ -16,7 +15,7 @@ namespace
 // The first bytes of library.cache. A change to the stored library changes `format`, so an older
 // cache reads as nothing.
 constexpr quint32 magic = 0x464a5343; // "FJSC"
-constexpr quint32 format = 2;
+constexpr quint32 format = 3;
 constexpr auto streamVersion = QDataStream::Qt_6_5;
 // A larger library file is not one that Faristol wrote.
 constexpr qint64 maxLibrarySize = qint64(1) << 31;
@@ -32,11 +31,6 @@ constexpr qint64 copyChunk = 1024 * 1024;
 const auto libraryFile = u"library.cache"_s;
 const auto itemsFolder = u"items"_s;
 const auto resourcesFolder = u"resources"_s;
-
-QByteArray digest(const QByteArray &payload)
-{
-    return QCryptographicHash::hash(payload, QCryptographicHash::Sha256);
-}
 
 // The account folder and its subfolders, each owner-only. Returns false when one cannot be made or
 // another user can read one.
@@ -60,7 +54,7 @@ QString resourcePath(const QString &directory, const QString &id)
 std::optional<JoplinServerCache::Item> readItemFile(const QString &directory, const QString &id)
 {
     QByteArray content;
-    if (!LibrarySource::validResourceId(id) || !OwnerOnlyFile::read(QFileInfo(itemPath(directory, id)), maxItemSize, content))
+    if (directory.isEmpty() || !LibrarySource::validResourceId(id) || !OwnerOnlyFile::read(QFileInfo(itemPath(directory, id)), maxItemSize, content))
         return std::nullopt;
     return JoplinItemCodec::parseItem(content, id);
 }
@@ -71,22 +65,14 @@ std::optional<JoplinServerCache::Library> readLibraryFile(const QString &directo
     QFile input(info.filePath());
     if (!info.isFile() || !OwnerOnlyFile::isPrivate(info) || info.size() > maxLibrarySize || !input.open(QIODevice::ReadOnly))
         return std::nullopt;
-    QDataStream header(&input);
-    header.setVersion(streamVersion);
-    quint32 fileMagic = 0, fileFormat = 0;
-    QByteArray payload, check;
-    header >> fileMagic >> fileFormat;
-    if (header.status() != QDataStream::Ok || fileMagic != magic || fileFormat != format)
+    const auto payload = OwnerOnlyFile::readChecked(input, magic, format);
+    if (!payload)
         return std::nullopt;
-    header >> payload >> check;
-    // The digest covers the whole library, so a damaged file never shows wrong rows.
-    if (header.status() != QDataStream::Ok || !input.atEnd() || check != digest(payload))
-        return std::nullopt;
-    QDataStream stream(payload);
+    QDataStream stream(*payload);
     stream.setVersion(streamVersion);
     QByteArray storedAccount;
     JoplinServerCache::Library library;
-    stream >> storedAccount >> library.cursor >> library.encrypted >> library.folders >> library.notes >> library.otherItems >> library.unreadable;
+    stream >> storedAccount >> library.cursor >> library.encrypted >> library.folders >> library.notes >> library.otherItems;
     if (stream.status() != QDataStream::Ok || !stream.atEnd() || storedAccount != account)
         return std::nullopt;
     return library;
@@ -98,28 +84,19 @@ bool writeLibraryFile(const QString &directory, const QByteArray &account, const
     {
         QDataStream stream(&payload, QIODevice::WriteOnly);
         stream.setVersion(streamVersion);
-        stream << account << library.cursor << library.encrypted << library.folders << library.notes << library.otherItems << library.unreadable;
+        stream << account << library.cursor << library.encrypted << library.folders << library.notes << library.otherItems;
         if (stream.status() != QDataStream::Ok)
             return false;
     }
-    return OwnerOnlyFile::write(QDir(directory).filePath(libraryFile), [&payload](QIODevice &output) {
-        QDataStream stream(&output);
-        stream.setVersion(streamVersion);
-        stream << magic << format << payload << digest(payload);
-        return stream.status() == QDataStream::Ok;
-    });
+    return OwnerOnlyFile::writeChecked(QDir(directory).filePath(libraryFile), magic, format, payload);
 }
 
-// Removes the raw item and the resource file of `id`. Returns false when one of them stays.
-bool removeItem(const QString &directory, const QString &id)
+void removeItem(const QString &directory, const QString &id)
 {
-    if (!LibrarySource::validResourceId(id))
-        return true;
-    const auto gone = [](const QString &path) {
-        return QFile::remove(path) || !QFileInfo::exists(path);
-    };
-    const bool item = gone(itemPath(directory, id));
-    return gone(resourcePath(directory, id)) && item;
+    if (LibrarySource::validResourceId(id)) {
+        QFile::remove(itemPath(directory, id));
+        QFile::remove(resourcePath(directory, id));
+    }
 }
 
 // An account digest as JoplinServerSource::accountDigest makes it.
@@ -219,47 +196,28 @@ void JoplinServerCache::readLibrary(Rows rows, LibraryRead done)
     });
 }
 
-void JoplinServerCache::write(Batch batch, std::function<void(bool)> done)
+void JoplinServerCache::write(Batch batch)
 {
-    if (account.isEmpty()) {
-        if (done)
-            post([done = std::move(done)]() {
-                done(false);
-            });
+    if (account.isEmpty())
         return;
-    }
-    run([this, directory = account, digest = accountDigest, batch = std::move(batch), done = std::move(done)]() {
-        auto &failed = unstored[directory];
-        const bool prepared = prepare(directory);
-        bool stored = prepared;
-        const auto record = [&failed, &stored](const QString &id, bool worked) {
-            if (worked)
-                failed.remove(id);
-            else
-                failed.insert(id);
-            stored = stored && worked;
-        };
+    run([directory = account, digest = accountDigest, batch = std::move(batch)]() {
+        if (!prepare(directory))
+            return;
         for (const auto &id : batch.removed)
-            record(id, prepared && removeItem(directory, id));
+            removeItem(directory, id);
         for (auto item = batch.items.cbegin(); item != batch.items.cend(); ++item) {
             if (LibrarySource::validResourceId(item.key()))
-                record(item.key(), prepared && OwnerOnlyFile::write(itemPath(directory, item.key()), item.value()));
+                OwnerOnlyFile::write(itemPath(directory, item.key()), item.value());
         }
-        // The library goes last, and only while no failed step left an item out of date: a cursor
-        // never runs ahead of the items it names.
         if (batch.library)
-            stored = stored && failed.isEmpty() && writeLibraryFile(directory, digest, *batch.library);
-        if (done)
-            post([done, stored]() {
-                done(stored);
-            });
+            writeLibraryFile(directory, digest, *batch.library);
     });
 }
 
 void JoplinServerCache::readItem(const QString &id, std::function<void(std::optional<Item>)> done)
 {
     run([this, directory = account, id, done = std::move(done)]() {
-        auto item = directory.isEmpty() ? std::nullopt : readItemFile(directory, id);
+        auto item = readItemFile(directory, id);
         post([done, item = std::move(item)]() {
             done(item);
         });
@@ -284,7 +242,7 @@ void JoplinServerCache::readBodies(QList<BodyRequest> notes, std::shared_ptr<con
             // A note that the search index holds at this stamp is not read (JOPL-0209).
             if (known && known->unchanged(note.id, note.stamp))
                 continue;
-            const auto item = directory.isEmpty() ? std::nullopt : readItemFile(directory, note.id);
+            const auto item = readItemFile(directory, note.id);
             if (!item || item->type != JoplinItemCodec::noteType) {
                 missing.append(note.id);
                 continue;
@@ -330,7 +288,7 @@ void JoplinServerCache::readResource(const QString &id, std::function<void(Resou
 {
     run([this, directory = account, id, done = std::move(done)]() {
         Resource resource;
-        resource.item = directory.isEmpty() ? std::nullopt : readItemFile(directory, id);
+        resource.item = readItemFile(directory, id);
         if (resource.item && resource.item->type == JoplinItemCodec::resourceType) {
             const QFileInfo blob(resourcePath(directory, id));
             if (LibrarySource::readsIntoMemory(resource.item->fields.value(u"mime"_s).toString())) {
@@ -353,8 +311,7 @@ void JoplinServerCache::removeAccount(const QByteArray &digest)
     // A later job of the current account would make its folder again.
     if (digest == accountDigest)
         setAccount({});
-    run([this, root = root, directory = QDir(root).filePath(QString::fromLatin1(digest))]() {
+    run([root = root, directory = QDir(root).filePath(QString::fromLatin1(digest))]() {
         removeAccountFolder(root, directory);
-        unstored.remove(directory);
     });
 }

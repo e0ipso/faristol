@@ -11,21 +11,17 @@
 class QNetworkAccessManager;
 class QNetworkReply;
 
-// Runs the HTTP requests of one network source on its QNetworkAccessManager, at most `limit` at
-// once. The other requests wait in the order they came. A canceled call leaves the queue, or its
-// reply stops, and its callbacks do not run after that. Use the queue on the thread that owns the
-// network access manager.
+// Runs at most `limit` HTTP requests at once on a QNetworkAccessManager; the others wait in order.
+// Use the queue on the thread that owns the manager.
 class RequestQueue : public QObject
 {
     Q_OBJECT
 public:
-    // A request in the queue or running.
     struct Call {
         QNetworkRequest request;
         QByteArray method;
         QByteArray body;
-        // Runs once the reply exists, before any data arrives, so a caller can read the reply as it
-        // arrives. Optional.
+        // Optional. Runs once the reply exists, before any data arrives.
         std::function<void(QNetworkReply *)> started;
         // Runs once when the reply finishes, unless the call was canceled. The queue deletes the
         // reply later.
@@ -37,7 +33,6 @@ public:
 
     RequestQueue(QNetworkAccessManager &network, int limit, QObject *parent = nullptr);
 
-    // Queues the request and starts it once fewer than `limit` requests run.
     Handle send(QNetworkRequest request,
                 QByteArray method,
                 QByteArray body,
@@ -45,7 +40,6 @@ public:
                 std::function<void(QNetworkReply *)> started = {});
     // Drops the call: it leaves the queue, or its reply stops. Its callbacks do not run again.
     static void cancel(const Handle &call);
-    // Cancels every call in the queue and every running call.
     void cancelAll();
 
 private:

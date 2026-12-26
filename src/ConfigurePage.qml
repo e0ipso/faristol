@@ -25,12 +25,10 @@ K.Page {
     required property string noteOrder
     // Whether the port can change now. An open draft keeps its original port.
     property bool portEditable: true
-    // The stored Joplin Server account as "email on host", or an empty string (plan 10).
+    // The stored Joplin Server account as "email on host", or an empty string.
     property string serverAccount: ""
     // Whether the Joplin Server account can change now.
     property bool serverEditable: true
-    // Why the last sign-out could not remove the saved sign-in, or an empty string.
-    property string serverProblem: ""
     // Whether another sync folder can be chosen now.
     property bool syncFolderEditable: true
     // Why the port or the sync folder cannot change now. Shown under a disabled control.
@@ -276,8 +274,7 @@ K.Page {
                         description: !page.serverEditable && page.lockedReason ? page.lockedReason
                             : page.serverAccount ? qsTr("Signed in as %1.").arg(page.serverAccount)
                             : qsTr("Use the notes of your Joplin Server account as the library.")
-                        // One action at a time, so the row fits a narrow dialog: sign in without a stored
-                        // account, sign out with one.
+                        // One action at a time, so the row fits a narrow dialog.
                         C.Button {
                             objectName: "serverSignInPreference"
                             visible: !page.serverAccount
@@ -298,16 +295,6 @@ K.Page {
                             Accessible.description: serverSetting.description
                             onClicked: page.signOutServer()
                         }
-                    }
-                    K.InlineMessage {
-                        objectName: "serverSignOutProblem"
-                        Layout.fillWidth: true
-                        Layout.margins: K.Units.smallSpacing
-                        type: K.MessageType.Warning
-                        visible: page.serverProblem !== ""
-                        text: page.serverProblem
-                        Accessible.role: Accessible.AlertMessage
-                        Accessible.name: text
                     }
                     FormCard.FormDelegateSeparator {}
                     Setting {

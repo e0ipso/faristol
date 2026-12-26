@@ -128,9 +128,9 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
         return {tr("Faristol cannot read the sync folder %1. Check its permissions.").arg(shown)};
 
     const QDir dir(path);
-    const auto older =
-        tr("The sync folder %1 uses an older Joplin sync format. Sync it once with a current Joplin Desktop to upgrade it, then try again.").arg(shown);
-    const auto newer = tr("The sync folder %1 uses a newer Joplin sync format than Faristol supports. Update Faristol, then try again.").arg(shown);
+    const auto target = tr("The sync folder %1").arg(shown);
+    const auto older = infoProblemReason(InfoProblem::Older, target, {});
+    const auto newer = infoProblemReason(InfoProblem::Newer, target, {});
     const auto invalid =
         tr("The info.json file in the sync folder %1 is not valid Joplin sync data. Sync the folder with Joplin Desktop, then try again.").arg(shown);
     const auto unreadable = tr("Faristol cannot read the Joplin sync data in %1. Check the permissions of the folder’s files.").arg(shown);
@@ -161,20 +161,27 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
     }
 
     const auto info = checkInfo(data);
-    switch (info.problem) {
+    if (auto reason = infoProblemReason(info.problem, target, invalid); !reason.isEmpty())
+        return {std::move(reason)};
+    return {{}, info.encrypted};
+}
+
+QString SyncTarget::infoProblemReason(InfoProblem problem, const QString &target, const QString &invalid)
+{
+    switch (problem) {
     case InfoProblem::None:
         break;
     case InfoProblem::Invalid:
-        return {invalid};
+        return invalid;
     case InfoProblem::Older:
-        return {older};
+        return tr("%1 uses an older Joplin sync format. Sync it once with a current Joplin Desktop to upgrade it, then try again.").arg(target);
     case InfoProblem::Newer:
-        return {newer};
+        return tr("%1 uses a newer Joplin sync format than Faristol supports. Update Faristol, then try again.").arg(target);
     case InfoProblem::NewerJoplin:
-        return {tr("The sync folder %1 needs a Joplin version newer than %2, the latest Faristol supports. Update Faristol, then try again.")
-                    .arg(shown, QLatin1StringView(validatedJoplinVersion))};
+        return tr("%1 needs a Joplin version newer than %2, the latest Faristol supports. Update Faristol, then try again.")
+            .arg(target, QLatin1StringView(validatedJoplinVersion));
     }
-    return {{}, info.encrypted};
+    return {};
 }
 
 SyncTarget::Info SyncTarget::checkInfo(const QByteArray &data)

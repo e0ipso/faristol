@@ -1,6 +1,5 @@
 #include "JoplinServerRequests.h"
 #include <QCryptographicHash>
-#include <QDataStream>
 #include <QDateTime>
 #include <QFile>
 #include <QTimer>
@@ -32,7 +31,6 @@ using JoplinItemCodec::splitItem;
 using JoplinItemCodec::validTitle;
 using JoplinServerRequests::contentPath;
 using JoplinServerRequests::flag;
-using JoplinServerRequests::itemPath;
 using JoplinServerRequests::maxItemSize;
 using WriteResult = LibrarySource::WriteResult;
 using WriteStatus = LibrarySource::WriteStatus;
@@ -44,7 +42,6 @@ using WriteStatus = LibrarySource::WriteStatus;
 const QStringList confirmedText{u"id"_s, u"title"_s, u"body"_s, u"parent_id"_s, u"share_id"_s, u"mime"_s, u"file_extension"_s, u"size"_s};
 const QStringList confirmedNumbers{u"type_"_s, u"updated_time"_s, u"user_updated_time"_s, u"deleted_time"_s, u"encryption_applied"_s};
 
-// The type and the confirmed properties of `item`, which the read-back compares.
 QVariantList confirmedValues(const Item &item)
 {
     QVariantList values{item.type};
@@ -53,20 +50,6 @@ QVariantList confirmedValues(const Item &item)
     for (const auto &key : confirmedNumbers)
         values.append(item.fields.value(key).toLongLong());
     return values;
-}
-
-bool sameItem(const Item &planned, const Item &stored)
-{
-    return confirmedValues(planned) == confirmedValues(stored);
-}
-
-// A digest of the values that sameItem compares, so equal digests mean the same item.
-QByteArray itemDigest(const Item &item)
-{
-    QByteArray values;
-    QDataStream stream(&values, QIODevice::WriteOnly);
-    stream << confirmedValues(item);
-    return QCryptographicHash::hash(values, QCryptographicHash::Sha256);
 }
 
 // A notebook that takes new items, as SyncFolderSource::writableNotebook checks it: it is not in
@@ -106,13 +89,10 @@ struct JoplinServerSource::PendingWrite {
 
 // One write of the item `id` that writeItem carries out.
 struct JoplinServerSource::ItemWrite {
-    // What the write does with the item as the server has it now.
     struct Plan {
-        // The item to upload.
         QByteArray content;
         // The server holds the planned item already: nothing is uploaded, and it is the answer.
         bool keep = false;
-        // The answer instead of an upload.
         std::optional<WriteResult> refusal;
     };
     static Plan upload(QByteArray content)
@@ -137,9 +117,9 @@ struct JoplinServerSource::ItemWrite {
     // `stored` is the item as the server has it, or nothing when the server has no item `id`
     // (`found` false) or holds one that is not valid (`found` true). `content` is its raw item.
     std::function<Plan(const std::optional<Item> &stored, bool found, const QByteArray &content)> plan;
-    // Runs once the library and the cache have the confirmed item, with its raw item.
+    // Runs once the library and the cache have the confirmed item.
     std::function<void(const QByteArray &content)> accepted;
-    // The answer when the server does not confirm the upload.
+    // The reason when the server does not confirm the upload.
     QString unconfirmed;
 };
 
@@ -220,11 +200,8 @@ LibrarySource::WriteResult JoplinServerSource::uploadFailure(const Problem &prob
 
 void JoplinServerSource::checkTarget(WriteNext next)
 {
-    Request request;
-    request.path = contentPath(u"info.json"_s);
-    request.maxBytes = SyncTarget::maxSyncInfoSize;
     call(
-        request,
+        {.path = contentPath(u"info.json"_s), .maxBytes = SyncTarget::maxSyncInfoSize},
         [this, next](const Reply &reply) {
             const auto info = SyncTarget::checkInfo(reply.body);
             if (const auto reason = JoplinServerRequests::infoProblemReason(info.problem, account.serverUrl); !reason.isEmpty())
@@ -338,7 +315,7 @@ void JoplinServerSource::confirmItem(const std::shared_ptr<ItemWrite> &write, co
     fetchItem(
         write->id,
         [this, write, planned](std::optional<Item> stored, bool, const QByteArray &content) {
-            if (!stored || !sameItem(planned, *stored)) {
+            if (!stored || confirmedValues(planned) != confirmedValues(*stored)) {
                 finishWrite(write->pending, {WriteStatus::WriteUnconfirmed, {}, write->unconfirmed});
                 return;
             }
@@ -360,11 +337,10 @@ LibrarySource::WriteResult JoplinServerSource::acceptItem(const QString &id, con
     QVariantList noteRows;
     QStringList removed;
     applyItem(id, item, false, folderRows, noteRows, removed);
-    unsaved = true;
     JoplinServerCache::Batch batch;
     if (item.type == noteType)
         batch.items.insert(id, content);
-    saveToCache(std::move(batch), true);
+    saveToCache(std::move(batch));
     if (item.type == noteType)
         return {WriteStatus::Confirmed, forReader(item.fields), {}};
     return {WriteStatus::Confirmed, item.fields, {}};
@@ -372,13 +348,8 @@ LibrarySource::WriteResult JoplinServerSource::acceptItem(const QString &id, con
 
 void JoplinServerSource::upload(const QString &name, const QByteArray &content, std::function<void()> stored, ProblemDone failed)
 {
-    Request request;
-    request.method = "PUT";
-    request.path = contentPath(name);
-    request.body = content;
-    request.contentType = "application/octet-stream";
     call(
-        request,
+        {.method = "PUT", .path = contentPath(name), .body = content, .contentType = "application/octet-stream"},
         [stored = std::move(stored)](const Reply &) {
             stored();
         },
@@ -391,11 +362,8 @@ void JoplinServerSource::uploadBlob(const QString &name, const QByteArray &data,
         name,
         data,
         [this, name, data, unconfirmed, next]() {
-            Request request;
-            request.path = contentPath(name);
-            request.maxBytes = data.size();
             call(
-                request,
+                {.path = contentPath(name), .maxBytes = data.size()},
                 [data, unconfirmed, next](const Reply &reply) {
                     next(reply.body == data ? std::nullopt : std::optional(WriteResult{WriteStatus::WriteUnconfirmed, {}, unconfirmed}));
                 },
@@ -406,22 +374,6 @@ void JoplinServerSource::uploadBlob(const QString &name, const QByteArray &data,
         },
         [this, unconfirmed, next](const Problem &problem) {
             next(uploadFailure(problem, unconfirmed));
-        });
-}
-
-void JoplinServerSource::removeItem(const QString &name, std::function<void()> then)
-{
-    Request request;
-    request.method = "DELETE";
-    request.path = itemPath(name);
-    call(
-        request,
-        [then](const Reply &) {
-            then();
-        },
-        [then](const Problem &problem) {
-            if (problem.httpStatus == 404)
-                then();
         });
 }
 
@@ -609,49 +561,36 @@ void JoplinServerSource::createNote(const QString &folder, const QString &title,
 {
     const bool retrying = !unconfirmedCreate.isEmpty();
     const auto id = retrying ? unconfirmedCreate : newItemId();
-    if (!retrying)
-        unconfirmedUploads.clear();
     auto item = std::make_shared<ItemWrite>();
     item->id = id;
     item->current = std::move(current);
     item->pending = startWrite([this, id, done = std::move(done)](WriteResult result) {
-        if (result.status == WriteStatus::Confirmed && unconfirmedCreate == id) {
+        if (result.status == WriteStatus::Confirmed && unconfirmedCreate == id)
             unconfirmedCreate.clear();
-            unconfirmedUploads.clear();
-        }
         done(std::move(result));
     });
     item->unconfirmed = tr("Faristol could not confirm the new note on the Joplin Server. Your draft stays available. Save again to check it.");
     item->before = [this, folder](WriteNext next) {
         checkParent(folder, false, std::move(next));
     };
-    item->plan = [this, id, folder, title, body, retrying](const std::optional<Item> &stored, bool found, const QByteArray &content) {
-        std::optional<QByteArray> planned;
+    item->plan = [this, id, folder, title, body, retrying](const std::optional<Item> &stored, bool found, const QByteArray &) {
         if (!found) {
             unconfirmedCreate = id;
-            planned = newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch());
-        } else if (!retrying) {
+            return ItemWrite::upload(newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch()));
+        }
+        if (!retrying)
             return ItemWrite::refuse(WriteStatus::WriteUnconfirmed,
                                      tr("Faristol could not save the new note because the Joplin Server holds another item with its ID. Copy your draft, "
                                         "then open the library again."));
-        } else {
-            // Only an earlier save of this draft can have stored the note, but another client can
-            // have changed it since then. The note is ours only while the server holds an item
-            // that an earlier save uploaded.
-            const bool ours = stored && unconfirmedUploads.contains(itemDigest(*stored)) && stored->type == noteType
-                && stored->fields.value(u"parent_id"_s).toString() == folder && forReader(stored->fields).value(u"editable"_s).toBool();
-            if (!ours)
-                return ItemWrite::refuse(WriteStatus::StaleRevision,
-                                         tr("The new note changed on the Joplin Server after an earlier save stored it, so Faristol did not replace it. "
-                                            "Your draft stays available. Copy your draft, then check the note in Joplin."));
-            planned = editedNoteContent(content, title, body, nextTime(stored->fields));
-        }
-        const auto parsed = planned ? parseItem(*planned, id) : std::nullopt;
-        if (!parsed)
-            return ItemWrite::refuse(WriteStatus::InvalidRequest, tr("Faristol could not prepare this change for the Joplin Server."));
-        // The server can hold this upload even when Faristol cannot confirm it.
-        unconfirmedUploads.insert(itemDigest(*parsed));
-        return ItemWrite::upload(*planned);
+        // An earlier save of this draft stored the note. It is confirmed only while the server holds
+        // exactly the draft; anything else may be another client's change.
+        const auto &fields = stored ? stored->fields : QVariantMap();
+        if (stored && stored->type == noteType && fields.value(u"parent_id"_s).toString() == folder && fields.value(u"title"_s).toString() == title
+            && fields.value(u"body"_s).toString() == body && !flag(fields, u"deleted_time"_s) && forReader(fields).value(u"editable"_s).toBool())
+            return ItemWrite::keepStored();
+        return ItemWrite::refuse(WriteStatus::StaleRevision,
+                                 tr("The new note changed on the Joplin Server after an earlier save stored it, so Faristol did not replace it. "
+                                    "Your draft stays available. Copy your draft, then check the note in Joplin."));
     };
     writeItem(item);
 }
@@ -764,12 +703,9 @@ void JoplinServerSource::storePlannedBlob(const PlannedCreate &plan,
     const WriteResult mismatch{WriteStatus::RecoveryRequired, {}, tr("The planned attachment does not match the file on the Joplin Server.")};
     const auto unconfirmed = tr("The Joplin Server did not confirm the planned attachment.");
     const auto name = u".resource/"_s + plan.id;
-    Request request;
-    request.path = contentPath(name);
     // A larger file is not the planned one.
-    request.maxBytes = plan.dataSize();
     call(
-        request,
+        {.path = contentPath(name), .maxBytes = plan.dataSize()},
         [plan, mismatch, next](const Reply &reply) {
             const bool same = reply.body.size() == plan.dataSize() && QCryptographicHash::hash(reply.body, QCryptographicHash::Sha256) == plan.dataDigest();
             next(same ? std::nullopt : std::optional(mismatch));
@@ -900,66 +836,27 @@ void JoplinServerSource::writeTrashItem(const TrashStep &step, StillCurrent curr
 
 void JoplinServerSource::createResource(QByteArray data, QVariantMap file, int requestId)
 {
-    const auto id = newItemId();
-    // The uploads that were sent, so a failure deletes what they may have stored.
-    struct Sent {
-        bool file = false;
-        bool item = false;
-    };
-    const auto sent = std::make_shared<Sent>();
-    const auto pending = startWrite([this, id, requestId, sent, expected = generation](const WriteResult &result) {
-        if (result.status == WriteStatus::Confirmed) {
-            Q_EMIT resourceCreated(requestId, {{u"id"_s, id}, {u"title"_s, result.note.value(u"title"_s)}, {u"mime"_s, result.note.value(u"mime"_s)}});
-            return;
-        }
-        if (expected == generation && sent->file) {
-            // Joplin deletes the item of a resource before its file, so no client reads an item
-            // whose file is gone.
-            const auto removeFile = [this, id]() {
-                removeItem(u".resource/"_s + id, [] { });
-            };
-            if (sent->item)
-                removeItem(id + u".md"_s, removeFile);
-            else
-                removeFile();
-        }
-        Q_EMIT resourceCreateFailed(requestId, result.reason);
-    });
+    PlannedCreate plan{CreateKind::Attachment,
+                       newItemId(),
+                       {},
+                       file.value(u"title"_s).toString(),
+                       {},
+                       file.value(u"mime"_s).toString(),
+                       file.value(u"extension"_s).toString(),
+                       std::move(data)};
     // The answer waits for the event loop, as from the other sources.
-    later([this, id, data, file, pending, sent]() {
-        if (const auto refused = writeRefusal()) {
-            finishWrite(pending, {refused->status, {}, tr("Faristol cannot add attachments to this Joplin Server library.")});
-            return;
-        }
-        const auto unsaved = tr("Faristol could not store the file on the Joplin Server. Your draft stays available.");
-        auto item = std::make_shared<ItemWrite>();
-        item->id = id;
-        item->current = [] {
-            return true;
-        };
-        item->pending = pending;
-        item->unconfirmed = unsaved;
-        // Joplin uploads the file before the item, so no client reads an item whose file is missing.
-        item->before = [this, id, data, unsaved, pending, sent](WriteNext next) {
-            pending->uploaded = true;
-            sent->file = true;
-            uploadBlob(u".resource/"_s + id, data, unsaved, std::move(next));
-        };
-        item->plan = [id, file, size = data.size(), unsaved, sent](const std::optional<Item> &, bool found, const QByteArray &) {
-            if (found)
-                return ItemWrite::refuse(WriteStatus::WriteUnconfirmed, unsaved);
-            sent->item = true;
-            return ItemWrite::upload(newResourceContent(id,
-                                                        file.value(u"title"_s).toString(),
-                                                        file.value(u"mime"_s).toString(),
-                                                        file.value(u"extension"_s).toString(),
-                                                        size,
-                                                        QDateTime::currentMSecsSinceEpoch()));
-        };
-        // The cache keeps the file, so the note shows it offline too.
-        item->accepted = [this, id, data](const QByteArray &content) {
-            cache.storeResource(id, content, data);
-        };
-        writeItem(item);
+    QTimer::singleShot(0, this, [this, plan = std::move(plan), requestId]() {
+        writePlannedCreate(
+            plan,
+            false,
+            [] {
+                return true;
+            },
+            [this, requestId](const WriteResult &result) {
+                if (result.status == WriteStatus::Confirmed)
+                    Q_EMIT resourceCreated(requestId, result.note);
+                else
+                    Q_EMIT resourceCreateFailed(requestId, result.reason);
+            });
     });
 }

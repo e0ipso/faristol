@@ -2,6 +2,7 @@
 
 #include <QFileDevice>
 #include <functional>
+#include <optional>
 
 class QByteArray;
 class QFileInfo;
@@ -31,4 +32,9 @@ bool write(const QString &path, const QByteArray &data);
 // Like write, but `content` writes the new file to the device it gets, so a large file streams.
 // Returns false when `content` returns false or a step fails; the previous file then stays.
 bool write(const QString &path, const std::function<bool(QIODevice &)> &content);
+// A cache file: `magic`, `format`, `payload` and the SHA-256 of `payload`, written with write.
+bool writeChecked(const QString &path, quint32 magic, quint32 format, const QByteArray &payload);
+// The payload of a file that writeChecked wrote with the same magic and format, or nothing when
+// the file is damaged, so a damaged cache never shows wrong rows.
+std::optional<QByteArray> readChecked(QIODevice &input, quint32 magic, quint32 format);
 }

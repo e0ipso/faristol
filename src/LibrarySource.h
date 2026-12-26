@@ -275,13 +275,20 @@ protected:
     using Failure = std::function<void(QString)>;
     using LibraryListed = std::function<void(QVariantList, QVariantList)>;
 
-    // List folders and list notes. Each calls `ready` once with every row that is not in the
-    // trash, or `failure` once. A note row has no body.
-    virtual void listFolders(RowsReady ready, Failure failure) = 0;
-    virtual void listNotes(RowsReady ready, Failure failure) = 0;
+    // Hooks for a source that loads through listLibrary; the defaults do nothing. List folders and
+    // list notes each call `ready` once with every row that is not in the trash, or `failure` once.
+    // A note row has no body.
+    virtual void listFolders(RowsReady, Failure)
+    {
+    }
+    virtual void listNotes(RowsReady, Failure)
+    {
+    }
     // Search bodies: reads the bodies of these note rows and emits searchBodiesReady (see searchBodyEntry),
     // searchNotesReconciled and, last, searchLoadFinished.
-    virtual void searchBodies(QVariantList notes) = 0;
+    virtual void searchBodies(QVariantList)
+    {
+    }
     // Lists the folders, then the notes, and gives both lists to `listed`.
     void listLibrary(LibraryListed listed, Failure failure);
     // One searchBodiesReady entry for a note as the reader gets it, without a stamp.

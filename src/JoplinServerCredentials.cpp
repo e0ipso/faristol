@@ -57,25 +57,14 @@ bool isLoopbackHost(const QString &host)
     return address == QHostAddress(QHostAddress::LocalHostIPv6);
 }
 
-QUrl parsedUrl(const QString &url)
-{
-    return QUrl(url.trimmed());
-}
-
 Result finished(Status status, Storage storage = Storage::None, Credentials credentials = {})
 {
-    Result result;
-    result.status = status;
-    result.storage = storage;
-    result.credentials = std::move(credentials);
-    return result;
+    return {status, storage, std::move(credentials), {}};
 }
 
 Result failed(const QString &problem)
 {
-    auto result = finished(Status::Failed);
-    result.problem = problem;
-    return result;
+    return {Status::Failed, Storage::None, {}, problem};
 }
 
 std::optional<Account> accountFor(const QString &serverUrl, const QString &email, QString &problem)
@@ -246,7 +235,7 @@ private:
 
 QString joplinServerUrlProblem(const QString &url)
 {
-    const auto parsed = parsedUrl(url);
+    const auto parsed = QUrl(url.trimmed());
     const auto scheme = parsed.scheme().toLower();
     if (!parsed.isValid() || (scheme != "https"_L1 && scheme != "http"_L1) || parsed.host().isEmpty())
         return JoplinServerCredentials::tr("Enter the full Joplin Server address, for example https://joplin.example.com.");
@@ -264,7 +253,7 @@ QString normalizedJoplinServerUrl(const QString &url)
 {
     if (!joplinServerUrlProblem(url).isEmpty())
         return {};
-    auto normalized = parsedUrl(url).adjusted(QUrl::RemoveUserInfo | QUrl::NormalizePathSegments);
+    auto normalized = QUrl(url.trimmed()).adjusted(QUrl::RemoveUserInfo | QUrl::NormalizePathSegments);
     const auto scheme = normalized.scheme().toLower();
     normalized.setScheme(scheme);
     normalized.setHost(normalized.host().toLower());

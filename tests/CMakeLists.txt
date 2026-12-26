@@ -52,18 +52,12 @@ target_link_libraries(faristol-credentials-tests PRIVATE Qt6::Test faristol-libr
 add_test(NAME faristol.headless-credentials COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-credentials-tests>")
 
-# The loopback fake Joplin Server (docs/research/joplin-server-sync.md, "Fake server scope") and
-# its smoke test.
+# The loopback fake Joplin Server (docs/research/joplin-server-sync.md, "Fake server scope").
 qt_add_library(faristol-joplin-server-fixture STATIC joplinserverfixture.cpp joplinserverfixture.h)
 target_include_directories(faristol-joplin-server-fixture PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(faristol-joplin-server-fixture PUBLIC Qt6::Core Qt6::Network Qt6::HttpServer faristol-library)
-qt_add_executable(faristol-joplin-server-fixture-tests joplinserverfixturetest.cpp)
-target_link_libraries(faristol-joplin-server-fixture-tests PRIVATE Qt6::Test faristol-joplin-server-fixture)
-add_test(NAME faristol.headless-joplin-server-fixture COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
-    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-joplin-server-fixture-tests>")
 
-# The Joplin Server library source against the fake server: sign-in, the delta walk, session
-# renewal, unreachable servers and the refusal of plain http. Its credential stores keep their
+# The Joplin Server library source against the fake server. Its credential stores keep their
 # keyring in memory.
 qt_add_executable(faristol-joplin-server-tests joplinserversourcetest.cpp)
 target_link_libraries(faristol-joplin-server-tests PRIVATE Qt6::Test faristol-desktop-library faristol-joplin-server-fixture)

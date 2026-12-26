@@ -221,7 +221,6 @@ Q_COREAPP_STARTUP_FUNCTION(registerSourceKinds)
 Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     : LibraryOperations(indexDirectory, parent)
     , service(service)
-    // A test's index directory also holds the Scratchpad folder, named "scratchpad".
     , scratchDirectory(indexDirectory.isEmpty() ? ScratchpadSource::defaultDirectory() : QDir(indexDirectory).filePath(u"scratchpad"_s))
     , coverDirectory(coverStorage(indexDirectory))
 {
@@ -1107,9 +1106,8 @@ void Library::signOutServer(const QString &serverUrl, const QString &email)
         serverAccountUrl.clear();
         serverAccountEmail.clear();
     }
-    // The notes that the account left on this computer go too, whether it was open or not: its
-    // offline cache and its search index. Each worker deletes them after its earlier jobs, once
-    // the closed account no longer uses them.
+    // Its offline cache and search index go too, whether it was open or not. Each worker deletes
+    // them after its earlier jobs.
     const auto digest = JoplinServerSource::accountDigest(url, account);
     server.removeCachedAccount(digest);
     searchIndex()->removeIndex(serverIndexName(JoplinServerSource::accountIdentity(digest)));

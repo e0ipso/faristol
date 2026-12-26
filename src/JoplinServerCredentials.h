@@ -15,14 +15,13 @@ QString joplinServerUrlProblem(const QString &url);
 // and no trailing slash. Returns an empty string when joplinServerUrlProblem refuses url.
 QString normalizedJoplinServerUrl(const QString &url);
 
-// Stores the Joplin Server sign-in of each account. The normalized server URL and the email
-// identify an account. The OS keyring keeps the session token and the password. When no keyring
-// answers, an owner-only file in the store folder keeps the server URL, the email and the session
-// token. That file never holds the password.
+// Stores the Joplin Server sign-in of each account (normalized server URL and email). The OS
+// keyring keeps the session token and the password. When no keyring answers, an owner-only file
+// keeps the session token, never the password.
 //
-// Use the store on its owner thread. Every call returns at once. Its result comes later, through
-// the callback, never during the call, and never after the store is destroyed. Nothing in this
-// class logs a token or a password, and no problem text contains one.
+// Use the store on its owner thread. Every result comes through the callback after the call
+// returns, and never after the store is destroyed. Nothing in this class logs a token or a
+// password, and no problem text contains one.
 class JoplinServerCredentials : public QObject
 {
     Q_OBJECT
@@ -48,15 +47,14 @@ public:
     };
     struct Result {
         Status status = Status::Failed;
-        // Where load found the credentials, or where save put them. File storage holds no password.
+        // Where load found the credentials, or where save put them.
         Storage storage = Storage::None;
-        // Set by load only. serverUrl is the normalized URL.
+        // Set by load only.
         Credentials credentials;
-        // Why the call failed, for the user. Empty unless status is Failed.
+        // For the user. Empty unless status is Failed.
         QString problem;
 
-        // True when load found a session token but no password. When that session expires, ask
-        // the user for the password again.
+        // A session without a password: when it expires, ask the user for the password again.
         bool passwordRequired() const
         {
             return status == Status::Ok && credentials.password.isEmpty();
@@ -64,8 +62,8 @@ public:
     };
     using Done = std::function<void(const Result &)>;
 
-    // The OS keyring: one secret for each key. Each call gives its answer once, on the owner
-    // thread. A call may also never answer, and the store then stops waiting after keyringTimeout.
+    // One secret for each key. Each call answers once, on the owner thread, or never; the store
+    // stops waiting after keyringTimeout.
     class Keyring
     {
     public:
@@ -83,7 +81,6 @@ public:
         virtual void remove(const QString &key, Answer answer) = 0;
     };
 
-    // The longest time that the store waits for one keyring call.
     static constexpr std::chrono::milliseconds keyringTimeout{3000};
     // The keyring service name. Each entry key is "<normalized server URL>|<email>".
     static constexpr auto keyringService = "faristol-joplin-server";
@@ -93,35 +90,30 @@ public:
 
     // Uses systemKeyring() and the joplin-server folder in QStandardPaths::AppDataLocation.
     explicit JoplinServerCredentials(QObject *parent = nullptr);
-    // directory is the folder for the owner-only files. With no keyring, the store uses only the
-    // files.
+    // `directory` holds the owner-only files. With no keyring, the store uses only the files.
     JoplinServerCredentials(QString directory, std::unique_ptr<Keyring> keyring, QObject *parent = nullptr);
     ~JoplinServerCredentials() override;
 
-    // Finds the credentials of an account: first in the keyring, then in the owner-only file.
+    // The keyring first, then the owner-only file.
     void load(const QString &serverUrl, const QString &email, Done done);
-    // Stores the session token, and the password when it is not empty. The new entry replaces the
-    // earlier one, so give the loaded password again when only the session token changes. When the
-    // keyring accepts them, the store removes the owner-only file of the account. When the keyring
-    // is unavailable, the store writes the owner-only file without the password and reports
-    // Storage::File.
+    // The new entry replaces the earlier one, so give the loaded password again when only the
+    // session token changes. When the keyring accepts it, the owner-only file goes. Otherwise the
+    // file gets the session token without the password, and the result is Storage::File.
     void save(const Credentials &credentials, Done done);
-    // Removes the credentials of an account from the keyring and the owner-only file. Each clear
-    // asks the keyring, also after a keyring failure in this session. When the keyring does not
-    // answer, it can still keep the password and the session, so clear removes the file and then
-    // fails with a problem that tells the person to unlock the keyring and sign out again.
+    // Asks the keyring even after an earlier failure. When it does not answer, it may still keep
+    // the secrets, so clear removes the file and fails with a problem that tells the person to
+    // unlock the keyring and sign out again.
     void clear(const QString &serverUrl, const QString &email, Done done);
 
-    // False after a keyring call failed or timed out. From then on, load and save use only the
-    // files until the store is destroyed.
+    // False after a keyring call failed or timed out; load and save then use only the files.
     bool keyringAvailable() const;
 
 private:
     using KeyringCall = std::function<void(Keyring &, Keyring::Answer)>;
 
-    // Asks the keyring, unless an earlier keyring call failed (see keyringAvailable).
+    // Answers Unavailable after an earlier keyring failure.
     void callKeyring(const KeyringCall &call, Keyring::Answer next);
-    // Asks the keyring, also after an earlier failure. Without a keyring, answers Unavailable.
+    // Asks even after an earlier failure.
     void askKeyring(const KeyringCall &call, Keyring::Answer next);
     void deliver(const Done &done, Result result);
 
