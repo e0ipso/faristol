@@ -20,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -950,6 +951,51 @@ private Q_SLOTS:
         QCOMPARE(server.signInCount(), 1);
         QVERIFY(!library.serverOffline());
         QCOMPARE(listed.count(), 1);
+    }
+
+    // A library that closes during its first walk keeps the rows that it showed in the cache, so a
+    // start without the server shows them, not only the rows of the first page.
+    void keepsTheRowsOfAStoppedWalkInTheCache()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        // One item per page, so the attachment pages come after the last note.
+        server.setProperty("pageSize", 1);
+        const auto url = server.url().toString();
+        QTemporaryDir directory;
+        auto store = memoryStore(directory.filePath(u"sign-in"_s), false);
+        JoplinServerSource source;
+        source.setCredentialStore(store.get());
+        source.setCacheDirectory(directory.filePath(u"cache"_s));
+        QSet<QString> shown;
+        bool stopped = false;
+        const auto collect = [&](const QVariantList &noteRows) {
+            for (const auto &row : noteRows)
+                shown.insert(row.toMap().value(u"id"_s).toString());
+        };
+        const auto started = connect(&source, &LibrarySource::libraryStarted, this, [&](const QVariantList &, const QVariantList &noteRows) {
+            collect(noteRows);
+        });
+        // The library closes as soon as every note shows, while the walk has pages left.
+        const auto changed = connect(&source, &LibrarySource::libraryChanged, this, [&](const QVariantList &, const QVariantList &noteRows) {
+            collect(noteRows);
+            if (!stopped && shown.size() == JoplinServerFixture::noteIds().size()) {
+                stopped = true;
+                source.close();
+            }
+        });
+        QCOMPARE(source.open(url, email, password), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(stopped, timeout);
+        disconnect(started);
+        disconnect(changed);
+
+        // Without the server, the password reaches no one, and the cached library shows offline.
+        server.setOnline(false);
+        QSignalSpy cached(&source, &LibrarySource::libraryStarted);
+        QCOMPARE(source.open(url, email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(cached.count(), 1, timeout);
+        QCOMPARE(cached.first().at(0).toList().size(), 1);
+        QCOMPARE(cached.first().at(1).toList().size(), JoplinServerFixture::noteIds().size());
     }
 
     // Signing out deletes what the account left on this computer: its offline cache and its search

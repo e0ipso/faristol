@@ -375,6 +375,9 @@ void JoplinServerSource::saveToCache(JoplinServerCache::Batch batch, bool final)
 
 void JoplinServerSource::close()
 {
+    // The rows applied since the last snapshot go to the cache, as when a walk fails, so the next
+    // start without the server shows what this one showed.
+    saveToCache({}, true);
     ++generation;
     requests.cancelAll();
     const bool loading = walking && walking->initial;

@@ -27,10 +27,25 @@ TestCase {
 
     SignalSpy { id: connectionFailed; target: test.lib; signalName: "serverConnectionFailed" }
 
+    // The item that a save writes, and what the fake server held for it when the window said
+    // "Saved", so a test can prove that the confirmation follows the server's copy.
+    property string savedItem: ""
+    property var serverContentWhenSaved: null
+    Connections {
+        target: test.win ?? null
+        ignoreUnknownSignals: true
+        function onConfirmationChanged() {
+            if (test.win.confirmation === "Saved" && test.savedItem)
+                test.serverContentWhenSaved = test.joplinServer.content(test.savedItem)
+        }
+    }
+
     function init() {
         fixture.clearSettings()
         joplinServer.online = true
         connectionFailed.clear()
+        savedItem = ""
+        serverContentWhenSaved = null
     }
 
     function cleanup() {
@@ -110,6 +125,61 @@ TestCase {
         compare(dialogControl("serverPasswordField").text, "", "The password field is cleared once Library takes it")
         waitForServerLibrary()
         tryCompare(dialog, "visible", false)
+    }
+
+    function findVisibleItem(item, matches) {
+        if (!item.visible)
+            return null
+        if (matches(item))
+            return item
+        for (const child of item.children) {
+            const match = findVisibleItem(child, matches)
+            if (match)
+                return match
+        }
+        return null
+    }
+
+    function visibleControl(name) {
+        let item
+        tryVerify(() => !!(item = findVisibleItem(win.contentItem, child => child.objectName === name)), 5000, name)
+        verify(waitForPolish(win), name)
+        return item
+    }
+
+    function noteRow(id) {
+        return win.notes.rows().find(row => row.id === id)
+    }
+
+    function openNote(id) {
+        win.openNoteInNotebook(noteRow(id))
+        tryVerify(() => win.current?.id === id && !win.pending, 10000, win.problem)
+    }
+
+    // Opens the draft of the open note and puts `text` in its body. Returns the body field.
+    function editBody(text) {
+        verify(win.canEdit)
+        mouseClick(visibleControl("editNoteAction"))
+        const body = control("draftBody")
+        tryCompare(body, "activeFocus", true)
+        body.text = text
+        return body
+    }
+
+    function saveDraftWithShortcut() {
+        verify(control("saveDraft").enabled, win.draftState)
+        keyClick(Qt.Key_S, Qt.ControlModifier)
+    }
+
+    function restartWithServerOffline() {
+        win.destroy()
+        win = null
+        lib.close()
+        joplinServer.online = false
+        connectionFailed.clear()
+        openWindow()
+        waitForServerLibrary()
+        tryVerify(() => lib.serverOffline, 15000)
     }
 
     function connectionValues() {
@@ -254,14 +324,7 @@ TestCase {
         openWindow()
         signIn()
         const signIns = joplinServer.signInCount
-        win.destroy()
-        win = null
-        lib.close()
-        joplinServer.online = false
-        connectionFailed.clear()
-        openWindow()
-        waitForServerLibrary()
-        tryVerify(() => lib.serverOffline, 15000)
+        restartWithServerOffline()
         const dialog = windowObject("serverSignInDialog")
         verify(!dialog.visible, "The cached library opens without the sign-in dialog")
         compare(connectionFailed.count, 0)
@@ -331,5 +394,116 @@ TestCase {
         compare(lib.connectServer(serverUrl, joplinServer.email), "")
         connectionFailed.wait(10000)
         compare(connectionFailed.signalArguments[0][2], true)
+    }
+
+    // Another client edits a note; a delta refresh shows the new title in the rows and the new body
+    // in the reader, without a new sign-in.
+    function test_remoteEditAppearsAfterADeltaRefresh() {
+        openWindow()
+        signIn()
+        const id = joplinServer.noteIds[2]
+        const signIns = joplinServer.signInCount
+        verify(joplinServer.editNoteRemotely(id, "Edited elsewhere", "Changed by another client"))
+        compare(noteRow(id).title, "Server note 3", "Nothing changes before the refresh")
+        lib.refreshServer()
+        tryVerify(() => noteRow(id)?.title === "Edited elsewhere", 10000)
+        openNote(id)
+        compare(win.current.title, "Edited elsewhere")
+        compare(win.current.body, "Changed by another client")
+        compare(win.problem, "")
+        compare(joplinServer.signInCount, signIns)
+    }
+
+    // With the server gone, a restart opens the cached library: search finds a body word, the note
+    // reads, and a save fails with the draft kept.
+    function test_offlineRestartSearchesReadsAndKeepsAFailedDraft() {
+        const id = joplinServer.noteIds[1]
+        verify(joplinServer.editNoteRemotely(id, "Lighthouse note", "Offline lighthouse keeper"))
+        openWindow()
+        signIn()
+        restartWithServerOffline()
+        verify(!windowObject("serverSignInDialog").visible)
+
+        tryCompare(win, "searchState", "complete", 10000)
+        const field = findChild(win.contentItem, "searchField")
+        verify(field)
+        field.text = "keeper"
+        tryCompare(win, "query", "keeper")
+        compare(win.searchResults.notes.map(result => result.id), [id])
+        win.closeSearch()
+        tryCompare(win, "searchActive", false)
+
+        openNote(id)
+        compare(win.current.title, "Lighthouse note")
+        compare(win.current.body, "Offline lighthouse keeper")
+
+        const draft = "Written while the server is gone"
+        const body = editBody(draft)
+        saveDraftWithShortcut()
+        tryVerify(() => !win.pending && win.problem.length > 0, 15000, win.draftState)
+        verify(/Cannot reach the Joplin Server/.test(win.problem), win.problem)
+        verify(win.editing, "The draft stays open")
+        compare(body.text, draft)
+        verify(win.confirmation !== "Saved", win.confirmation)
+        verify(!win.saveConflicted, "An unreachable server is no conflict")
+        compare(connectionFailed.count, 0)
+        joplinServer.online = true
+        verify(!joplinServer.content(id + ".md").includes(draft), "Nothing reached the server")
+    }
+
+    // Another client changes the note while it is in the draft: Save offers Reload and keeps the
+    // draft, and the server keeps the other client's version.
+    function test_remoteEditThenSaveOffersReloadAndKeepsTheDraft() {
+        openWindow()
+        signIn()
+        const id = joplinServer.noteIds[0]
+        const name = id + ".md"
+        openNote(id)
+        const body = editBody("My draft")
+        verify(joplinServer.editNoteRemotely(id, "Changed elsewhere", "Remote body"))
+        const remote = joplinServer.content(name)
+        saveDraftWithShortcut()
+        tryVerify(() => !win.pending && win.saveConflicted, 10000, win.problem)
+        verify(/changed on the Joplin Server.*Reload.*draft stays available/i.test(win.problem), win.problem)
+        verify(win.editing)
+        compare(body.text, "My draft")
+        compare(joplinServer.content(name), remote, "A conflict writes nothing")
+        const reload = findVisibleItem(win.contentItem, item => item.objectName === "problemBanner").actions[0]
+        compare(reload.text, "Reload")
+        verify(reload.visible && reload.enabled)
+        reload.trigger()
+        tryVerify(() => !win.pending && body.text === "Remote body", 10000, body.text)
+        compare(control("draftTitle").text, "Changed elsewhere")
+        compare(win.problem, "")
+        verify(control("reloadedDraftNotice").visible)
+        compare(win.reloadedDraft.body, "My draft", "The replaced draft stays available")
+    }
+
+    // "Saved" shows only once the server holds the new body. An upload that the server answers
+    // but does not keep shows a failure and keeps the draft; the next save is confirmed.
+    function test_saveShowsSuccessOnlyOnceTheServerHasTheBody() {
+        openWindow()
+        signIn()
+        const id = joplinServer.noteIds[1]
+        const name = id + ".md"
+        openNote(id)
+        savedItem = name
+        const draft = "Saved through the server"
+        const body = editBody(draft)
+        joplinServer.ignoreNextUpload()
+        saveDraftWithShortcut()
+        tryVerify(() => !win.pending && win.problem.length > 0, 10000, win.draftState)
+        verify(/could not confirm the save.*draft stays available/i.test(win.problem), win.problem)
+        verify(win.editing)
+        compare(body.text, draft)
+        compare(serverContentWhenSaved, null, "No Saved confirmation")
+        verify(!joplinServer.content(name).includes(draft))
+
+        saveDraftWithShortcut()
+        tryVerify(() => !win.editing && !win.pending, 10000, win.problem)
+        compare(win.problem, "")
+        compare(win.confirmation, "Saved")
+        verify(serverContentWhenSaved !== null && serverContentWhenSaved.includes(draft), String(serverContentWhenSaved))
+        compare(win.current.body, draft)
     }
 }
