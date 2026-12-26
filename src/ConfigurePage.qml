@@ -29,6 +29,8 @@ K.Page {
     property string serverAccount: ""
     // Whether the Joplin Server account can change now.
     property bool serverEditable: true
+    // Why the last sign-out could not remove the saved sign-in, or an empty string.
+    property string serverProblem: ""
     // Whether another sync folder can be chosen now.
     property bool syncFolderEditable: true
     // Why the port or the sync folder cannot change now. Shown under a disabled control.
@@ -296,6 +298,16 @@ K.Page {
                             Accessible.description: serverSetting.description
                             onClicked: page.signOutServer()
                         }
+                    }
+                    K.InlineMessage {
+                        objectName: "serverSignOutProblem"
+                        Layout.fillWidth: true
+                        Layout.margins: K.Units.smallSpacing
+                        type: K.MessageType.Error
+                        visible: page.serverProblem !== ""
+                        text: page.serverProblem
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
                     }
                     FormCard.FormDelegateSeparator {}
                     Setting {

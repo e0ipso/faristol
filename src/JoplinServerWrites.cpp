@@ -1,5 +1,6 @@
 #include "JoplinServerRequests.h"
 #include <QCryptographicHash>
+#include <QDataStream>
 #include <QDateTime>
 #include <QFile>
 #include <QTimer>
@@ -43,19 +44,29 @@ using WriteStatus = LibrarySource::WriteStatus;
 const QStringList confirmedText{u"id"_s, u"title"_s, u"body"_s, u"parent_id"_s, u"share_id"_s, u"mime"_s, u"file_extension"_s, u"size"_s};
 const QStringList confirmedNumbers{u"type_"_s, u"updated_time"_s, u"user_updated_time"_s, u"deleted_time"_s, u"encryption_applied"_s};
 
+// The type and the confirmed properties of `item`, which the read-back compares.
+QVariantList confirmedValues(const Item &item)
+{
+    QVariantList values{item.type};
+    for (const auto &key : confirmedText)
+        values.append(item.fields.value(key).toString());
+    for (const auto &key : confirmedNumbers)
+        values.append(item.fields.value(key).toLongLong());
+    return values;
+}
+
 bool sameItem(const Item &planned, const Item &stored)
 {
-    if (planned.type != stored.type)
-        return false;
-    for (const auto &key : confirmedText) {
-        if (planned.fields.value(key).toString() != stored.fields.value(key).toString())
-            return false;
-    }
-    for (const auto &key : confirmedNumbers) {
-        if (planned.fields.value(key).toLongLong() != stored.fields.value(key).toLongLong())
-            return false;
-    }
-    return true;
+    return confirmedValues(planned) == confirmedValues(stored);
+}
+
+// A digest of the values that sameItem compares, so equal digests mean the same item.
+QByteArray itemDigest(const Item &item)
+{
+    QByteArray values;
+    QDataStream stream(&values, QIODevice::WriteOnly);
+    stream << confirmedValues(item);
+    return QCryptographicHash::hash(values, QCryptographicHash::Sha256);
 }
 
 // A notebook that takes new items, as SyncFolderSource::writableNotebook checks it: it is not in
@@ -568,15 +579,21 @@ void JoplinServerSource::updateNote(const NoteWrite &write, StillCurrent current
         }
         if (flag(fields, u"encryption_applied"_s))
             return ItemWrite::refuse(WriteStatus::ReadOnly, tr("This note is encrypted, so Faristol cannot save it. Edit it in Joplin."));
-        if (!write.fromApi && (write.original.value(u"parent_id"_s).toString() != write.notebook || flag(fields, u"deleted_time"_s)))
+        if (!write.fromApi && write.original.value(u"parent_id"_s).toString() != write.notebook)
             return ItemWrite::refuse(WriteStatus::InvalidRequest, unverified);
         if (!write.fromApi && fields.value(u"parent_id"_s).toString() != write.notebook)
             return ItemWrite::refuse(WriteStatus::StaleRevision,
                                      tr("This note moved on the Joplin Server. Reload to see the current version. Your draft stays available."));
-        if (!matchesRevision(write, reader))
+        // Another client that moves the note to the Trash, or out of it, changes the note too, also
+        // when it keeps the update time. So the revision check comes before the Trash check.
+        const bool trashChanged = !write.fromApi && fields.value(u"deleted_time"_s).toLongLong() != write.original.value(u"deleted_time"_s).toLongLong();
+        if (trashChanged || !matchesRevision(write, reader))
             return ItemWrite::refuse(
                 WriteStatus::StaleRevision,
                 tr("This note changed on the Joplin Server, so Faristol did not save it. Reload to see the current version. Your draft stays available."));
+        // The editor saves no draft of a note that was in the Trash when it opened.
+        if (!write.fromApi && flag(fields, u"deleted_time"_s))
+            return ItemWrite::refuse(WriteStatus::InvalidRequest, unverified);
         if (!reader.value(u"editable"_s).toBool())
             return ItemWrite::refuse(WriteStatus::ReadOnly, tr("Faristol cannot save this note. Edit it in Joplin."));
         // The server's item keeps every property that the write does not change.
@@ -592,12 +609,16 @@ void JoplinServerSource::createNote(const QString &folder, const QString &title,
 {
     const bool retrying = !unconfirmedCreate.isEmpty();
     const auto id = retrying ? unconfirmedCreate : newItemId();
+    if (!retrying)
+        unconfirmedUploads.clear();
     auto item = std::make_shared<ItemWrite>();
     item->id = id;
     item->current = std::move(current);
     item->pending = startWrite([this, id, done = std::move(done)](WriteResult result) {
-        if (result.status == WriteStatus::Confirmed && unconfirmedCreate == id)
+        if (result.status == WriteStatus::Confirmed && unconfirmedCreate == id) {
             unconfirmedCreate.clear();
+            unconfirmedUploads.clear();
+        }
         done(std::move(result));
     });
     item->unconfirmed = tr("Faristol could not confirm the new note on the Joplin Server. Your draft stays available. Save again to check it.");
@@ -605,19 +626,32 @@ void JoplinServerSource::createNote(const QString &folder, const QString &title,
         checkParent(folder, false, std::move(next));
     };
     item->plan = [this, id, folder, title, body, retrying](const std::optional<Item> &stored, bool found, const QByteArray &content) {
+        std::optional<QByteArray> planned;
         if (!found) {
             unconfirmedCreate = id;
-            return ItemWrite::upload(newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch()));
-        }
-        // Only an earlier save of this draft can have stored the note.
-        const bool ours = retrying && stored && stored->type == noteType && stored->fields.value(u"parent_id"_s).toString() == folder
-            && forReader(stored->fields).value(u"editable"_s).toBool();
-        const auto edited = ours ? editedNoteContent(content, title, body, nextTime(stored->fields)) : std::nullopt;
-        if (!edited)
+            planned = newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch());
+        } else if (!retrying) {
             return ItemWrite::refuse(WriteStatus::WriteUnconfirmed,
                                      tr("Faristol could not save the new note because the Joplin Server holds another item with its ID. Copy your draft, "
                                         "then open the library again."));
-        return ItemWrite::upload(*edited);
+        } else {
+            // Only an earlier save of this draft can have stored the note, but another client can
+            // have changed it since then. The note is ours only while the server holds an item
+            // that an earlier save uploaded.
+            const bool ours = stored && unconfirmedUploads.contains(itemDigest(*stored)) && stored->type == noteType
+                && stored->fields.value(u"parent_id"_s).toString() == folder && forReader(stored->fields).value(u"editable"_s).toBool();
+            if (!ours)
+                return ItemWrite::refuse(WriteStatus::StaleRevision,
+                                         tr("The new note changed on the Joplin Server after an earlier save stored it, so Faristol did not replace it. "
+                                            "Your draft stays available. Copy your draft, then check the note in Joplin."));
+            planned = editedNoteContent(content, title, body, nextTime(stored->fields));
+        }
+        const auto parsed = planned ? parseItem(*planned, id) : std::nullopt;
+        if (!parsed)
+            return ItemWrite::refuse(WriteStatus::InvalidRequest, tr("Faristol could not prepare this change for the Joplin Server."));
+        // The server can hold this upload even when Faristol cannot confirm it.
+        unconfirmedUploads.insert(itemDigest(*parsed));
+        return ItemWrite::upload(*planned);
     };
     writeItem(item);
 }

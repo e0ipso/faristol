@@ -1077,6 +1077,13 @@ void Library::refreshServer()
     server.refresh();
 }
 
+bool Library::reauthenticateServer(const QString &serverUrl, const QString &email, const QString &password)
+{
+    if (serverAccountUrl.isEmpty() || normalizedJoplinServerUrl(serverUrl) != serverAccountUrl || email.trimmed() != serverAccountEmail)
+        return false;
+    return server.signInAgain(password);
+}
+
 void Library::signOutServer(const QString &serverUrl, const QString &email)
 {
     const auto url = normalizedJoplinServerUrl(serverUrl);
@@ -1085,7 +1092,11 @@ void Library::signOutServer(const QString &serverUrl, const QString &email)
         return;
     if (!serverStore)
         setServerCredentials(std::make_unique<JoplinServerCredentials>());
-    serverStore->clear(url, account, [](const JoplinServerCredentials::Result &) { });
+    // The store answers only while it exists, and this library owns it.
+    serverStore->clear(url, account, [this](const JoplinServerCredentials::Result &result) {
+        if (result.status == JoplinServerCredentials::Status::Failed)
+            Q_EMIT serverSignOutFailed(result.problem);
+    });
     if (url == serverAccountUrl && account == serverAccountEmail) {
         // The account's rows, or its load that has not finished, go with it. Another source that
         // opened after it, or a sync folder that is still opening, stays open.

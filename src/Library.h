@@ -125,10 +125,19 @@ public:
     Q_INVOKABLE QString connectServer(const QString &serverUrl, const QString &email, const QString &password = QString());
     // Applies the changes that the open Joplin Server account has had since its last read.
     Q_INVOKABLE void refreshServer();
+    // Signs in again to the Joplin Server account that connectServer last opened, after its
+    // session ended, and keeps its library: the rows stay, so the open note and a draft stay too
+    // (see JoplinServerSource::signInAgain). The answer comes as serverSignedIn, or as
+    // serverConnectionFailed. When the server stops answering after it accepted the password, the
+    // library goes offline instead (serverOfflineChanged). Returns false, and does nothing, when
+    // `serverUrl` and `email` name another account, when no library of the account shows, or when
+    // `password` is empty: then use connectServer.
+    Q_INVOKABLE bool reauthenticateServer(const QString &serverUrl, const QString &email, const QString &password);
     // Signs out of the Joplin Server account `email` on `serverUrl`: removes its session and
     // password from the credential store and, when connectServer last opened that account, closes
     // the library. Then deletes the account's offline cache and search index, also when it was not
-    // open. An address that joplinServerUrlProblem refuses changes nothing.
+    // open. An address that joplinServerUrlProblem refuses changes nothing. When the store cannot
+    // remove the session or the password, serverSignOutFailed follows.
     Q_INVOKABLE void signOutServer(const QString &serverUrl, const QString &email);
     // Replaces the one store of Joplin Server sign-ins that this library uses. Without a call, the
     // library makes the default store (the OS keyring and the app data folder) on its first
@@ -265,6 +274,9 @@ Q_SIGNALS:
     // JoplinServerSource::signedIn). Store the account for the next start only then: rows from
     // the offline cache come before it, and also when the server cannot be reached.
     void serverSignedIn();
+    // signOutServer closed the account, but the credential store can still keep its session or
+    // password (see JoplinServerCredentials::clear). `reason` tells the person what to do.
+    void serverSignOutFailed(QString reason);
     void serverOfflineChanged();
     void capabilitiesChanged();
     void canTrashChanged();

@@ -16,7 +16,7 @@ namespace
 // The first bytes of library.cache. A change to the stored library changes `format`, so an older
 // cache reads as nothing.
 constexpr quint32 magic = 0x464a5343; // "FJSC"
-constexpr quint32 format = 1;
+constexpr quint32 format = 2;
 constexpr auto streamVersion = QDataStream::Qt_6_5;
 // A larger library file is not one that Faristol wrote.
 constexpr qint64 maxLibrarySize = qint64(1) << 31;
@@ -86,7 +86,7 @@ std::optional<JoplinServerCache::Library> readLibraryFile(const QString &directo
     stream.setVersion(streamVersion);
     QByteArray storedAccount;
     JoplinServerCache::Library library;
-    stream >> storedAccount >> library.cursor >> library.encrypted >> library.folders >> library.notes >> library.otherItems;
+    stream >> storedAccount >> library.cursor >> library.encrypted >> library.folders >> library.notes >> library.otherItems >> library.unreadable;
     if (stream.status() != QDataStream::Ok || !stream.atEnd() || storedAccount != account)
         return std::nullopt;
     return library;
@@ -98,7 +98,7 @@ bool writeLibraryFile(const QString &directory, const QByteArray &account, const
     {
         QDataStream stream(&payload, QIODevice::WriteOnly);
         stream.setVersion(streamVersion);
-        stream << account << library.cursor << library.encrypted << library.folders << library.notes << library.otherItems;
+        stream << account << library.cursor << library.encrypted << library.folders << library.notes << library.otherItems << library.unreadable;
         if (stream.status() != QDataStream::Ok)
             return false;
     }
@@ -110,12 +110,16 @@ bool writeLibraryFile(const QString &directory, const QByteArray &account, const
     });
 }
 
-void removeItem(const QString &directory, const QString &id)
+// Removes the raw item and the resource file of `id`. Returns false when one of them stays.
+bool removeItem(const QString &directory, const QString &id)
 {
     if (!LibrarySource::validResourceId(id))
-        return;
-    QFile::remove(itemPath(directory, id));
-    QFile::remove(resourcePath(directory, id));
+        return true;
+    const auto gone = [](const QString &path) {
+        return QFile::remove(path) || !QFileInfo::exists(path);
+    };
+    const bool item = gone(itemPath(directory, id));
+    return gone(resourcePath(directory, id)) && item;
 }
 
 // An account digest as JoplinServerSource::accountDigest makes it.
@@ -215,22 +219,40 @@ void JoplinServerCache::readLibrary(Rows rows, LibraryRead done)
     });
 }
 
-void JoplinServerCache::write(Batch batch)
+void JoplinServerCache::write(Batch batch, std::function<void(bool)> done)
 {
-    if (account.isEmpty())
+    if (account.isEmpty()) {
+        if (done)
+            post([done = std::move(done)]() {
+                done(false);
+            });
         return;
-    run([directory = account, digest = accountDigest, batch = std::move(batch)]() {
-        if (!prepare(directory))
-            return;
+    }
+    run([this, directory = account, digest = accountDigest, batch = std::move(batch), done = std::move(done)]() {
+        auto &failed = unstored[directory];
+        const bool prepared = prepare(directory);
+        bool stored = prepared;
+        const auto record = [&failed, &stored](const QString &id, bool worked) {
+            if (worked)
+                failed.remove(id);
+            else
+                failed.insert(id);
+            stored = stored && worked;
+        };
         for (const auto &id : batch.removed)
-            removeItem(directory, id);
+            record(id, prepared && removeItem(directory, id));
         for (auto item = batch.items.cbegin(); item != batch.items.cend(); ++item) {
             if (LibrarySource::validResourceId(item.key()))
-                OwnerOnlyFile::write(itemPath(directory, item.key()), item.value());
+                record(item.key(), prepared && OwnerOnlyFile::write(itemPath(directory, item.key()), item.value()));
         }
-        // The library goes last: a cursor never runs ahead of the items it names.
+        // The library goes last, and only while no failed step left an item out of date: a cursor
+        // never runs ahead of the items it names.
         if (batch.library)
-            writeLibraryFile(directory, digest, *batch.library);
+            stored = stored && failed.isEmpty() && writeLibraryFile(directory, digest, *batch.library);
+        if (done)
+            post([done, stored]() {
+                done(stored);
+            });
     });
 }
 
@@ -331,7 +353,8 @@ void JoplinServerCache::removeAccount(const QByteArray &digest)
     // A later job of the current account would make its folder again.
     if (digest == accountDigest)
         setAccount({});
-    run([root = root, directory = QDir(root).filePath(QString::fromLatin1(digest))]() {
+    run([this, root = root, directory = QDir(root).filePath(QString::fromLatin1(digest))]() {
         removeAccountFolder(root, directory);
+        unstored.remove(directory);
     });
 }

@@ -33,6 +33,8 @@ const auto password = u"correct horse battery staple"_s;
 struct KeyringState {
     QHash<QString, QByteArray> entries;
     int calls = 0;
+    // A locked keyring answers every call with Unavailable, as a working one that refuses access.
+    bool locked = false;
     // The answers that a silent keyring holds back.
     QList<Keyring::Answer> pending;
 };
@@ -81,10 +83,10 @@ private:
     void respond(Answer answer, const std::function<void(const Answer &)> &work)
     {
         ++m_state->calls;
-        if (m_mode == Mode::Working)
-            work(answer);
-        else if (m_mode == Mode::Failing)
+        if (m_mode == Mode::Failing || (m_mode == Mode::Working && m_state->locked))
             answer(Outcome::Unavailable, {});
+        else if (m_mode == Mode::Working)
+            work(answer);
         else
             m_state->pending.append(std::move(answer));
     }
@@ -155,6 +157,7 @@ private Q_SLOTS:
     void unavailableKeyringFallsBack_data();
     void unavailableKeyringFallsBack();
     void systemKeyringFallsBack();
+    void clearReportsAKeyringThatMayKeepTheEntry();
 
 private:
     QTemporaryDir m_noBus;
@@ -505,13 +508,17 @@ void CredentialStoreTest::unavailableKeyringFallsBack()
     QCOMPARE(loaded->storage, Storage::File);
     QCOMPARE(loaded->credentials.sessionToken, token);
     QVERIFY(loaded->passwordRequired());
+    QCOMPARE(state->calls, 1);
+    // Clear asks the keyring again. The keyring may still keep an entry, so clear fails after it
+    // removes the file.
     const auto cleared = callStore([&](auto done) {
         store.clear(serverUrl, email, done);
     });
     QVERIFY(cleared);
-    QCOMPARE(cleared->status, Status::Ok);
+    QCOMPARE(cleared->status, Status::Failed);
+    QVERIFY2(cleared->problem.contains(u"keyring"_s), qPrintable(cleared->problem));
     QVERIFY(storedFiles(directory).isEmpty());
-    QCOMPARE(state->calls, 1);
+    QCOMPARE(state->calls, 2);
 }
 
 void CredentialStoreTest::systemKeyringFallsBack()
@@ -550,12 +557,72 @@ void CredentialStoreTest::systemKeyringFallsBack()
     QCOMPARE(loaded->status, Status::Ok);
     QCOMPARE(loaded->credentials.sessionToken, token);
     QVERIFY(loaded->passwordRequired());
+    // The store cannot show that the unavailable keyring keeps no entry from an earlier session.
+    const auto cleared = callStore(
+        [&](auto done) {
+            store.clear(serverUrl, email, done);
+        },
+        JoplinServerCredentials::keyringTimeout + 2s);
+    QVERIFY(cleared);
+    QCOMPARE(cleared->status, Status::Failed);
+    QVERIFY(storedFiles(directory).isEmpty());
+}
+
+// Sign-out must not report success while the keyring can still give the password and the session
+// to the next sign-in. A locked keyring makes clear fail, after clear removes the file. Each clear
+// asks the keyring again, also after a keyring failure, so a clear after the unlock removes the
+// entry.
+void CredentialStoreTest::clearReportsAKeyringThatMayKeepTheEntry()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto directory = QDir(root.path()).filePath(u"credentials"_s);
+    const auto state = std::make_shared<KeyringState>();
+    const auto key = normalizedUrl + u'|' + email;
+    {
+        // An earlier session put the sign-in in the keyring.
+        JoplinServerCredentials earlier(directory, std::make_unique<FakeKeyring>(FakeKeyring::Mode::Working, state));
+        const auto saved = callStore([&](auto done) {
+            earlier.save({serverUrl, email, token, password}, done);
+        });
+        QVERIFY(saved);
+        QCOMPARE(saved->storage, Storage::Keyring);
+    }
+    QCOMPARE(state->entries.keys(), QStringList{key});
+
+    // The keyring is locked now, so the new session goes to the file.
+    state->locked = true;
+    JoplinServerCredentials store(directory, std::make_unique<FakeKeyring>(FakeKeyring::Mode::Working, state));
+    const auto saved = callStore([&](auto done) {
+        store.save({serverUrl, email, u"session-new"_s, password}, done);
+    });
+    QVERIFY(saved);
+    QCOMPARE(saved->storage, Storage::File);
+    QVERIFY(!store.keyringAvailable());
+    QCOMPARE(storedFiles(directory).size(), 1);
+
+    const auto refused = callStore([&](auto done) {
+        store.clear(serverUrl, email, done);
+    });
+    QVERIFY(refused);
+    QCOMPARE(refused->status, Status::Failed);
+    QCOMPARE(refused->storage, Storage::None);
+    QVERIFY2(refused->problem.contains(u"keyring"_s), qPrintable(refused->problem));
+    for (const auto &secret : {password, token, u"session-new"_s})
+        QVERIFY(!refused->problem.contains(secret));
+    QVERIFY(storedFiles(directory).isEmpty());
+    QCOMPARE(state->entries.keys(), QStringList{key});
+
+    state->locked = false;
     const auto cleared = callStore([&](auto done) {
         store.clear(serverUrl, email, done);
     });
     QVERIFY(cleared);
     QCOMPARE(cleared->status, Status::Ok);
-    QVERIFY(storedFiles(directory).isEmpty());
+    QVERIFY(cleared->problem.isEmpty());
+    QVERIFY(state->entries.isEmpty());
+    // Load and save still use only the file in this session.
+    QVERIFY(!store.keyringAvailable());
 }
 
 QTEST_GUILESS_MAIN(CredentialStoreTest)

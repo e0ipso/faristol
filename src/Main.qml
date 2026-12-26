@@ -252,6 +252,35 @@ C.ApplicationWindow {
     // The account of the last sign-in that Library accepted, as {url, email}, until the server
     // accepts the sign-in and the account is stored, or null.
     property var serverAttempt: null
+    // Why the last sign-out could not remove the saved sign-in (Library.serverSignOutFailed), until
+    // the next sign-out or sign-in. Configure shows it under the account.
+    property string serverSignOutProblem: ""
+    // Whether the open Joplin Server library may read the changes of other clients now (plan 10).
+    // A refresh leaves the open note and a draft as they are; it waits while a draft is open,
+    // while Faristol loads, reads the first walk or saves, and while the sign-in dialog asks for
+    // the password.
+    readonly property bool canRefreshServer: librarySource === LibrarySource.Server && !inScratchpad && !editing && !pending
+        && !library.loading && !serverSignIn.visible
+    // Applies the changes that other clients, such as Joplin mobile, made on the server. While the
+    // server cannot be reached, it tries again and the library stays offline.
+    function refreshServerLibrary() {
+        if (canRefreshServer)
+            library.refreshServer()
+    }
+    // While the window is active, the server library refreshes every minute, and at once when the
+    // window becomes active again (onActiveChanged). An inactive window sends no requests.
+    Timer {
+        id: serverRefreshTimer
+        objectName: "serverRefreshTimer"
+        interval: 60000
+        repeat: true
+        running: win.active && win.librarySource === LibrarySource.Server && !win.inScratchpad
+        onTriggered: win.refreshServerLibrary()
+    }
+    onActiveChanged: {
+        if (active)
+            refreshServerLibrary()
+    }
     // Opens the Joplin Server account `email` on `url`. Without a password, Library uses the session
     // that its credential store keeps. Returns why Library refuses the address or the email, and
     // then the open library stays; otherwise the rows arrive later, or serverConnectionFailed.
@@ -280,6 +309,7 @@ C.ApplicationWindow {
         connectionPrefs.setValue("serverUrl", serverAttempt.url)
         connectionPrefs.setValue("serverEmail", serverAttempt.email)
         serverAttempt = null
+        serverSignOutProblem = ""
         readServerAccountLabel()
     }
     // Sign out (plan 10): Library removes the stored session and password of the account and closes
@@ -288,6 +318,7 @@ C.ApplicationWindow {
     function signOutServer() {
         if (pending || editing)
             return
+        serverSignOutProblem = ""
         const account = storedServerAccount()
         const closesLibrary = !inScratchpad && (library.sourceKind === LibrarySource.Server || librarySource === LibrarySource.None)
         library.signOutServer(account.url, account.email)
@@ -3061,6 +3092,7 @@ C.ApplicationWindow {
         // is open. An open library keeps its rows and shows the reason instead.
         function onServerConnectionFailed(status, reason, passwordRequired) {
             win.pending = false
+            serverSignIn.reauthenticating = false
             if (passwordRequired || win.firstRun || serverSignIn.visible) {
                 win.problem = ""
                 serverSignIn.ask(reason)
@@ -3069,11 +3101,23 @@ C.ApplicationWindow {
             }
         }
         // The server accepted the sign-in. Without an offline cache this comes before the rows.
+        // After a new sign-in to the open account, the library, the open note and a draft stay,
+        // and the problem that asked for the password is over.
         function onServerSignedIn() {
-            if (!win.serverAttempt)
+            if (serverSignIn.reauthenticating) {
+                serverSignIn.reauthenticating = false
+                win.problem = ""
+            } else if (!win.serverAttempt) {
                 return
-            win.storeServerAccount()
+            }
+            if (win.serverAttempt)
+                win.storeServerAccount()
             serverSignIn.close()
+        }
+        // Sign-out closed the account, but the keyring or the file can still keep its sign-in.
+        function onServerSignOutFailed(reason) {
+            win.serverSignOutProblem = reason
+            win.problem = reason
         }
         function onResourceDeleted(id, deleted) {
             win.finishDelete(id, deleted)
@@ -3270,7 +3314,7 @@ C.ApplicationWindow {
             if(win.importing){win.failImport(reason);return}
             win.pending=false
             if(connection.visible)connection.problem=reason
-            else if(serverSignIn.visible)serverSignIn.problem=reason
+            else if(serverSignIn.visible){serverSignIn.problem=reason;serverSignIn.reauthenticating=false}
             else win.problem=reason
         }
     }
@@ -3280,6 +3324,7 @@ C.ApplicationWindow {
     Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
     Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:configure.open()}
+    Shortcut {id:refreshServerShortcut;objectName:"refreshServerShortcut";sequence:StandardKey.Refresh;enabled:win.canRefreshServer&&!connection.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.refreshServerLibrary()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
     Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.toggleSidebar()}
@@ -4794,6 +4839,16 @@ C.ApplicationWindow {
                             })
                         }
                         C.MenuSeparator {visible:win.serviceLibrary}
+                        // The server library also refreshes by itself (serverRefreshTimer).
+                        C.MenuItem {
+                            objectName:"refreshServerAction"
+                            visible:win.librarySource === LibrarySource.Server && !win.inScratchpad
+                            enabled:win.canRefreshServer
+                            text:win.withShortcut(qsTr("Refresh"), refreshServerShortcut)
+                            icon.name:win.themedIcon("view-refresh")
+                            onTriggered:appMenu.afterClose(() => win.refreshServerLibrary())
+                        }
+                        C.MenuSeparator {visible:win.librarySource === LibrarySource.Server && !win.inScratchpad}
                         C.MenuItem {
                             objectName:"importAction"
                             visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing
@@ -6708,7 +6763,11 @@ C.ApplicationWindow {
         id:serverSignIn;objectName:"serverSignInDialog";modal:true;anchors.centerIn:parent
         width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Sign in to Joplin Server")
         property string problem: ""
-        readonly property bool canSubmit: !!serverUrlField.text.trim()&&!!serverEmailField.text.trim()&&!win.pending
+        // The open account signs in again (Library.reauthenticateServer) and keeps its library.
+        // Cancel stays available meanwhile.
+        property bool reauthenticating: false
+        readonly property bool busy: win.pending||reauthenticating
+        readonly property bool canSubmit: !!serverUrlField.text.trim()&&!!serverEmailField.text.trim()&&!busy
         // Shows why the account cannot be used, for the stored account when the dialog is closed.
         function ask(reason) {
             problem=reason
@@ -6718,7 +6777,21 @@ C.ApplicationWindow {
         function submit() {
             if(!canSubmit)return
             problem=""
-            const reason=win.connectServer(serverUrlField.text.trim(), serverEmailField.text.trim(), serverPasswordField.text)
+            const url=serverUrlField.text.trim(), email=serverEmailField.text.trim()
+            // After the session of the open account ended, the account signs in again and keeps its
+            // library, so the open note and a draft stay.
+            if(library.reauthenticateServer(url, email, serverPasswordField.text)){
+                serverPasswordField.clear()
+                reauthenticating=true
+                return
+            }
+            // Another sign-in replaces the library, and the draft would go with it.
+            if(win.editing){
+                problem=qsTr("Enter the password of the open account. To sign in to another account, first save or discard the open note.")
+                serverPasswordField.forceActiveFocus()
+                return
+            }
+            const reason=win.connectServer(url, email, serverPasswordField.text)
             if(reason){
                 problem=reason
                 serverUrlField.forceActiveFocus()
@@ -6731,11 +6804,11 @@ C.ApplicationWindow {
         contentItem:ColumnLayout {
             spacing:K.Units.mediumSpacing
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Enter the address of your Joplin Server and the email and password of your account. The address must start with https://, except for a server on this computer.")}
-            C.TextField {id:serverUrlField;objectName:"serverUrlField";Layout.fillWidth:true;placeholderText:qsTr("Server address");enabled:!win.pending
+            C.TextField {id:serverUrlField;objectName:"serverUrlField";Layout.fillWidth:true;placeholderText:qsTr("Server address");enabled:!serverSignIn.busy
                 inputMethodHints:Qt.ImhUrlCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
-            C.TextField {id:serverEmailField;objectName:"serverEmailField";Layout.fillWidth:true;placeholderText:qsTr("Email");enabled:!win.pending
+            C.TextField {id:serverEmailField;objectName:"serverEmailField";Layout.fillWidth:true;placeholderText:qsTr("Email");enabled:!serverSignIn.busy
                 inputMethodHints:Qt.ImhEmailCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
-            C.TextField {id:serverPasswordField;objectName:"serverPasswordField";Layout.fillWidth:true;placeholderText:qsTr("Password");echoMode:TextInput.Password;enabled:!win.pending
+            C.TextField {id:serverPasswordField;objectName:"serverPasswordField";Layout.fillWidth:true;placeholderText:qsTr("Password");echoMode:TextInput.Password;enabled:!serverSignIn.busy
                 inputMethodHints:Qt.ImhSensitiveData|Qt.ImhNoPredictiveText;Accessible.name:placeholderText;onAccepted:serverSignIn.submit()}
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Faristol remembers the address and the email. The system keyring keeps the password; without a keyring, Faristol asks for it again when the session ends.")}
             Alert {objectName:"serverSignInError";visible:!!serverSignIn.problem;text:serverSignIn.problem;Layout.fillWidth:true}
@@ -6743,7 +6816,7 @@ C.ApplicationWindow {
                 C.Button {objectName:"serverSignInCancel";text:qsTr("Cancel");enabled:!win.pending;Accessible.name:text;onClicked:serverSignIn.close()}
                 C.Button {
                     objectName:"serverSignInButton"
-                    text:win.pending?qsTr("Signing in…"):qsTr("Sign in")
+                    text:serverSignIn.busy?qsTr("Signing in…"):qsTr("Sign in")
                     Accessible.name:text
                     enabled:serverSignIn.canSubmit
                     onClicked:serverSignIn.submit()
@@ -6761,7 +6834,11 @@ C.ApplicationWindow {
             else if(!serverEmailField.text)serverEmailField.forceActiveFocus()
             else serverPasswordField.forceActiveFocus()
         }
-        onClosed:{serverPasswordField.clear();serverSignIn.problem=""}
+        // A draft that waited for the sign-in takes the focus back.
+        onClosed:{
+            serverPasswordField.clear();serverSignIn.problem="";reauthenticating=false
+            if(win.editing)win.queueFocusMove(win.focusNote)
+        }
     }
     // The desktop's folder dialog. On KDE and in a sandbox it is the portal's native dialog.
     D.FolderDialog {
@@ -7472,6 +7549,7 @@ C.ApplicationWindow {
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
             serverAccount:win.serverAccountLabel
+            serverProblem:win.serverSignOutProblem
             serverEditable:!win.editing&&!win.pending
             onSignInServer:{
                 configure.close()

@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <optional>
@@ -358,18 +359,22 @@ void JoplinServerCredentials::clear(const QString &serverUrl, const QString &ema
         deliver(done, failed(problem));
         return;
     }
-    callKeyring(
+    // A keyring that failed earlier may answer now, for example after the person unlocked it.
+    askKeyring(
         [key = account->key()](Keyring &keyring, Keyring::Answer answer) {
             keyring.remove(key, std::move(answer));
         },
-        [this, account = *account, done](Outcome, const QByteArray &) {
-            if (removeSessionFile(m_directory, account)) {
-                deliver(done, finished(Status::Ok));
-                return;
-            }
-            deliver(done,
-                    failed(tr("Faristol cannot remove the saved Joplin Server sign-in at %1. Remove the file, then try again.")
-                               .arg(sessionFile(m_directory, account))));
+        [this, account = *account, done](Outcome outcome, const QByteArray &) {
+            QStringList problems;
+            // Only a keyring that answers shows that it keeps no entry of the account.
+            if (m_keyring && outcome == Outcome::Unavailable)
+                problems.append(
+                    tr("Faristol cannot reach the system keyring to remove the saved Joplin Server password and session. Unlock "
+                       "the keyring, then sign in and sign out again."));
+            if (!removeSessionFile(m_directory, account))
+                problems.append(tr("Faristol cannot remove the saved Joplin Server sign-in at %1. Remove the file, then try again.")
+                                    .arg(sessionFile(m_directory, account)));
+            deliver(done, problems.isEmpty() ? finished(Status::Ok) : failed(problems.join(u' ')));
         });
 }
 
@@ -380,7 +385,16 @@ bool JoplinServerCredentials::keyringAvailable() const
 
 void JoplinServerCredentials::callKeyring(const KeyringCall &call, Keyring::Answer next)
 {
-    if (!m_keyring || !m_keyringAvailable) {
+    if (!m_keyringAvailable) {
+        next(Outcome::Unavailable, {});
+        return;
+    }
+    askKeyring(call, std::move(next));
+}
+
+void JoplinServerCredentials::askKeyring(const KeyringCall &call, Keyring::Answer next)
+{
+    if (!m_keyring) {
         next(Outcome::Unavailable, {});
         return;
     }

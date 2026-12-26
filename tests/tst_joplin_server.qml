@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtTest
 import com.canpicasoft.faristol.library
 import "../src" as Faristol
@@ -24,6 +25,8 @@ TestCase {
     readonly property string serverUrl: String(joplinServer.url)
 
     Component { id: faristol; Faristol.Main {} }
+    // Another window takes the activation from Faristol's window.
+    Component { id: otherWindow; Window { width: 200; height: 100; visible: true } }
 
     SignalSpy { id: connectionFailed; target: test.lib; signalName: "serverConnectionFailed" }
 
@@ -180,6 +183,25 @@ TestCase {
         openWindow()
         waitForServerLibrary()
         tryVerify(() => lib.serverOffline, 15000)
+    }
+
+    // The application menu (open) and one of its items; a menu item reads as visible only while
+    // its menu is open.
+    function openAppMenu() {
+        const button = control("appMenuButton")
+        verify(button.visible, "The application menu button shows")
+        const menu = findChild(button, "appMenu")
+        verify(menu, "Missing menu: appMenu")
+        verify(waitForPolish(win))
+        mouseClick(button)
+        tryCompare(menu, "opened", true)
+        return menu
+    }
+
+    function menuItem(menu, name) {
+        const found = Array.from({length: menu.count}, (_, index) => menu.itemAt(index)).find(entry => entry?.objectName === name)
+        verify(found, "Missing menu item: " + name)
+        return found
     }
 
     function connectionValues() {
@@ -505,5 +527,152 @@ TestCase {
         compare(win.confirmation, "Saved")
         verify(serverContentWhenSaved !== null && serverContentWhenSaved.includes(draft), String(serverContentWhenSaved))
         compare(win.current.body, draft)
+    }
+
+    // Sign-out closes the library also when the credential store reports that the keyring can
+    // still keep the sign-in. Configure shows that report under the account, and the window shows
+    // it once Configure closes. The next sign-in removes it.
+    function test_signOutShowsWhenTheKeyringMayKeepTheSignIn() {
+        openWindow()
+        signIn()
+        keyClick(Qt.Key_Comma, Qt.ControlModifier | Qt.ShiftModifier)
+        const configure = windowObject("configureDialog")
+        tryCompare(configure, "opened", true)
+        const report = findChild(configure.contentItem, "serverSignOutProblem")
+        verify(report, "Missing control: serverSignOutProblem")
+        verify(!report.visible)
+        mouseClick(findChild(configure.contentItem, "serverSignOutPreference"))
+        tryCompare(lib, "sourceKind", LibrarySource.None)
+        // The harness store has no keyring, so the test gives the answer of a locked keyring.
+        const reason = "Faristol cannot reach the system keyring to remove the saved Joplin Server password and session. Unlock the keyring, then sign in and sign out again."
+        lib.serverSignOutFailed(reason)
+        tryCompare(report, "visible", true)
+        compare(report.text, reason)
+        verify(findChild(configure.contentItem, "serverSignInPreference").visible)
+        configure.close()
+        tryCompare(configure, "visible", false)
+        verify(win.firstRun)
+        compare(win.problem, reason)
+        const firstRunProblem = control("firstRunProblem")
+        verify(firstRunProblem.visible)
+        compare(firstRunProblem.text, reason)
+
+        signIn()
+        compare(win.problem, "")
+        keyClick(Qt.Key_Comma, Qt.ControlModifier | Qt.ShiftModifier)
+        tryCompare(configure, "opened", true)
+        verify(!report.visible, "A new sign-in removes the report")
+    }
+
+    // Changes from other clients, such as Joplin mobile, show without a restart (plan 10): when
+    // the window becomes active again, every minute while it stays active, and from Refresh in the
+    // application menu or its shortcut. Each refresh uses the kept session.
+    function test_serverLibraryRefreshesWhileTheWindowIsUsed() {
+        openWindow()
+        signIn()
+        const ids = joplinServer.noteIds
+        const signIns = joplinServer.signInCount
+        const timer = windowObject("serverRefreshTimer")
+        verify(timer, "Missing serverRefreshTimer")
+        tryVerify(() => timer.running)
+        compare(timer.interval, 60000)
+
+        // A window with no parent: a window that shares the test window as its transient parent
+        // would leave Faristol's window active.
+        const other = createTemporaryObject(otherWindow, null)
+        verify(other)
+        other.requestActivate()
+        tryCompare(other, "active", true)
+        tryCompare(win, "active", false)
+        verify(!timer.running, "No timed refresh while another window is active")
+        verify(joplinServer.editNoteRemotely(ids[0], "Edited while away", "Changed on the phone"))
+        win.requestActivate()
+        tryCompare(win, "active", true)
+        tryVerify(() => noteRow(ids[0])?.title === "Edited while away", 10000, noteRow(ids[0])?.title)
+        verify(timer.running)
+
+        verify(joplinServer.editNoteRemotely(ids[1], "Edited a minute ago", "Changed on the phone"))
+        timer.triggered()
+        tryVerify(() => noteRow(ids[1])?.title === "Edited a minute ago", 10000, noteRow(ids[1])?.title)
+
+        verify(joplinServer.editNoteRemotely(ids[2], "Edited before Refresh", "Changed on the phone"))
+        const menu = openAppMenu()
+        const refresh = menuItem(menu, "refreshServerAction")
+        verify(refresh.visible && refresh.enabled)
+        const shortcut = windowObject("refreshServerShortcut")
+        verify(shortcut, "Missing refreshServerShortcut")
+        compare(refresh.text, "Refresh (" + shortcut.nativeText + ")")
+        compare(refresh.icon.name, "view-refresh")
+        verify(waitForPolish(win))
+        mouseClick(refresh)
+        tryCompare(menu, "visible", false)
+        tryVerify(() => noteRow(ids[2])?.title === "Edited before Refresh", 10000, noteRow(ids[2])?.title)
+
+        verify(joplinServer.editNoteRemotely(ids[0], "Edited before the shortcut", "Changed on the phone"))
+        verify(shortcut.enabled)
+        shortcut.activated()
+        tryVerify(() => noteRow(ids[0])?.title === "Edited before the shortcut", 10000, noteRow(ids[0])?.title)
+        compare(joplinServer.signInCount, signIns)
+        compare(win.problem, "")
+
+        // An open draft waits for no refresh: the timer sends nothing, and the draft keeps its text.
+        openNote(ids[1])
+        const body = editBody("Draft while the phone edits")
+        verify(!win.canRefreshServer)
+        verify(!shortcut.enabled)
+        verify(joplinServer.editNoteRemotely(ids[1], "Edited during the draft", "Changed on the phone"))
+        const requests = joplinServer.requestCount
+        timer.triggered()
+        wait(200)
+        compare(joplinServer.requestCount, requests, "No refresh while a draft is open")
+        compare(body.text, "Draft while the phone edits")
+        compare(noteRow(ids[1]).title, "Edited a minute ago")
+    }
+
+    // An open draft stays while the account signs in again: a save after the session ended asks
+    // for the password (the store keeps no password here), the account signs in without a reload
+    // of the library, and the next save reaches the server.
+    function test_expiredSessionWhileEditingKeepsTheDraft() {
+        openWindow()
+        signIn()
+        const id = joplinServer.noteIds[0]
+        const name = id + ".md"
+        openNote(id)
+        const notebook = win.book.id
+        const draft = "Saved after signing in again"
+        const body = editBody(draft)
+        const signIns = joplinServer.signInCount
+        joplinServer.expireSession()
+        connectionFailed.clear()
+        saveDraftWithShortcut()
+        connectionFailed.wait(10000)
+        compare(connectionFailed.signalArguments[0][0], LibrarySource.AuthenticationRequired)
+        compare(connectionFailed.signalArguments[0][2], true)
+        const dialog = windowObject("serverSignInDialog")
+        tryCompare(dialog, "opened", true)
+        tryVerify(() => !win.pending, 10000)
+        verify(win.editing)
+        compare(body.text, draft)
+        verify(!joplinServer.content(name).includes(draft), "Nothing reached the server")
+        tryCompare(dialogControl("serverPasswordField"), "activeFocus", true)
+        dialogControl("serverPasswordField").text = joplinServer.password
+        mouseClick(dialogControl("serverSignInButton"))
+        tryCompare(dialog, "visible", false, 10000)
+        compare(joplinServer.signInCount, signIns + 1)
+        verify(win.editing, "The draft stays open")
+        compare(body.text, draft)
+        compare(win.current?.id, id)
+        compare(win.book?.id, notebook)
+        compare(win.problem, "")
+        tryCompare(body, "activeFocus", true)
+
+        savedItem = name
+        saveDraftWithShortcut()
+        tryVerify(() => !win.editing && !win.pending, 10000, win.problem)
+        compare(win.problem, "")
+        compare(win.confirmation, "Saved")
+        verify(serverContentWhenSaved !== null && serverContentWhenSaved.includes(draft), String(serverContentWhenSaved))
+        compare(win.current.body, draft)
+        verifyNoSecretsInSettings()
     }
 }

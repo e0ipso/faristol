@@ -64,6 +64,12 @@ qint64 stampTime(const QVariantMap &entry)
 {
     return entry.value(u"stamp"_s).toString().mid(7).toLongLong();
 }
+
+// A search entry with no body. It takes the note out of the search index (SearchIndex::write).
+QVariantMap entryWithoutBody(qint64 updatedTime)
+{
+    return {{u"stamp"_s, bodyStamp(updatedTime)}};
+}
 }
 
 QString JoplinServerRequests::infoProblemReason(SyncTarget::InfoProblem problem, const QString &url)
@@ -94,7 +100,8 @@ QString JoplinServerRequests::infoProblemReason(SyncTarget::InfoProblem problem,
 struct JoplinServerSource::Walk {
     // The number of the walk since open (see walksStarted).
     quint64 serial = 0;
-    // The first walk of the account: it starts the library and reports its progress.
+    // The walk that lists the library: the first walk of the account, or the walk that goes on
+    // after it stopped. It starts the library, reports its progress and ends with libraryListed.
     bool initial = false;
     // A walk from the start, without a cursor, while the library may show rows already. The delta
     // then lists every item that exists, and the rows of the other items leave at the end.
@@ -314,6 +321,7 @@ void JoplinServerSource::showCachedLibrary(JoplinServerCache::Library library, Q
     folders = std::move(library.folders);
     notes = std::move(library.notes);
     otherItems = std::move(library.otherItems);
+    unreadable = std::move(library.unreadable);
     started = true;
     const auto expected = generation;
     Q_EMIT libraryStarted(folderRows, noteRows);
@@ -364,13 +372,19 @@ void JoplinServerSource::saveToCache(JoplinServerCache::Batch batch, bool final)
     const bool changed = unsaved || cursor != savedCursor;
     if (changed && (final || !lastSnapshot.isValid() || lastSnapshot.hasExpired(snapshotInterval))) {
         // The containers share their data with the copy until the next change here.
-        batch.library = JoplinServerCache::Library{cursor, encrypted, folders, notes, otherItems};
+        batch.library = JoplinServerCache::Library{cursor, encrypted, folders, notes, otherItems, unreadable};
         savedCursor = cursor;
         unsaved = false;
         lastSnapshot.start();
     }
-    if (!batch.items.isEmpty() || !batch.removed.isEmpty() || batch.library)
-        cache.write(std::move(batch));
+    if (batch.items.isEmpty() && batch.removed.isEmpty() && !batch.library)
+        return;
+    // A batch that the cache could not store in full leaves the library unsaved, so the next
+    // snapshot writes it again. Until then the cache keeps the cursor that it has.
+    cache.write(std::move(batch), [this, expected = generation](bool stored) {
+        if (!stored && expected == generation)
+            unsaved = true;
+    });
 }
 
 void JoplinServerSource::close()
@@ -435,7 +449,30 @@ void JoplinServerSource::refresh()
             connectAccount();
         return;
     }
-    startWalk(false, cursor.isEmpty());
+    // A first walk that stopped goes on from its last page, and still lists the library.
+    startWalk(!listed, cursor.isEmpty());
+}
+
+bool JoplinServerSource::signInAgain(const QString &password)
+{
+    if (!started || connecting || password.isEmpty())
+        return false;
+    connecting = true;
+    signIn(
+        password,
+        [this, password]() {
+            // The password stays in memory only until the store says where it keeps it.
+            account.password = password;
+            saveSession();
+            loadInfo();
+        },
+        [this](const Problem &problem) {
+            connecting = false;
+            // The person who typed the password waits for this answer, also after an earlier report.
+            reported = true;
+            Q_EMIT connectionFailed(problem.status, problem.reason);
+        });
+    return true;
 }
 
 bool JoplinServerSource::endToEndEncrypted() const
@@ -795,7 +832,7 @@ void JoplinServerSource::linkedWalk()
     if (expected != generation)
         return;
     // A library from the cache walks on from the cached cursor; a new one walks from the start.
-    startWalk(!started, !started || cursor.isEmpty());
+    startWalk(!listed, !started || cursor.isEmpty());
 }
 
 void JoplinServerSource::startWalk(bool initial, bool fromStart)
@@ -937,17 +974,23 @@ void JoplinServerSource::applyItem(const QString &id, const Item &item, bool kee
         folders.remove(id);
         otherItems.remove(id);
         auto row = forReader(item.fields);
-        // The body goes to the search index once; the library keeps the metadata only (JOPL-0208).
-        if (const auto entry = keepBody ? bodyEntry(row) : QVariantMap(); !entry.isEmpty())
-            bodies.insert(id, entry);
-        else
-            bodies.remove(id);
         auto metadata = item.fields;
         metadata.remove(u"body"_s);
         metadata.remove(cipherText);
         notes.insert(id, metadata);
+        const bool shown = listedJoplinNote(metadata);
+        // The body goes to the search index once; the library keeps the metadata only (JOPL-0208).
+        auto entry = keepBody && shown ? bodyEntry(row) : QVariantMap();
+        // A shown note with no body to show now, such as a locked one, leaves the open index.
+        // Before the library is listed, LibraryOperations::openIndex leaves such a note out.
+        if (entry.isEmpty() && keepBody && shown && listed)
+            entry = entryWithoutBody(row.value(u"updated_time"_s).toLongLong());
+        if (entry.isEmpty())
+            bodies.remove(id);
+        else
+            bodies.insert(id, entry);
         row.remove(u"body"_s);
-        if (listedJoplinNote(metadata))
+        if (shown)
             noteRows.append(row);
         else
             removed.append(id);
@@ -979,9 +1022,13 @@ void JoplinServerSource::applyPage(const std::shared_ptr<Walk> &walk, const std:
         }
         walk->seen.insert(id);
         if (page->invalid.contains(id)) {
-            // An item that Faristol cannot read keeps the row it had, as in a sync folder.
+            // An item that Faristol cannot read keeps the row it had, as in a sync folder. The body
+            // of a note leaves the search index.
             ++walk->skipped;
             unreadable.insert(id);
+            bodies.remove(id);
+            if (const auto note = notes.constFind(id); keepBodies && listed && note != notes.cend())
+                bodies.insert(id, entryWithoutBody(note->value(u"updated_time"_s).toLongLong()));
             continue;
         }
         const auto item = page->items.constFind(id);
@@ -1013,6 +1060,13 @@ void JoplinServerSource::applyPage(const std::shared_ptr<Walk> &walk, const std:
     // A receiver may open another account; then this walk is over.
     if (walking != walk)
         return;
+    // Once the library is listed, its search index is open and takes the bodies of each page, so a
+    // large delta never holds every body. A listing walk keeps them until libraryListed.
+    if (!walk->initial && !bodies.isEmpty()) {
+        Q_EMIT searchBodiesReady(std::exchange(bodies, {}));
+        if (walking != walk)
+            return;
+    }
     if (!page->more) {
         finishWalk(walk);
         return;
@@ -1028,7 +1082,7 @@ void JoplinServerSource::finishWalk(const std::shared_ptr<Walk> &walk)
     QStringList gone;
     if (walk->removesUnseen) {
         // A walk from the start lists every item that exists. The others are gone.
-        QStringList ids = folders.keys() + notes.keys() + otherItems.keys();
+        QStringList ids = folders.keys() + notes.keys() + otherItems.keys() + unreadable.values();
         for (const auto &id : std::as_const(ids)) {
             if (!walk->seen.contains(id))
                 forgetItem(id, gone);
@@ -1081,8 +1135,7 @@ void JoplinServerSource::walkFailed(const std::shared_ptr<Walk> &walk, const Pro
     saveToCache({}, true);
     const auto expected = generation;
     if (walk->initial) {
-        // The library was never listed, so the search index never takes these bodies.
-        bodies.clear();
+        // The bodies wait for the walk that goes on from here and lists the library.
         Q_EMIT loadProgress(false, 0, 0);
     } else if (!bodies.isEmpty()) {
         // The rows of the pages applied so far stay, and the next refresh goes on after them.

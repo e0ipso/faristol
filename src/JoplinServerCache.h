@@ -2,6 +2,7 @@
 #include "JoplinItemCodec.h"
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QThreadPool>
@@ -45,6 +46,9 @@ public:
         QHash<QString, QVariantMap> notes;
         // The update time of every other item, such as a resource.
         QHash<QString, qint64> otherItems;
+        // The items that the walks found but could not read. The cursor can be past them, so they
+        // stay unreadable after a restart until a walk reads them.
+        QSet<QString> unreadable;
     };
     // The changes of one delta page or one downloaded item, written by one job.
     struct Batch {
@@ -93,8 +97,12 @@ public:
     // the file is missing, damaged, of another format, for another account, or readable by another
     // user.
     void readLibrary(Rows rows, LibraryRead done);
-    // Stores the batch. A step that fails leaves the files it did not reach as they were.
-    void write(Batch batch);
+    // Stores the batch: the removals, then the items, then the library. A raw item that the cache
+    // cannot replace, or an item or resource file that it cannot remove, keeps the stored library
+    // and its cursor as they are until a later batch stores or removes that ID. So the cursor never
+    // passes an item that is out of date in the cache, and the next walk from the cursor downloads
+    // the item again. `done`, when set, gets whether every step of the batch worked.
+    void write(Batch batch, std::function<void(bool stored)> done = {});
     // Reads and parses the raw item `id`. `done` gets nothing when it is missing or not valid.
     void readItem(const QString &id, std::function<void(std::optional<Item>)> done);
     // Makes the search entries of the notes `notes` from their raw items. A note that `known`
@@ -128,5 +136,8 @@ private:
     QString account;
     // Set when the account changes or the cache goes, so a running body read stops.
     std::shared_ptr<std::atomic_bool> cancelled = std::make_shared<std::atomic_bool>(false);
+    // The IDs that a batch could not store or remove, by account folder (see write). Only the
+    // jobs on the worker thread use it.
+    QHash<QString, QSet<QString>> unstored;
     QThreadPool worker;
 };

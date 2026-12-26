@@ -292,6 +292,8 @@ QHttpServerResponse JoplinServerFixture::upload(const QHttpServerRequest &reques
     }
     if (!std::exchange(uploadIgnored, false))
         store(name, request.body(), QUrlQuery(request.url()).queryItemValue(u"share_id"_s, QUrl::FullyDecoded));
+    if (const auto status = std::exchange(failureAfterUpload, 0); status != 0)
+        failNextRequests(1, status);
     const auto item = items.value(name);
     return jsonResponse({{u"name"_s, name}, {u"updated_time"_s, item.updatedTime}, {u"jop_updated_time"_s, item.jopUpdatedTime}});
 }
@@ -432,6 +434,11 @@ void JoplinServerFixture::rejectNextUpload(int status, const QString &code)
 void JoplinServerFixture::ignoreNextUpload()
 {
     uploadIgnored = true;
+}
+
+void JoplinServerFixture::failRequestAfterNextUpload(int status)
+{
+    failureAfterUpload = status;
 }
 
 void JoplinServerFixture::setEndToEndEncryption(bool enabled)

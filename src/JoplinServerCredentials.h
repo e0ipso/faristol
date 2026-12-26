@@ -106,19 +106,23 @@ public:
     // is unavailable, the store writes the owner-only file without the password and reports
     // Storage::File.
     void save(const Credentials &credentials, Done done);
-    // Removes the credentials of an account from the keyring and the owner-only file. After a
-    // keyring failure in this session, the store cannot remove an entry that an earlier session
-    // put in the keyring. The next save for the account replaces that entry.
+    // Removes the credentials of an account from the keyring and the owner-only file. Each clear
+    // asks the keyring, also after a keyring failure in this session. When the keyring does not
+    // answer, it can still keep the password and the session, so clear removes the file and then
+    // fails with a problem that tells the person to unlock the keyring and sign out again.
     void clear(const QString &serverUrl, const QString &email, Done done);
 
-    // False after a keyring call failed or timed out. From then on, the store uses only the files
-    // until it is destroyed.
+    // False after a keyring call failed or timed out. From then on, load and save use only the
+    // files until the store is destroyed.
     bool keyringAvailable() const;
 
 private:
     using KeyringCall = std::function<void(Keyring &, Keyring::Answer)>;
 
+    // Asks the keyring, unless an earlier keyring call failed (see keyringAvailable).
     void callKeyring(const KeyringCall &call, Keyring::Answer next);
+    // Asks the keyring, also after an earlier failure. Without a keyring, answers Unavailable.
+    void askKeyring(const KeyringCall &call, Keyring::Answer next);
     void deliver(const Done &done, Result result);
 
     const QString m_directory;

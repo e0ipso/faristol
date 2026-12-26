@@ -96,8 +96,18 @@ public:
     // Walks the delta from the cursor of the last walk and applies the creates, updates and
     // deletes through libraryChanged and searchBodiesReady. When the server no longer knows the
     // cursor, it walks the delta from the start and removes the rows that are gone. Does nothing
-    // until a library has started. A refresh during a walk runs when that walk ends.
+    // until a library has started. A refresh during a walk runs when that walk ends. After a first
+    // walk that stopped, it goes on from the last page that the library applied, and that walk
+    // lists the library, as the first walk does.
     void refresh();
+    // Signs in again to the open account with `password`, as open does, but keeps the library: its
+    // rows, its cursor and the writes that wait stay. Use it when the session ended and
+    // passwordRequired asks for the password. The store gets the new session, info.json is read
+    // again, signedIn follows, and the delta walk goes on from the cursor. A refused password, or
+    // a server that cannot be reached, gives connectionFailed. Returns false, and sends nothing,
+    // while no library of the account has started, while the source connects, or for an empty
+    // password: then use open.
+    bool signInAgain(const QString &password);
     // Forgets the account and the library, and drops the answers of every request. Emits
     // loadProgress(false) when it drops a load that has started.
     void close();
@@ -274,6 +284,8 @@ private:
     void applyPage(const std::shared_ptr<Walk> &walk, const std::shared_ptr<Page> &page);
     // Applies one downloaded item and adds its row, or its ID when it no longer shows.
     // `keepBody` keeps the note's search entry in `bodies`; otherwise it comes from the cache later.
+    // Once the library is listed, a shown note that the reader gets without a body, such as a
+    // locked one, gets an entry without a body, so the search index drops the note.
     void applyItem(const QString &id, const JoplinItemCodec::Item &item, bool keepBody, QVariantList &folderRows, QVariantList &noteRows, QStringList &removed);
     // Forgets the item `id`, and adds its ID to `removed` when it showed.
     void forgetItem(const QString &id, QStringList &removed);
@@ -399,7 +411,7 @@ private:
     // A cached body read found notes with no cached item.
     bool searchIncomplete = false;
     // The cursor of the library that the cache last got, whether the rows changed since then, and
-    // when that write was.
+    // when that write was. A write that the cache reports as failed sets `unsaved` again.
     QString savedCursor;
     bool unsaved = false;
     QElapsedTimer lastSnapshot;
@@ -415,17 +427,23 @@ private:
     };
     QList<WalkWaiter> walkWaiters;
     // The items that the walks found but could not read. Their rows stay as they were. The cache
-    // does not keep this list.
+    // keeps this list with the cursor, so an item that the cursor passed stays here after a restart.
     QSet<QString> unreadable;
     // Notebook rows and note metadata (no bodies) by ID, and the update time of every other item.
     QHash<QString, QVariantMap> folders;
     QHash<QString, QVariantMap> notes;
     QHash<QString, qint64> otherItems;
-    // The search entries of the notes that the current walk downloaded, until they are emitted.
+    // The search entries of the notes that the current walk downloaded, until they are emitted:
+    // after each page once the library is listed, otherwise when the walk lists the library.
     QVariantMap bodies;
     // The writes that have not answered yet.
     QList<std::shared_ptr<PendingWrite>> pendingWrites;
     // The ID of a new note whose save was not confirmed. The next save of the draft writes the
     // same note again, so a retry never makes a second note.
     QString unconfirmedCreate;
+    // The digests of the items that the saves of that note uploaded (itemDigest in
+    // JoplinServerWrites.cpp). The server can hold any one of them. A retry writes the note again
+    // only while the server holds one of them, so it never replaces a change of another client.
+    // Each digest includes the note's ID, and createNote clears the set for each new draft.
+    QSet<QByteArray> unconfirmedUploads;
 };

@@ -88,6 +88,9 @@ public:
     // The next item upload answers 200 with metadata, but the item does not change, as when the
     // upload of another client replaces it at once.
     Q_INVOKABLE void ignoreNextUpload();
+    // The next item upload is stored and answered as usual, and the request after it gets
+    // `status` (5xx), as when the server stores an upload but the client cannot read it back.
+    Q_INVOKABLE void failRequestAfterNextUpload(int status = 503);
     // Rewrites info.json with `e2ee.value` set to `enabled`.
     Q_INVOKABLE void setEndToEndEncryption(bool enabled);
     // Drops the delta history. Every cursor given out before fails with `resyncRequired`.
@@ -146,6 +149,7 @@ private:
     int uploadRejectStatus = 0;
     QString uploadRejectCode;
     bool uploadIgnored = false;
+    int failureAfterUpload = 0;
     QSet<QByteArray> sessions;
     QHash<QString, StoredItem> items;
     QList<Change> changes;

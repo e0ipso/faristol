@@ -20,10 +20,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <sys/stat.h>
@@ -998,6 +1000,200 @@ private Q_SLOTS:
         QCOMPARE(cached.first().at(1).toList().size(), JoplinServerFixture::noteIds().size());
     }
 
+    // A note item that the cache cannot replace keeps the cached cursor before it. The next start
+    // shows the version whose body the cache holds, and the next walk downloads the item again.
+    void keepsTheCachedCursorBeforeAnItemThatFailed()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        const auto id = JoplinServerFixture::noteIds().first();
+        Client client;
+        client.source.setCacheDirectory(client.directory.filePath(u"cache"_s));
+        QSignalSpy loaded(&client.source, &LibrarySource::searchLoadFinished);
+        QCOMPARE(client.source.open(url, email, password), QString());
+        // The cache reads the bodies after every earlier cache write.
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, timeout);
+        const QDir items(QDir(client.source.cacheDirectory()).filePath(u"items"_s));
+        QVERIFY(items.exists(itemName(id)));
+
+        // The items folder takes no new file. library.cache stays writable.
+        const auto owner = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner;
+        QVERIFY(QFile::setPermissions(items.path(), QFile::ReadOwner | QFile::ExeOwner));
+        const auto restore = qScopeGuard([&items, owner]() {
+            QFile::setPermissions(items.path(), owner);
+        });
+        if (QFile probe(items.filePath(u"probe"_s)); probe.open(QIODevice::WriteOnly))
+            QSKIP("This user can write to a folder without write permission.");
+        QVERIFY(server.editNoteRemotely(id, u"Edited title"_s, u"Edited body"_s));
+        client.source.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(client.notes.value(id).value(u"title"_s).toString(), u"Edited title"_s, timeout);
+
+        // A start without the server shows the cached row of the note, with the cached body.
+        const auto reopen = [&]() {
+            client.started.clear();
+            server.setOnline(false);
+            if (!client.source.open(url, email).isEmpty()
+                || !QTest::qWaitFor(
+                    [&client]() {
+                        return !client.started.isEmpty();
+                    },
+                    timeout))
+                return QVariantMap();
+            auto row = client.notes.value(id);
+            row.insert(u"body"_s, loadedNote(client.source, id).value(u"body"_s));
+            return row;
+        };
+        auto shown = reopen();
+        QCOMPARE(shown.value(u"title"_s).toString(), u"Server note 1"_s);
+        QCOMPARE(shown.value(u"body"_s).toString(), u"Server body 1"_s);
+
+        // Once the cache can store the item, the walk from the kept cursor downloads it again.
+        QVERIFY(QFile::setPermissions(items.path(), owner));
+        server.setOnline(true);
+        client.source.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(client.notes.value(id).value(u"title"_s).toString(), u"Edited title"_s, timeout);
+        shown = reopen();
+        QCOMPARE(shown.value(u"title"_s).toString(), u"Edited title"_s);
+        QCOMPARE(shown.value(u"body"_s).toString(), u"Edited body"_s);
+    }
+
+    // A first walk that stops after a page goes on from that page at the next refresh, and that walk
+    // lists the library: libraryListed follows, and the bodies of every page reach the search index.
+    void finishesAFirstWalkThatStopped()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        // The first page holds the notebook and the first note.
+        server.setProperty("pageSize", 3);
+        Client client;
+        bool stopped = false;
+        QObject::connect(&client.source, &LibrarySource::libraryStarted, &client.source, [&server, &stopped]() {
+            // The next request is the second delta page.
+            if (!std::exchange(stopped, true))
+                server.failNextRequests(1, 503);
+        });
+        QCOMPARE(client.source.open(server.url().toString(), email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(client.connection.count(), 1, timeout);
+        QCOMPARE(connectionStatus(client.connection), Status::BackendUnavailable);
+        const auto ids = JoplinServerFixture::noteIds();
+        QCOMPARE(client.started.count(), 1);
+        QCOMPARE(client.listed.count(), 0);
+        QCOMPARE(client.notes.keys(), QStringList{ids.first()});
+
+        client.source.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(client.listed.count(), 1, timeout);
+        QCOMPARE(client.notes.size(), ids.size());
+        QCOMPARE(client.progress.last().at(0).toBool(), false);
+        for (int index = 0; index < ids.size(); ++index)
+            QCOMPARE(client.bodies.value(ids.at(index)).toMap().value(u"body"_s).toString(), u"Server body %1"_s.arg(index + 1));
+    }
+
+    // An item that a walk could not read stays unreadable after a start from the cache, so the
+    // Trash tree stays incomplete until the server has a readable version of the item.
+    void keepsUnreadableItemsAfterARestart()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        const auto broken = u"e0000000000000000000000000000003"_s;
+        server.editRemotely(itemName(broken), u"not a Joplin item"_s);
+        Client client;
+        client.source.setCacheDirectory(client.directory.filePath(u"cache"_s));
+        // The answer of readTrashTree, or LibraryChanged when none comes.
+        const auto trashStatus = [&client]() {
+            const auto status = std::make_shared<std::optional<Status>>();
+            client.source.readTrashTree(always, [status](Status answer, const LibrarySource::NotebookTree &) {
+                *status = answer;
+            });
+            if (!QTest::qWaitFor(
+                    [status]() {
+                        return status->has_value();
+                    },
+                    timeout))
+                return Status::LibraryChanged;
+            return **status;
+        };
+        QCOMPARE(client.source.open(url, email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(client.listed.count(), 1, timeout);
+        QCOMPARE(client.failures.count(), 1);
+        QCOMPARE(trashStatus(), Status::BackendUnavailable);
+
+        // The next start shows the cached library and walks on from the cached cursor, which is past
+        // the item.
+        QCOMPARE(client.source.open(url, email), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(client.listed.count(), 2, timeout);
+        QCOMPARE(trashStatus(), Status::BackendUnavailable);
+
+        server.editRemotely(itemName(broken),
+                            QString::fromUtf8(JoplinItemCodec::newNoteContent(broken,
+                                                                              JoplinServerFixture::notebookId(),
+                                                                              u"Readable again"_s,
+                                                                              u"Body"_s,
+                                                                              QDateTime::currentMSecsSinceEpoch())));
+        QCOMPARE(trashStatus(), Status::Confirmed);
+    }
+
+    // A note that another client locks, or that turns into an item Faristol cannot read, keeps its
+    // row, but its body leaves the search index at the next refresh.
+    void dropsTheIndexedBodyOfANoteThatBecomesLocked()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto id = JoplinServerFixture::noteIds().first();
+        const auto unreadable = JoplinServerFixture::noteIds().at(1);
+        QVERIFY(server.editNoteRemotely(id, u"Lighthouse note"_s, u"Offline lighthouse keeper"_s));
+        QVERIFY(server.editNoteRemotely(unreadable, u"Harbour note"_s, u"Distant harbour pilot"_s));
+        QTemporaryDir directory;
+        Library library(nullptr, nullptr, directory.path());
+        library.setServerCredentials(memoryStore(directory.filePath(u"sign-in"_s), true));
+        QSignalSpy finished(&library, &LibraryOperations::searchLoadFinished);
+        QCOMPARE(library.connectServer(server.url().toString(), email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QCOMPARE(searchHits(library, u"keeper"_s), QStringList{id});
+        QCOMPARE(searchHits(library, u"pilot"_s), QStringList{unreadable});
+
+        const auto time = JoplinItemCodec::joplinTime(QDateTime::currentMSecsSinceEpoch());
+        server.editRemotely(itemName(id), withProperties(server.rawContent(itemName(id)), {{u"is_locked"_s, u"1"_s}, {u"updated_time"_s, time}}));
+        server.editRemotely(itemName(unreadable), u"not a Joplin item"_s);
+        library.refreshServer();
+        QTRY_COMPARE_WITH_TIMEOUT(library.notes()->get(id).toMap().value(u"read_only_reason"_s).toString(), u"encrypted"_s, timeout);
+        QCOMPARE(library.notes()->get(id).toMap().value(u"title"_s).toString(), u"Lighthouse note"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(searchHits(library, u"keeper"_s), QStringList(), timeout);
+        QTRY_COMPARE_WITH_TIMEOUT(searchHits(library, u"pilot"_s), QStringList(), timeout);
+        QCOMPARE(library.notes()->get(unreadable).toMap().value(u"title"_s).toString(), u"Harbour note"_s);
+    }
+
+    // A refresh of a cached library gives the search index the bodies of each delta page as the page
+    // arrives, so a large delta never holds every body until the walk ends.
+    void indexesTheBodiesOfEachRefreshPage()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        Client client;
+        client.source.setCacheDirectory(client.directory.filePath(u"cache"_s));
+        QSignalSpy loaded(&client.source, &LibrarySource::searchLoadFinished);
+        QCOMPARE(client.source.open(server.url().toString(), email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, timeout);
+
+        // One delta entry for each page, so each edited note arrives on a page of its own.
+        server.setProperty("pageSize", 1);
+        const auto ids = JoplinServerFixture::noteIds();
+        for (int index = 0; index < ids.size(); ++index)
+            QVERIFY(server.editNoteRemotely(ids.at(index), u"Edited %1"_s.arg(index + 1), u"Edited body %1"_s.arg(index + 1)));
+        QSignalSpy batches(&client.source, &LibrarySource::searchBodiesReady);
+        client.source.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(std::ranges::all_of(ids,
+                                                     [&client, &ids](const QString &id) {
+                                                         return client.bodies.value(id).toMap().value(u"body"_s).toString()
+                                                             == u"Edited body %1"_s.arg(ids.indexOf(id) + 1);
+                                                     }),
+                                 timeout);
+        QCOMPARE(batches.count(), ids.size());
+        for (const auto &batch : std::as_const(batches))
+            QCOMPARE(batch.at(0).toMap().size(), 1);
+    }
+
     // Signing out deletes what the account left on this computer: its offline cache and its search
     // index, also for an account that is not open. The files of another account stay, and so do the
     // files that a link in the cache points to.
@@ -1073,6 +1269,43 @@ private Q_SLOTS:
         QCOMPARE(library.notes()->count(), 0);
         QCOMPARE(library.notebooks()->count(), 0);
         QVERIFY(gone(folder));
+    }
+
+    // Sign-out closes the account and removes the session file also when the keyring does not
+    // answer, and then reports that the keyring can still keep the sign-in. A keyring that answers
+    // gives no report.
+    void signOutReportsAKeyringThatMayKeepTheSignIn()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        QTemporaryDir directory;
+        const auto signIn = directory.filePath(u"sign-in"_s);
+        Library library(nullptr, nullptr, directory.path());
+        QSignalSpy signedIn(&library, &Library::serverSignedIn);
+        QSignalSpy signOutFailed(&library, &Library::serverSignOutFailed);
+        const auto signInAndOut = [&]() {
+            const auto signIns = signedIn.count();
+            QCOMPARE(library.connectServer(url, email, password), QString());
+            QTRY_COMPARE_WITH_TIMEOUT(signedIn.count(), signIns + 1, timeout);
+            library.signOutServer(url, email);
+            QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
+        };
+
+        library.setServerCredentials(memoryStore(signIn, false));
+        signInAndOut();
+        QTRY_COMPARE_WITH_TIMEOUT(signOutFailed.count(), 1, timeout);
+        const auto reason = signOutFailed.first().first().toString();
+        QVERIFY2(reason.contains(u"keyring"_s), qPrintable(reason));
+        QVERIFY(!reason.contains(password));
+        QCOMPARE(storedCredentials(*memoryStore(signIn, false), url)->status, JoplinServerCredentials::Status::NotFound);
+
+        const auto entries = std::make_shared<QHash<QString, QByteArray>>();
+        library.setServerCredentials(memoryStore(signIn, true, entries));
+        signInAndOut();
+        QTRY_VERIFY_WITH_TIMEOUT(entries->isEmpty(), timeout);
+        QTest::qWait(50);
+        QCOMPARE(signOutFailed.count(), 1);
     }
 
     // A password that the server refuses shows none of the cached library, even for an account that
@@ -1412,6 +1645,109 @@ private Q_SLOTS:
         QVERIFY(replayed);
         QCOMPARE(replayed->status, Status::RecoveryRequired);
         QCOMPARE(serverItem(server, noteId)->fields.value(u"deleted_time"_s).toLongLong(), 0);
+    }
+
+    // Another client moved the note to the Trash while its draft was open. The save is a conflict,
+    // so the editor offers a reload, and the note stays in the Trash.
+    void remoteTrashOfAnOpenNoteIsAConflict()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        Client client;
+        QCOMPARE(client.source.open(server.url().toString(), email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(client.listed.count(), 1, timeout);
+        const auto ids = JoplinServerFixture::noteIds();
+        const auto notebook = JoplinServerFixture::notebookId();
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+
+        // As Joplin moves a note to the Trash: deleted_time and a new updated_time.
+        const auto first = loadedNote(client.source, ids.at(0));
+        QVERIFY(first.value(u"editable"_s).toBool());
+        server.editRemotely(itemName(ids.at(0)),
+                            withProperties(server.rawContent(itemName(ids.at(0))),
+                                           {{u"deleted_time"_s, QString::number(now)},
+                                            {u"updated_time"_s, JoplinItemCodec::joplinTime(now)},
+                                            {u"user_updated_time"_s, JoplinItemCodec::joplinTime(now)}}));
+        const auto trashed = save(client.source, notebook, first, {{u"title"_s, u"Mine"_s}, {u"body"_s, u"Mine"_s}});
+        QVERIFY(trashed);
+        QCOMPARE(trashed->status, Status::StaleRevision);
+        QVERIFY(!trashed->reason.isEmpty());
+        QCOMPARE(serverItem(server, ids.at(0))->fields.value(u"deleted_time"_s).toLongLong(), now);
+        QVERIFY(!server.content(itemName(ids.at(0))).contains(u"Mine"_s));
+
+        // A Trash that keeps the update time is a change of the note all the same.
+        const auto second = loadedNote(client.source, ids.at(1));
+        server.editRemotely(itemName(ids.at(1)), withProperties(server.rawContent(itemName(ids.at(1))), {{u"deleted_time"_s, QString::number(now)}}));
+        const auto sameTime = save(client.source, notebook, second, {{u"body"_s, u"Mine"_s}});
+        QVERIFY(sameTime);
+        QCOMPARE(sameTime->status, Status::StaleRevision);
+        QVERIFY(!server.content(itemName(ids.at(1))).contains(u"Mine"_s));
+
+        // The editor saves no draft of a note that was in the Trash when it opened.
+        const auto inTrash = loadedNote(client.source, ids.at(1));
+        QCOMPARE(inTrash.value(u"id"_s).toString(), ids.at(1));
+        QCOMPARE(inTrash.value(u"deleted_time"_s).toLongLong(), now);
+        QVERIFY(!inTrash.value(u"editable"_s).toBool());
+        const auto refused = save(client.source, notebook, inTrash, {{u"body"_s, u"Mine"_s}});
+        QVERIFY(refused);
+        QCOMPARE(refused->status, Status::InvalidRequest);
+        QVERIFY(!server.content(itemName(ids.at(1))).contains(u"Mine"_s));
+    }
+
+    // A new note whose save Faristol could not confirm may be on the server. A retry writes that
+    // note again only while the server holds what an earlier save uploaded, so it never replaces
+    // the change of another client and never makes a second note.
+    void retriesOfAnUnconfirmedNewNoteKeepOtherChanges()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        Client client;
+        QCOMPARE(client.source.open(server.url().toString(), email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(client.listed.count(), 1, timeout);
+        const auto notebook = JoplinServerFixture::notebookId();
+
+        // The server stores the new note, but its read-back fails.
+        server.failRequestAfterNextUpload();
+        const auto unconfirmed = save(client.source, notebook, {}, {{u"title"_s, u"Draft"_s}, {u"body"_s, u"Draft body"_s}});
+        QVERIFY(unconfirmed);
+        QCOMPARE(unconfirmed->status, Status::WriteUnconfirmed);
+        const auto noteId = client.source.unconfirmedNote();
+        QVERIFY(JoplinItemCodec::itemId().match(noteId).hasMatch());
+        QCOMPARE(serverItem(server, noteId)->fields.value(u"body"_s).toString(), u"Draft body"_s);
+
+        // Another client changes the note before the retry: the retry uploads nothing.
+        QVERIFY(server.editNoteRemotely(noteId, u"Remote title"_s, u"Remote body"_s));
+        const auto stale = save(client.source, notebook, {}, {{u"title"_s, u"Draft"_s}, {u"body"_s, u"Edited draft"_s}});
+        QVERIFY(stale);
+        QCOMPARE(stale->status, Status::StaleRevision);
+        QVERIFY(!stale->reason.isEmpty());
+        QCOMPARE(serverItem(server, noteId)->fields.value(u"title"_s).toString(), u"Remote title"_s);
+        QCOMPARE(serverItem(server, noteId)->fields.value(u"body"_s).toString(), u"Remote body"_s);
+        QCOMPARE(client.source.unconfirmedNote(), noteId);
+
+        // The server holds the first upload of a new draft. A second try does not reach it, and a
+        // third try writes the same note.
+        client.source.discardCreateDraft();
+        server.failRequestAfterNextUpload();
+        const auto first = save(client.source, notebook, {}, {{u"title"_s, u"Second"_s}, {u"body"_s, u"Second body"_s}});
+        QVERIFY(first);
+        QCOMPARE(first->status, Status::WriteUnconfirmed);
+        const auto secondId = client.source.unconfirmedNote();
+        QVERIFY(JoplinItemCodec::itemId().match(secondId).hasMatch());
+        QVERIFY(secondId != noteId);
+        server.ignoreNextUpload();
+        const auto ignored = save(client.source, notebook, {}, {{u"title"_s, u"Second"_s}, {u"body"_s, u"Second retry"_s}});
+        QVERIFY(ignored);
+        QCOMPARE(ignored->status, Status::WriteUnconfirmed);
+        QCOMPARE(serverItem(server, secondId)->fields.value(u"body"_s).toString(), u"Second body"_s);
+        const auto names = server.itemNames();
+        const auto retried = save(client.source, notebook, {}, {{u"title"_s, u"Second"_s}, {u"body"_s, u"Second retry"_s}});
+        QVERIFY(retried);
+        QCOMPARE(retried->status, Status::Confirmed);
+        QCOMPARE(retried->note.value(u"id"_s).toString(), secondId);
+        QCOMPARE(serverItem(server, secondId)->fields.value(u"body"_s).toString(), u"Second retry"_s);
+        QCOMPARE(server.itemNames(), names);
+        QVERIFY(client.source.unconfirmedNote().isEmpty());
     }
 
     // Through Library, a conflict keeps the draft and offers a reload, and the offline cache holds
