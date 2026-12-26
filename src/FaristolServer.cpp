@@ -176,6 +176,11 @@ struct WriteFailure {
     Outcome outcome;
 };
 
+// The library's own sign-in ended, for example a Joplin Server session. The client's token is still
+// valid, so this is not invalid_token: a retry works once the owner signs in again in Faristol.
+const auto backendSignInCode = u"backend_sign_in_required"_s;
+const auto backendSignInMessage = u"The selected library needs its owner to sign in again in Faristol."_s;
+
 WriteFailure writeFailure(Status status, bool notebook)
 {
     switch (status) {
@@ -224,6 +229,8 @@ WriteFailure writeFailure(Status status, bool notebook)
                 u"invalid_request"_s,
                 notebook ? u"The notebook mutation request is invalid."_s : u"The note mutation request is invalid."_s,
                 Outcome::Denied};
+    case Status::BackendSignInRequired:
+        return {HttpStatus::ServiceUnavailable, backendSignInCode, backendSignInMessage, Outcome::Failed};
     default:
         return {HttpStatus::ServiceUnavailable, u"backend_unavailable"_s, u"The selected library cannot service this request."_s, Outcome::Failed};
     }
@@ -1422,6 +1429,8 @@ private:
             return error(HttpStatus::Forbidden, u"permission_denied"_s, u"The client cannot read this item."_s);
         case Status::ItemNotFound:
             return error(HttpStatus::NotFound, u"not_found"_s, u"The item is unavailable."_s);
+        case Status::BackendSignInRequired:
+            return error(HttpStatus::ServiceUnavailable, backendSignInCode, backendSignInMessage);
         default:
             return error(HttpStatus::ServiceUnavailable, u"backend_unavailable"_s, u"The selected library cannot service this request."_s);
         }

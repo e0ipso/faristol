@@ -130,7 +130,7 @@ void LibrarySource::writeNotebook(const QString &, const QVariantMap &, const QB
 
 void LibrarySource::verifyApiNotebookPath(NotebookPath, StillCurrent, PathVerified done)
 {
-    done(false);
+    done(WriteStatus::ItemNotFound);
 }
 
 bool LibrarySource::collectingLocalSave() const

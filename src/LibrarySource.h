@@ -80,6 +80,10 @@ public:
         AttachmentTooLarge,
         RestoreParentUnavailable,
         InvalidState,
+        // The library's backend needs the owner to sign in again in Faristol, for example after a
+        // Joplin Server session ended. AuthenticationRequired is about the API client instead.
+        // Append new values: the create journal stores the numbers.
+        BackendSignInRequired,
     };
     Q_ENUM(WriteStatus)
     struct WriteResult {
@@ -101,7 +105,8 @@ public:
     using WriteDone = std::function<void(WriteResult)>;
     using StillCurrent = std::function<bool()>;
     using NotebookPath = QList<QPair<QString, QString>>;
-    using PathVerified = std::function<void(bool)>;
+    // Confirmed, ItemNotFound for a moved or missing notebook, or the status of a backend failure.
+    using PathVerified = std::function<void(WriteStatus)>;
     struct NotebookTree {
         QVariantList folders;
         QVariantList notes;

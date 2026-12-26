@@ -758,18 +758,18 @@ QByteArray SyncFolderSource::mutationIdentity() const
 void SyncFolderSource::verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done)
 {
     if (!current()) {
-        done(false);
+        done(WriteStatus::ItemNotFound);
         return;
     }
     for (const auto &[id, parent] : path) {
         const auto item = readTarget(id);
         if (!item || item->item.type != folderType || flag(item->item.fields, u"deleted_time"_s)
             || item->item.fields.value(u"parent_id"_s).toString() != parent) {
-            done(false);
+            done(WriteStatus::ItemNotFound);
             return;
         }
     }
-    done(true);
+    done(WriteStatus::Confirmed);
 }
 
 void SyncFolderSource::readNoteForWrite(const QString &id, StillCurrent current, WriteDone done)

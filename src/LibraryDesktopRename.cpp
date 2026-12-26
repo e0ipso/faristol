@@ -140,6 +140,8 @@ QString Library::renameReason(Status status)
         return tr("An earlier rename of this notebook was interrupted, and Faristol cannot finish it safely. Check the notebook in Joplin.");
     case Status::AuthenticationRequired:
         return tr("Faristol is not connected to the library.");
+    case Status::BackendSignInRequired:
+        return tr("Sign in to the library again, then try again.");
     case Status::InvalidRequest:
         return tr("Faristol cannot use that notebook name.");
     case Status::PreconditionRequired:

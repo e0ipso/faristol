@@ -1,6 +1,6 @@
 # Faristol
 
-**Your Joplin notebooks, at home on KDE Plasma.** Browse a shelf of notebook covers, play a clip inside a note, or sit down to write. Faristol works offline with your local Joplin sync folder. No Faristol account required.
+**Your Joplin notebooks, at home on KDE Plasma.** Browse a shelf of notebook covers, play a clip inside a note, or sit down to write. Faristol works offline with your local Joplin sync folder, or reads a [self-hosted Joplin Server](#connect-to-self-hosted-joplin-server) account from its local cache. No Faristol account required.
 
 [![Watch the one-minute Faristol film. A video plays inside a Joplin note on Linux KDE.](docs/media/faristol-showcase-poster.webp)](docs/media/faristol-showcase.mp4?raw=true)
 
@@ -129,6 +129,10 @@ macOS uses the Fusion style and the Breeze icons that Faristol bundles. Linux ke
 
 Without a Joplin library, click **Start a new library…** instead and choose an empty folder. The folder must be completely empty, hidden files such as `.directory` or `.DS_Store` included, and writable. Faristol makes it a Joplin sync folder and opens it. A new library has no notebooks. Click **New notebook**, on the shelf or under **This library has no notebooks.**, to add the first one. **Choose sync folder…** still refuses an empty folder.
 
+If your notes are on a Joplin Server, click **Sign in to Joplin Server…** instead. See [Connect to self-hosted Joplin Server](#connect-to-self-hosted-joplin-server).
+
+After you upgrade, you may need to choose your library again because some settings keys changed. Choose your sync folder or sign in again.
+
 The API stays available while the window is closed because **Keep running in the background when the window is closed** is on by default. On Linux, starting Faristol again shows the running instance instead of a second process. On macOS the menu bar icon replaces the status icon, a click on the Dock icon brings the window back, and the Dock icon stays. **Cmd+Q** quits and stops the server. The next launch starts it again if **Start the API server when Faristol opens** is on.
 
 You can change libraries in settings (**Ctrl+Shift+,**). In the Flatpak, choose the sync folder through KDE's folder chooser. Faristol remembers the access granted by the desktop portal across restarts. If Faristol asks for the folder again, reconnect its drive if needed and use **Choose sync folder…** to select the original folder again.
@@ -138,6 +142,21 @@ To bring in a Markdown or Word document as a note, press **Ctrl+I** to open the 
 | Open your Joplin library | Import a document |
 | --- | --- |
 | ![Faristol’s first-run screen with the Choose sync folder button](docs/screenshots/first-run.png) | ![The import wizard with a document selected and its format detected as Markdown](docs/screenshots/import-file-chosen.png) |
+
+### Connect to self-hosted Joplin Server
+
+Faristol works with a self-hosted Joplin Server. Joplin Cloud is not supported yet.
+
+On the first-run screen, click **Sign in to Joplin Server…**. In settings (**Ctrl+Shift+,**), click **Sign in…** in the **Joplin Server** row. Enter the **Server address**, **Email** and **Password**, then click **Sign in**. The address must start with `https://`. Faristol accepts plain `http://` only for a server on this computer (`localhost`, `127.0.0.1` or `::1`).
+
+- **Sign-in storage.** Faristol remembers the address and the email. The system keyring keeps the password and the session. Without a keyring, an owner-only file keeps only the address, email and session, and Faristol asks for the password again when the session ends.
+- **Offline.** The library opens, searches and reads from a local cache.
+- **Saving.** A save needs the server. Faristol reports it only after the server confirms it and a read-back matches. If you are offline, the save fails and your draft stays. Faristol does not queue writes.
+- **Conflicts.** If the note changed elsewhere, Faristol keeps your draft and offers **Reload**.
+- **Limits.** An account that uses end-to-end encryption opens read-only. The HTTPS API and MCP work the same as on a sync folder; an attachment removed from a discarded draft stays on the server.
+- **Sign out.** Click **Sign out** in the **Joplin Server** row. Faristol deletes the account’s local cache and search index.
+
+For details, see the [product requirements](PRD.md#joplin-server-source) and the [sync protocol research](docs/research/joplin-server-sync.md).
 
 <details>
 <summary>Connect through Joplin Desktop’s Web Clipper service</summary>

@@ -129,14 +129,17 @@ void Library::verifyNotebookPaths(quint64 libraryId, const QStringList &notebook
             id = parent;
         }
     }
-    activeSource()->verifyApiNotebookPath(expected, stillCurrent(libraryId), [self = QPointer(this), libraryId, expected, done](bool verified) {
+    activeSource()->verifyApiNotebookPath(expected, stillCurrent(libraryId), [self = QPointer(this), libraryId, expected, done](Status verified) {
         if (!self || libraryId != self->mutationLibraryId())
             return done(Status::LibraryChanged);
+        if (verified != Status::Confirmed)
+            return done(verified);
         for (const auto &[id, parent] : expected) {
             const auto notebook = self->notebooks()->get(id).toMap();
-            verified &= live(notebook) && notebook.value(parentKey).toString() == parent;
+            if (!live(notebook) || notebook.value(parentKey).toString() != parent)
+                return done(Status::ItemNotFound);
         }
-        done(verified ? Status::Confirmed : Status::ItemNotFound);
+        done(Status::Confirmed);
     });
 }
 
@@ -185,6 +188,8 @@ QString Library::moveReason(Status status)
         return tr("An earlier move of this note was interrupted, and Faristol cannot finish it safely. Check the note in Joplin.");
     case Status::AuthenticationRequired:
         return tr("Faristol is not connected to the library.");
+    case Status::BackendSignInRequired:
+        return tr("Sign in to the library again, then try again.");
     case Status::PreconditionRequired:
     case Status::InvalidRequest:
     case Status::IdempotencyKeyReused:

@@ -22,6 +22,6 @@ inline bool retryable(LibrarySource::WriteStatus status)
 {
     using Status = LibrarySource::WriteStatus;
     return status == Status::Confirmed || status == Status::WriteUnconfirmed || status == Status::OperationInProgress || status == Status::RecoveryRequired
-        || status == Status::LibraryChanged || status == Status::BackendUnavailable;
+        || status == Status::LibraryChanged || status == Status::BackendUnavailable || status == Status::BackendSignInRequired;
 }
 }

@@ -4,6 +4,7 @@
 #include "FaristolServer.h"
 #include "LibraryOperations.h"
 #include "SyncFolderSource.h"
+#include "apihttpsclient.h"
 #include "clipperfixture.h"
 #include <QDateTime>
 #include <QDir>
@@ -40,6 +41,9 @@ using Status = LibrarySource::WriteStatus;
 using Request = LibraryOperations::ApiCreateRequest;
 using Result = LibraryOperations::ApiCreateResult;
 using FaristolTest::ClipperFixture;
+using FaristolTest::FixtureHttpsClient;
+using FaristolTest::HttpsResponse;
+using FaristolTest::signIn;
 
 const auto &folderId = ClipperFixture::folderId;
 const auto titleKey = u"title"_s;
@@ -143,96 +147,6 @@ QByteArray runWorker(const QString &entry, const QVariantMap &inputs)
     return {};
 }
 
-struct HttpsResponse {
-    int status = 0;
-    QJsonObject body;
-    QByteArray etag;
-    QByteArray bytes;
-    QByteArray noteEtag;
-    QByteArray connection;
-};
-
-class FixtureHttpsClient
-{
-public:
-    explicit FixtureHttpsClient(const QJsonObject &connection)
-        : origin(connection.value(u"url"_s).toString())
-        , trust(connection.value(u"certificate"_s).toString().toLatin1())
-    {
-        network.setProxy(QNetworkProxy::NoProxy);
-    }
-
-    HttpsResponse send(const QByteArray &method,
-                       const QString &path,
-                       const QUrlQuery &query = {},
-                       const QByteArray &body = {},
-                       const QByteArray &key = {},
-                       const QByteArray &revision = {},
-                       const QByteArray &contentType = {})
-    {
-        if (origin.scheme() != u"https" || trust.isNull())
-            return {};
-        auto url = origin;
-        url.setPath(path);
-        url.setQuery(query);
-        QNetworkRequest request(url);
-        auto tls = QSslConfiguration::defaultConfiguration();
-        tls.setCaCertificates({trust});
-        tls.setPeerVerifyMode(QSslSocket::VerifyPeer);
-        request.setSslConfiguration(tls);
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-        if (!authorization.isEmpty())
-            request.setRawHeader("Authorization", authorization);
-        if (!body.isEmpty()) {
-            const auto defaultType = path == u"/oauth/token" ? "application/x-www-form-urlencoded" : "application/json";
-            request.setRawHeader("Content-Type", contentType.isEmpty() ? QByteArray(defaultType) : contentType);
-        }
-        if (!key.isEmpty())
-            request.setRawHeader("Idempotency-Key", key);
-        if (!revision.isEmpty())
-            request.setRawHeader("If-Match", revision);
-
-        bool verifiedPeer = false;
-        const std::unique_ptr<QNetworkReply> reply(network.sendCustomRequest(request, method, body));
-        const auto recordPeer = [&] {
-            verifiedPeer |= reply->sslConfiguration().peerCertificate() == trust;
-        };
-        QObject::connect(reply.get(), &QNetworkReply::encrypted, reply.get(), recordPeer);
-        QObject::connect(reply.get(), &QNetworkReply::metaDataChanged, reply.get(), recordPeer);
-        if (!reply->isFinished()) {
-            // Let the client and listener dispatch I/O continuously during streaming.
-            QEventLoop wait;
-            QObject::connect(reply.get(), &QNetworkReply::finished, &wait, &QEventLoop::quit);
-            QTimer::singleShot(5000, &wait, &QEventLoop::quit);
-            wait.exec();
-        }
-        if (!reply->isFinished()) {
-            reply->abort();
-            qWarning() << "HTTPS fixture request timed out:" << method << path;
-            return {};
-        }
-        recordPeer();
-        if (!verifiedPeer) {
-            qWarning() << "HTTPS fixture peer verification failed:" << method << path << reply->errorString();
-            return {};
-        }
-        auto bytes = reply->readAll();
-        return {reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(),
-                QJsonDocument::fromJson(bytes).object(),
-                reply->rawHeader("ETag"),
-                std::move(bytes),
-                reply->rawHeader("Faristol-Note-ETag"),
-                reply->rawHeader("Connection")};
-    }
-
-    QByteArray authorization;
-
-private:
-    QUrl origin;
-    QSslCertificate trust;
-    QNetworkAccessManager network;
-};
-
 QSet<QString> pageIds(const HttpsResponse &response, QStringView itemMember = {})
 {
     QSet<QString> ids;
@@ -326,16 +240,6 @@ struct HttpsLibraryFixture {
     FaristolHttpsListener listener;
     FaristolServer server;
 };
-
-int signIn(FixtureHttpsClient &client, const QVariantMap &registration)
-{
-    const QByteArray basic = registration.value(itemKey).toByteArray() + ':' + registration.value(u"secret"_s).toByteArray();
-    client.authorization = "Basic " + basic.toBase64();
-    const auto token = client.send("POST", u"/oauth/token"_s, {}, "grant_type=client_credentials");
-    const auto accessToken = token.body.value(u"access_token"_s).toString().toLatin1();
-    client.authorization = "Bearer " + accessToken;
-    return accessToken.isEmpty() && token.status == 200 ? 0 : token.status;
-}
 
 void addLibraryBackendRows()
 {

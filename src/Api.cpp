@@ -966,11 +966,11 @@ QByteArray Api::mutationIdentity() const
 void Api::verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done)
 {
     if (!current()) {
-        done(false);
+        done(WriteStatus::ItemNotFound);
         return;
     }
     if (path.isEmpty()) {
-        done(true);
+        done(WriteStatus::Confirmed);
         return;
     }
     const auto [id, parent] = path.takeLast();
@@ -985,13 +985,13 @@ void Api::verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVer
         [this, revision, id, parent, path = std::move(path), current, done](QJsonObject row) mutable {
             if (libraryRevision != revision || row.value(u"id"_s).toString() != id || !row.value(u"parent_id"_s).isString()
                 || row.value(u"parent_id"_s).toString() != parent || row.value(u"deleted_time"_s).toInteger() != 0) {
-                done(false);
+                done(WriteStatus::ItemNotFound);
                 return;
             }
             verifyApiNotebookPath(std::move(path), current, done);
         },
         [done](int) {
-            done(false);
+            done(WriteStatus::ItemNotFound);
         });
 }
 

@@ -1,5 +1,7 @@
 #include "JoplinServerRequests.h"
+#include <QCryptographicHash>
 #include <QDateTime>
+#include <QFile>
 #include <QTimer>
 #include <QUuid>
 #include <utility>
@@ -22,6 +24,7 @@ using JoplinItemCodec::newResourceContent;
 using JoplinItemCodec::nextTime;
 using JoplinItemCodec::noteType;
 using JoplinItemCodec::parseItem;
+using JoplinItemCodec::resourceType;
 using JoplinItemCodec::serializeItem;
 using JoplinItemCodec::setItemProperty;
 using JoplinItemCodec::splitItem;
@@ -69,6 +72,18 @@ bool writableNotebook(const std::optional<Item> &item, bool notebookWrite)
 QString newItemId()
 {
     return QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
+}
+
+// The resource item of a planned attachment, as SyncFolderSource::storePlannedResource checks it.
+bool matchesPlannedResource(const std::optional<Item> &item, const LibrarySource::PlannedCreate &plan)
+{
+    if (!item || item->type != resourceType)
+        return false;
+    const auto &fields = item->fields;
+    return fields.value(u"title"_s).toString() == plan.title && fields.value(u"mime"_s).toString() == plan.mime
+        && fields.value(u"file_extension"_s).toString() == plan.extension && fields.value(u"size"_s).toLongLong() == plan.dataSize()
+        && !flag(fields, u"encryption_applied"_s) && !flag(fields, u"encryption_blob_encrypted"_s) && !flag(fields, u"is_locked"_s)
+        && fields.value(u"share_id"_s).toString().isEmpty();
 }
 }
 
@@ -167,7 +182,12 @@ void JoplinServerSource::reportProblem(const Problem &problem)
 LibrarySource::WriteResult JoplinServerSource::readFailure(const Problem &problem)
 {
     reportProblem(problem);
-    return {problem.status, {}, problem.reason};
+    return {resultStatus(problem), {}, problem.reason};
+}
+
+LibrarySource::WriteStatus JoplinServerSource::resultStatus(const Problem &problem)
+{
+    return problem.status == WriteStatus::AuthenticationRequired ? WriteStatus::BackendSignInRequired : problem.status;
 }
 
 LibrarySource::WriteResult JoplinServerSource::uploadFailure(const Problem &problem, const QString &unconfirmed)
@@ -438,23 +458,74 @@ void JoplinServerSource::readTrashItem(bool notebook, const QString &id, StillCu
     readForWrite(id, notebook ? folderType : noteType, false, std::move(current), std::move(done));
 }
 
-void JoplinServerSource::writeNote(NoteWrite write, StillCurrent current, WriteDone done)
+void JoplinServerSource::readTrashMember(bool notebook, const QString &id, StillCurrent current, WriteDone done)
 {
-    if (write.fromApi) {
-        done({WriteStatus::ReadOnly, {}, tr("Faristol cannot change notes on a Joplin Server through its API yet.")});
+    readTrashItem(notebook, id, std::move(current), [done = std::move(done)](WriteResult result) {
+        if (result.status == WriteStatus::Confirmed && (flag(result.note, u"encryption_applied"_s) || flag(result.note, u"is_locked"_s)))
+            result = {WriteStatus::ReadOnly, {}, {}};
+        done(std::move(result));
+    });
+}
+
+void JoplinServerSource::verifyApiNotebookPath(NotebookPath path, StillCurrent current, PathVerified done)
+{
+    // The pending write answers once, also when close drops the requests.
+    const auto pending = startWrite([done = std::move(done)](const WriteResult &result) {
+        done(result.status);
+    });
+    if (!writable()) {
+        finishWrite(pending, {WriteStatus::BackendUnavailable, {}, {}});
         return;
     }
+    verifyPathFrom(std::move(path), std::move(current), pending);
+}
+
+void JoplinServerSource::verifyPathFrom(NotebookPath path, StillCurrent current, const std::shared_ptr<PendingWrite> &pending)
+{
+    if (!current()) {
+        finishWrite(pending, {WriteStatus::LibraryChanged, {}, {}});
+        return;
+    }
+    if (path.isEmpty()) {
+        finishWrite(pending, {WriteStatus::Confirmed, {}, {}});
+        return;
+    }
+    const auto entry = path.takeFirst();
+    const auto &id = entry.first;
+    const auto parent = entry.second;
+    if (!itemId().match(id).hasMatch()) {
+        finishWrite(pending, {WriteStatus::ItemNotFound, {}, {}});
+        return;
+    }
+    fetchItem(
+        id,
+        [this, parent, path, current, pending](std::optional<Item> item, bool, const QByteArray &) {
+            if (!item || item->type != folderType || flag(item->fields, u"deleted_time"_s) || item->fields.value(u"parent_id"_s).toString() != parent)
+                finishWrite(pending, {WriteStatus::ItemNotFound, {}, {}});
+            else
+                verifyPathFrom(path, current, pending);
+        },
+        [this, pending](const Problem &problem) {
+            finishWrite(pending, readFailure(problem));
+        });
+}
+
+void JoplinServerSource::writeNote(NoteWrite write, StillCurrent current, WriteDone done)
+{
     if (const auto refused = writeRefusal()) {
         done(*refused);
         return;
     }
-    // The editor saves the title and the body; a move goes through moveNote.
-    write.edits.remove(u"parent_id"_s);
-    if (!write.edits.contains(u"title"_s) && !write.edits.contains(u"body"_s))
-        write.edits.clear();
+    // The editor saves the title and the body; a move goes through moveNote. The API may move a
+    // note in the same write.
+    if (!write.fromApi) {
+        write.edits.remove(u"parent_id"_s);
+        if (!write.edits.contains(u"title"_s) && !write.edits.contains(u"body"_s))
+            write.edits.clear();
+    }
     const auto title = write.edits.value(u"title"_s);
     const auto body = write.edits.value(u"body"_s);
-    const bool creating = write.original.isEmpty();
+    const bool creating = !write.fromApi && write.original.isEmpty();
     if (write.edits.isEmpty() || (!creating && write.id.isEmpty()) || ((creating || title.isValid()) && title.typeId() != QMetaType::QString)
         || ((creating || body.isValid()) && body.typeId() != QMetaType::QString)) {
         done({WriteStatus::InvalidRequest, {}, tr("The draft is missing its original note or edited content.")});
@@ -478,17 +549,28 @@ void JoplinServerSource::updateNote(const NoteWrite &write, StillCurrent current
     item->pending = startWrite(std::move(done));
     item->unconfirmed =
         tr("Faristol could not confirm the save on the Joplin Server. Your draft stays available. Check the note in Joplin before you save again.");
-    item->plan = [this, write](const std::optional<Item> &stored, bool, const QByteArray &content) {
+    // Only the API moves a note in a write (see writeNote).
+    const auto destination = write.edits.value(u"parent_id"_s).toString();
+    if (!destination.isEmpty()) {
+        item->before = [this, destination](WriteNext next) {
+            checkParent(destination, false, std::move(next));
+        };
+    }
+    item->plan = [this, write, destination](const std::optional<Item> &stored, bool, const QByteArray &content) {
         const auto unverified = tr("The draft’s original note could not be verified in its notebook.");
         if (!stored || stored->type != noteType)
             return ItemWrite::refuse(WriteStatus::ItemNotFound, unverified);
         const auto &fields = stored->fields;
         const auto reader = forReader(fields);
+        if (write.authorize) {
+            if (const auto status = write.authorize(reader); status != WriteStatus::Confirmed)
+                return ItemWrite::refuse(status);
+        }
         if (flag(fields, u"encryption_applied"_s))
             return ItemWrite::refuse(WriteStatus::ReadOnly, tr("This note is encrypted, so Faristol cannot save it. Edit it in Joplin."));
-        if (write.original.value(u"parent_id"_s).toString() != write.notebook || flag(fields, u"deleted_time"_s))
+        if (!write.fromApi && (write.original.value(u"parent_id"_s).toString() != write.notebook || flag(fields, u"deleted_time"_s)))
             return ItemWrite::refuse(WriteStatus::InvalidRequest, unverified);
-        if (fields.value(u"parent_id"_s).toString() != write.notebook)
+        if (!write.fromApi && fields.value(u"parent_id"_s).toString() != write.notebook)
             return ItemWrite::refuse(WriteStatus::StaleRevision,
                                      tr("This note moved on the Joplin Server. Reload to see the current version. Your draft stays available."));
         if (!matchesRevision(write, reader))
@@ -497,10 +579,10 @@ void JoplinServerSource::updateNote(const NoteWrite &write, StillCurrent current
                 tr("This note changed on the Joplin Server, so Faristol did not save it. Reload to see the current version. Your draft stays available."));
         if (!reader.value(u"editable"_s).toBool())
             return ItemWrite::refuse(WriteStatus::ReadOnly, tr("Faristol cannot save this note. Edit it in Joplin."));
-        // The server's item keeps every property that the editor does not change.
+        // The server's item keeps every property that the write does not change.
         const auto title = write.edits.value(u"title"_s, fields.value(u"title"_s)).toString();
         const auto body = write.edits.value(u"body"_s, fields.value(u"body"_s)).toString();
-        const auto edited = editedNoteContent(content, title, body, nextTime(fields));
+        const auto edited = editedNoteContent(content, title, body, nextTime(fields), destination);
         return edited ? ItemWrite::upload(*edited) : ItemWrite::refuse(WriteStatus::InvalidRequest, unverified);
     };
     writeItem(item);
@@ -540,7 +622,7 @@ void JoplinServerSource::createNote(const QString &folder, const QString &title,
     writeItem(item);
 }
 
-void JoplinServerSource::writePlannedCreate(PlannedCreate plan, bool, StillCurrent current, WriteDone done)
+void JoplinServerSource::writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done)
 {
     if (!current()) {
         done({WriteStatus::LibraryChanged, {}, tr("The selected library changed.")});
@@ -550,16 +632,16 @@ void JoplinServerSource::writePlannedCreate(PlannedCreate plan, bool, StillCurre
         done(*refused);
         return;
     }
-    if (plan.kind == CreateKind::Attachment) {
-        done({WriteStatus::BackendUnavailable, {}, tr("The selected library does not support this write.")});
-        return;
-    }
     if (!validTitle(plan.title)) {
         done({WriteStatus::InvalidRequest, {}, tr("An item title cannot contain a line break.")});
         return;
     }
     if (!itemId().match(plan.id).hasMatch()) {
         done({WriteStatus::InvalidRequest, {}, tr("The planned item ID is not a Joplin item ID.")});
+        return;
+    }
+    if (plan.kind == CreateKind::Attachment) {
+        createPlannedResource(plan, confirmOnly, std::move(current), std::move(done));
         return;
     }
     const bool notebook = plan.kind == CreateKind::Notebook;
@@ -591,6 +673,104 @@ void JoplinServerSource::writePlannedCreate(PlannedCreate plan, bool, StillCurre
         return ItemWrite::refuse(WriteStatus::RecoveryRequired, tr("The planned item ID is occupied by a different item on the Joplin Server."));
     };
     writeItem(item);
+}
+
+void JoplinServerSource::createPlannedResource(const PlannedCreate &plan, bool confirmOnly, StillCurrent current, WriteDone done)
+{
+    const auto mismatch = tr("The planned attachment does not match the item on the Joplin Server.");
+    auto item = std::make_shared<ItemWrite>();
+    item->id = plan.id;
+    item->current = std::move(current);
+    item->pending = startWrite([plan, done = std::move(done)](WriteResult result) {
+        // The answer of a sync folder: the attachment's ID, title and MIME type.
+        if (result.status == WriteStatus::Confirmed)
+            result.note = {{u"id"_s, plan.id}, {u"title"_s, plan.title}, {u"mime"_s, plan.mime}};
+        done(std::move(result));
+    });
+    item->unconfirmed = tr("The Joplin Server did not confirm the planned attachment.");
+    // The file goes first, as createResource sends it, so no client reads an item whose file is
+    // missing. The item as the server has it decides whether a missing file may still go.
+    item->before = [this, plan, confirmOnly, mismatch, current = item->current, pending = item->pending](WriteNext next) {
+        fetchItem(
+            plan.id,
+            [this, plan, confirmOnly, mismatch, current, pending, next](std::optional<Item> stored, bool found, const QByteArray &) {
+                if (found && !matchesPlannedResource(stored, plan))
+                    next(WriteResult{WriteStatus::RecoveryRequired, {}, mismatch});
+                else if (!current())
+                    next(WriteResult{WriteStatus::LibraryChanged, {}, tr("The library changed before Faristol could write to the Joplin Server.")});
+                else
+                    storePlannedBlob(plan, confirmOnly, found, pending, next);
+            },
+            [this, next](const Problem &problem) {
+                next(readFailure(problem));
+            });
+    };
+    item->plan = [plan, confirmOnly, mismatch](const std::optional<Item> &stored, bool found, const QByteArray &) {
+        if (found)
+            return matchesPlannedResource(stored, plan) ? ItemWrite::keepStored() : ItemWrite::refuse(WriteStatus::RecoveryRequired, mismatch);
+        if (confirmOnly)
+            return ItemWrite::refuse(WriteStatus::RecoveryRequired, mismatch);
+        return ItemWrite::upload(newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.dataSize(), QDateTime::currentMSecsSinceEpoch()));
+    };
+    // The cache keeps a file that is in memory, so the note shows it offline too.
+    if (!plan.staged.file) {
+        item->accepted = [this, id = plan.id, data = plan.data](const QByteArray &content) {
+            cache.storeResource(id, content, data);
+        };
+    }
+    writeItem(item);
+}
+
+void JoplinServerSource::storePlannedBlob(const PlannedCreate &plan,
+                                          bool confirmOnly,
+                                          bool itemFound,
+                                          const std::shared_ptr<PendingWrite> &pending,
+                                          WriteNext next)
+{
+    const WriteResult mismatch{WriteStatus::RecoveryRequired, {}, tr("The planned attachment does not match the file on the Joplin Server.")};
+    const auto unconfirmed = tr("The Joplin Server did not confirm the planned attachment.");
+    const auto name = u".resource/"_s + plan.id;
+    Request request;
+    request.path = contentPath(name);
+    // A larger file is not the planned one.
+    request.maxBytes = plan.dataSize();
+    call(
+        request,
+        [plan, mismatch, next](const Reply &reply) {
+            const bool same = reply.body.size() == plan.dataSize() && QCryptographicHash::hash(reply.body, QCryptographicHash::Sha256) == plan.dataDigest();
+            next(same ? std::nullopt : std::optional(mismatch));
+        },
+        [this, plan, confirmOnly, itemFound, pending, mismatch, unconfirmed, name, next](const Problem &problem) {
+            if (problem.status == WriteStatus::PayloadTooLarge) {
+                next(mismatch);
+                return;
+            }
+            if (problem.httpStatus != 404) {
+                next(readFailure(problem));
+                return;
+            }
+            // An item without its file, or a confirmation, never uploads a file.
+            if (confirmOnly || itemFound) {
+                next(mismatch);
+                return;
+            }
+            // An API upload is at most maxResourceSize bytes, so it fits in memory.
+            auto data = plan.data;
+            if (plan.staged.file) {
+                QFile staged(plan.staged.file->fileName());
+                if (!staged.open(QIODevice::ReadOnly)) {
+                    next(WriteResult{WriteStatus::WriteUnconfirmed, {}, unconfirmed});
+                    return;
+                }
+                data = staged.readAll();
+            }
+            if (data.size() != plan.dataSize()) {
+                next(WriteResult{WriteStatus::WriteUnconfirmed, {}, unconfirmed});
+                return;
+            }
+            pending->uploaded = true;
+            uploadBlob(name, data, unconfirmed, next);
+        });
 }
 
 void JoplinServerSource::writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done)

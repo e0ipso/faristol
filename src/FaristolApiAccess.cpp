@@ -173,19 +173,22 @@ void FaristolApiAccess::verifyPaths(const QStringList &notebookIds, Checked done
         [request = *this] {
             return request.status() == Status::Confirmed;
         },
-        [request = *this, notebookIds, expected, done = std::move(done)](bool verified) {
+        [request = *this, notebookIds, expected, done = std::move(done)](Status verified) {
             const auto latest = request.scope();
             if (latest.status != Status::Confirmed) {
                 done(latest.status);
                 return;
             }
-            if (verified) {
-                for (const auto &id : notebookIds)
-                    verified &= request.visibleNotebook(latest.grant, id);
-                for (const auto &[id, parent] : expected)
-                    verified &= row(request.library->notebooks(), id).value(parentKey).toString() == parent;
+            if (verified != Status::Confirmed) {
+                done(verified);
+                return;
             }
-            done(verified ? Status::Confirmed : Status::ItemNotFound);
+            bool matches = true;
+            for (const auto &id : notebookIds)
+                matches &= request.visibleNotebook(latest.grant, id);
+            for (const auto &[id, parent] : expected)
+                matches &= row(request.library->notebooks(), id).value(parentKey).toString() == parent;
+            done(matches ? Status::Confirmed : Status::ItemNotFound);
         });
 }
 

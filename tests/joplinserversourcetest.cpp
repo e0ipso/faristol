@@ -1,8 +1,13 @@
 #include "JoplinServerSource.h"
+#include "FaristolMcpOAuth.h"
+#include "FaristolServer.h"
 #include "JoplinItemCodec.h"
 #include "JoplinServerCredentials.h"
 #include "Library.h"
+#include "LibraryOperations.h"
 #include "SearchIndex.h"
+#include "SyncFolderSource.h"
+#include "apihttpsclient.h"
 #include "joplinserverfixture.h"
 
 #include <QCryptographicHash>
@@ -10,6 +15,10 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFuture>
+#include <QHttpHeaders>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QNetworkProxy>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -20,6 +29,8 @@
 #include <tuple>
 
 using namespace Qt::StringLiterals;
+using FaristolTest::FixtureHttpsClient;
+using FaristolTest::HttpsResponse;
 using FaristolTest::JoplinServerFixture;
 using Status = LibrarySource::WriteStatus;
 
@@ -266,6 +277,160 @@ std::optional<JoplinItemCodec::Item> serverItem(const JoplinServerFixture &serve
     return JoplinItemCodec::parseItem(server.rawContent(itemName(id)), id);
 }
 
+// The HTTP status and the API error code of a response, such as "412 stale_revision".
+QString errorCode(const HttpsResponse &response)
+{
+    return QString::number(response.status) + u' ' + response.body.value(u"code"_s).toString();
+}
+
+// The structured result of an MCP tool call, or an empty object for a tool error.
+QJsonObject toolResult(const HttpsResponse &response)
+{
+    return response.body.value(u"result"_s).toObject().value(u"structuredContent"_s).toObject();
+}
+
+// The text of an MCP tool error, such as "stale_revision: ...", or an empty string.
+QString toolError(const HttpsResponse &response)
+{
+    const auto result = response.body.value(u"result"_s).toObject();
+    if (response.status != 200 || !result.value(u"isError"_s).toBool())
+        return {};
+    return result.value(u"content"_s).toArray().at(0).toObject().value(u"text"_s).toString();
+}
+
+// Reads `path` through a new HTTPS listener over `library`, with a read grant on the notebook `root`.
+HttpsResponse readOverHttps(LibraryOperations &library, const LibrarySource &source, const QString &root, const QDir &state, const QString &path)
+{
+    FaristolHttpsListener listener;
+    FaristolServer server(library, listener, {}, {state.filePath(u"clients.json"_s), state.filePath(u"cert.pem"_s), state.filePath(u"key.pem"_s)});
+    QString error;
+    const auto reader = server.clientCredentials().createClient(u"Reader"_s, {source.mutationIdentity(), root, false, false}, error);
+    if (reader.isEmpty() || !server.start().isEmpty())
+        return {};
+    FixtureHttpsClient client(listener.connectionSettings());
+    if (FaristolTest::signIn(client, reader) != 200)
+        return {};
+    return client.send("GET", path);
+}
+
+// The ETag that the sync folder backend serves for the note `noteId` when its folder holds the
+// item files `items` (file name, content), read through the HTTPS API with a grant on `root`.
+QByteArray syncFolderETag(const QList<std::pair<QString, QByteArray>> &items, const QString &root, const QString &noteId)
+{
+    QTemporaryDir directory;
+    const QDir folder(directory.filePath(u"folder"_s));
+    if (!directory.isValid() || !QDir().mkpath(folder.path()))
+        return {};
+    auto files = items;
+    files.append({u"info.json"_s, R"({"version":3})"});
+    for (const auto &[name, content] : std::as_const(files)) {
+        QFile file(folder.filePath(name));
+        if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size())
+            return {};
+    }
+    SyncFolderSource source;
+    LibraryOperations library(source, directory.filePath(u"index"_s), u"sync-etag"_s);
+    source.open(folder.path(), true);
+    if (!QTest::qWaitFor(
+            [&library]() {
+                return library.apiMetadataReady();
+            },
+            timeout))
+        return {};
+    const auto read = readOverHttps(library, source, root, QDir(directory.filePath(u"api"_s)), u"/v1/notes/"_s + noteId);
+    return read.status == 200 ? read.etag : QByteArray();
+}
+
+// The HTTPS API and MCP over a server source on the fake server. One registered client may write
+// notes and notebooks in the fixture's notebook, with a REST token and an MCP token. The credential
+// store keeps no password, so a session that ends needs the password again. The offline cache is on.
+struct ServerApi {
+    ServerApi()
+        : store(memoryStore(directory.filePath(u"sign-in"_s), false))
+        , library(source, directory.filePath(u"index"_s), u"server-api"_s)
+        // MCP with OAuth, so a registered client gets an MCP token with client_credentials. The
+        // tests ask for no consent.
+        , listener({},
+                   FaristolMcpOAuth::Configuration{{u"faristol-server-fixture"_s, u"Server fixture"_s, QUrl(u"http://127.0.0.1:49152/callback"_s)},
+                                                   [](const FaristolMcpOAuth::ConsentRequest &) {
+                                                       return QtFuture::makeReadyValueFuture(std::optional<FaristolMcpOAuth::Grant>());
+                                                   }})
+        , server(library,
+                 listener,
+                 {},
+                 {directory.filePath(u"api/clients.json"_s), directory.filePath(u"api/cert.pem"_s), directory.filePath(u"api/key.pem"_s)})
+    {
+        source.setCredentialStore(store.get());
+        source.setCacheDirectory(directory.filePath(u"cache"_s));
+    }
+
+    // Opens the account, starts the listener and signs both clients in. Returns why it could not.
+    QString start()
+    {
+        if (!directory.isValid() || !joplin.start())
+            return u"The fake server did not start."_s;
+        if (const auto problem = source.open(joplin.url().toString(), email, password); !problem.isEmpty())
+            return problem;
+        if (!QTest::qWaitFor(
+                [this]() {
+                    return library.apiMetadataReady();
+                },
+                timeout))
+            return u"The library was not listed."_s;
+        QString error;
+        const auto writer =
+            server.clientCredentials().createClient(u"Server API fixture"_s, {source.mutationIdentity(), JoplinServerFixture::notebookId(), true, true}, error);
+        if (writer.isEmpty())
+            return error;
+        if (error = server.start(); !error.isEmpty())
+            return error;
+        rest = std::make_unique<FixtureHttpsClient>(listener.connectionSettings());
+        mcp = std::make_unique<FixtureHttpsClient>(listener.connectionSettings());
+        rest->timeout = mcp->timeout = timeout;
+        if (const auto signedIn = FaristolTest::signIn(*rest, writer); signedIn != 200)
+            return u"The REST sign-in answered %1."_s.arg(signedIn);
+        if (const auto signedIn = FaristolTest::signIn(*mcp, writer, listener.mcpUrl()); signedIn != 200)
+            return u"The MCP sign-in answered %1."_s.arg(signedIn);
+        return {};
+    }
+
+    HttpsResponse get(const QString &path)
+    {
+        return rest->send("GET", path);
+    }
+
+    HttpsResponse write(const QByteArray &method, const QString &path, const QByteArray &key, const QJsonObject &body, const QByteArray &revision = {})
+    {
+        return rest->send(method, path, {}, body.isEmpty() ? QByteArray() : QJsonDocument(body).toJson(QJsonDocument::Compact), key, revision);
+    }
+
+    HttpsResponse tool(const QString &name, const QJsonObject &arguments)
+    {
+        const auto protocol = u"2026-07-28"_s;
+        QHttpHeaders headers;
+        headers.append(QHttpHeaders::WellKnownHeader::Accept, "application/json, text/event-stream");
+        headers.append("Mcp-Protocol-Version", protocol.toLatin1());
+        headers.append("Mcp-Method", "tools/call");
+        headers.append("Mcp-Name", name.toLatin1());
+        const QJsonObject meta{{u"io.modelcontextprotocol/protocolVersion"_s, protocol}, {u"io.modelcontextprotocol/clientCapabilities"_s, QJsonObject{}}};
+        const QJsonObject call{{u"jsonrpc"_s, u"2.0"_s},
+                               {u"id"_s, 1},
+                               {u"method"_s, u"tools/call"_s},
+                               {u"params"_s, QJsonObject{{u"name"_s, name}, {u"arguments"_s, arguments}, {u"_meta"_s, meta}}}};
+        return mcp->send("POST", u"/mcp"_s, {}, QJsonDocument(call).toJson(QJsonDocument::Compact), {}, {}, {}, headers);
+    }
+
+    JoplinServerFixture joplin;
+    QTemporaryDir directory;
+    std::unique_ptr<JoplinServerCredentials> store;
+    JoplinServerSource source;
+    LibraryOperations library;
+    FaristolHttpsListener listener;
+    FaristolServer server;
+    std::unique_ptr<FixtureHttpsClient> rest;
+    std::unique_ptr<FixtureHttpsClient> mcp;
+};
+
 // Moves the item `id` to the Trash, or restores it, as LibraryTrash plans and writes one step.
 std::pair<LibrarySource::TrashStep, std::optional<LibrarySource::WriteResult>> trashStep(LibrarySource &source, bool notebook, const QString &id, bool restore)
 {
@@ -351,13 +516,12 @@ private Q_SLOTS:
         QVERIFY(!kept->passwordRequired());
 
         QCOMPARE(client.source.kind(), LibrarySource::Kind::Server);
-        // Notes can be saved. Notebook writes and the Trash go through the API pipeline, which this
-        // source does not offer yet.
+        // Notes can be saved. Notebook writes and the Trash go through the API pipeline.
         const auto capabilities = client.source.capabilities();
         QVERIFY(capabilities.saveNotes);
-        QVERIFY(!capabilities.createNotebooks && !capabilities.trashNotebooks);
+        QVERIFY(capabilities.createNotebooks && capabilities.trashNotebooks);
         QVERIFY(capabilities.openInJoplin);
-        QVERIFY(!client.source.supportsApiWrites());
+        QVERIFY(client.source.supportsApiWrites());
         QVERIFY(!client.source.endToEndEncrypted());
 
         // A note body is read when the note opens.
@@ -403,13 +567,20 @@ private Q_SLOTS:
         download.close();
         QVERIFY(download.remove());
 
-        // API writes stay refused.
-        const auto apiWrite = answer([&](const LibrarySource::WriteDone &done) {
-            client.source.writeNote({{}, firstNote, {}, {{u"body"_s, u"Changed"_s}}, LibrarySource::noteETag(note), true}, always, done);
-        });
-        QVERIFY(apiWrite);
-        QCOMPARE(apiWrite->status, Status::ReadOnly);
-        QCOMPARE(server.content(itemName(firstNote)).contains(u"Changed"_s), false);
+        // An API write checks its If-Match revision against the note as the server has it.
+        const auto apiWrite = [&](const QString &body) {
+            return answer([&](const LibrarySource::WriteDone &done) {
+                client.source.writeNote({{}, firstNote, {}, {{u"body"_s, body}}, LibrarySource::noteETag(note), true}, always, done);
+            });
+        };
+        const auto changed = apiWrite(u"Changed"_s);
+        QVERIFY(changed);
+        QCOMPARE(changed->status, Status::Confirmed);
+        QVERIFY(server.content(itemName(firstNote)).contains(u"Changed"_s));
+        const auto stale = apiWrite(u"Stale"_s);
+        QVERIFY(stale);
+        QCOMPARE(stale->status, Status::StaleRevision);
+        QVERIFY(!server.content(itemName(firstNote)).contains(u"Stale"_s));
     }
 
     void refreshAppliesRemoteChanges()
@@ -930,7 +1101,8 @@ private Q_SLOTS:
         QCOMPARE(client.source.open(server.url().toString(), email, password), QString());
         QTRY_COMPARE_WITH_TIMEOUT(client.listed.count(), 1, timeout);
         QVERIFY(client.source.endToEndEncrypted());
-        QVERIFY(!client.source.capabilities().saveNotes);
+        const auto capabilities = client.source.capabilities();
+        QVERIFY(!capabilities.saveNotes && !capabilities.createNotebooks && !capabilities.trashNotebooks);
 
         const auto row = client.notes.value(locked);
         QCOMPARE(row.value(u"title"_s).toString(), u"Encrypted note"_s);
@@ -1051,7 +1223,8 @@ private Q_SLOTS:
         QCOMPARE(renewed->status, Status::Confirmed);
         QCOMPARE(server.signInCount(), signIns + 1);
 
-        // Without a kept password, the save needs the password again.
+        // Without a kept password, the save needs the password again. The write answers that the
+        // library needs a sign-in, and the source asks for the password.
         Client withoutKeyring(false);
         QCOMPARE(withoutKeyring.source.open(server.url().toString(), email, password), QString());
         QTRY_COMPARE_WITH_TIMEOUT(withoutKeyring.listed.count(), 1, timeout);
@@ -1059,7 +1232,7 @@ private Q_SLOTS:
         server.expireSession();
         const auto refusedSession = save(withoutKeyring.source, notebook, latest, {{u"body"_s, u"No session"_s}});
         QVERIFY(refusedSession);
-        QCOMPARE(refusedSession->status, Status::AuthenticationRequired);
+        QCOMPARE(refusedSession->status, Status::BackendSignInRequired);
         QCOMPARE(connectionStatus(withoutKeyring.connection), Status::AuthenticationRequired);
         QVERIFY(withoutKeyring.source.passwordRequired());
         QVERIFY(!server.content(itemName(ids.at(1))).contains(u"No session"_s));
@@ -1256,6 +1429,189 @@ private Q_SLOTS:
         QVERIFY(!server.content(itemName(id)).contains(u"Offline body"_s));
     }
 
+    // The HTTPS API and MCP read and write notes on the server with the revision contract of a
+    // sync folder: the same item gives the same ETag on both backends, and a stale If-Match
+    // changes nothing. An unreachable server or an ended session fails at once, and nothing is
+    // kept to send later.
+    void apiWritesNotesWithTheSyncFolderRevisions()
+    {
+        ServerApi api;
+        const auto started = api.start();
+        QVERIFY2(started.isEmpty(), qPrintable(started));
+        QVERIFY(api.source.supportsApiWrites());
+        const auto notebook = JoplinServerFixture::notebookId();
+        const auto ids = JoplinServerFixture::noteIds();
+        const auto notePath = [](const QString &id) {
+            return u"/v1/notes/"_s + id;
+        };
+        const auto storedBody = [&api](const QString &id) {
+            return serverItem(api.joplin, id)->fields.value(u"body"_s).toString();
+        };
+        // The item files of the notebook and the note `id` as the server stores them.
+        const auto itemFiles = [&api, &notebook](const QString &id) {
+            return QList<std::pair<QString, QByteArray>>{{itemName(notebook), api.joplin.rawContent(itemName(notebook))},
+                                                         {itemName(id), api.joplin.rawContent(itemName(id))}};
+        };
+
+        // A read gives the note and its ETag. The same items in a sync folder give the same ETag.
+        const auto read = api.get(notePath(ids.at(0)));
+        QCOMPARE(read.status, 200);
+        QCOMPARE(read.body.value(u"body"_s).toString(), u"Server body 1"_s);
+        QVERIFY(!read.etag.isEmpty());
+        QCOMPARE(api.get(notePath(ids.at(0))).etag, read.etag);
+        QCOMPARE(syncFolderETag(itemFiles(ids.at(0)), notebook, ids.at(0)), read.etag);
+
+        // A write with the current revision is confirmed. Its ETag is the one that a read gives,
+        // and the one that a sync folder gives for the stored item.
+        const auto saved = api.write("PATCH", notePath(ids.at(0)), "edit", {{u"title"_s, u"Edited title"_s}, {u"body"_s, u"Edited body"_s}}, read.etag);
+        QCOMPARE(saved.status, 200);
+        QVERIFY(saved.etag != read.etag);
+        QCOMPARE(storedBody(ids.at(0)), u"Edited body"_s);
+        QCOMPARE(api.get(notePath(ids.at(0))).etag, saved.etag);
+        QCOMPARE(syncFolderETag(itemFiles(ids.at(0)), notebook, ids.at(0)), saved.etag);
+
+        // A stale revision changes nothing: an old ETag, or a note that another client changed.
+        QCOMPARE(errorCode(api.write("PATCH", notePath(ids.at(0)), "stale", {{u"body"_s, u"Stale body"_s}}, read.etag)), u"412 stale_revision"_s);
+        QCOMPARE(storedBody(ids.at(0)), u"Edited body"_s);
+        const auto second = api.get(notePath(ids.at(1)));
+        QCOMPARE(second.status, 200);
+        QVERIFY(api.joplin.editNoteRemotely(ids.at(1), u"Remote title"_s, u"Remote body"_s));
+        QCOMPARE(errorCode(api.write("PATCH", notePath(ids.at(1)), "remote", {{u"body"_s, u"Mine"_s}}, second.etag)), u"412 stale_revision"_s);
+        QCOMPARE(storedBody(ids.at(1)), u"Remote body"_s);
+
+        // MCP: the revision of read_note is the REST ETag, and update_note checks it the same way.
+        const auto revision = toolResult(api.tool(u"read_note"_s, {{u"noteId"_s, ids.at(2)}})).value(u"revision"_s).toString();
+        QCOMPARE(revision.toLatin1(), api.get(notePath(ids.at(2))).etag);
+        const auto updated = api.tool(u"update_note"_s, {{u"noteId"_s, ids.at(2)}, {u"revision"_s, revision}, {u"body"_s, u"Saved over MCP"_s}});
+        QVERIFY2(toolResult(updated).value(u"body"_s).toString() == u"Saved over MCP"_s, updated.bytes.constData());
+        QCOMPARE(storedBody(ids.at(2)), u"Saved over MCP"_s);
+        QCOMPARE(toolError(api.tool(u"update_note"_s, {{u"noteId"_s, ids.at(2)}, {u"revision"_s, revision}, {u"body"_s, u"Stale over MCP"_s}})),
+                 u"stale_revision: Read the note again before making changes."_s);
+        QCOMPARE(storedBody(ids.at(2)), u"Saved over MCP"_s);
+
+        // Offline, a write fails with backend_unavailable and nothing is kept to send later.
+        const auto current = api.get(notePath(ids.at(0)));
+        api.joplin.setOnline(false);
+        QCOMPARE(errorCode(api.write("PATCH", notePath(ids.at(0)), "offline", {{u"body"_s, u"Offline body"_s}}, current.etag)), u"503 backend_unavailable"_s);
+        QVERIFY(api.source.offline());
+        const auto offlineTool =
+            api.tool(u"update_note"_s, {{u"noteId"_s, ids.at(0)}, {u"revision"_s, QString::fromLatin1(current.etag)}, {u"body"_s, u"Offline body"_s}});
+        QVERIFY2(toolError(offlineTool).startsWith(u"backend_unavailable: "_s), offlineTool.bytes.constData());
+        api.joplin.setOnline(true);
+        QTest::qWait(200);
+        QCOMPARE(api.get(notePath(ids.at(0))).etag, current.etag);
+        QVERIFY(!api.source.offline());
+        QVERIFY(!api.joplin.content(itemName(ids.at(0))).contains(u"Offline body"_s));
+
+        // An ended session is the library's sign-in, not the client's token: 503, never 401.
+        api.joplin.expireSession();
+        QCOMPARE(errorCode(api.write("PATCH", notePath(ids.at(0)), "ended", {{u"body"_s, u"No session"_s}}, current.etag)), u"503 backend_sign_in_required"_s);
+        QVERIFY(api.source.passwordRequired());
+        QCOMPARE(errorCode(api.get(notePath(ids.at(0)))), u"503 backend_sign_in_required"_s);
+        const auto endedTool = api.tool(u"read_note"_s, {{u"noteId"_s, ids.at(0)}});
+        QVERIFY2(toolError(endedTool).startsWith(u"backend_sign_in_required: "_s), endedTool.bytes.constData());
+        QCOMPARE(api.get(u"/v1/openapi.yaml"_s).status, 200);
+        QVERIFY(!api.joplin.content(itemName(ids.at(0))).contains(u"No session"_s));
+    }
+
+    // Notebook writes, the Trash and attachments over the HTTPS API, as on a sync folder.
+    void apiManagesNotebooksTheTrashAndAttachments()
+    {
+        ServerApi api;
+        const auto started = api.start();
+        QVERIFY2(started.isEmpty(), qPrintable(started));
+        const auto notebook = JoplinServerFixture::notebookId();
+        const auto ids = JoplinServerFixture::noteIds();
+        const auto notePath = [](const QString &id) {
+            return u"/v1/notes/"_s + id;
+        };
+        const auto notebookPath = [](const QString &id) {
+            return u"/v1/notebooks/"_s + id;
+        };
+        const auto deletedTime = [&api](const QString &id) {
+            return serverItem(api.joplin, id)->fields.value(u"deleted_time"_s).toLongLong();
+        };
+
+        // A new notebook in the granted one, then a rename with its revision. An old one is stale.
+        const auto created = api.write("POST", u"/v1/notebooks"_s, "create-notebook", {{u"title"_s, u"API notebook"_s}, {u"parentId"_s, notebook}});
+        QVERIFY2(created.status == 201, created.bytes.constData());
+        const auto folderId = created.body.value(u"id"_s).toString();
+        QCOMPARE(serverItem(api.joplin, folderId)->type, JoplinItemCodec::folderType);
+        QCOMPARE(serverItem(api.joplin, folderId)->fields.value(u"parent_id"_s).toString(), notebook);
+        const auto renamed = api.write("PATCH", notebookPath(folderId), "rename-notebook", {{u"title"_s, u"Renamed notebook"_s}}, created.etag);
+        QVERIFY2(renamed.status == 200, renamed.bytes.constData());
+        QCOMPARE(serverItem(api.joplin, folderId)->fields.value(u"title"_s).toString(), u"Renamed notebook"_s);
+        QCOMPARE(api.get(notebookPath(folderId)).etag, renamed.etag);
+        QCOMPARE(errorCode(api.write("PATCH", notebookPath(folderId), "stale-rename", {{u"title"_s, u"Stale"_s}}, created.etag)), u"412 stale_revision"_s);
+        const auto inside =
+            api.write("POST", u"/v1/notes"_s, "create-note", {{u"title"_s, u"Inside"_s}, {u"notebookId"_s, folderId}, {u"body"_s, u"Inside"_s}});
+        QCOMPARE(inside.status, 201);
+        const auto insideId = inside.body.value(u"id"_s).toString();
+        QCOMPARE(serverItem(api.joplin, insideId)->fields.value(u"parent_id"_s).toString(), folderId);
+
+        // A note goes to the Trash and back with the revision that each step gives.
+        const auto live = api.get(notePath(ids.at(0)));
+        QCOMPARE(live.status, 200);
+        const auto trashed = api.write("POST", notePath(ids.at(0)) + u"/trash"_s, "note-trash", {}, live.etag);
+        QVERIFY2(trashed.status == 200, trashed.bytes.constData());
+        QVERIFY(deletedTime(ids.at(0)) > 0);
+        QCOMPARE(api.get(notePath(ids.at(0))).status, 404);
+        const auto listing = api.get(u"/v1/trash"_s);
+        QCOMPARE(listing.status, 200);
+        QByteArray listed;
+        for (const auto &entry : listing.body.value(u"items"_s).toArray()) {
+            if (entry.toObject().value(u"id"_s).toString() == ids.at(0))
+                listed = entry.toObject().value(u"etag"_s).toString().toLatin1();
+        }
+        QCOMPARE(listed, trashed.etag);
+        const auto restored = api.write("POST", notePath(ids.at(0)) + u"/restore"_s, "note-restore", {}, trashed.etag);
+        QCOMPARE(restored.status, 200);
+        QCOMPARE(deletedTime(ids.at(0)), 0);
+        QCOMPARE(api.get(notePath(ids.at(0))).etag, restored.etag);
+
+        // The server lists every note of a notebook, so a notebook goes with its notes, and back.
+        const auto notebookTrashed = api.write("POST", notebookPath(folderId) + u"/trash"_s, "notebook-trash", {}, renamed.etag);
+        QVERIFY2(notebookTrashed.status == 200, notebookTrashed.bytes.constData());
+        QCOMPARE(notebookTrashed.body.value(u"changedCount"_s).toInt(), 2);
+        QVERIFY(deletedTime(folderId) > 0);
+        QVERIFY(deletedTime(insideId) > 0);
+        const auto notebookRestored = api.write("POST", notebookPath(folderId) + u"/restore"_s, "notebook-restore", {}, notebookTrashed.etag);
+        QVERIFY2(notebookRestored.status == 200, notebookRestored.bytes.constData());
+        QCOMPARE(deletedTime(folderId), 0);
+        QCOMPARE(deletedTime(insideId), 0);
+
+        // An upload stores the file, then its resource item, and links it. A retry with the same
+        // key gives the same answer. The download and the listing read the attachment back.
+        const QByteArray bytes("Server\nattachment\0bytes", 23);
+        const auto linkedNote = api.get(notePath(ids.at(1)));
+        const QByteArray boundary("faristol-server");
+        const QByteArray multipart = "--" + boundary
+            + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"server.txt\"\r\nContent-Type: text/plain\r\n\r\n" + bytes + "\r\n--" + boundary
+            + "--\r\n";
+        const auto upload = [&]() {
+            return api.rest
+                ->send("POST", notePath(ids.at(1)) + u"/attachments"_s, {}, multipart, "upload", linkedNote.etag, "multipart/form-data; boundary=" + boundary);
+        };
+        const auto uploaded = upload();
+        QVERIFY2(uploaded.status == 201, uploaded.bytes.constData());
+        const auto resourceId = uploaded.body.value(u"id"_s).toString();
+        QCOMPARE(api.joplin.rawContent(u".resource/"_s + resourceId), bytes);
+        QCOMPARE(serverItem(api.joplin, resourceId)->type, JoplinItemCodec::resourceType);
+        QCOMPARE(api.get(notePath(ids.at(1))).etag, uploaded.noteEtag);
+        const auto replayed = upload();
+        QCOMPARE(replayed.status, 201);
+        QCOMPARE(replayed.body, uploaded.body);
+        const auto downloaded = api.get(notePath(ids.at(1)) + u"/attachments/"_s + resourceId);
+        QCOMPARE(downloaded.status, 200);
+        QCOMPARE(downloaded.bytes, bytes);
+        const auto attachments = api.get(notePath(ids.at(1)) + u"/attachments"_s);
+        QCOMPARE(attachments.status, 200);
+        const auto rows = attachments.body.value(u"items"_s).toArray();
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows.at(0).toObject().value(u"id"_s).toString(), resourceId);
+        QCOMPARE(rows.at(0).toObject().value(u"sizeBytes"_s).toInteger(), bytes.size());
+    }
+
     void libraryAttachesTheServer()
     {
         JoplinServerFixture server;
@@ -1274,8 +1630,9 @@ private Q_SLOTS:
         QCOMPARE(library.notes()->count(), 3);
         QCOMPARE(library.notebooks()->count(), 1);
         QVERIFY(library.canSaveNotes());
-        QVERIFY(!library.canCreateNotebooks());
-        QVERIFY(!library.canTrash());
+        QVERIFY(library.canCreateNotebooks());
+        QVERIFY(library.canTrash());
+        QVERIFY(library.canTrashNotebooks());
         QVERIFY(library.canOpenInJoplin());
 
         // A session that ends without a kept password reaches the host with passwordRequired.

@@ -151,10 +151,12 @@ TestCase {
             "Connection/source": "server"
         })
         verifyNoSecretsInSettings()
-        // The capability properties, not the source name, decide the writes: notes save, while
-        // notebook creation waits for the API writes of the server source.
+        // The capability properties, not the source name, decide the writes: notes save, new
+        // notebooks and the Trash run through the API writes of the server source.
         verify(lib.canSaveNotes)
-        verify(!lib.canCreateNotebooks)
+        verify(lib.canCreateNotebooks)
+        verify(lib.canTrash)
+        verify(lib.canTrashNotebooks)
     }
 
     function test_signInFromConfigure() {

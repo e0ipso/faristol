@@ -92,6 +92,8 @@ QString JoplinServerRequests::infoProblemReason(SyncTarget::InfoProblem problem,
 }
 
 struct JoplinServerSource::Walk {
+    // The number of the walk since open (see walksStarted).
+    quint64 serial = 0;
     // The first walk of the account: it starts the library and reports its progress.
     bool initial = false;
     // A walk from the start, without a cursor, while the library may show rows already. The delta
@@ -123,6 +125,35 @@ struct JoplinServerSource::Page {
     QSet<QString> invalid;
     QString next;
     bool more = false;
+};
+
+// A file that a request writes as its answer arrives (see streamDownload).
+struct JoplinServerSource::Download {
+    std::unique_ptr<QTemporaryFile> file = std::make_unique<QTemporaryFile>(QDir::tempPath() + u"/faristol-download-XXXXXX"_s);
+    // The first bytes of the file: an encrypted blob starts with Joplin's encryption header.
+    QByteArray head;
+    // The file could not be opened or written, so the request stopped.
+    bool writeFailed = false;
+
+    // Adds `chunk` to the file. Returns false when the file does not take it.
+    bool add(const QByteArray &chunk)
+    {
+        if (head.size() < 5)
+            head.append(chunk.left(5 - head.size()));
+        writeFailed = writeFailed || file->write(chunk) != chunk.size();
+        return !writeFailed;
+    }
+
+    // Adds what the reply holds at its end and flushes the file.
+    bool finish(const QByteArray &rest)
+    {
+        return add(rest) && file->flush();
+    }
+
+    bool encrypted() const
+    {
+        return head.startsWith("JED01");
+    }
 };
 
 // The manager uses the application's proxy settings. Qt sends a request to this computer
@@ -365,12 +396,21 @@ void JoplinServerSource::close()
     unsaved = false;
     lastSnapshot.invalidate();
     refreshAgain = false;
+    walksStarted = 0;
     folders.clear();
     notes.clear();
     otherItems.clear();
+    unreadable.clear();
     bodies.clear();
     unconfirmedCreate.clear();
     abandonWrites();
+    // The waiters answer after control returns to the event loop, as the writes do.
+    for (auto &waiter : std::exchange(walkWaiters, {})) {
+        QTimer::singleShot(0, this, [done = std::move(waiter.done)]() {
+            const Problem changed{WriteStatus::LibraryChanged, tr("The library changed before Faristol could read it from the Joplin Server.")};
+            done(&changed);
+        });
+    }
     // Jobs that run keep the folder of this account; their answers are dropped.
     cache.setAccount({});
     if (loading)
@@ -633,13 +673,87 @@ void JoplinServerSource::connectionProblem(const Problem &problem)
 void JoplinServerSource::failLoad(const Problem &problem)
 {
     connecting = false;
-    // A library listed from the cache stays open while the server cannot be reached.
-    if (goOffline(problem))
-        return;
     const auto expected = generation;
-    connectionProblem(problem);
+    // A library listed from the cache stays open while the server cannot be reached.
+    if (!goOffline(problem)) {
+        connectionProblem(problem);
+        if (expected == generation)
+            Q_EMIT failed(problem.reason);
+    }
+    // No walk follows the problem, so the waiters get it.
     if (expected == generation)
-        Q_EMIT failed(problem.reason);
+        answerWalkWaiters(&problem);
+}
+
+void JoplinServerSource::afterNextWalk(std::function<void(const Problem *)> done)
+{
+    // refresh starts the next walk now, or after the walk that runs (refreshAgain), or connects first.
+    walkWaiters.append({walksStarted + 1, std::move(done)});
+    refresh();
+}
+
+void JoplinServerSource::answerWalkWaiters(const Problem *problem, quint64 walk)
+{
+    QList<std::function<void(const Problem *)>> ready;
+    for (auto waiter = walkWaiters.begin(); waiter != walkWaiters.end();) {
+        if (problem || waiter->walk <= walk) {
+            ready.append(std::move(waiter->done));
+            waiter = walkWaiters.erase(waiter);
+        } else {
+            ++waiter;
+        }
+    }
+    for (const auto &done : std::as_const(ready))
+        done(problem);
+}
+
+void JoplinServerSource::readServerTree(bool includeTrash, StillCurrent current, NotebookTreeDone done)
+{
+    if (!current()) {
+        done(WriteStatus::LibraryChanged, {});
+        return;
+    }
+    if (!writable() || !started) {
+        done(WriteStatus::BackendUnavailable, {});
+        return;
+    }
+    afterNextWalk([this, includeTrash, current = std::move(current), done = std::move(done)](const Problem *problem) {
+        if (!current() || (problem && problem->status == WriteStatus::LibraryChanged)) {
+            done(WriteStatus::LibraryChanged, {});
+            return;
+        }
+        if (problem) {
+            done(resultStatus(*problem), {});
+            return;
+        }
+        // An item that Faristol cannot read may be a note of any notebook.
+        if (!unreadable.isEmpty()) {
+            done(WriteStatus::BackendUnavailable, {});
+            return;
+        }
+        NotebookTree tree;
+        for (const auto &folder : std::as_const(folders)) {
+            if (includeTrash || !flag(folder, u"deleted_time"_s))
+                tree.folders.append(folder);
+        }
+        for (const auto &note : std::as_const(notes)) {
+            if (includeTrash || !flag(note, u"deleted_time"_s))
+                tree.notes.append(note);
+        }
+        // The library holds every notebook and note that the delta lists, trashed ones too.
+        tree.completeTrashInventory = includeTrash;
+        done(WriteStatus::Confirmed, std::move(tree));
+    });
+}
+
+void JoplinServerSource::readNotebookTree(StillCurrent current, NotebookTreeDone done)
+{
+    readServerTree(false, std::move(current), std::move(done));
+}
+
+void JoplinServerSource::readTrashTree(StillCurrent current, NotebookTreeDone done)
+{
+    readServerTree(true, std::move(current), std::move(done));
 }
 
 void JoplinServerSource::loadInfo()
@@ -684,6 +798,7 @@ void JoplinServerSource::linkedWalk()
 void JoplinServerSource::startWalk(bool initial, bool fromStart)
 {
     auto walk = std::make_shared<Walk>();
+    walk->serial = ++walksStarted;
     walk->initial = initial;
     walk->removesUnseen = fromStart && started;
     walk->cursor = fromStart ? QString() : cursor;
@@ -791,6 +906,7 @@ void JoplinServerSource::forgetItem(const QString &id, QStringList &removed)
 {
     const bool shown = folders.remove(id) | notes.remove(id);
     otherItems.remove(id);
+    unreadable.remove(id);
     bodies.remove(id);
     if (shown)
         removed.append(id);
@@ -798,6 +914,7 @@ void JoplinServerSource::forgetItem(const QString &id, QStringList &removed)
 
 void JoplinServerSource::applyItem(const QString &id, const Item &item, bool keepBody, QVariantList &folderRows, QVariantList &noteRows, QStringList &removed)
 {
+    unreadable.remove(id);
     if (item.type == folderType) {
         notes.remove(id);
         otherItems.remove(id);
@@ -861,6 +978,7 @@ void JoplinServerSource::applyPage(const std::shared_ptr<Walk> &walk, const std:
         if (page->invalid.contains(id)) {
             // An item that Faristol cannot read keeps the row it had, as in a sync folder.
             ++walk->skipped;
+            unreadable.insert(id);
             continue;
         }
         const auto item = page->items.constFind(id);
@@ -948,6 +1066,8 @@ void JoplinServerSource::finishWalk(const std::shared_ptr<Walk> &walk)
         Q_EMIT failed(tr("Faristol skipped %1 items on the Joplin Server because they are not valid Joplin items.").arg(walk->skipped));
     if (expected == generation && std::exchange(refreshAgain, false))
         refresh();
+    if (expected == generation)
+        answerWalkWaiters(nullptr, walk->serial);
 }
 
 void JoplinServerSource::walkFailed(const std::shared_ptr<Walk> &walk, const Problem &problem)
@@ -1118,10 +1238,17 @@ LibrarySource::Kind JoplinServerSource::kind() const
     return Kind::Server;
 }
 
+bool JoplinServerSource::supportsApiWrites() const
+{
+    // Each write refuses an encrypted library or a closed account itself (writeRefusal).
+    return true;
+}
+
 LibrarySource::Capabilities JoplinServerSource::capabilities() const
 {
-    // Creating notebooks and the Trash run through the API pipeline, which needs supportsApiWrites.
-    return {.saveNotes = writable() && !encrypted, .createNotebooks = false, .trashNotebooks = false, .openInJoplin = true};
+    // Creating notebooks and the Trash run through the API pipeline (supportsApiWrites).
+    const bool canWrite = writable() && !encrypted;
+    return {.saveNotes = canWrite, .createNotebooks = canWrite, .trashNotebooks = canWrite, .openInJoplin = true};
 }
 
 QByteArray JoplinServerSource::accountDigest(const QString &serverUrl, const QString &email)
@@ -1260,54 +1387,37 @@ void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields, 
     Request request;
     request.path = contentPath(u".resource/"_s + id);
     request.maxBytes = inMemory ? maxResourceSize : maxAttachmentSize;
-    // The first bytes of the file: an encrypted blob starts with Joplin's encryption header.
-    auto head = std::make_shared<QByteArray>();
-    auto writeFailed = std::make_shared<bool>(false);
-    std::shared_ptr<QTemporaryFile> download;
-    if (!inMemory) {
-        // The temporary file goes with the request unless Library takes it over.
-        download = std::make_shared<QTemporaryFile>(QDir::tempPath() + u"/faristol-download-XXXXXX"_s);
-        *writeFailed = !download->open();
-        request.started = [download, head, writeFailed](QNetworkReply *reply) {
-            // Qt's network thread stops reading from the socket while this much waits here.
-            reply->setReadBufferSize(1024 * 1024);
-            connect(reply, &QIODevice::readyRead, reply, [reply, download, head, writeFailed]() {
-                // An answer that is not the file, such as a refused session, stays in the reply.
-                if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() / 100 != 2)
-                    return;
-                const auto chunk = reply->readAll();
-                if (head->size() < 5)
-                    head->append(chunk.left(5 - head->size()));
-                if (!*writeFailed && download->write(chunk) != chunk.size())
-                    *writeFailed = true;
-                if (*writeFailed)
-                    reply->abort();
-            });
-        };
-    }
+    // The temporary file goes with the request unless Library takes it over.
+    std::shared_ptr<Download> download;
+    if (!inMemory)
+        download = streamDownload(request);
     call(
         request,
-        [this, id, fields, item, fail, download, head, writeFailed](const Reply &reply) {
-            if (head->size() < 5)
-                head->append(reply.body.left(5 - head->size()));
-            if (head->startsWith("JED01")) {
-                fail(tr("This attachment is encrypted."));
-                return;
-            }
+        [this, id, fields, item, fail, download](const Reply &reply) {
             if (!download) {
+                // An encrypted blob starts with Joplin's encryption header.
+                if (reply.body.startsWith("JED01")) {
+                    fail(tr("This attachment is encrypted."));
+                    return;
+                }
                 cache.storeResource(id, item, reply.body);
                 Q_EMIT resourceLoaded(id, resourceEntry(id, fields, reply.body));
                 return;
             }
-            if (*writeFailed || download->write(reply.body) != reply.body.size() || !download->flush()) {
+            const bool stored = download->finish(reply.body);
+            if (download->encrypted()) {
+                fail(tr("This attachment is encrypted."));
+                return;
+            }
+            if (!stored) {
                 fail(tr("Faristol cannot make a copy of this attachment to show it."));
                 return;
             }
-            download->close();
+            download->file->close();
             const auto loaded = [this, id, fields, download]() {
                 // Library takes the file over and removes it after the copy.
-                download->setAutoRemove(false);
-                Q_EMIT resourceLoaded(id, resourceFileEntry(id, fields, download->fileName(), true));
+                download->file->setAutoRemove(false);
+                Q_EMIT resourceLoaded(id, resourceFileEntry(id, fields, download->file->fileName(), true));
             };
             if (!cache.enabled()) {
                 loaded();
@@ -1315,13 +1425,13 @@ void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields, 
             }
             // The cache copies the file before Library takes it over. When the account changes
             // first, the temporary file goes with the last copy of `loaded`.
-            cache.storeResourceFile(id, item, download->fileName(), [this, loaded, expected = generation]() {
+            cache.storeResourceFile(id, item, download->file->fileName(), [this, loaded, expected = generation]() {
                 if (expected == generation)
                     loaded();
             });
         },
-        [this, id, fail, writeFailed, fromCache](const Problem &problem) {
-            if (*writeFailed)
+        [this, id, fail, download, fromCache](const Problem &problem) {
+            if (download && download->writeFailed)
                 fail(tr("Faristol cannot make a copy of this attachment to show it."));
             else if (problem.status == WriteStatus::PayloadTooLarge)
                 fail(tr("This attachment is too large to show."));
@@ -1334,6 +1444,127 @@ void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields, 
                     connectionProblem(problem);
                 fail(problem.reason);
             }
+        });
+}
+
+std::shared_ptr<JoplinServerSource::Download> JoplinServerSource::streamDownload(Request &request)
+{
+    auto download = std::make_shared<Download>();
+    download->writeFailed = !download->file->open();
+    request.started = [download](QNetworkReply *reply) {
+        // Qt's network thread stops reading from the socket while this much waits here.
+        reply->setReadBufferSize(1024 * 1024);
+        connect(reply, &QIODevice::readyRead, reply, [reply, download]() {
+            // An answer that is not the file, such as a refused session, stays in the reply.
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() / 100 != 2)
+                return;
+            if (!download->add(reply->readAll()))
+                reply->abort();
+        });
+    };
+    return download;
+}
+
+void JoplinServerSource::readApiAttachment(const QString &id, bool download, StillCurrent current, AttachmentDone done)
+{
+    // The pending write answers once, also when close drops the requests.
+    const auto file = std::make_shared<std::unique_ptr<QFile>>();
+    const auto pending = startWrite([done = std::move(done), file](WriteResult result) {
+        done(result.status, std::move(result.note), result.status == WriteStatus::Confirmed ? std::move(*file) : nullptr);
+    });
+    if (!current()) {
+        finishWrite(pending, {WriteStatus::LibraryChanged, {}, {}});
+        return;
+    }
+    if (!writable() || !validResourceId(id)) {
+        finishWrite(pending, {WriteStatus::ItemNotFound, {}, {}});
+        return;
+    }
+    fetchItem(
+        id,
+        [this, id, download, current, pending, file](std::optional<Item> item, bool, const QByteArray &) {
+            if (!current()) {
+                finishWrite(pending, {WriteStatus::LibraryChanged, {}, {}});
+                return;
+            }
+            if (!item || item->type != resourceType || flag(item->fields, u"encryption_applied"_s) || flag(item->fields, u"encryption_blob_encrypted"_s)
+                || flag(item->fields, u"is_locked"_s)) {
+                finishWrite(pending, {WriteStatus::ItemNotFound, {}, {}});
+                return;
+            }
+            auto metadata = resourceEntry(id, item->fields, {});
+            metadata.remove(u"data"_s);
+            bool known = false;
+            const auto size = item->fields.value(u"size"_s).toLongLong(&known);
+            const auto limit = readsIntoMemory(metadata.value(u"mime"_s).toString().toLower()) ? maxResourceSize : maxAttachmentSize;
+            if (!download) {
+                // The metadata gives the size that Joplin recorded, as Web Clipper does.
+                if (!known || size < 0) {
+                    finishWrite(pending, {WriteStatus::BackendUnavailable, {}, {}});
+                    return;
+                }
+                metadata.insert(u"size"_s, size);
+                finishWrite(pending, {WriteStatus::Confirmed, std::move(metadata), {}});
+                return;
+            }
+            if (known && size > limit) {
+                finishWrite(pending, {WriteStatus::AttachmentTooLarge, {}, {}});
+                return;
+            }
+            downloadAttachment(id, std::move(metadata), limit, current, pending, file);
+        },
+        [this, pending](const Problem &problem) {
+            finishWrite(pending, readFailure(problem));
+        });
+}
+
+void JoplinServerSource::downloadAttachment(const QString &id,
+                                            QVariantMap metadata,
+                                            qint64 limit,
+                                            StillCurrent current,
+                                            const std::shared_ptr<PendingWrite> &pending,
+                                            const std::shared_ptr<std::unique_ptr<QFile>> &file)
+{
+    const WriteResult copyFailed{WriteStatus::BackendUnavailable, {}, tr("Faristol cannot make a copy of this attachment.")};
+    Request request;
+    request.path = contentPath(u".resource/"_s + id);
+    request.maxBytes = limit;
+    const auto download = streamDownload(request);
+    if (download->writeFailed) {
+        finishWrite(pending, copyFailed);
+        return;
+    }
+    call(
+        request,
+        [this, metadata, current, pending, file, download, copyFailed](const Reply &reply) {
+            if (!current()) {
+                finishWrite(pending, {WriteStatus::LibraryChanged, {}, {}});
+                return;
+            }
+            const bool stored = download->finish(reply.body);
+            // An encrypted file is no attachment that Faristol can give, as in a sync folder.
+            if (download->encrypted()) {
+                finishWrite(pending, {WriteStatus::ItemNotFound, {}, {}});
+                return;
+            }
+            if (!stored || !download->file->seek(0)) {
+                finishWrite(pending, copyFailed);
+                return;
+            }
+            auto answer = metadata;
+            answer.insert(u"size"_s, download->file->size());
+            *file = std::move(download->file);
+            finishWrite(pending, {WriteStatus::Confirmed, std::move(answer), {}});
+        },
+        [this, pending, download, copyFailed](const Problem &problem) {
+            if (download->writeFailed)
+                finishWrite(pending, copyFailed);
+            else if (problem.status == WriteStatus::PayloadTooLarge)
+                finishWrite(pending, {WriteStatus::AttachmentTooLarge, {}, {}});
+            else if (problem.httpStatus == 404)
+                finishWrite(pending, {WriteStatus::ItemNotFound, {}, {}});
+            else
+                finishWrite(pending, readFailure(problem));
         });
 }
 
