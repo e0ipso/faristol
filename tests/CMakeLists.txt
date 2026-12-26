@@ -45,6 +45,13 @@ target_link_libraries(faristol-api-create-tests PRIVATE Qt6::Test Qt6::HttpServe
 add_test(NAME faristol.headless-api-create COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-api-create-tests>")
 
+# The Joplin Server credential store and server URL check. The test points the session bus at an
+# address with no bus, so the keyring is unavailable and no real keyring is touched.
+qt_add_executable(faristol-credentials-tests credentialstoretest.cpp)
+target_link_libraries(faristol-credentials-tests PRIVATE Qt6::Test faristol-library)
+add_test(NAME faristol.headless-credentials COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-credentials-tests>")
+
 # The text size factor on the application fonts (issue #71).
 qt_add_executable(faristol-text-scale-tests textscaletest.cpp)
 target_link_libraries(faristol-text-scale-tests PRIVATE Qt6::Test Qt6::Widgets faristol-markdown)

@@ -40,6 +40,29 @@
       ]
     },
     {
+      "name": "qtkeychain",
+      "buildsystem": "cmake-ninja",
+      "builddir": true,
+      "config-opts": [
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DBUILD_WITH_QT5=OFF",
+        "-DBUILD_TRANSLATIONS=OFF"
+      ],
+      "cleanup": [
+        "/include",
+        "/lib/cmake",
+        "/mkspecs"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://github.com/frankosterfeld/qtkeychain/archive/0.18.0.tar.gz",
+          "sha256": "837af59f2b950760a73eff81ccae817f7d3051183b447438dc610bb984a41691"
+        }
+      ]
+    },
+    {
       "name": "faristol",
       "buildsystem": "cmake-ninja",
       "builddir": true,

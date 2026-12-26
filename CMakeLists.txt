@@ -62,6 +62,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 find_package(KF6SyntaxHighlighting 6.0 REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+# The Joplin Server sign-in goes to the OS keyring: Secret Service or KWallet on Linux, Keychain on
+# macOS (src/JoplinServerCredentials.cpp).
+find_package(Qt6Keychain REQUIRED)
 # The settings and form dialogs use the kirigami-addons FormCard QML module. Only its run-time
 # QML module is needed, not the KF6KirigamiAddons development package.
 ecm_find_qmlmodule(org.kde.kirigamiaddons.formcard 1.11 REQUIRED)

@@ -12,7 +12,7 @@ URL:            https://canpicasoft.com/
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
 
-# The CMake, ECM, Qt, Kirigami, KSyntaxHighlighting and KDBusAddons floors of CMakeLists.txt, and the QML modules that
+# The CMake, ECM, Qt, Kirigami, KSyntaxHighlighting and KDBusAddons floors of CMakeLists.txt, QtKeychain, and the QML modules that
 # ecm_find_qmlmodule requires at configure time.
 BuildRequires:  cmake >= 3.25
 BuildRequires:  gcc-c++
@@ -31,6 +31,7 @@ BuildRequires:  cmake(Qt6Widgets)
 BuildRequires:  cmake(KF6Kirigami) >= 6.0
 BuildRequires:  cmake(KF6SyntaxHighlighting) >= 6.0
 BuildRequires:  cmake(KF6DBusAddons) >= 6.0
+BuildRequires:  cmake(Qt6Keychain)
 BuildRequires:  qt6qml(org.kde.kirigamiaddons.formcard)
 BuildRequires:  qt6qml(QtMultimedia)
 # %%check: the full ctest needs the desktop style, a session bus, the validators, fonts, the

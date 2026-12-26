@@ -1,4 +1,5 @@
 #pragma once
+#include "JoplinItemCodec.h"
 #include "LibrarySource.h"
 #include "NoteCache.h"
 #include <QFileInfo>
@@ -21,11 +22,7 @@ public:
     using LibrarySource::LibrarySource;
     ~SyncFolderSource() override;
 
-    // A parsed item file. `fields` holds the item's properties as the reader gets them.
-    struct Item {
-        int type = 0;
-        QVariantMap fields;
-    };
+    using Item = JoplinItemCodec::Item;
 
     // Reads the folder at `path`, which SyncTarget::inspect has accepted, on a worker thread, so a
     // large folder does not freeze the window. Every signal comes on the GUI thread and never
@@ -81,21 +78,6 @@ public:
     // A folder that is not writable refuses. The check for links reads every note file on a
     // worker thread (JOPL-0218); a close before it removes a file answers false.
     void deleteUnlinkedResource(QString id, QString earlierNote) override;
-
-    // Parses one item file. Returns nothing when the content is not a valid Joplin item or its
-    // ID differs from `id`, the ID in the file name.
-    static std::optional<Item> parseItem(const QByteArray &content, const QString &id);
-    // The item file content of a new note, as Joplin's BaseItem.serialize writes it: every
-    // property a Joplin note has, in Joplin's order, and no final newline.
-    static QByteArray newNoteContent(const QString &id, const QString &folder, const QString &title, const QString &body, qint64 time);
-    // The item file content after an edit: `content` with a new title and body, and
-    // `updated_time` and `user_updated_time` set to `time`. Every other byte of the property
-    // block stays the same. Returns nothing when `content` is not a note item file.
-    // The item file content of a new resource, as Joplin writes one: the title line, then every
-    // property a Joplin resource has, in Joplin's order, and no final newline.
-    static QByteArray newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time);
-    static std::optional<QByteArray>
-    editedNoteContent(const QByteArray &content, const QString &title, const QString &body, qint64 time, const QString &parent = {});
 
 protected:
     void listFolders(RowsReady ready, Failure failure) override;
