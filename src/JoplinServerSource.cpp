@@ -1,6 +1,6 @@
 #include "JoplinServerSource.h"
 #include "JoplinServerCredentials.h"
-#include "SyncTarget.h"
+#include "JoplinServerRequests.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QJsonArray>
@@ -25,13 +25,13 @@ using JoplinItemCodec::itemId;
 using JoplinItemCodec::noteType;
 using JoplinItemCodec::parseItem;
 using JoplinItemCodec::resourceType;
+using JoplinServerRequests::contentPath;
+using JoplinServerRequests::flag;
+using JoplinServerRequests::maxItemSize;
 using CredentialResult = JoplinServerCredentials::Result;
 using CredentialStatus = JoplinServerCredentials::Status;
 using CredentialStorage = JoplinServerCredentials::Storage;
 
-// A larger item is not one that Faristol can show, as in a sync folder. A delta page or a session
-// answer is far smaller.
-constexpr qint64 maxItemSize = 32 * 1024 * 1024;
 // The item downloads of a walk that run at once. The other request place stays free for a note
 // that the person opens.
 constexpr int downloadsAtOnce = JoplinServerSource::maxRequests - 1;
@@ -54,17 +54,6 @@ const QRegularExpression &deltaItemName()
     return pattern;
 }
 
-// The content route of the item `name` at the account root.
-QString contentPath(const QString &name)
-{
-    return u"api/items/root:/"_s + name + u":/content"_s;
-}
-
-bool flag(const QVariantMap &item, const QString &key)
-{
-    return item.value(key).toLongLong() != 0;
-}
-
 // The search index stamp of a note version.
 QString bodyStamp(qint64 updatedTime)
 {
@@ -77,39 +66,30 @@ qint64 stampTime(const QVariantMap &entry)
 }
 }
 
-struct JoplinServerSource::Request {
-    QByteArray method = "GET";
-    // The path under the server URL, without a leading slash.
-    QString path;
-    // The delta cursor. It is sent only when it is not empty.
-    QString cursor;
-    QByteArray body;
-    // A reply that grows past this many bytes stops.
-    qint64 maxBytes = maxItemSize;
-    // Runs with each reply when it starts (see RequestQueue::Call::started).
-    std::function<void(QNetworkReply *)> started;
-    // The request was sent again after a new sign-in.
-    bool repeated = false;
-};
-
-struct JoplinServerSource::Reply {
-    int status = 0;
-    QNetworkReply::NetworkError error = QNetworkReply::NoError;
-    // What the reply holds at its end. A streamed reply has passed the rest on already.
-    QByteArray body;
-    bool tooLarge = false;
-};
-
-struct JoplinServerSource::Problem {
-    WriteStatus status = WriteStatus::BackendUnavailable;
-    QString reason;
-    // The HTTP status, or 0 when no answer came.
-    int httpStatus = 0;
-    // The `code` of a JSON error answer, such as "resyncRequired".
-    QString code{};
-    // No answer came, other than a certificate failure, or the server failed with 5xx.
-    bool unreachable = false;
-};
+QString JoplinServerRequests::infoProblemReason(SyncTarget::InfoProblem problem, const QString &url)
+{
+    switch (problem) {
+    case SyncTarget::InfoProblem::None:
+        break;
+    case SyncTarget::InfoProblem::Invalid:
+        return JoplinServerSource::tr(
+                   "The info.json file of the Joplin Server account at %1 is not valid Joplin sync data. Sync the account with Joplin Desktop, then try again.")
+            .arg(url);
+    case SyncTarget::InfoProblem::Older:
+        return JoplinServerSource::
+            tr("The Joplin Server account at %1 uses an older Joplin sync format. Sync it once with a current Joplin Desktop to upgrade it, then try again.")
+                .arg(url);
+    case SyncTarget::InfoProblem::Newer:
+        return JoplinServerSource::tr(
+                   "The Joplin Server account at %1 uses a newer Joplin sync format than Faristol supports. Update Faristol, then try again.")
+            .arg(url);
+    case SyncTarget::InfoProblem::NewerJoplin:
+        return JoplinServerSource::tr(
+                   "The Joplin Server account at %1 needs a Joplin version newer than %2, the latest Faristol supports. Update Faristol, then try again.")
+            .arg(url, QLatin1StringView(SyncTarget::validatedJoplinVersion));
+    }
+    return {};
+}
 
 struct JoplinServerSource::Walk {
     // The first walk of the account: it starts the library and reports its progress.
@@ -389,6 +369,8 @@ void JoplinServerSource::close()
     notes.clear();
     otherItems.clear();
     bodies.clear();
+    unconfirmedCreate.clear();
+    abandonWrites();
     // Jobs that run keep the folder of this account; their answers are dropped.
     cache.setAccount({});
     if (loading)
@@ -433,7 +415,9 @@ QNetworkRequest JoplinServerSource::networkRequest(const Request &request, bool 
     result.setRawHeader("X-API-MIN-VERSION", "2.6.0");
     if (withSession && !account.token.isEmpty())
         result.setRawHeader("X-API-AUTH", account.token.toUtf8());
-    if (!request.body.isEmpty())
+    if (!request.contentType.isEmpty())
+        result.setHeader(QNetworkRequest::ContentTypeHeader, request.contentType);
+    else if (!request.body.isEmpty())
         result.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
     result.setTransferTimeout(transferTimeout);
     // A redirect could take the session to another server, so none is followed.
@@ -474,7 +458,12 @@ void JoplinServerSource::call(Request request, ReplyDone done, ProblemDone faile
         if (expected != generation)
             return;
         if (reply.status == 401 || reply.status == 403) {
-            sessionRefused(request, sentSession, done, failed);
+            // A read-only share refuses an upload with the code isReadOnly, which is not about the
+            // session (docs/research/joplin-server-sync.md, "Writes and conflicts").
+            if (const auto problem = problemFor(reply); problem.status == WriteStatus::ReadOnly)
+                failed(problem);
+            else
+                sessionRefused(request, sentSession, done, failed);
             return;
         }
         if (reply.error == QNetworkReply::NoError && reply.status / 100 == 2 && !reply.tooLarge) {
@@ -593,6 +582,9 @@ JoplinServerSource::Problem JoplinServerSource::problemFor(const Reply &reply) c
     if (reply.tooLarge) {
         problem.status = WriteStatus::PayloadTooLarge;
         problem.reason = tr("The Joplin Server sent more data than Faristol reads for one item.");
+    } else if (problem.code == u"isReadOnly"_s) {
+        problem.status = WriteStatus::ReadOnly;
+        problem.reason = tr("The Joplin Server keeps this item read-only, for example in a notebook that someone shared with you read-only.");
     } else if (reply.status == 401 || reply.status == 403) {
         problem.status = WriteStatus::AuthenticationRequired;
         problem.reason = tr("Joplin Server refused the session. Sign in again.");
@@ -659,32 +651,7 @@ void JoplinServerSource::loadInfo()
         request,
         [this](const Reply &reply) {
             const auto info = SyncTarget::checkInfo(reply.body);
-            const auto &url = account.serverUrl;
-            QString reason;
-            switch (info.problem) {
-            case SyncTarget::InfoProblem::None:
-                break;
-            case SyncTarget::InfoProblem::Invalid:
-                reason = tr("The info.json file of the Joplin Server account at %1 is not valid Joplin sync data. Sync the account with Joplin Desktop, then "
-                            "try again.")
-                             .arg(url);
-                break;
-            case SyncTarget::InfoProblem::Older:
-                reason = tr("The Joplin Server account at %1 uses an older Joplin sync format. Sync it once with a current Joplin Desktop to upgrade it, "
-                            "then try again.")
-                             .arg(url);
-                break;
-            case SyncTarget::InfoProblem::Newer:
-                reason =
-                    tr("The Joplin Server account at %1 uses a newer Joplin sync format than Faristol supports. Update Faristol, then try again.").arg(url);
-                break;
-            case SyncTarget::InfoProblem::NewerJoplin:
-                reason = tr("The Joplin Server account at %1 needs a Joplin version newer than %2, the latest Faristol supports. Update Faristol, then "
-                            "try again.")
-                             .arg(url, QLatin1StringView(SyncTarget::validatedJoplinVersion));
-                break;
-            }
-            if (!reason.isEmpty()) {
+            if (const auto reason = JoplinServerRequests::infoProblemReason(info.problem, account.serverUrl); !reason.isEmpty()) {
                 failLoad({WriteStatus::InvalidRequest, reason, reply.status});
                 return;
             }
@@ -1146,11 +1113,6 @@ void JoplinServerSource::saveNote(QString folder, QVariantMap original, QVariant
         });
 }
 
-void JoplinServerSource::writeNote(NoteWrite, StillCurrent, WriteDone done)
-{
-    done({WriteStatus::ReadOnly, {}, tr("Faristol cannot save notes to a Joplin Server library yet. Edit them in Joplin.")});
-}
-
 LibrarySource::Kind JoplinServerSource::kind() const
 {
     return Kind::Server;
@@ -1158,8 +1120,8 @@ LibrarySource::Kind JoplinServerSource::kind() const
 
 LibrarySource::Capabilities JoplinServerSource::capabilities() const
 {
-    const bool writes = writable() && !encrypted;
-    return {.saveNotes = writes, .createNotebooks = writes, .trashNotebooks = writes, .openInJoplin = true};
+    // Creating notebooks and the Trash run through the API pipeline, which needs supportsApiWrites.
+    return {.saveNotes = writable() && !encrypted, .createNotebooks = false, .trashNotebooks = false, .openInJoplin = true};
 }
 
 QByteArray JoplinServerSource::accountDigest(const QString &serverUrl, const QString &email)
@@ -1188,11 +1150,12 @@ QByteArray JoplinServerSource::mutationIdentity() const
 
 void JoplinServerSource::discardCreateDraft()
 {
+    unconfirmedCreate.clear();
 }
 
 QString JoplinServerSource::unconfirmedNote() const
 {
-    return {};
+    return unconfirmedCreate;
 }
 
 bool JoplinServerSource::editable(const QVariantMap &note) const
@@ -1202,7 +1165,7 @@ bool JoplinServerSource::editable(const QVariantMap &note) const
 
 bool JoplinServerSource::writable() const
 {
-    return false;
+    return !account.serverUrl.isEmpty();
 }
 
 QVariantMap JoplinServerSource::forReader(QVariantMap note) const
@@ -1372,13 +1335,6 @@ void JoplinServerSource::readBlob(const QString &id, const QVariantMap &fields, 
                 fail(problem.reason);
             }
         });
-}
-
-void JoplinServerSource::createResource(QByteArray, QVariantMap, int requestId)
-{
-    QTimer::singleShot(0, this, [this, requestId]() {
-        Q_EMIT resourceCreateFailed(requestId, tr("Faristol cannot add attachments to a Joplin Server library yet."));
-    });
 }
 
 void JoplinServerSource::deleteUnlinkedResource(QString id, QString)

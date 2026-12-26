@@ -151,8 +151,9 @@ TestCase {
             "Connection/source": "server"
         })
         verifyNoSecretsInSettings()
-        // Read-only for now: the capability properties, not the source name, turn writes off.
-        verify(!lib.canSaveNotes)
+        // The capability properties, not the source name, decide the writes: notes save, while
+        // notebook creation waits for the API writes of the server source.
+        verify(lib.canSaveNotes)
         verify(!lib.canCreateNotebooks)
     }
 

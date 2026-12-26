@@ -218,6 +218,34 @@ QByteArray newNoteContent(const QString &id, const QString &folder, const QStrin
     return serializeItem(item);
 }
 
+QByteArray newFolderContent(const QString &id, const QString &parent, const QString &title, qint64 time)
+{
+    const auto stamp = joplinTime(time);
+    return serializeItem({title,
+                          {},
+                          {u"id: "_s + id,
+                           u"created_time: "_s + stamp,
+                           u"updated_time: "_s + stamp,
+                           u"user_created_time: "_s + stamp,
+                           u"user_updated_time: "_s + stamp,
+                           u"encryption_cipher_text: "_s,
+                           u"encryption_applied: 0"_s,
+                           u"parent_id: "_s + parent,
+                           u"is_shared: 0"_s,
+                           u"share_id: "_s,
+                           u"master_key_id: "_s,
+                           u"icon: "_s,
+                           u"user_data: "_s,
+                           u"deleted_time: 0"_s,
+                           u"type_: 2"_s}});
+}
+
+qint64 nextTime(const QVariantMap &fields)
+{
+    const auto previous = std::max(fields.value(u"updated_time"_s).toLongLong(), fields.value(u"user_updated_time"_s).toLongLong());
+    return std::max(QDateTime::currentMSecsSinceEpoch(), previous + 1);
+}
+
 QByteArray newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time)
 {
     // The properties of a resource that Joplin Desktop 3.7.24 wrote, in its order

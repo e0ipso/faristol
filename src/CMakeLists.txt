@@ -17,7 +17,9 @@ qt_add_library(faristol-library STATIC
     JoplinItemCodec.cpp JoplinItemCodec.h
     JoplinServerCache.cpp JoplinServerCache.h
     JoplinServerCredentials.cpp JoplinServerCredentials.h
+    JoplinServerRequests.h
     JoplinServerSource.cpp JoplinServerSource.h
+    JoplinServerWrites.cpp
     LibraryModel.cpp LibraryModel.h
     LibraryOperations.cpp LibraryOperations.h
     LibraryCreates.cpp

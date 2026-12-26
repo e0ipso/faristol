@@ -85,6 +85,9 @@ public:
     // The next item upload gets `status` and, when `code` is not empty, a JSON `code`, such as
     // 413 or `isReadOnly`. The item does not change.
     Q_INVOKABLE void rejectNextUpload(int status, const QString &code = {});
+    // The next item upload answers 200 with metadata, but the item does not change, as when the
+    // upload of another client replaces it at once.
+    Q_INVOKABLE void ignoreNextUpload();
     // Rewrites info.json with `e2ee.value` set to `enabled`.
     Q_INVOKABLE void setEndToEndEncryption(bool enabled);
     // Drops the delta history. Every cursor given out before fails with `resyncRequired`.
@@ -142,6 +145,7 @@ private:
     int failureStatus = 503;
     int uploadRejectStatus = 0;
     QString uploadRejectCode;
+    bool uploadIgnored = false;
     QSet<QByteArray> sessions;
     QHash<QString, StoredItem> items;
     QList<Change> changes;

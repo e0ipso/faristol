@@ -41,7 +41,15 @@ class JoplinServerCredentials;
 // that the store keeps, then repeats the request. Without a kept password it reports
 // AuthenticationRequired and passwordRequired. At most maxRequests requests run at once.
 //
-// This version only reads: capabilities() declares no writes, and every write is refused.
+// Every write goes through one routine (writeItem in JoplinServerWrites.cpp). It reads info.json
+// and refuses a target that a sync folder would refuse, reads the item as the server has it now and
+// compares it with the version that Faristol loaded, uploads the new item, then reads it back and
+// compares the parsed item with the one it uploaded. Only then does the write answer Confirmed, and
+// the library and the cache take the item. The server has no conditional upload, so another client
+// can still write between that read and the upload, as with Joplin itself. A write never waits for
+// the server: while it cannot be reached, the write fails with BackendUnavailable and nothing is
+// kept to send later. capabilities() declares note saves; notebook writes and the Trash wait for
+// the API writes (supportsApiWrites), which this version does not offer.
 // Nothing here logs the password or the session, no message contains either, and the cache
 // stores neither.
 class JoplinServerSource : public LibrarySource
@@ -105,10 +113,26 @@ public:
     void loadNotebook(QString id, int requestId) override;
     void retrySearchLoad() override;
     void saveNote(QString folder, QVariantMap original, QVariantMap edits) override;
-    // Refuses with ReadOnly: this version never writes to the server.
+    // Saves a note from the editor, or creates one when `write.original` is empty, as
+    // SyncFolderSource does. A note that changed or moved on the server since Faristol loaded it
+    // answers StaleRevision, and nothing is uploaded. A write from the API (`fromApi`) is refused
+    // with ReadOnly: this version offers no API writes.
     void writeNote(NoteWrite write, StillCurrent current, WriteDone done) override;
+    void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done) override;
+    void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
+    void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
+    // Sets the deleted time and the parent of a step, after its `before` proof matches the item on
+    // the server, as SyncFolderSource does.
+    void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override;
+    WriteStatus trashWriteStatus() const override;
+    // Renames or moves a notebook whose revision (noteETag of its fields) is still `ifMatch`.
+    void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
+    // Creates a planned notebook or note, or confirms the one that an earlier try stored. Refuses an
+    // attachment: this version uploads files only through createResource.
+    void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
     Kind kind() const override;
-    // No writes. The notes carry real Joplin IDs, so Joplin Desktop can open them.
+    // Note saves, unless the library uses end-to-end encryption. The notes carry real Joplin IDs,
+    // so Joplin Desktop can open them.
     Capabilities capabilities() const override;
     // "joplin-server:" and a SHA-256 digest of the normalized server URL and the email, or empty
     // while no account is open. It stays the same for the same account across sessions.
@@ -118,8 +142,10 @@ public:
     bool editable(const QVariantMap &note) const override;
     // Reads the resource item <id>.md, then its file .resource/<id>.
     void loadResource(QString id) override;
-    // Refuses: this version never writes to the server.
+    // Uploads the file as .resource/<id>, then the resource item <id>.md, as Joplin does, and reads
+    // both back. A failure deletes what the upload stored, the item first.
     void createResource(QByteArray data, QVariantMap file, int requestId) override;
+    // Keeps the resource: answers false. This version never deletes from the server.
     void deleteUnlinkedResource(QString id, QString earlierNote) override;
 
     // The most requests that run at once.
@@ -169,8 +195,12 @@ private:
     struct Problem;
     struct Walk;
     struct Page;
+    struct PendingWrite;
+    struct ItemWrite;
     using ReplyDone = std::function<void(const Reply &)>;
     using ProblemDone = std::function<void(const Problem &)>;
+    // Goes on with a write when it gets nothing, or ends it with the answer it gets.
+    using WriteNext = std::function<void(std::optional<WriteResult>)>;
 
     // Sends `request`, with the session when `withSession` is true. `finished` gets the answer,
     // unless close drops the request first.
@@ -251,8 +281,48 @@ private:
     void resourceUnreachable(const QString &id, const Problem &problem);
     // A note item as the reader and the rows get it.
     QVariantMap forReader(QVariantMap note) const;
-    // Whether Faristol may write to the library. Always false in this version.
+    // Whether Faristol may write to the library: an account is open. A library with end-to-end
+    // encryption is read-only all the same (see endToEndEncrypted).
     bool writable() const;
+
+    // The writes (JoplinServerWrites.cpp).
+    // Keeps `done` until finishWrite answers it. close drops the requests of every write that runs,
+    // so it answers those writes itself (abandonWrites): each write answers exactly once.
+    std::shared_ptr<PendingWrite> startWrite(WriteDone done);
+    void finishWrite(const std::shared_ptr<PendingWrite> &pending, WriteResult result);
+    // Answers every write that runs, after control returns to the event loop: WriteUnconfirmed
+    // when an upload was sent, LibraryChanged otherwise.
+    void abandonWrites();
+    // Why no write may start now (no account, or end-to-end encryption), or nothing.
+    std::optional<WriteResult> writeRefusal() const;
+    // The write routine: checks the target, runs `before`, reads the item, plans the upload, uploads
+    // it, reads it back and accepts it. Every write of an item goes through it.
+    void writeItem(const std::shared_ptr<ItemWrite> &write);
+    void uploadItem(const std::shared_ptr<ItemWrite> &write, const QByteArray &content);
+    void confirmItem(const std::shared_ptr<ItemWrite> &write, const JoplinItemCodec::Item &planned);
+    // The library and the cache take an item that the server confirmed. Returns the answer.
+    WriteResult acceptItem(const QString &id, const JoplinItemCodec::Item &item, const QByteArray &content);
+    // Reads info.json, as SyncTarget::writeProblem checks a sync folder before each write.
+    void checkTarget(WriteNext next);
+    // The notebook `id` exists and takes new items (InvalidParent otherwise). `notebookWrite`
+    // also refuses a shared or locked notebook.
+    void checkParent(const QString &id, bool notebookWrite, WriteNext next);
+    // PUT of `content` as the item `name`.
+    void upload(const QString &name, const QByteArray &content, std::function<void()> stored, ProblemDone failed);
+    // Uploads `data` as the item `name` and reads it back.
+    void uploadBlob(const QString &name, const QByteArray &data, const QString &unconfirmed, WriteNext next);
+    // DELETE of the item `name`. `then` runs once the item is gone, also when it was missing.
+    void removeItem(const QString &name, std::function<void()> then);
+    // The answer to a request that failed before an upload, or that read a result back.
+    WriteResult readFailure(const Problem &problem);
+    // The answer to an upload that failed. The server stored nothing after a refusal; after no
+    // answer or a server failure, it may have.
+    WriteResult uploadFailure(const Problem &problem, const QString &unconfirmed);
+    // Reports a problem with the account, as the reads do: offline or connectionFailed.
+    void reportProblem(const Problem &problem);
+    void readForWrite(const QString &id, int type, bool live, StillCurrent current, WriteDone done);
+    void createNote(const QString &folder, const QString &title, const QString &body, StillCurrent current, WriteDone done);
+    void updateNote(const NoteWrite &write, StillCurrent current, WriteDone done);
     // Runs `call` after control returns to the event loop, unless the account changes first.
     void later(std::function<void()> call);
 
@@ -297,4 +367,9 @@ private:
     QHash<QString, qint64> otherItems;
     // The search entries of the notes that the current walk downloaded, until they are emitted.
     QVariantMap bodies;
+    // The writes that have not answered yet.
+    QList<std::shared_ptr<PendingWrite>> pendingWrites;
+    // The ID of a new note whose save was not confirmed. The next save of the draft writes the
+    // same note again, so a retry never makes a second note.
+    QString unconfirmedCreate;
 };

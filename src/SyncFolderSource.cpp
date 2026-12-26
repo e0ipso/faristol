@@ -34,8 +34,10 @@ using JoplinItemCodec::folderType;
 using JoplinItemCodec::itemId;
 using JoplinItemCodec::ItemText;
 using JoplinItemCodec::joplinTime;
+using JoplinItemCodec::newFolderContent;
 using JoplinItemCodec::newNoteContent;
 using JoplinItemCodec::newResourceContent;
+using JoplinItemCodec::nextTime;
 using JoplinItemCodec::noteType;
 using JoplinItemCodec::parseItem;
 using JoplinItemCodec::parseProperties;
@@ -81,35 +83,6 @@ std::optional<QByteArray> readItemFile(const QFileInfo &info)
     if (content.size() > maxItemSize)
         return std::nullopt;
     return content;
-}
-
-// The next `updated_time` of an item: now, but always later than the item's current times.
-qint64 nextTime(const QVariantMap &fields)
-{
-    const auto previous = std::max(fields.value(u"updated_time"_s).toLongLong(), fields.value(u"user_updated_time"_s).toLongLong());
-    return std::max(QDateTime::currentMSecsSinceEpoch(), previous + 1);
-}
-
-QByteArray newFolderContent(const QString &id, const QString &parent, const QString &title, qint64 time)
-{
-    const auto stamp = joplinTime(time);
-    return serializeItem({title,
-                          {},
-                          {u"id: "_s + id,
-                           u"created_time: "_s + stamp,
-                           u"updated_time: "_s + stamp,
-                           u"user_created_time: "_s + stamp,
-                           u"user_updated_time: "_s + stamp,
-                           u"encryption_cipher_text: "_s,
-                           u"encryption_applied: 0"_s,
-                           u"parent_id: "_s + parent,
-                           u"is_shared: 0"_s,
-                           u"share_id: "_s,
-                           u"master_key_id: "_s,
-                           u"icon: "_s,
-                           u"user_data: "_s,
-                           u"deleted_time: 0"_s,
-                           u"type_: 2"_s}});
 }
 
 QVariantList sortedFolders(const QHash<QString, QVariantMap> &folders)
