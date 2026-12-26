@@ -14,6 +14,9 @@ public:
     QString open();
     QString deleteNote(const QVariantMap &original);
 
+    Kind kind() const override;
+    // Notes save in the Scratchpad directory, in its one notebook. Joplin does not know them.
+    Capabilities capabilities() const override;
     void loadNote(QString id, int requestId) override;
     void previewNote(QString id, int requestId) override;
     void loadNotebook(QString id, int requestId) override;

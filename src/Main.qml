@@ -7,6 +7,7 @@ import QtQuick.Dialogs as D
 import QtCore
 import org.kde.kirigami as K
 import com.canpicasoft.faristol.markdown
+import com.canpicasoft.faristol.library
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
 import "SearchText.js" as SearchText
@@ -111,21 +112,22 @@ C.ApplicationWindow {
     property string resumeKey: ""
     // The focused item when restoreFocus queued its move (see focusTakenSince).
     property Item restoreFocusOrigin: null
-    // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
-    // service), "scratchpad", or "fixture" (rows that only tests inject).
+    // Where the shown library comes from, as a LibrarySource kind: None, Folder, Service (the Web
+    // Clipper service), Scratchpad, or Fixture (rows that only tests inject). It takes the kind of
+    // the library that becomes ready; a sync folder sets it while it still opens.
     // `library` routes loading, search indexing and saving to the active source.
-    property string librarySource: "none"
-    readonly property bool serviceLibrary: librarySource === "service"
+    property int librarySource: LibrarySource.None
+    readonly property bool serviceLibrary: librarySource === LibrarySource.Service
     // With no library open, the first-run state asks for the sync folder (JOPL-0104).
-    readonly property bool firstRun: librarySource === "none"
+    readonly property bool firstRun: librarySource === LibrarySource.None
     onFirstRunChanged: if (firstRun) restoreFocus("view")
-    // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
-    readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
-    // Sources that accept edits and new notes. A sync folder saves notes (JOPL-0102, JOPL-0154)
-    // unless win.viewLibrary.syncFolderReadOnly reports end-to-end encryption.
-    readonly property bool canSaveNotes: inScratchpad || librarySource === "fixture" || serviceLibrary
-        || (librarySource === "folder" && !win.viewLibrary.syncFolderReadOnly)
-    readonly property bool canCreateNotebooks: !inScratchpad && canSaveNotes && (serviceLibrary || librarySource === "folder")
+    // What the shown library's source declares (see Library's capability properties).
+    // Notes with real Joplin IDs, so a joplin:// handoff can open them.
+    readonly property bool canOpenInJoplin: win.viewLibrary.canOpenInJoplin
+    // Edits and new notes. A sync folder saves notes (JOPL-0102, JOPL-0154) unless it uses
+    // end-to-end encryption.
+    readonly property bool canSaveNotes: win.viewLibrary.canSaveNotes
+    readonly property bool canCreateNotebooks: win.viewLibrary.canCreateNotebooks
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
@@ -215,13 +217,13 @@ C.ApplicationWindow {
     property string syncFolderPath: ""
     // The status bar names the open library: the sync folder's name, or the Joplin service's port.
     // The full folder path is its tooltip and accessible description.
-    readonly property string libraryLabel: librarySource === "folder" && syncFolderPath
+    readonly property string libraryLabel: librarySource === LibrarySource.Folder && syncFolderPath
         ? qsTr("%1 · %2").arg(sourceName).arg(syncFolderPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || syncFolderPath)
         : serviceLibrary ? qsTr("%1 · port %2").arg(sourceName).arg(connectedPort)
         : sourceName
-    readonly property string sourceName: ({
-        folder: qsTr("Sync folder"), service: qsTr("Local Joplin")
-    })[librarySource] ?? ""
+    readonly property string sourceName: librarySource === LibrarySource.Folder ? qsTr("Sync folder")
+        : serviceLibrary ? qsTr("Local Joplin")
+        : ""
     // Faristol never reads or writes the legacy "SampleLibrary" category (JOPL-0105).
     // Connection preferences: the sync folder path and the port of
     // the last successful connection. Tokens and other credentials are never stored, and the host is
@@ -246,11 +248,11 @@ C.ApplicationWindow {
     // Other sources get "", so their Resume is not stored. The path is encoded because "/"
     // separates Settings groups.
     function resumeKeyFor(source) {
-        if (source === "folder") {
+        if (source === LibrarySource.Folder) {
             const folder = String(connectionPrefs.value("syncFolder", ""))
             return folder ? "folder-" + encodeURIComponent(folder) : ""
         }
-        if (source === "service") {
+        if (source === LibrarySource.Service) {
             const port = library.servicePort()
             return validPort(port) ? "service-" + port : ""
         }
@@ -714,7 +716,7 @@ C.ApplicationWindow {
         if (!reason)
             connectionPrefs.setValue("syncFolder", folder)
         syncFolderPath = reason ? "" : folder
-        librarySource = reason ? "none" : "folder"
+        librarySource = reason ? LibrarySource.None : LibrarySource.Folder
         lastReadId = ""
         resumeKey = ""
         book = null
@@ -1725,12 +1727,12 @@ C.ApplicationWindow {
         searchNotebookRequests = new Map()
         librarySearchStateBeforeScratchpad = searchState
         searchState = "loading"
-        fixtureLastReadBeforeScratchpad = librarySource === "fixture" ? lastReadId : ""
+        fixtureLastReadBeforeScratchpad = librarySource === LibrarySource.Fixture ? lastReadId : ""
         pendingLinkResource = ""
         book = null
         current = null
         inScratchpad = true
-        librarySource = scratch.source
+        librarySource = scratch.sourceKind
         lastReadId = ""
         resumeKey = ""
         openBook(books.at(0))
@@ -1747,10 +1749,10 @@ C.ApplicationWindow {
         pendingLinkResource = ""
         inScratchpad = false
         library.scratchpad.close()
-        librarySource = library.source
+        librarySource = library.sourceKind
         searchState = librarySearchStateBeforeScratchpad
         restoreLastRead()
-        if (librarySource === "fixture" && notes.has(fixtureLastReadBeforeScratchpad))
+        if (librarySource === LibrarySource.Fixture && notes.has(fixtureLastReadBeforeScratchpad))
             lastReadId = fixtureLastReadBeforeScratchpad
         fixtureLastReadBeforeScratchpad = ""
     }
@@ -2197,7 +2199,7 @@ C.ApplicationWindow {
             return
         }
         // Library emptied its rows when the service closed.
-        librarySource = win.viewLibrary.source
+        librarySource = win.viewLibrary.sourceKind
         home()
     }
     // Move to Trash (issue #18). The open library moves notes and notebooks to Joplin's Trash
@@ -2418,9 +2420,10 @@ C.ApplicationWindow {
         }
         return ""
     }
-    // Why no notebook can move to the Trash in the open library, or "" when one can. The Web
-    // Clipper service refuses notebook trash by contract (see Library::notebookTrashRefusal).
-    readonly property string notebookTrashReason: serviceLibrary && library.canTrash ? library.notebookTrashRefusal() : ""
+    // Why no notebook can move to the Trash in the open library, or "" when one can. A source
+    // that declares no notebook trash, such as the Web Clipper service, refuses it by contract
+    // (see Library::notebookTrashRefusal).
+    readonly property string notebookTrashReason: library.canTrash && !library.canTrashNotebooks ? library.notebookTrashRefusal() : ""
     // Whether a list's Delete key may move a note or notebook to the Trash now. The key is inert
     // while a draft is open.
     readonly property bool trashKeyEnabled: canTrash && !pending && !editing
@@ -2980,12 +2983,12 @@ C.ApplicationWindow {
     Connections {
         target: win.viewLibrary
         function onLibraryReady(){
-            const connected = win.viewLibrary.source === "service"
+            const connected = win.viewLibrary.sourceKind === LibrarySource.Service
             win.closeSearch()
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
-            win.librarySource=win.viewLibrary.source;win.problem=""
+            win.librarySource=win.viewLibrary.sourceKind;win.problem=""
             if(connected){
                 win.connectedPort=library.servicePort()
                 if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
@@ -3009,7 +3012,7 @@ C.ApplicationWindow {
         // A library that arrives in parts may list the last read note only after it shows
         // (JOPL-0211, JOPL-0213).
         function onLoadingChanged() {
-            if (!win.viewLibrary.loading && !win.lastReadId && win.librarySource === win.viewLibrary.source && win.librarySource !== "none")
+            if (!win.viewLibrary.loading && !win.lastReadId && win.librarySource === win.viewLibrary.sourceKind && win.librarySource !== LibrarySource.None)
                 win.restoreLastRead()
         }
         function onSearchNotesReconciled(updated) {
@@ -4735,14 +4738,14 @@ C.ApplicationWindow {
             Layout.margins:K.Units.largeSpacing
             wrapMode:Text.Wrap
             // The service sends its notes a page at a time with no total (JOPL-0213).
-            text:win.viewLibrary.source === "service"
+            text:win.viewLibrary.sourceKind === LibrarySource.Service
                 ? (win.viewLibrary.loadedItems > 0 ? qsTr("Loading notes from Joplin… %1 notes").arg(Number(win.viewLibrary.loadedItems).toLocaleString(Qt.locale(), "f", 0))
                                            : qsTr("Loading notes from Joplin…"))
                 : win.viewLibrary.itemCount > 0
                 ? qsTr("Loading the sync folder… %1 of %2 items").arg(Number(win.viewLibrary.loadedItems).toLocaleString(Qt.locale(), "f", 0))
                                                                  .arg(Number(win.viewLibrary.itemCount).toLocaleString(Qt.locale(), "f", 0))
                 : qsTr("Loading the sync folder…")
-            Accessible.name:win.viewLibrary.source === "service" ? qsTr("Loading notes from Joplin…") : qsTr("Loading the sync folder…")
+            Accessible.name:win.viewLibrary.sourceKind === LibrarySource.Service ? qsTr("Loading notes from Joplin…") : qsTr("Loading the sync folder…")
             Announcer {target:libraryLoadingStatus}
         }
         FirstRunPage {
@@ -6453,9 +6456,9 @@ C.ApplicationWindow {
                         Layout.maximumWidth:Math.max(8*win.u, implicitWidth)
                         Layout.fillWidth:false
                         Accessible.name:text
-                        Accessible.description:win.librarySource === "folder" ? win.syncFolderPath : ""
+                        Accessible.description:win.librarySource === LibrarySource.Folder ? win.syncFolderPath : ""
                         HoverHandler {id:libraryNameHover}
-                        C.ToolTip.visible:libraryNameHover.hovered && !!win.syncFolderPath && win.librarySource === "folder"
+                        C.ToolTip.visible:libraryNameHover.hovered && !!win.syncFolderPath && win.librarySource === LibrarySource.Folder
                         C.ToolTip.text:win.syncFolderPath
                     }
                     Item {Layout.fillWidth:true}
@@ -7305,7 +7308,7 @@ C.ApplicationWindow {
             win.restoreDefaultPreferences()
             configurePage.showStoredPort()
         }
-        onAboutToShow:syncFolder=library.source === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
+        onAboutToShow:syncFolder=library.sourceKind === LibrarySource.Folder ? String(connectionPrefs.value("syncFolder", "")) : ""
         // Back from API Server or About gives the focus to the button that opened that page.
         property var backFocus:null
         onOpened: {

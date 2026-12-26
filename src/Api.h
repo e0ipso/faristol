@@ -43,6 +43,9 @@ public:
     QByteArray trashProof(QVariantMap item, bool notebook) const override;
     void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
+    Kind kind() const override;
+    // The service cannot list every note of a notebook, so notebooks never move to the Trash.
+    Capabilities capabilities() const override;
     QByteArray mutationIdentity() const override;
     void writePlannedCreate(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done) override;
     void readNoteForWrite(const QString &id, StillCurrent current, WriteDone done) override;

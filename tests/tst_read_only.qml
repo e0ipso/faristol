@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
@@ -259,7 +260,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         win = faristol.createObject(test)
         verify(win)
-        tryVerify(() => win.librarySource === "folder" && win.books.count > 0, 20000)
+        tryVerify(() => win.librarySource === LibrarySource.Folder && win.books.count > 0, 20000)
         verify(win.viewLibrary.syncFolderReadOnly)
         win.openNoteInNotebook(win.notes.get(noteId))
         tryVerify(() => win.current?.id === noteId && !win.pending, 10000)

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as C
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 // The Configure Faristol page and its Restore defaults action (JOPL-0065).
@@ -944,7 +945,7 @@ TestCase {
         fixture.setSetting("Shelf/noteOrder", "title-asc")
         fixture.setSetting("Layout/showSidebar", false)
         openWindow()
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(win.sidebarPreferred, false)
         const dialog = openWithShortcut()
         compare(findChild(dialog.contentItem, "syncFolderPreference").text, folder)
@@ -982,7 +983,7 @@ TestCase {
         compare(Number(stored["Window/width"]), 760)
         compare(Number(stored["Window/height"]), 600)
         compare(Number(stored["NotebookCovers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]), 3)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(fixture.syncFolderSnapshot(folder), before)
     }
 

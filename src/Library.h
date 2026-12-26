@@ -22,8 +22,16 @@ class Api;
 class Library : public LibraryOperations
 {
     Q_OBJECT
-    // "none", "folder", "service" or "fixture".
-    Q_PROPERTY(QString source READ source NOTIFY sourceChanged)
+    // The kind of the active source, or None while no source is active. A sync folder that is
+    // still opening is not active yet. QML compares it with LibrarySource.Folder and so on.
+    Q_PROPERTY(LibrarySource::Kind sourceKind READ sourceKind NOTIFY sourceChanged)
+    // What Faristol may offer for the shown library, as its source declares it (see
+    // LibrarySource::Capabilities). The shown library is the active source or, like for
+    // syncFolderReadOnly, the sync folder while it opens. All are false with no library.
+    Q_PROPERTY(bool canSaveNotes READ canSaveNotes NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool canCreateNotebooks READ canCreateNotebooks NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool canTrashNotebooks READ canTrashNotebooks NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool canOpenInJoplin READ canOpenInJoplin NOTIFY capabilitiesChanged)
     // The open sync folder uses end-to-end encryption, so Faristol must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
     // Faristol can move items of the open library to the trash: a writable sync folder or the
@@ -61,7 +69,11 @@ public:
     // disposable directory that also isolates imported covers.
     explicit Library(Api *service, QObject *parent = nullptr, const QString &indexDirectory = QString());
 
-    QString source() const;
+    LibrarySource::Kind sourceKind() const;
+    bool canSaveNotes() const;
+    bool canCreateNotebooks() const;
+    bool canTrashNotebooks() const;
+    bool canOpenInJoplin() const;
     bool syncFolderReadOnly() const;
     bool canTrash() const;
     LibraryRows *noteRows();
@@ -119,8 +131,9 @@ public:
     // result has `notebooks` (the notebooks inside it), `notes`, and `blockedReason`: why Faristol
     // cannot move it, or empty.
     Q_INVOKABLE QString inspectTrash(bool notebook, const QString &id);
-    // Why no notebook of the open library can move to the trash, or empty. The Web Clipper service
-    // cannot list every note of a notebook, so the pipeline refuses notebook trash there.
+    // Why no notebook of the open library can move to the trash, or empty. A source that cannot
+    // list every note of a notebook, such as the Web Clipper service, declares no notebook trash
+    // (canTrashNotebooks), and the pipeline refuses notebook trash there.
     Q_INVOKABLE QString notebookTrashRefusal() const;
     // The text that tells the person why a trash or restore ended with `status`; empty for Confirmed.
     static QString trashReason(LibrarySource::WriteStatus status);
@@ -221,6 +234,7 @@ public:
 
 Q_SIGNALS:
     void syncFolderChanged();
+    void capabilitiesChanged();
     void canTrashChanged();
     void trashRevisionRead(QString requestId, QString revision);
     void trashFinished(QString requestId, QVariantMap result);
@@ -325,6 +339,9 @@ private:
 
     void connectPresentation();
     void attach(LibrarySource *source, RemoteSearch *remote = nullptr);
+    // The source of the shown library: the active source, or the sync folder while it opens.
+    const LibrarySource *shownSource() const;
+    LibrarySource::Capabilities capabilities() const;
     void setSyncFolder(const QString &path, bool encrypted);
     // Names the resource `id` of `source` with the library it belongs to, so two libraries that
     // use the same ID never share an entry.

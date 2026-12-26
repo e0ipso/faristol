@@ -12,6 +12,7 @@
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QPromise>
+#include <QQmlEngine>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -194,11 +195,26 @@ bool droppedFilePath(const QString &path)
 {
     return QDir::isAbsolutePath(path) && !path.startsWith(u':');
 }
+
+// QML compares library.sourceKind with LibrarySource.Folder and the other kinds. Every program
+// that links Library registers them before it loads QML; QML imports them from this module.
+void registerSourceKinds()
+{
+    qmlRegisterUncreatableMetaObject(LibrarySource::staticMetaObject,
+                                     "com.canpicasoft.faristol.library",
+                                     1,
+                                     0,
+                                     "LibrarySource",
+                                     u"LibrarySource gives QML the source kinds only."_s);
 }
+}
+
+Q_COREAPP_STARTUP_FUNCTION(registerSourceKinds)
 
 Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     : LibraryOperations(indexDirectory, parent)
     , service(service)
+    // A test's index directory also holds the Scratchpad folder, named "scratchpad".
     , scratchDirectory(indexDirectory.isEmpty() ? ScratchpadSource::defaultDirectory() : QDir(indexDirectory).filePath(u"scratchpad"_s))
     , coverDirectory(coverStorage(indexDirectory))
 {
@@ -358,6 +374,7 @@ void Library::connectPresentation()
     connect(&allNotes, &LibraryRows::revisionChanged, searchIndex(), &SearchIndex::noteRowsChanged);
     connect(this, &LibraryOperations::sourceChanged, this, &Library::canTrashChanged);
     connect(this, &Library::syncFolderChanged, this, &Library::canTrashChanged);
+    connect(this, &LibraryOperations::sourceChanged, this, &Library::capabilitiesChanged);
     connect(this, &LibraryOperations::sourceChanged, this, [this]() {
         // A file stored in the previous library has no place in a note of this one.
         const auto unanswered = attaching.keys();
@@ -448,13 +465,23 @@ void Library::finishResourceCreate(LibrarySource *source, int requestId, const Q
 
 QString Library::indexName(const LibrarySource *source) const
 {
-    if (source == scratchSource.get())
+    // These names are the index files in the index directory, not source identities.
+    switch (source->kind()) {
+    case LibrarySource::Kind::Scratchpad:
         return u"scratchpad-search"_s;
-    if (source == &folder) {
+    case LibrarySource::Kind::Folder: {
         const auto path = QFileInfo(syncFolder).canonicalFilePath();
         return u"folder-"_s + QString::fromLatin1(QCryptographicHash::hash((path.isEmpty() ? syncFolder : path).toUtf8(), QCryptographicHash::Sha1).toHex());
     }
-    return u"fixture"_s;
+    case LibrarySource::Kind::Fixture:
+        return u"fixture"_s;
+    case LibrarySource::Kind::None:
+    case LibrarySource::Kind::Service:
+    case LibrarySource::Kind::Server:
+        break;
+    }
+    // The service searches on its own side, so it keeps no index (JOPL-0213).
+    return {};
 }
 
 LibraryRows *Library::noteRows()
@@ -495,12 +522,18 @@ ShelfRows *Library::previewLines()
 QString Library::resourceKey(const LibrarySource *source, const QString &id) const
 {
     QString library;
-    if (source == service)
+    switch (source->kind()) {
+    case LibrarySource::Kind::Service:
         library = u"service:"_s + QString::number(service->connectedPort());
-    else if (source == &folder)
+        break;
+    case LibrarySource::Kind::Folder:
         library = u"folder:"_s + syncFolder;
-    else
+        break;
+    default:
+        // The fixture and Scratchpad have one library for each Library object.
         library = u"fixture:"_s;
+        break;
+    }
     return library + u'/' + id.toLower();
 }
 
@@ -896,6 +929,8 @@ void Library::setSyncFolder(const QString &path, bool encrypted)
     syncFolderEncrypted = encrypted;
     if (wasReadOnly != syncFolderReadOnly())
         Q_EMIT syncFolderChanged();
+    // A sync folder that opens or closes changes the shown library.
+    Q_EMIT capabilitiesChanged();
 }
 
 bool Library::syncFolderReadOnly() const
@@ -903,15 +938,43 @@ bool Library::syncFolderReadOnly() const
     return !syncFolder.isEmpty() && syncFolderEncrypted;
 }
 
-QString Library::source() const
+LibrarySource::Kind Library::sourceKind() const
 {
-    if (!activeSource())
-        return u"none"_s;
-    if (activeSource() == scratchSource.get())
-        return u"scratchpad"_s;
-    if (activeSource() == &folder)
-        return u"folder"_s;
-    return activeSource() == service ? u"service"_s : u"fixture"_s;
+    const auto *source = activeSource();
+    return source ? source->kind() : LibrarySource::Kind::None;
+}
+
+const LibrarySource *Library::shownSource() const
+{
+    if (const auto *source = activeSource())
+        return source;
+    return syncFolder.isEmpty() ? nullptr : &folder;
+}
+
+LibrarySource::Capabilities Library::capabilities() const
+{
+    const auto *source = shownSource();
+    return source ? source->capabilities() : LibrarySource::Capabilities{};
+}
+
+bool Library::canSaveNotes() const
+{
+    return capabilities().saveNotes;
+}
+
+bool Library::canCreateNotebooks() const
+{
+    return capabilities().createNotebooks;
+}
+
+bool Library::canTrashNotebooks() const
+{
+    return capabilities().trashNotebooks;
+}
+
+bool Library::canOpenInJoplin() const
+{
+    return capabilities().openInJoplin;
 }
 
 void Library::close()
@@ -952,8 +1015,11 @@ QString Library::openSyncFolder(const QString &path)
     LibraryOperations::close();
     folder.close();
     setSyncFolder(status.problem.isEmpty() ? path : QString(), status.encrypted);
-    if (status.problem.isEmpty())
+    if (status.problem.isEmpty()) {
         folder.open(path, !status.encrypted);
+        // The folder knows whether it is writable only once it opens.
+        Q_EMIT capabilitiesChanged();
+    }
     return status.problem;
 }
 

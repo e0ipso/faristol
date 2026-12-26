@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 // Move to Trash in the window (issue #18): the trash and Undo flow, the notebook dialog, the
@@ -94,7 +95,7 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         tryVerify(() => win.books.count > 0 && win.notes.has(packing), 20000)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
     }
     function control(name) {
         const found = findChild(win.contentItem, name)

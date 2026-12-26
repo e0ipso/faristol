@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
@@ -70,7 +71,7 @@ TestCase {
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(waitForPolish(win))
     }
 
@@ -97,7 +98,7 @@ TestCase {
         win = faristol.createObject(test)
         verify(win)
         verify(waitForPolish(win))
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(win.firstRun)
         verify(control("firstRun").visible)
         compare(win.books.count, 0)
@@ -114,7 +115,7 @@ TestCase {
         fixture.setSetting("SampleLibrary/last", gate.id)
         win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, LibrarySource.Fixture)
         compare(win.resumeNote, null)
         compare(win.sourceName, "")
         win.openNoteInNotebook(gate)
@@ -223,7 +224,7 @@ TestCase {
         tryCompare(dialog, "visible", true)
         dialog.selectedFolder = "file://" + path
         dialog.accept()
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         verify(!win.firstRun)
         tryVerify(() => win.books.count === 1)
         compare(win.books.at(0).id, travel)
@@ -237,7 +238,7 @@ TestCase {
         // A restart opens the remembered folder.
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         tryVerify(() => win.books.count === 1)
     }
 
@@ -308,7 +309,7 @@ TestCase {
         dialog.selectedFolder = "file://" + path
         dialog.accept()
         compare(win.problem, "")
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         verify(!win.firstRun)
         verify(!control("firstRun").visible)
         compare(storedFolder(), path)
@@ -327,7 +328,7 @@ TestCase {
         tryCompare(dialog, "visible", true)
         dialog.selectedFolder = "file://" + path
         dialog.accept()
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(win.firstRun)
         verify(!!win.problem)
         verify(control("firstRunProblem").visible)
@@ -340,7 +341,7 @@ TestCase {
         openFirstRunWindow()
         verify(!win.createSyncFolder("https://example.invalid/joplin"))
         compare(win.problem, "Choose a folder on this computer.")
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         compare(storedFolder(), missingFolder)
     }
 
@@ -367,7 +368,7 @@ TestCase {
         win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         verify(waitForPolish(win))
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, LibrarySource.Fixture)
         verify(!win.firstRun)
         const configure = windowObject("configureDialog")
         configure.open()
@@ -382,7 +383,7 @@ TestCase {
         const path = folderWithNotebook()
         dialog.selectedFolder = "file://" + path
         dialog.accept()
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(storedFolder(), path)
     }
 }

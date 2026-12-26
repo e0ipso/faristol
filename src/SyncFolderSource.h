@@ -59,6 +59,9 @@ public:
     WriteStatus trashWriteStatus() const override;
     void writeNotebook(const QString &id, const QVariantMap &edits, const QByteArray &ifMatch, StillCurrent current, WriteDone done) override;
     bool supportsApiWrites() const override;
+    Kind kind() const override;
+    // A folder that is not writable (end-to-end encryption) offers no writes.
+    Capabilities capabilities() const override;
     // <folder>/<id>.md, when `id` is a Joplin item ID and that file exists.
     QString noteFilePath(const QString &id) const override;
     QByteArray mutationIdentity() const override;

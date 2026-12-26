@@ -980,6 +980,16 @@ bool Api::supportsApiWrites() const
     return true;
 }
 
+LibrarySource::Kind Api::kind() const
+{
+    return Kind::Service;
+}
+
+LibrarySource::Capabilities Api::capabilities() const
+{
+    return {.saveNotes = true, .createNotebooks = true, .trashNotebooks = false, .openInJoplin = true};
+}
+
 QByteArray Api::mutationIdentity() const
 {
     // The Clipper token belongs to the Joplin profile. The listening port can change.

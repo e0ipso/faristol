@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import com.canpicasoft.faristol.library
 import org.kde.kirigami as K
 import "../src" as Faristol
 import "../src/NotebookArtwork.js" as NotebookArtwork
@@ -2056,7 +2057,7 @@ TestCase {
     // Sample library edits stay in memory and new notes get Joplin-style IDs (JOPL-0099).
     function test_fixtureEditsStayInMemory() {
         openWindow({fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, LibrarySource.Fixture)
         win.openBook(win.byId.get("proc"))
         tryVerify(() => win.current?.id === "gate")
         verify(win.canEdit)

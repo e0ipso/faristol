@@ -4,6 +4,7 @@
 #include "Library.h"
 #include "SyncFolderCache.h"
 #include "WindowStartup.h"
+#include "joplinserverfixture.h"
 
 #include <QAccessible>
 #include <QApplication>
@@ -1943,6 +1944,8 @@ public:
         if (!indexDir.isValid())
             qFatal("Could not create a disposable search index folder");
         fixture.searchIndexFolder = indexDir.path();
+        if (!joplinServer.start())
+            qFatal("Could not start the fake Joplin Server");
         service = std::make_unique<Api>();
         library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
     }
@@ -2050,6 +2053,9 @@ public Q_SLOTS:
         engine->rootContext()->setContextProperty(u"fixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
         engine->rootContext()->setContextProperty(u"harnessFixture"_s, &fixture);
+        // The loopback fake Joplin Server (joplinserverfixture.h). Test files bind it as
+        // `readonly property var joplinServer: harnessJoplinServer`.
+        engine->rootContext()->setContextProperty(u"harnessJoplinServer"_s, &joplinServer);
         engine->rootContext()->setContextProperty(u"harnessScratchpad"_s, this);
         engine->rootContext()->setContextProperty(u"harnessApiSettings"_s, this);
         engine->rootContext()->setContextProperty(u"mono"_s, u"monospace"_s);
@@ -2080,6 +2086,7 @@ private:
     QTemporaryDir settingsDir;
     QTemporaryDir indexDir;
     ConnectedFixture fixture;
+    FaristolTest::JoplinServerFixture joplinServer;
     AboutInfo aboutInfo;
     QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
     std::unique_ptr<Api> service;

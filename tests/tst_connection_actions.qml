@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
@@ -204,7 +205,7 @@ TestCase {
     // first-run state shows (JOPL-0104).
     function verifyNoLibraryAfterDisconnect() {
         verify(!win.serviceLibrary)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(win.firstRun)
         compare(win.sourceName, "")
         verify(!findVisibleItem(win.contentItem, item => item.text === "Sample library"))
@@ -387,7 +388,7 @@ TestCase {
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         connectWithKeyboard(false)
         compare(fixture.requests.filter(request => request.path === "/ping").length, pings + 1)
         compare(fixture.unexpectedConnections, 0)
@@ -537,7 +538,7 @@ TestCase {
         tryCompare(win, "serviceLibrary", false)
         verifyNoLibraryAfterDisconnect()
         wait(50)
-        compare(win.librarySource, "none", "No fixture libraryReady arrives later")
+        compare(win.librarySource, LibrarySource.None, "No fixture libraryReady arrives later")
         compare(win.books.count, 0)
     }
 
@@ -586,12 +587,12 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         tryVerify(() => win.books.count > 0)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         return path
     }
 
     function verifyFolderLibraryAfterDisconnect(noteIds) {
-        tryVerify(() => win.librarySource === "folder" && win.notes.count === noteIds.length, 5000,
+        tryVerify(() => win.librarySource === LibrarySource.Folder && win.notes.count === noteIds.length, 5000,
                   "The sync folder library loads again")
         verify(!win.serviceLibrary)
         verify(!win.firstRun)
@@ -653,7 +654,7 @@ TestCase {
         fixture.clearSettings()
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verifyFirstRunActions("first run")
 
         verifyConnectedActions()
@@ -732,7 +733,7 @@ TestCase {
         fixture.writeSyncFile(path, "info.json", JSON.stringify({version: 99, e2ee: {value: false, updatedTime: 0}}))
         clickDisconnect()
         tryCompare(win, "serviceLibrary", false)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(win.firstRun)
         verify(win.problem !== "", "The first-run state gives the reason")
         compare(win.books.count, 0)

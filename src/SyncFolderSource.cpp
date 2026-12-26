@@ -763,6 +763,16 @@ bool SyncFolderSource::supportsApiWrites() const
     return true;
 }
 
+LibrarySource::Kind SyncFolderSource::kind() const
+{
+    return Kind::Folder;
+}
+
+LibrarySource::Capabilities SyncFolderSource::capabilities() const
+{
+    return {.saveNotes = writable, .createNotebooks = writable, .trashNotebooks = writable, .openInJoplin = true};
+}
+
 QString SyncFolderSource::noteFilePath(const QString &id) const
 {
     if (path.isEmpty() || !itemId().match(id).hasMatch())

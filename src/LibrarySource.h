@@ -18,6 +18,37 @@ class LibrarySource : public QObject
 public:
     using QObject::QObject;
 
+    // What kind of library a source reads. Library::sourceKind is None while no source is active.
+    // QML reads the values as LibrarySource.Folder and so on (see Library.cpp).
+    enum class Kind {
+        None,
+        // A Joplin File system sync target (SyncFolderSource).
+        Folder,
+        // The Web Clipper service of Joplin Desktop (Api).
+        Service,
+        // A Joplin Server or Joplin Cloud account.
+        Server,
+        // The in-memory rows that only tests inject (FixtureSource).
+        Fixture,
+        // Faristol's own local notes (ScratchpadSource).
+        Scratchpad,
+    };
+    Q_ENUM(Kind)
+    virtual Kind kind() const = 0;
+    // What Faristol may offer for the open library. Each source declares its own values; a
+    // capability that a source does not declare stays off.
+    struct Capabilities {
+        // Edit notes and create notes.
+        bool saveNotes = false;
+        // Create notebooks.
+        bool createNotebooks = false;
+        // Move notebooks to the Trash. A source that cannot list every note of a notebook refuses.
+        bool trashNotebooks = false;
+        // Hand a note ID to Joplin Desktop through a joplin:// link. The notes carry real Joplin IDs.
+        bool openInJoplin = false;
+    };
+    virtual Capabilities capabilities() const;
+
     // Load note: emits noteReady or noteOpenFailed with the same request ID.
     // A note without a readable body has no `body` key.
     Q_INVOKABLE virtual void loadNote(QString id, int requestId) = 0;

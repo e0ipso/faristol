@@ -83,6 +83,11 @@ bool LibrarySource::matchesRevision(const NoteWrite &write, const QVariantMap &n
         && write.original.value(u"body"_s).toString() == note.value(u"body"_s).toString();
 }
 
+LibrarySource::Capabilities LibrarySource::capabilities() const
+{
+    return {};
+}
+
 bool LibrarySource::supportsApiWrites() const
 {
     return false;

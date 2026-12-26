@@ -52,6 +52,16 @@ target_link_libraries(faristol-credentials-tests PRIVATE Qt6::Test faristol-libr
 add_test(NAME faristol.headless-credentials COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-credentials-tests>")
 
+# The loopback fake Joplin Server (docs/research/joplin-server-sync.md, "Fake server scope") and
+# its smoke test.
+qt_add_library(faristol-joplin-server-fixture STATIC joplinserverfixture.cpp joplinserverfixture.h)
+target_include_directories(faristol-joplin-server-fixture PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(faristol-joplin-server-fixture PUBLIC Qt6::Core Qt6::Network Qt6::HttpServer faristol-library)
+qt_add_executable(faristol-joplin-server-fixture-tests joplinserverfixturetest.cpp)
+target_link_libraries(faristol-joplin-server-fixture-tests PRIVATE Qt6::Test faristol-joplin-server-fixture)
+add_test(NAME faristol.headless-joplin-server-fixture COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-joplin-server-fixture-tests>")
+
 # The text size factor on the application fonts (issue #71).
 qt_add_executable(faristol-text-scale-tests textscaletest.cpp)
 target_link_libraries(faristol-text-scale-tests PRIVATE Qt6::Test Qt6::Widgets faristol-markdown)
@@ -78,7 +88,7 @@ faristol_add_sample_attachments(faristol-connected-tests)
 target_compile_definitions(faristol-connected-tests PRIVATE FARISTOL_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments"
     FARISTOL_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word" FARISTOL_VERSION_STRING="${FARISTOL_RESOLVED_VERSION}")
 target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Sql
-    faristol-desktop-library faristol-markdownplugin)
+    faristol-desktop-library faristol-markdownplugin faristol-joplin-server-fixture)
 faristol_link_dbus(faristol-connected-tests)
 # On macOS, watchSyncCreations reads file events from FSEvents, part of CoreServices.
 if(APPLE)

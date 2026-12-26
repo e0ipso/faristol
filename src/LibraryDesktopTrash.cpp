@@ -192,7 +192,7 @@ QString Library::incompleteInventoryRefusal()
 
 QString Library::notebookTrashRefusal() const
 {
-    return canTrash() && activeSource() == service ? incompleteInventoryRefusal() : QString();
+    return canTrash() && !canTrashNotebooks() ? incompleteInventoryRefusal() : QString();
 }
 
 QString Library::trashReason(Status status)

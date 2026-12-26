@@ -15,6 +15,9 @@ public:
     // new notes saved since open.
     void reopen();
 
+    Kind kind() const override;
+    // Notes save in memory. Its IDs are not Joplin's, so nothing opens in Joplin.
+    Capabilities capabilities() const override;
     void loadNote(QString id, int requestId) override;
     void previewNote(QString id, int requestId) override;
     void loadNotebook(QString id, int requestId) override;

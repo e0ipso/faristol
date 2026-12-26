@@ -18,6 +18,16 @@ void FixtureSource::open(const QVariantList &folderRows, const QVariantList &not
     reopen();
 }
 
+LibrarySource::Kind FixtureSource::kind() const
+{
+    return Kind::Fixture;
+}
+
+LibrarySource::Capabilities FixtureSource::capabilities() const
+{
+    return {.saveNotes = true};
+}
+
 void FixtureSource::reopen()
 {
     listLibrary(

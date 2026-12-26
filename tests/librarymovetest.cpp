@@ -246,7 +246,7 @@ void LibraryMoveTest::readOnlySyncFolderRefuses()
     QVERIFY(folder.addNote(noteId, folderId));
     Library library(nullptr, nullptr, folder.index);
     QCOMPARE(library.openSyncFolder(folder.files.path()), QString());
-    QTRY_COMPARE(library.source(), u"folder"_s);
+    QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Folder);
     QVERIFY(library.syncFolderReadOnly());
     QVERIFY(!library.canTrash());
     const auto before = readFile(folder.path(noteId));
@@ -276,7 +276,7 @@ void LibraryMoveTest::clipperMove()
     Library library(&service, nullptr, directory.filePath(u"index"_s));
     library.connectService(u"loopback-clipper-fixture"_s, clipper.port());
     QTRY_VERIFY_WITH_TIMEOUT(library.apiMetadataReady(), signalTimeout);
-    QCOMPARE(library.source(), u"service"_s);
+    QCOMPARE(library.sourceKind(), LibrarySource::Kind::Service);
     QVERIFY(library.canTrash());
     QCOMPARE(library.notes()->childCount(folderId), 2);
 
@@ -376,7 +376,7 @@ void LibraryMoveTest::readOnlySyncFolderRefusesRename()
     QVERIFY(folder.seed(true));
     Library library(nullptr, nullptr, folder.index);
     QCOMPARE(library.openSyncFolder(folder.files.path()), QString());
-    QTRY_COMPARE(library.source(), u"folder"_s);
+    QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Folder);
     QVERIFY(library.syncFolderReadOnly());
     const auto before = readFile(folder.path(folderId));
 
@@ -400,7 +400,7 @@ void LibraryMoveTest::clipperRename()
     Library library(&service, nullptr, directory.filePath(u"index"_s));
     library.connectService(u"loopback-clipper-fixture"_s, clipper.port());
     QTRY_VERIFY_WITH_TIMEOUT(library.apiMetadataReady(), signalTimeout);
-    QCOMPARE(library.source(), u"service"_s);
+    QCOMPARE(library.sourceKind(), LibrarySource::Kind::Service);
 
     auto writes = clipper.mutationRequests;
     clipper.refuseLink = true;
