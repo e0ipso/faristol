@@ -227,6 +227,10 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
         attach(service, service);
     attach(&fixture);
     attach(&folder);
+    attach(&server);
+    connect(&server, &JoplinServerSource::connectionFailed, this, [this](LibrarySource::WriteStatus status, const QString &reason) {
+        Q_EMIT serverConnectionFailed(status, reason, server.passwordRequired());
+    });
     const auto cacheRoot = indexDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : indexDirectory;
     folder.setCacheDirectory(cacheRoot.isEmpty() ? QString() : cacheRoot + u"/library"_s);
     previewLineRows.setNoteHeading(false);
@@ -387,11 +391,13 @@ void Library::connectPresentation()
 void Library::attach(LibrarySource *source, RemoteSearch *remote)
 {
     const auto prepare = [this, source]() {
-        // Another library replaces the open sync folder.
+        // Another library replaces the open sync folder or server account.
         if (source != &folder) {
             folder.close();
             setSyncFolder({}, false);
         }
+        if (source != &server)
+            server.close();
         // A reopened library may now have resources that failed to load.
         loadingResources.clear();
         resources.removeIf([](const auto &entry) {
@@ -473,11 +479,13 @@ QString Library::indexName(const LibrarySource *source) const
         const auto path = QFileInfo(syncFolder).canonicalFilePath();
         return u"folder-"_s + QString::fromLatin1(QCryptographicHash::hash((path.isEmpty() ? syncFolder : path).toUtf8(), QCryptographicHash::Sha1).toHex());
     }
+    case LibrarySource::Kind::Server:
+        // One index for each server account; the identity names no URL or email.
+        return u"server-"_s + QString::fromLatin1(QCryptographicHash::hash(source->mutationIdentity(), QCryptographicHash::Sha1).toHex());
     case LibrarySource::Kind::Fixture:
         return u"fixture"_s;
     case LibrarySource::Kind::None:
     case LibrarySource::Kind::Service:
-    case LibrarySource::Kind::Server:
         break;
     }
     // The service searches on its own side, so it keeps no index (JOPL-0213).
@@ -528,6 +536,9 @@ QString Library::resourceKey(const LibrarySource *source, const QString &id) con
         break;
     case LibrarySource::Kind::Folder:
         library = u"folder:"_s + syncFolder;
+        break;
+    case LibrarySource::Kind::Server:
+        library = QString::fromLatin1(source->mutationIdentity());
         break;
     default:
         // The fixture and Scratchpad have one library for each Library object.
@@ -981,6 +992,7 @@ void Library::close()
 {
     LibraryOperations::close();
     folder.close();
+    server.close();
     setSyncFolder({}, false);
 }
 
@@ -1027,6 +1039,31 @@ QString Library::createSyncFolder(const QString &path)
 {
     const auto problem = SyncTarget::initialize(path);
     return problem.isEmpty() ? openSyncFolder(path) : problem;
+}
+
+QString Library::connectServer(const QString &serverUrl, const QString &email, const QString &password)
+{
+    const auto problem = JoplinServerSource::accountProblem(serverUrl, email);
+    if (!problem.isEmpty())
+        return problem;
+    if (!serverStore)
+        setServerCredentials(std::make_unique<JoplinServerCredentials>());
+    LibraryOperations::close();
+    folder.close();
+    setSyncFolder({}, false);
+    return server.open(serverUrl, email, password);
+}
+
+void Library::refreshServer()
+{
+    server.refresh();
+}
+
+void Library::setServerCredentials(std::unique_ptr<JoplinServerCredentials> store)
+{
+    // The source lets go of the old store before it goes.
+    server.setCredentialStore(store.get());
+    serverStore = std::move(store);
 }
 
 void Library::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId)

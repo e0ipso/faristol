@@ -1,10 +1,9 @@
 #pragma once
 #include "LibrarySource.h"
 #include "RemoteSearch.h"
+#include "RequestQueue.h"
 #include <QJsonObject>
 #include <QNetworkAccessManager>
-#include <QPointer>
-#include <QQueue>
 #include <array>
 #include <memory>
 
@@ -101,16 +100,8 @@ private:
         QVariantList folders;
         bool started = false;
     };
-    // A request in the queue or running. `cancel` drops it and its answer.
-    struct Call {
-        QNetworkRequest request;
-        QByteArray method;
-        QByteArray body;
-        std::function<void(QNetworkReply *)> finished;
-        QPointer<QNetworkReply> reply;
-        bool canceled = false;
-    };
-    using CallHandle = std::shared_ptr<Call>;
+    // A request in the queue or running. RequestQueue::cancel drops it and its answer.
+    using CallHandle = RequestQueue::Handle;
 
     using Callback = std::function<void(QJsonObject)>;
     using RequestFailure = std::function<void(int)>;
@@ -119,9 +110,8 @@ private:
     quint64 libraryRevision = 0;
     std::shared_ptr<LibraryLoad> connectingLibrary;
     std::shared_ptr<NotesLoad> notesLoad;
-    // The requests that wait for a free place, and the number running.
-    QQueue<CallHandle> queue;
-    int running = 0;
+    // The requests that wait for a free place, and the ones running.
+    RequestQueue requests{network, maxRequests};
     // The running /search requests of each search channel.
     std::array<QList<CallHandle>, 2> searches;
     QJsonObject submittedCreate;
@@ -169,9 +159,6 @@ private:
     // Fetches the /search page that holds the service's position `position`, and the pages after
     // it, until the run has its rows; then calls its `done`.
     void searchPages(const std::shared_ptr<SearchRun> &run, int position);
-    // Queues a request and starts it once fewer than maxRequests run.
-    CallHandle send(QNetworkRequest request, QByteArray method, QByteArray body, std::function<void(QNetworkReply *)> started);
-    void startQueued();
     void fetchNote(QString id, std::function<void(QVariantMap)> loaded, std::function<void(QString)> failed);
     CallHandle request(const Credentials &connection,
                        QString path,

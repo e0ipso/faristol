@@ -16,6 +16,7 @@ qt_add_library(faristol-library STATIC
     FaristolTrashTree.cpp FaristolTrashTree.h
     JoplinItemCodec.cpp JoplinItemCodec.h
     JoplinServerCredentials.cpp JoplinServerCredentials.h
+    JoplinServerSource.cpp JoplinServerSource.h
     LibraryModel.cpp LibraryModel.h
     LibraryOperations.cpp LibraryOperations.h
     LibraryCreates.cpp
@@ -24,6 +25,7 @@ qt_add_library(faristol-library STATIC
     NoteCache.cpp NoteCache.h
     OwnerOnlyFile.cpp OwnerOnlyFile.h
     RemoteSearch.h
+    RequestQueue.cpp RequestQueue.h
     SearchIndex.cpp SearchIndex.h
     SyncFolderCache.cpp SyncFolderCache.h
     SyncFolderSource.cpp SyncFolderSource.h

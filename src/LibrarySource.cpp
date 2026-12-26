@@ -195,6 +195,34 @@ QVariantMap LibrarySource::searchBodyEntry(const QVariantMap &note)
     return {{u"body"_s, note.value(u"body"_s)}, {u"markup_language"_s, note.value(u"markup_language"_s, 1)}};
 }
 
+QVariantMap LibrarySource::joplinNoteForReader(QVariantMap note, bool canWrite)
+{
+    const auto flag = [&note](const QString &key) {
+        return note.value(key).toLongLong() != 0;
+    };
+    // Encrypted data that Faristol cannot read. It never reaches QML.
+    note.remove(u"encryption_cipher_text"_s);
+    const bool encrypted = flag(u"encryption_applied"_s);
+    if (encrypted)
+        note.insert(u"title"_s, tr("Encrypted note"));
+    if (!note.contains(u"markup_language"_s))
+        note.insert(u"markup_language"_s, 1);
+    const auto markup = note.value(u"markup_language"_s).toInt();
+    const bool locked = encrypted || flag(u"is_locked"_s);
+    if (locked || (markup != 1 && markup != 2))
+        note.remove(u"body"_s);
+    const auto reason = readOnlyReason(locked, markup, flag(u"deleted_time"_s), !note.value(u"share_id"_s).toString().isEmpty());
+    // A library with end-to-end encryption is read-only as a whole.
+    note.insert(u"editable"_s, canWrite && reason.isEmpty());
+    note.insert(u"read_only_reason"_s, reason.isEmpty() && !canWrite ? u"library"_s : reason);
+    return note;
+}
+
+bool LibrarySource::listedJoplinNote(const QVariantMap &note)
+{
+    return note.value(u"deleted_time"_s).toLongLong() == 0 && note.value(u"is_conflict"_s).toLongLong() == 0;
+}
+
 void LibrarySource::setIndexedStamps(std::shared_ptr<const IndexStamps> stamps)
 {
     indexedStamps = std::move(stamps);

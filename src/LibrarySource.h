@@ -281,6 +281,15 @@ protected:
     void listLibrary(LibraryListed listed, Failure failure);
     // One searchBodiesReady entry for a note as the reader gets it, without a stamp.
     static QVariantMap searchBodyEntry(const QVariantMap &note);
+    // A parsed Joplin note item (JoplinItemCodec) as the reader gets it from a source that stores
+    // Joplin items. The encrypted text goes. An encrypted note shows as "Encrypted note", with no
+    // content. A locked note and markup that Faristol cannot show have no body. `editable` and
+    // `read_only_reason` follow readOnlyReason, and a library that Faristol must not write to
+    // (`canWrite` false) is read-only as a whole, with the reason "library".
+    static QVariantMap joplinNoteForReader(QVariantMap note, bool canWrite);
+    // Whether a Joplin note item shows in its notebook: trashed notes and conflict copies do not,
+    // as in Joplin Desktop. Both can still be opened by ID.
+    static bool listedJoplinNote(const QVariantMap &note);
     // One resourceLoaded entry: {id, title, mime, data}. `title` falls back to `filename`.
     static QVariantMap resourceEntry(const QString &id, const QVariantMap &metadata, const QByteArray &data);
     // A resourceLoaded entry whose bytes are in the local file `file`: {id, title, mime, file,

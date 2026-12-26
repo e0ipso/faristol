@@ -1,5 +1,7 @@
 #pragma once
 #include "FixtureSource.h"
+#include "JoplinServerCredentials.h"
+#include "JoplinServerSource.h"
 #include "LibraryOperations.h"
 #include "LibraryRows.h"
 #include "ScratchpadSource.h"
@@ -110,6 +112,19 @@ public:
     // Makes the empty folder a new Joplin sync target, then opens it like openSyncFolder. Returns
     // why Faristol cannot create or open it, or an empty string.
     Q_INVOKABLE QString createSyncFolder(const QString &path);
+    // Opens the Joplin Server account `email` on the server `serverUrl` (see
+    // JoplinServerSource::open). With a password, it signs in and keeps the session and the
+    // password in the credential store; without one, it uses the session that the store keeps.
+    // Returns why Faristol refuses the address or the email, and then the open library stays.
+    // Otherwise it closes the open library and returns an empty string; the rows arrive later, or
+    // failed and serverConnectionFailed.
+    Q_INVOKABLE QString connectServer(const QString &serverUrl, const QString &email, const QString &password = QString());
+    // Applies the changes that the open Joplin Server account has had since its last read.
+    Q_INVOKABLE void refreshServer();
+    // Replaces the one store of Joplin Server sign-ins that this library uses. Without a call, the
+    // library makes the default store (the OS keyring and the app data folder) on its first
+    // connectServer. Tests give a store with a keyring in memory.
+    void setServerCredentials(std::unique_ptr<JoplinServerCredentials> store);
 
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0) override;
     Q_INVOKABLE QString createChildNotebook(const QString &parentId, const QString &title, const QString &retryId);
@@ -234,6 +249,9 @@ public:
 
 Q_SIGNALS:
     void syncFolderChanged();
+    // The Joplin Server account cannot be used now (see JoplinServerSource::connectionFailed).
+    // `passwordRequired` asks the person for the password: give it to connectServer.
+    void serverConnectionFailed(LibrarySource::WriteStatus status, QString reason, bool passwordRequired);
     void capabilitiesChanged();
     void canTrashChanged();
     void trashRevisionRead(QString requestId, QString revision);
@@ -271,6 +289,10 @@ private:
     ShelfRows previewLineRows{&previewShelf, &previewContents, this};
     FixtureSource fixture;
     SyncFolderSource folder;
+    // QtKeychain runs one job at a time in the process, so every server sign-in uses this one
+    // store. It outlives `server`, which only points to it.
+    std::unique_ptr<JoplinServerCredentials> serverStore;
+    JoplinServerSource server;
     const QString scratchDirectory;
     const QString coverDirectory;
     std::unique_ptr<ScratchpadSource> scratchSource;

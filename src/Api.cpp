@@ -173,7 +173,7 @@ Api::CallHandle Api::request(const Credentials &connection,
     auto req = serviceRequest(connection, path, fields, page, query);
     req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
     const auto body = method == "GET" ? QByteArray() : QJsonDocument(data).toJson(QJsonDocument::Compact);
-    return send(req, method, body, [this, done, onFailure](QNetworkReply *reply) {
+    return requests.send(req, method, body, [this, done, onFailure](QNetworkReply *reply) {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto doc = QJsonDocument::fromJson(reply->readAll());
         if (reply->error() || status / 100 != 2 || !doc.isObject()) {
@@ -185,36 +185,6 @@ Api::CallHandle Api::request(const Credentials &connection,
         }
         done(doc.object());
     });
-}
-Api::CallHandle Api::send(QNetworkRequest req, QByteArray method, QByteArray body, std::function<void(QNetworkReply *)> finished)
-{
-    auto call = std::make_shared<Call>();
-    call->request = std::move(req);
-    call->method = std::move(method);
-    call->body = std::move(body);
-    call->finished = std::move(finished);
-    queue.enqueue(call);
-    startQueued();
-    return call;
-}
-void Api::startQueued()
-{
-    while (running < maxRequests && !queue.isEmpty()) {
-        const auto call = queue.dequeue();
-        if (call->canceled)
-            continue;
-        ++running;
-        auto *reply = call->method == "GET" ? network.get(call->request) : network.sendCustomRequest(call->request, call->method, call->body);
-        call->reply = reply;
-        connect(reply, &QNetworkReply::finished, this, [this, call, reply]() {
-            reply->deleteLater();
-            --running;
-            // A canceled request answers nothing; an aborted reply finishes at once.
-            if (!call->canceled)
-                call->finished(reply);
-            startQueued();
-        });
-    }
 }
 QNetworkRequest
 Api::serviceRequest(const Credentials &connection, const QString &path, const QString &fields, int page, const QList<std::pair<QString, QString>> &items)
@@ -816,11 +786,8 @@ void Api::cancelRemoteSearch(int channel)
 {
     if (channel < 0 || channel >= int(searches.size()))
         return;
-    for (const auto &call : std::exchange(searches[channel], {})) {
-        call->canceled = true;
-        if (call->reply)
-            call->reply->abort();
-    }
+    for (const auto &call : std::exchange(searches[channel], {}))
+        RequestQueue::cancel(call);
 }
 void Api::searchPages(const std::shared_ptr<SearchRun> &run, int position)
 {

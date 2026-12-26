@@ -1,5 +1,5 @@
-#include "JoplinItemCodec.h"
 #include "joplinserverfixture.h"
+#include "JoplinItemCodec.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -33,7 +33,11 @@ class JoplinServerFixtureTest : public QObject
 
     QNetworkAccessManager network;
 
-    Reply send(JoplinServerFixture &server, const QByteArray &method, const QString &path, const QByteArray &session = {}, const QByteArray &body = {},
+    Reply send(JoplinServerFixture &server,
+               const QByteArray &method,
+               const QString &path,
+               const QByteArray &session = {},
+               const QByteArray &body = {},
                const QByteArray &type = {})
     {
         QNetworkRequest request(QUrl(server.url().toString() + u'/' + path));

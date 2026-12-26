@@ -166,8 +166,6 @@ private:
     void apply(const ScanPart &part);
     // The listNotes rows of the notes `items`, newest first, for a folder that `canWrite` or not.
     static QVariantList noteRows(const QHash<QString, QVariantMap> &items, bool canWrite);
-    // Whether a note shows in its notebook: trashed notes and conflict copies do not.
-    static bool listed(const QVariantMap &note);
     // Reads the bodies of the notes `ids` on a worker thread for search, and drops a read that
     // is still running. Emits searchBodiesReady in batches, searchNotesReconciled for notes whose
     // file is gone, and searchLoadFinished last.
@@ -193,7 +191,6 @@ private:
     // Runs on a worker thread.
     static NoteRead readNoteFile(const QFileInfo &file, const QString &id);
     QVariantMap forReader(QVariantMap note) const;
-    static QVariantMap forReader(QVariantMap note, bool canWrite);
     // A resourceLoaded entry for the resource `id`, or {title, reason} when it cannot be read.
     QVariantMap readResource(const QString &id) const;
     // The resourceLoaded entry for a video or another file: the path of `blob`, which Library copies.

@@ -315,7 +315,7 @@ void SyncFolderSource::listPart(ScanPart &part, bool canWrite)
     }
     part.noteRows = noteRows(part.notes, canWrite);
     for (auto note = part.notes.cbegin(); note != part.notes.cend(); ++note) {
-        if (!listed(*note))
+        if (!listedJoplinNote(*note))
             part.hidden.append(note.key());
     }
 }
@@ -431,7 +431,7 @@ void SyncFolderSource::apply(const ScanPart &part)
     QStringList ids;
     ids.reserve(notes.size());
     for (auto note = notes.cbegin(); note != notes.cend(); ++note) {
-        if (listed(*note) && !flag(*note, u"encryption_applied"_s) && !flag(*note, u"is_locked"_s))
+        if (listedJoplinNote(*note) && !flag(*note, u"encryption_applied"_s) && !flag(*note, u"is_locked"_s))
             ids.append(note.key());
     }
     readSearchBodies(ids);
@@ -451,20 +451,15 @@ void SyncFolderSource::listNotes(RowsReady ready, Failure)
     ready(noteRows(notes, writable));
 }
 
-bool SyncFolderSource::listed(const QVariantMap &note)
-{
-    return !flag(note, u"deleted_time"_s) && !flag(note, u"is_conflict"_s);
-}
-
 QVariantList SyncFolderSource::noteRows(const QHash<QString, QVariantMap> &items, bool canWrite)
 {
     // Trashed notes and conflict copies stay out of notebooks, as in Joplin Desktop. Both can
     // still be opened by ID.
     QVariantList rows;
     for (const auto &note : items) {
-        if (!listed(note))
+        if (!listedJoplinNote(note))
             continue;
-        auto row = forReader(note, canWrite);
+        auto row = joplinNoteForReader(note, canWrite);
         row.remove(u"body"_s);
         rows.append(row);
     }
@@ -556,7 +551,7 @@ void SyncFolderSource::readBodies(const QString &folder,
                 // readable on a retry.
                 (info.exists() || info.isSymLink() ? batches.failed : batches.removed).append(id);
             } else {
-                const auto note = forReader(item->fields, canWrite);
+                const auto note = joplinNoteForReader(item->fields, canWrite);
                 if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s)) {
                     auto entry = searchBodyEntry(note);
                     entry.insert(u"stamp"_s, noteStamp);
@@ -1600,28 +1595,8 @@ bool SyncFolderSource::editable(const QVariantMap &note) const
     return writable && forReader(note).value(u"editable"_s).toBool();
 }
 
-// Applies the reader rules of the other sources: no body for encrypted or locked notes, or for
-// markup Faristol cannot show. An encrypted note shows as locked, with no content.
+// Applies the reader rules of the other sources (see joplinNoteForReader).
 QVariantMap SyncFolderSource::forReader(QVariantMap note) const
 {
-    return forReader(std::move(note), writable);
-}
-
-QVariantMap SyncFolderSource::forReader(QVariantMap note, bool canWrite)
-{
-    note.remove(cipherText);
-    const bool encrypted = flag(note, u"encryption_applied"_s);
-    if (encrypted)
-        note.insert(u"title"_s, tr("Encrypted note"));
-    if (!note.contains(u"markup_language"_s))
-        note.insert(u"markup_language"_s, 1);
-    const auto markup = note.value(u"markup_language"_s).toInt();
-    const bool locked = encrypted || flag(note, u"is_locked"_s);
-    if (locked || (markup != 1 && markup != 2))
-        note.remove(u"body"_s);
-    const auto reason = readOnlyReason(locked, markup, flag(note, u"deleted_time"_s), !note.value(u"share_id"_s).toString().isEmpty());
-    // A folder with end-to-end encryption is read-only as a whole.
-    note.insert(u"editable"_s, canWrite && reason.isEmpty());
-    note.insert(u"read_only_reason"_s, reason.isEmpty() && !canWrite ? u"library"_s : reason);
-    return note;
+    return joplinNoteForReader(std::move(note), writable);
 }

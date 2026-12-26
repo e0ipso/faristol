@@ -211,7 +211,9 @@ void JoplinServerFixture::seed()
     }
     const QByteArray blob("Fixture attachment text");
     store(u".resource/"_s + resourceId(), blob, {});
-    store(resourceId() + u".md"_s, JoplinItemCodec::newResourceContent(resourceId(), u"notes.txt"_s, u"text/plain"_s, u"txt"_s, blob.size(), seedTime + 10), {});
+    store(resourceId() + u".md"_s,
+          JoplinItemCodec::newResourceContent(resourceId(), u"notes.txt"_s, u"text/plain"_s, u"txt"_s, blob.size(), seedTime + 10),
+          {});
 }
 
 QHttpServerResponse JoplinServerFixture::handle(const QHttpServerRequest &request)

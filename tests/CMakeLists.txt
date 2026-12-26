@@ -62,6 +62,14 @@ target_link_libraries(faristol-joplin-server-fixture-tests PRIVATE Qt6::Test far
 add_test(NAME faristol.headless-joplin-server-fixture COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-joplin-server-fixture-tests>")
 
+# The Joplin Server library source against the fake server: sign-in, the delta walk, session
+# renewal, unreachable servers and the refusal of plain http. Its credential stores keep their
+# keyring in memory.
+qt_add_executable(faristol-joplin-server-tests joplinserversourcetest.cpp)
+target_link_libraries(faristol-joplin-server-tests PRIVATE Qt6::Test faristol-desktop-library faristol-joplin-server-fixture)
+add_test(NAME faristol.headless-joplin-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-joplin-server-tests>")
+
 # The text size factor on the application fonts (issue #71).
 qt_add_executable(faristol-text-scale-tests textscaletest.cpp)
 target_link_libraries(faristol-text-scale-tests PRIVATE Qt6::Test Qt6::Widgets faristol-markdown)
