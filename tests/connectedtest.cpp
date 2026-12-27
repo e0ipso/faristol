@@ -4,6 +4,7 @@
 #include "Library.h"
 #include "SyncFolderCache.h"
 #include "WindowStartup.h"
+#include "joplinserverfixture.h"
 
 #include <QAccessible>
 #include <QApplication>
@@ -1943,8 +1944,11 @@ public:
         if (!indexDir.isValid())
             qFatal("Could not create a disposable search index folder");
         fixture.searchIndexFolder = indexDir.path();
+        if (!joplinServer.start())
+            qFatal("Could not start the fake Joplin Server");
         service = std::make_unique<Api>();
         library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
+        useDisposableServerCredentials();
     }
 
     ~ConnectedSetup() override
@@ -2004,6 +2008,7 @@ public:
         library.reset();
         const auto removed = !removeTemporaryFiles || (QDir(directory).removeRecursively() && !QFileInfo::exists(directory));
         library = std::make_unique<Library>(service.get(), nullptr, indexDir.path());
+        useDisposableServerCredentials();
         engine->rootContext()->setContextProperty(u"library"_s, library.get());
         engine->rootContext()->setContextProperty(u"aboutInfo"_s, &aboutInfo);
         return removed;
@@ -2050,6 +2055,9 @@ public Q_SLOTS:
         engine->rootContext()->setContextProperty(u"fixture"_s, &fixture);
         engine->rootContext()->setContextProperty(u"harnessService"_s, service.get());
         engine->rootContext()->setContextProperty(u"harnessFixture"_s, &fixture);
+        // The loopback fake Joplin Server (joplinserverfixture.h). Test files bind it as
+        // `readonly property var joplinServer: harnessJoplinServer`.
+        engine->rootContext()->setContextProperty(u"harnessJoplinServer"_s, &joplinServer);
         engine->rootContext()->setContextProperty(u"harnessScratchpad"_s, this);
         engine->rootContext()->setContextProperty(u"harnessApiSettings"_s, this);
         engine->rootContext()->setContextProperty(u"mono"_s, u"monospace"_s);
@@ -2076,10 +2084,19 @@ private:
         return indexDir.filePath(u"scratchpad"_s);
     }
 
+    // Joplin Server sign-ins go to owner-only files in the disposable folder, never to the OS
+    // keyring or the user's data folder. With no keyring the store keeps no password, as the
+    // fallback store does, so an expired session asks for the password again.
+    void useDisposableServerCredentials()
+    {
+        library->setServerCredentials(std::make_unique<JoplinServerCredentials>(indexDir.filePath(u"joplin-server"_s), nullptr));
+    }
+
     QQmlEngine *engine = nullptr;
     QTemporaryDir settingsDir;
     QTemporaryDir indexDir;
     ConnectedFixture fixture;
+    FaristolTest::JoplinServerFixture joplinServer;
     AboutInfo aboutInfo;
     QNetworkProxy previousProxy = QNetworkProxy::applicationProxy();
     std::unique_ptr<Api> service;

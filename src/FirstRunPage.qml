@@ -4,7 +4,8 @@ import QtQuick.Layouts
 import org.kde.kirigami as K
 
 // The first-run state (JOPL-0104). It takes the place of the shelf while no library is open,
-// asks for the Joplin sync folder and offers the Web Clipper service as the other source.
+// asks for the Joplin sync folder and offers the Web Clipper service and a Joplin Server account as
+// the other sources.
 // Main opens the dialogs and the folder, so this page only reports the user's choice.
 C.ScrollView {
     id: page
@@ -15,6 +16,7 @@ C.ScrollView {
     signal chooseFolder()
     signal startLibrary()
     signal connectService()
+    signal connectServer()
     signal openScratchpad()
 
     // Where Joplin Desktop shows the sync folder. The labels match Joplin's own settings:
@@ -115,7 +117,7 @@ C.ScrollView {
             GridLayout {
                 id: actions
                 readonly property real buttonWidth: Math.max(startAction.implicitWidth, connectAction.implicitWidth,
-                                                             scratchAction.implicitWidth)
+                                                             serverAction.implicitWidth, scratchAction.implicitWidth)
                 readonly property real rowWidth: buttonWidth + columnSpacing + 12 * K.Units.gridUnit
                 Layout.fillWidth: true
                 columns: rowWidth <= column.width ? 2 : 1
@@ -163,6 +165,30 @@ C.ScrollView {
                     Layout.fillWidth: true
                     Layout.bottomMargin: actions.columns === 1 ? K.Units.largeSpacing : 0
                     text: qsTr("Read the notes of a running Joplin Desktop through its Web Clipper service.")
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    Accessible.ignored: true
+                }
+                C.Button {
+                    id: serverAction
+                    objectName: "connectServerAction"
+                    Layout.fillWidth: actions.columns === 1
+                    Layout.preferredWidth: actions.columns === 1 ? -1 : actions.buttonWidth
+                    text: qsTr("Sign in to Joplin Server…")
+                    icon.name: "network-workgroup"
+                    enabled: !page.busy
+                    Accessible.name: text
+                    Accessible.description: serverHelp.text
+                    Keys.onReturnPressed: clicked()
+                    Keys.onEnterPressed: clicked()
+                    onClicked: page.connectServer()
+                }
+                C.Label {
+                    id: serverHelp
+                    objectName: "connectServerHelp"
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: actions.columns === 1 ? K.Units.largeSpacing : 0
+                    text: qsTr("Read the notes of a self-hosted Joplin Server account with its address, email and password.")
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     Accessible.ignored: true

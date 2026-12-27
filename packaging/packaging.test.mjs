@@ -196,7 +196,8 @@ function bundleItems() {
     if (kind === 'plugin') items.push(`Contents/PlugIns/${path.replace(/\.so$/, '.dylib')}`);
   }
   return [...items, 'Contents/PlugIns/tls/libqopensslbackend.dylib',
-    'Contents/Frameworks/libcrypto.3.dylib', 'Contents/Frameworks/libKF6SyntaxHighlighting.6.dylib'];
+    'Contents/Frameworks/libcrypto.3.dylib', 'Contents/Frameworks/libKF6SyntaxHighlighting.6.dylib',
+    'Contents/Frameworks/libqt6keychain.1.dylib'];
 }
 
 test('the macOS bundle check names each runtime item that macdeployqt did not deploy', () => {

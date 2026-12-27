@@ -15,9 +15,6 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
-// info.json holds a few keys and the encrypted master keys. Anything larger is not sync data.
-constexpr qint64 maxSyncInfoSize = 4 * 1024 * 1024;
-
 enum class FileRead {
     Missing,
     Unreadable,
@@ -32,13 +29,13 @@ FileRead readSyncFile(const QString &path, QByteArray &data)
         return FileRead::Missing;
     if (!info.isFile())
         return FileRead::Invalid;
-    if (info.size() > maxSyncInfoSize)
+    if (info.size() > SyncTarget::maxSyncInfoSize)
         return FileRead::Invalid;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return FileRead::Unreadable;
-    data = file.read(maxSyncInfoSize + 1);
-    return data.size() > maxSyncInfoSize ? FileRead::Invalid : FileRead::Read;
+    data = file.read(SyncTarget::maxSyncInfoSize + 1);
+    return data.size() > SyncTarget::maxSyncInfoSize ? FileRead::Invalid : FileRead::Read;
 }
 
 // Joplin's SyncInfo defaults for a version 3 target with encryption off, in Joplin's key order.
@@ -131,9 +128,9 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
         return {tr("Faristol cannot read the sync folder %1. Check its permissions.").arg(shown)};
 
     const QDir dir(path);
-    const auto older =
-        tr("The sync folder %1 uses an older Joplin sync format. Sync it once with a current Joplin Desktop to upgrade it, then try again.").arg(shown);
-    const auto newer = tr("The sync folder %1 uses a newer Joplin sync format than Faristol supports. Update Faristol, then try again.").arg(shown);
+    const auto target = tr("The sync folder %1").arg(shown);
+    const auto older = infoProblemReason(InfoProblem::Older, target, {});
+    const auto newer = infoProblemReason(InfoProblem::Newer, target, {});
     const auto invalid =
         tr("The info.json file in the sync folder %1 is not valid Joplin sync data. Sync the folder with Joplin Desktop, then try again.").arg(shown);
     const auto unreadable = tr("Faristol cannot read the Joplin sync data in %1. Check the permissions of the folder’s files.").arg(shown);
@@ -163,31 +160,56 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
         break;
     }
 
+    const auto info = checkInfo(data);
+    if (auto reason = infoProblemReason(info.problem, target, invalid); !reason.isEmpty())
+        return {std::move(reason)};
+    return {{}, info.encrypted};
+}
+
+QString SyncTarget::infoProblemReason(InfoProblem problem, const QString &target, const QString &invalid)
+{
+    switch (problem) {
+    case InfoProblem::None:
+        break;
+    case InfoProblem::Invalid:
+        return invalid;
+    case InfoProblem::Older:
+        return tr("%1 uses an older Joplin sync format. Sync it once with a current Joplin Desktop to upgrade it, then try again.").arg(target);
+    case InfoProblem::Newer:
+        return tr("%1 uses a newer Joplin sync format than Faristol supports. Update Faristol, then try again.").arg(target);
+    case InfoProblem::NewerJoplin:
+        return tr("%1 needs a Joplin version newer than %2, the latest Faristol supports. Update Faristol, then try again.")
+            .arg(target, QLatin1StringView(validatedJoplinVersion));
+    }
+    return {};
+}
+
+SyncTarget::Info SyncTarget::checkInfo(const QByteArray &data)
+{
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(data, &error);
     if (error.error != QJsonParseError::NoError || !document.isObject())
-        return {invalid};
+        return {InfoProblem::Invalid};
     const auto info = document.object();
 
     const auto version = syncVersion(info[u"version"_s]);
     if (!version)
-        return {invalid};
+        return {InfoProblem::Invalid};
     if (version < supportedVersion)
-        return {older};
+        return {InfoProblem::Older};
     if (version > supportedVersion)
-        return {newer};
+        return {InfoProblem::Newer};
 
     // Joplin treats a missing appMinVersion as 0.0.0.
     const auto appMinVersion = info[u"appMinVersion"_s];
     if (!appMinVersion.isUndefined() && !appMinVersion.isNull()) {
         if (!appMinVersion.isString())
-            return {invalid};
+            return {InfoProblem::Invalid};
         const auto required = QVersionNumber::fromString(appMinVersion.toString());
         if (required.isNull())
-            return {invalid};
+            return {InfoProblem::Invalid};
         if (QVersionNumber::compare(required, QVersionNumber::fromString(QLatin1StringView(validatedJoplinVersion))) > 0)
-            return {tr("The sync folder %1 needs a Joplin version newer than %2, the latest Faristol supports. Update Faristol, then try again.")
-                        .arg(shown, QLatin1StringView(validatedJoplinVersion))};
+            return {InfoProblem::NewerJoplin};
     }
 
     // Joplin stores the flag as {"value": true|false, "updatedTime": …}.
@@ -196,12 +218,12 @@ SyncTarget::Status SyncTarget::inspect(const QString &path)
     if (e2ee.isObject()) {
         const auto value = e2ee.toObject()[u"value"_s];
         if (!value.isBool())
-            return {invalid};
+            return {InfoProblem::Invalid};
         encrypted = value.toBool();
     } else if (!e2ee.isUndefined() && !e2ee.isNull()) {
-        return {invalid};
+        return {InfoProblem::Invalid};
     }
-    return {{}, encrypted};
+    return {InfoProblem::None, encrypted};
 }
 
 QString SyncTarget::initialize(const QString &path)

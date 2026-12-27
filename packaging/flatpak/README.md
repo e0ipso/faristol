@@ -22,10 +22,10 @@ packaging/flatpak/build.sh "$commit" "$version" out/flatpak
 ```
 
 The script writes `out/flatpak/faristol-$version-x86_64.flatpak`. It
-archives the chosen commit, pins the bundled Pandoc 3.14 inputs by checksum and
-disables downloads during the build and AppStream composition. It passes the
-version to CMake as `FARISTOL_VERSION`, so the app and its AppStream release
-carry that version.
+archives the chosen commit, pins the bundled Pandoc 3.14 and QtKeychain 0.18.0
+inputs by checksum and disables downloads during the build and AppStream
+composition. It passes the version to CMake as `FARISTOL_VERSION`, so the app
+and its AppStream release carry that version.
 
 To check the bundle, run `check-bundle.sh`. It needs `flatpak`, `jq`,
 `dbus-run-session` and `timeout`, and network access to Flathub. It installs the
@@ -38,8 +38,9 @@ packaging/flatpak/check-bundle.sh --version "$version" \
   --bundle "out/flatpak/faristol-$version-x86_64.flatpak"
 ```
 
-The KDE runtime supplies Qt, Kirigami, FormCard and KSyntaxHighlighting. The manifest points the
-CMake version check at the SDK's QML directory.
+The KDE runtime supplies Qt, Kirigami, FormCard, KSyntaxHighlighting and libsecret. The manifest
+builds QtKeychain, which the runtime does not have, and points the CMake version check at the
+SDK's QML directory.
 
 ## Install the upstream bundle
 

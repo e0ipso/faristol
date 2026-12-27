@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import com.canpicasoft.faristol.library
 import org.kde.kirigami as K
 import "../src" as Faristol
 import "../src/Sample.js" as Sample
@@ -102,7 +103,7 @@ TestCase {
         win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         tryVerify(() => win.books.count > 0)
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, LibrarySource.Fixture)
     }
 
     function openServiceLibrary() {
@@ -1349,7 +1350,7 @@ TestCase {
         win = faristol.createObject(test)
         verify(win)
         tryVerify(() => win.books.count === 2)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         openWizardWithKeyboard()
         reviewImport(importFile("Folder.md", body), archive)
         win.importWizard.next()

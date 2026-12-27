@@ -12,6 +12,7 @@
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QPromise>
+#include <QQmlEngine>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -43,6 +44,13 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+// The search index name of a Joplin Server account. One index for each account; the identity names
+// no URL or email.
+QString serverIndexName(const QByteArray &identity)
+{
+    return u"server-"_s + QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha1).toHex());
+}
+
 const auto attachmentDirectoryPrefix = u"faristol-attachments-"_s;
 
 QString coverStorage(const QString &directory)
@@ -194,7 +202,21 @@ bool droppedFilePath(const QString &path)
 {
     return QDir::isAbsolutePath(path) && !path.startsWith(u':');
 }
+
+// QML compares library.sourceKind with LibrarySource.Folder and the other kinds. Every program
+// that links Library registers them before it loads QML; QML imports them from this module.
+void registerSourceKinds()
+{
+    qmlRegisterUncreatableMetaObject(LibrarySource::staticMetaObject,
+                                     "com.canpicasoft.faristol.library",
+                                     1,
+                                     0,
+                                     "LibrarySource",
+                                     u"LibrarySource gives QML the source kinds only."_s);
 }
+}
+
+Q_COREAPP_STARTUP_FUNCTION(registerSourceKinds)
 
 Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     : LibraryOperations(indexDirectory, parent)
@@ -211,8 +233,15 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
         attach(service, service);
     attach(&fixture);
     attach(&folder);
+    attach(&server);
+    connect(&server, &JoplinServerSource::connectionFailed, this, [this](LibrarySource::WriteStatus status, const QString &reason) {
+        Q_EMIT serverConnectionFailed(status, reason, server.passwordRequired());
+    });
+    connect(&server, &JoplinServerSource::offlineChanged, this, &Library::serverOfflineChanged);
+    connect(&server, &JoplinServerSource::signedIn, this, &Library::serverSignedIn);
     const auto cacheRoot = indexDirectory.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation) : indexDirectory;
     folder.setCacheDirectory(cacheRoot.isEmpty() ? QString() : cacheRoot + u"/library"_s);
+    server.setCacheDirectory(cacheRoot.isEmpty() ? QString() : cacheRoot + u"/joplin-server"_s);
     previewLineRows.setNoteHeading(false);
 }
 
@@ -358,6 +387,7 @@ void Library::connectPresentation()
     connect(&allNotes, &LibraryRows::revisionChanged, searchIndex(), &SearchIndex::noteRowsChanged);
     connect(this, &LibraryOperations::sourceChanged, this, &Library::canTrashChanged);
     connect(this, &Library::syncFolderChanged, this, &Library::canTrashChanged);
+    connect(this, &LibraryOperations::sourceChanged, this, &Library::capabilitiesChanged);
     connect(this, &LibraryOperations::sourceChanged, this, [this]() {
         // A file stored in the previous library has no place in a note of this one.
         const auto unanswered = attaching.keys();
@@ -370,11 +400,13 @@ void Library::connectPresentation()
 void Library::attach(LibrarySource *source, RemoteSearch *remote)
 {
     const auto prepare = [this, source]() {
-        // Another library replaces the open sync folder.
+        // Another library replaces the open sync folder or server account.
         if (source != &folder) {
             folder.close();
             setSyncFolder({}, false);
         }
+        if (source != &server)
+            server.close();
         // A reopened library may now have resources that failed to load.
         loadingResources.clear();
         resources.removeIf([](const auto &entry) {
@@ -448,13 +480,24 @@ void Library::finishResourceCreate(LibrarySource *source, int requestId, const Q
 
 QString Library::indexName(const LibrarySource *source) const
 {
-    if (source == scratchSource.get())
+    // These names are the index files in the index directory, not source identities.
+    switch (source->kind()) {
+    case LibrarySource::Kind::Scratchpad:
         return u"scratchpad-search"_s;
-    if (source == &folder) {
+    case LibrarySource::Kind::Folder: {
         const auto path = QFileInfo(syncFolder).canonicalFilePath();
         return u"folder-"_s + QString::fromLatin1(QCryptographicHash::hash((path.isEmpty() ? syncFolder : path).toUtf8(), QCryptographicHash::Sha1).toHex());
     }
-    return u"fixture"_s;
+    case LibrarySource::Kind::Server:
+        return serverIndexName(source->mutationIdentity());
+    case LibrarySource::Kind::Fixture:
+        return u"fixture"_s;
+    case LibrarySource::Kind::None:
+    case LibrarySource::Kind::Service:
+        break;
+    }
+    // The service searches on its own side, so it keeps no index (JOPL-0213).
+    return {};
 }
 
 LibraryRows *Library::noteRows()
@@ -495,12 +538,21 @@ ShelfRows *Library::previewLines()
 QString Library::resourceKey(const LibrarySource *source, const QString &id) const
 {
     QString library;
-    if (source == service)
+    switch (source->kind()) {
+    case LibrarySource::Kind::Service:
         library = u"service:"_s + QString::number(service->connectedPort());
-    else if (source == &folder)
+        break;
+    case LibrarySource::Kind::Folder:
         library = u"folder:"_s + syncFolder;
-    else
+        break;
+    case LibrarySource::Kind::Server:
+        library = QString::fromLatin1(source->mutationIdentity());
+        break;
+    default:
+        // The fixture and Scratchpad have one library for each Library object.
         library = u"fixture:"_s;
+        break;
+    }
     return library + u'/' + id.toLower();
 }
 
@@ -896,6 +948,8 @@ void Library::setSyncFolder(const QString &path, bool encrypted)
     syncFolderEncrypted = encrypted;
     if (wasReadOnly != syncFolderReadOnly())
         Q_EMIT syncFolderChanged();
+    // A sync folder that opens or closes changes the shown library.
+    Q_EMIT capabilitiesChanged();
 }
 
 bool Library::syncFolderReadOnly() const
@@ -903,21 +957,57 @@ bool Library::syncFolderReadOnly() const
     return !syncFolder.isEmpty() && syncFolderEncrypted;
 }
 
-QString Library::source() const
+bool Library::serverOffline() const
 {
-    if (!activeSource())
-        return u"none"_s;
-    if (activeSource() == scratchSource.get())
-        return u"scratchpad"_s;
-    if (activeSource() == &folder)
-        return u"folder"_s;
-    return activeSource() == service ? u"service"_s : u"fixture"_s;
+    return server.offline();
+}
+
+LibrarySource::Kind Library::sourceKind() const
+{
+    const auto *source = activeSource();
+    return source ? source->kind() : LibrarySource::Kind::None;
+}
+
+const LibrarySource *Library::shownSource() const
+{
+    if (const auto *source = activeSource())
+        return source;
+    return syncFolder.isEmpty() ? nullptr : &folder;
+}
+
+LibrarySource::Capabilities Library::capabilities() const
+{
+    const auto *source = shownSource();
+    return source ? source->capabilities() : LibrarySource::Capabilities{};
+}
+
+bool Library::canSaveNotes() const
+{
+    return capabilities().saveNotes;
+}
+
+bool Library::canCreateNotebooks() const
+{
+    return capabilities().createNotebooks;
+}
+
+bool Library::canTrashNotebooks() const
+{
+    return capabilities().trashNotebooks;
+}
+
+bool Library::canOpenInJoplin() const
+{
+    return capabilities().openInJoplin;
 }
 
 void Library::close()
 {
     LibraryOperations::close();
     folder.close();
+    server.close();
+    serverAccountUrl.clear();
+    serverAccountEmail.clear();
     setSyncFolder({}, false);
 }
 
@@ -952,8 +1042,11 @@ QString Library::openSyncFolder(const QString &path)
     LibraryOperations::close();
     folder.close();
     setSyncFolder(status.problem.isEmpty() ? path : QString(), status.encrypted);
-    if (status.problem.isEmpty())
+    if (status.problem.isEmpty()) {
         folder.open(path, !status.encrypted);
+        // The folder knows whether it is writable only once it opens.
+        Q_EMIT capabilitiesChanged();
+    }
     return status.problem;
 }
 
@@ -961,6 +1054,70 @@ QString Library::createSyncFolder(const QString &path)
 {
     const auto problem = SyncTarget::initialize(path);
     return problem.isEmpty() ? openSyncFolder(path) : problem;
+}
+
+QString Library::connectServer(const QString &serverUrl, const QString &email, const QString &password)
+{
+    const auto problem = JoplinServerSource::accountProblem(serverUrl, email);
+    if (!problem.isEmpty())
+        return problem;
+    if (!serverStore)
+        setServerCredentials(std::make_unique<JoplinServerCredentials>());
+    LibraryOperations::close();
+    folder.close();
+    setSyncFolder({}, false);
+    serverAccountUrl = normalizedJoplinServerUrl(serverUrl);
+    serverAccountEmail = email.trimmed();
+    return server.open(serverUrl, email, password);
+}
+
+void Library::refreshServer()
+{
+    server.refresh();
+}
+
+bool Library::reauthenticateServer(const QString &serverUrl, const QString &email, const QString &password)
+{
+    if (serverAccountUrl.isEmpty() || normalizedJoplinServerUrl(serverUrl) != serverAccountUrl || email.trimmed() != serverAccountEmail)
+        return false;
+    return server.signInAgain(password);
+}
+
+void Library::signOutServer(const QString &serverUrl, const QString &email)
+{
+    const auto url = normalizedJoplinServerUrl(serverUrl);
+    const auto account = email.trimmed();
+    if (url.isEmpty() || account.isEmpty())
+        return;
+    if (!serverStore)
+        setServerCredentials(std::make_unique<JoplinServerCredentials>());
+    // The store answers only while it exists, and this library owns it.
+    serverStore->clear(url, account, [this](const JoplinServerCredentials::Result &result) {
+        if (result.status == JoplinServerCredentials::Status::Failed)
+            Q_EMIT serverSignOutFailed(result.problem);
+    });
+    if (url == serverAccountUrl && account == serverAccountEmail) {
+        // The account's rows, or its load that has not finished, go with it. Another source that
+        // opened after it, or a sync folder that is still opening, stays open.
+        if (activeSource() == &server || (!activeSource() && syncFolder.isEmpty()))
+            close();
+        else
+            server.close();
+        serverAccountUrl.clear();
+        serverAccountEmail.clear();
+    }
+    // Its offline cache and search index go too, whether it was open or not. Each worker deletes
+    // them after its earlier jobs.
+    const auto digest = JoplinServerSource::accountDigest(url, account);
+    server.removeCachedAccount(digest);
+    searchIndex()->removeIndex(serverIndexName(JoplinServerSource::accountIdentity(digest)));
+}
+
+void Library::setServerCredentials(std::unique_ptr<JoplinServerCredentials> store)
+{
+    // The source lets go of the old store before it goes.
+    server.setCredentialStore(store.get());
+    serverStore = std::move(store);
 }
 
 void Library::saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId)

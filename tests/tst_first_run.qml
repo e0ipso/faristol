@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 import "../src/Sample.js" as Sample
 
@@ -70,7 +71,7 @@ TestCase {
         verify(win)
         win.requestActivate()
         tryCompare(win, "active", true)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(waitForPolish(win))
     }
 
@@ -97,7 +98,7 @@ TestCase {
         win = faristol.createObject(test)
         verify(win)
         verify(waitForPolish(win))
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(win.firstRun)
         verify(control("firstRun").visible)
         compare(win.books.count, 0)
@@ -114,7 +115,7 @@ TestCase {
         fixture.setSetting("SampleLibrary/last", gate.id)
         win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, LibrarySource.Fixture)
         compare(win.resumeNote, null)
         compare(win.sourceName, "")
         win.openNoteInNotebook(gate)
@@ -170,6 +171,10 @@ TestCase {
         const connect = control("connectServiceAction")
         compare(connect.text, "Connect to Joplin service")
         compare(connect.icon.name, "network-server")
+        const server = control("connectServerAction")
+        compare(server.text, "Sign in to Joplin Server…")
+        compare(server.icon.name, "network-workgroup")
+        compare(control("connectServerHelp").text, server.Accessible.description)
     }
 
     function test_helpTextNamesTheFileSystemSetting() {
@@ -194,9 +199,12 @@ TestCase {
         keyClick(Qt.Key_Tab)
         tryCompare(control("connectServiceAction"), "activeFocus", true)
         keyClick(Qt.Key_Tab)
+        tryCompare(control("connectServerAction"), "activeFocus", true)
+        keyClick(Qt.Key_Tab)
         tryCompare(control("firstRunScratchpad"), "activeFocus", true)
         keyClick(Qt.Key_Tab)
         tryCompare(control("firstRunHelp"), "activeFocus", true)
+        keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Backtab)
         keyClick(Qt.Key_Space)
@@ -223,7 +231,7 @@ TestCase {
         tryCompare(dialog, "visible", true)
         dialog.selectedFolder = "file://" + path
         dialog.accept()
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         verify(!win.firstRun)
         tryVerify(() => win.books.count === 1)
         compare(win.books.at(0).id, travel)
@@ -237,7 +245,7 @@ TestCase {
         // A restart opens the remembered folder.
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         tryVerify(() => win.books.count === 1)
     }
 
@@ -277,12 +285,12 @@ TestCase {
     function test_actionsStackWhenTheyDoNotFit() {
         openFirstRunWindow()
         verify(control("chooseSyncFolder").highlighted, "Choose sync folder is the primary action")
-        for (const name of ["startNewLibrary", "connectServiceAction", "firstRunScratchpad"])
+        for (const name of ["startNewLibrary", "connectServiceAction", "connectServerAction", "firstRunScratchpad"])
             verify(!control(name).highlighted, name + " is a secondary action")
         compare(control("startNewLibraryHelp").text, control("startNewLibrary").Accessible.description,
                 "The empty-folder rule shows as text")
         win.width = win.minimumWidth
-        const names = ["startNewLibrary", "connectServiceAction", "firstRunScratchpad"]
+        const names = ["startNewLibrary", "connectServiceAction", "connectServerAction", "firstRunScratchpad"]
         const actions = control(names[0]).parent
         // A longer label, as a translation could have.
         control("startNewLibrary").text = "Start a new library in an empty folder on this computer, with a much longer label…"
@@ -308,7 +316,7 @@ TestCase {
         dialog.selectedFolder = "file://" + path
         dialog.accept()
         compare(win.problem, "")
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         verify(!win.firstRun)
         verify(!control("firstRun").visible)
         compare(storedFolder(), path)
@@ -327,7 +335,7 @@ TestCase {
         tryCompare(dialog, "visible", true)
         dialog.selectedFolder = "file://" + path
         dialog.accept()
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(win.firstRun)
         verify(!!win.problem)
         verify(control("firstRunProblem").visible)
@@ -340,7 +348,7 @@ TestCase {
         openFirstRunWindow()
         verify(!win.createSyncFolder("https://example.invalid/joplin"))
         compare(win.problem, "Choose a folder on this computer.")
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         compare(storedFolder(), missingFolder)
     }
 
@@ -367,7 +375,7 @@ TestCase {
         win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
         verify(waitForPolish(win))
-        compare(win.librarySource, "fixture")
+        compare(win.librarySource, LibrarySource.Fixture)
         verify(!win.firstRun)
         const configure = windowObject("configureDialog")
         configure.open()
@@ -382,7 +390,7 @@ TestCase {
         const path = folderWithNotebook()
         dialog.selectedFolder = "file://" + path
         dialog.accept()
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(storedFolder(), path)
     }
 }

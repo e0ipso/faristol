@@ -7,6 +7,7 @@ import QtQuick.Dialogs as D
 import QtCore
 import org.kde.kirigami as K
 import com.canpicasoft.faristol.markdown
+import com.canpicasoft.faristol.library
 import "NotebookArtwork.js" as NotebookArtwork
 import "MarkdownSections.js" as MarkdownSections
 import "SearchText.js" as SearchText
@@ -111,21 +112,22 @@ C.ApplicationWindow {
     property string resumeKey: ""
     // The focused item when restoreFocus queued its move (see focusTakenSince).
     property Item restoreFocusOrigin: null
-    // Where the shown library comes from: "none", "folder", "service" (the Web Clipper
-    // service), "scratchpad", or "fixture" (rows that only tests inject).
+    // Where the shown library comes from, as a LibrarySource kind: None, Folder, Service (the Web
+    // Clipper service), Scratchpad, or Fixture (rows that only tests inject). It takes the kind of
+    // the library that becomes ready; a sync folder sets it while it still opens.
     // `library` routes loading, search indexing and saving to the active source.
-    property string librarySource: "none"
-    readonly property bool serviceLibrary: librarySource === "service"
+    property int librarySource: LibrarySource.None
+    readonly property bool serviceLibrary: librarySource === LibrarySource.Service
     // With no library open, the first-run state asks for the sync folder (JOPL-0104).
-    readonly property bool firstRun: librarySource === "none"
+    readonly property bool firstRun: librarySource === LibrarySource.None
     onFirstRunChanged: if (firstRun) restoreFocus("view")
-    // Sources whose notes carry real Joplin IDs, so a joplin:// handoff can open them.
-    readonly property bool canOpenInJoplin: librarySource === "folder" || serviceLibrary
-    // Sources that accept edits and new notes. A sync folder saves notes (JOPL-0102, JOPL-0154)
-    // unless win.viewLibrary.syncFolderReadOnly reports end-to-end encryption.
-    readonly property bool canSaveNotes: inScratchpad || librarySource === "fixture" || serviceLibrary
-        || (librarySource === "folder" && !win.viewLibrary.syncFolderReadOnly)
-    readonly property bool canCreateNotebooks: !inScratchpad && canSaveNotes && (serviceLibrary || librarySource === "folder")
+    // What the shown library's source declares (see Library's capability properties).
+    // Notes with real Joplin IDs, so a joplin:// handoff can open them.
+    readonly property bool canOpenInJoplin: win.viewLibrary.canOpenInJoplin
+    // Edits and new notes. A sync folder saves notes (JOPL-0102, JOPL-0154) unless it uses
+    // end-to-end encryption.
+    readonly property bool canSaveNotes: win.viewLibrary.canSaveNotes
+    readonly property bool canCreateNotebooks: win.viewLibrary.canCreateNotebooks
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
@@ -215,19 +217,114 @@ C.ApplicationWindow {
     property string syncFolderPath: ""
     // The status bar names the open library: the sync folder's name, or the Joplin service's port.
     // The full folder path is its tooltip and accessible description.
-    readonly property string libraryLabel: librarySource === "folder" && syncFolderPath
+    readonly property string libraryLabel: librarySource === LibrarySource.Folder && syncFolderPath
         ? qsTr("%1 · %2").arg(sourceName).arg(syncFolderPath.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || syncFolderPath)
         : serviceLibrary ? qsTr("%1 · port %2").arg(sourceName).arg(connectedPort)
         : sourceName
-    readonly property string sourceName: ({
-        folder: qsTr("Sync folder"), service: qsTr("Local Joplin")
-    })[librarySource] ?? ""
+    readonly property string sourceName: librarySource === LibrarySource.Folder ? qsTr("Sync folder")
+        : serviceLibrary ? qsTr("Local Joplin")
+        : librarySource === LibrarySource.Server ? qsTr("Joplin Server")
+        : ""
     // Faristol never reads or writes the legacy "SampleLibrary" category (JOPL-0105).
     // Connection preferences: the sync folder path and the port of
     // the last successful connection. Tokens and other credentials are never stored, and the host is
     // always the loopback address. Keys are read and written explicitly: declared Settings properties
     // would write every default back whenever one key is missing, which erases stored values.
+    // A Joplin Server account adds "source" ("server" while it opens at start, "folder" once a sync
+    // folder replaces it), "serverUrl" and "serverEmail". Its session and password stay in Library.
     Settings { id: connectionPrefs; category: "Connection" }
+    function storedServerAccount() {
+        return {url: String(connectionPrefs.value("serverUrl", "")), email: String(connectionPrefs.value("serverEmail", ""))}
+    }
+    // The stored account as Configure shows it, "email on host", or "". Settings values do not
+    // notify, so the functions that write the account set it.
+    property string serverAccountLabel: ""
+    function readServerAccountLabel() {
+        const account = storedServerAccount()
+        const host = /^[a-z]+:\/\/([^/]+)/i.exec(account.url)?.[1] ?? account.url
+        serverAccountLabel = account.url && account.email ? qsTr("%1 on %2").arg(account.email).arg(host) : ""
+    }
+    // The account that Library is signing in to, as {url, email}, until the server accepts it, or null.
+    property var serverAttempt: null
+    readonly property bool serverLibrary: librarySource === LibrarySource.Server && !inScratchpad
+    // Reads the changes of other clients, such as Joplin mobile. It waits while a draft is open, while
+    // Faristol loads or saves, and while the sign-in dialog asks for the password.
+    readonly property bool canRefreshServer: serverLibrary && !editing && !pending && !library.loading && !serverSignIn.visible
+    function refreshServerLibrary() {
+        if (canRefreshServer)
+            library.refreshServer()
+    }
+    // The server library refreshes every minute while the window is active, and when it becomes
+    // active again. An inactive window sends no requests.
+    Timer {
+        id: serverRefreshTimer
+        objectName: "serverRefreshTimer"
+        interval: 60000
+        repeat: true
+        running: win.active && win.serverLibrary
+        onTriggered: win.refreshServerLibrary()
+    }
+    onActiveChanged: {
+        if (active)
+            refreshServerLibrary()
+    }
+    // See Library.connectServer. Returns why Library refuses the account, and then the open library stays.
+    function connectServer(url, email, password) {
+        const reason = library.connectServer(url, email, password)
+        if (reason)
+            return reason
+        leaveScratchpad()
+        serverAttempt = {url: url, email: email}
+        syncFolderPath = ""
+        librarySource = LibrarySource.None
+        lastReadId = ""
+        resumeKey = ""
+        book = null
+        current = null
+        problem = ""
+        return ""
+    }
+    // Stores the account for the next start once the server accepts the sign-in. Rows from the
+    // offline cache are not enough: they also show while the server cannot be reached.
+    function storeServerAccount() {
+        if (!serverAttempt)
+            return
+        connectionPrefs.setValue("source", "server")
+        connectionPrefs.setValue("serverUrl", serverAttempt.url)
+        connectionPrefs.setValue("serverEmail", serverAttempt.email)
+        serverAttempt = null
+        readServerAccountLabel()
+    }
+    // Forgets the account, then opens the configured sync folder or the first-run state, as
+    // disconnectLibrary does.
+    function signOutServer() {
+        if (pending || editing)
+            return
+        const account = storedServerAccount()
+        const closesLibrary = !inScratchpad && (library.sourceKind === LibrarySource.Server || librarySource === LibrarySource.None)
+        library.signOutServer(account.url, account.email)
+        serverAttempt = null
+        for (const key of ["source", "serverUrl", "serverEmail"])
+            connectionPrefs.setValue(key, "")
+        readServerAccountLabel()
+        if (!closesLibrary)
+            return
+        closeSearch()
+        searchNotebookRequests = new Map()
+        searchState = "complete"
+        openingNote = null
+        lastReadId = ""
+        resumeKey = ""
+        problem = ""
+        const folder = String(connectionPrefs.value("syncFolder", ""))
+        // home() clears the problem, so it runs before a refused folder sets its reason.
+        home()
+        if (folder) {
+            openSyncFolder(folder)
+            return
+        }
+        librarySource = library.sourceKind
+    }
     // The window's size and maximized state, read and written explicitly like connectionPrefs.
     // The size is the windowed size, so a maximized window keeps the size it restores to.
     Settings { id: windowPrefs; category: "Window" }
@@ -246,11 +343,11 @@ C.ApplicationWindow {
     // Other sources get "", so their Resume is not stored. The path is encoded because "/"
     // separates Settings groups.
     function resumeKeyFor(source) {
-        if (source === "folder") {
+        if (source === LibrarySource.Folder) {
             const folder = String(connectionPrefs.value("syncFolder", ""))
             return folder ? "folder-" + encodeURIComponent(folder) : ""
         }
-        if (source === "service") {
+        if (source === LibrarySource.Service) {
             const port = library.servicePort()
             return validPort(port) ? "service-" + port : ""
         }
@@ -694,6 +791,13 @@ C.ApplicationWindow {
         const storedSidebarWidth = Number(layoutPrefs.value("sidebarWidth", 0))
         sidebarWidthPreference = Number.isFinite(storedSidebarWidth) && storedSidebarWidth > 0 ? storedSidebarWidth : 0
         treeSharePreference = validTreeShare(layoutPrefs.value("treeShare", 0))
+        readServerAccountLabel()
+        const account = storedServerAccount()
+        if (connectionPrefs.value("source", "") === "server" && account.url && account.email) {
+            // The stored session opens the account; onServerConnectionFailed asks for a password.
+            problem = connectServer(account.url, account.email, "")
+            return
+        }
         const folder = connectionPrefs.value("syncFolder", "")
         if (folder)
             openSyncFolder(String(folder))
@@ -711,10 +815,14 @@ C.ApplicationWindow {
     // Sets the state after the library tried to open a sync folder. `reason` is empty when the
     // folder opened, which remembers it, or why it did not, which leaves an empty library.
     function applySyncFolderResult(folder, reason) {
-        if (!reason)
+        if (!reason) {
             connectionPrefs.setValue("syncFolder", folder)
+            if (connectionPrefs.value("source", "") === "server")
+                connectionPrefs.setValue("source", "folder")
+            serverAttempt = null
+        }
         syncFolderPath = reason ? "" : folder
-        librarySource = reason ? "none" : "folder"
+        librarySource = reason ? LibrarySource.None : LibrarySource.Folder
         lastReadId = ""
         resumeKey = ""
         book = null
@@ -1725,12 +1833,12 @@ C.ApplicationWindow {
         searchNotebookRequests = new Map()
         librarySearchStateBeforeScratchpad = searchState
         searchState = "loading"
-        fixtureLastReadBeforeScratchpad = librarySource === "fixture" ? lastReadId : ""
+        fixtureLastReadBeforeScratchpad = librarySource === LibrarySource.Fixture ? lastReadId : ""
         pendingLinkResource = ""
         book = null
         current = null
         inScratchpad = true
-        librarySource = scratch.source
+        librarySource = scratch.sourceKind
         lastReadId = ""
         resumeKey = ""
         openBook(books.at(0))
@@ -1747,10 +1855,10 @@ C.ApplicationWindow {
         pendingLinkResource = ""
         inScratchpad = false
         library.scratchpad.close()
-        librarySource = library.source
+        librarySource = library.sourceKind
         searchState = librarySearchStateBeforeScratchpad
         restoreLastRead()
-        if (librarySource === "fixture" && notes.has(fixtureLastReadBeforeScratchpad))
+        if (librarySource === LibrarySource.Fixture && notes.has(fixtureLastReadBeforeScratchpad))
             lastReadId = fixtureLastReadBeforeScratchpad
         fixtureLastReadBeforeScratchpad = ""
     }
@@ -2197,7 +2305,7 @@ C.ApplicationWindow {
             return
         }
         // Library emptied its rows when the service closed.
-        librarySource = win.viewLibrary.source
+        librarySource = win.viewLibrary.sourceKind
         home()
     }
     // Move to Trash (issue #18). The open library moves notes and notebooks to Joplin's Trash
@@ -2418,9 +2526,10 @@ C.ApplicationWindow {
         }
         return ""
     }
-    // Why no notebook can move to the Trash in the open library, or "" when one can. The Web
-    // Clipper service refuses notebook trash by contract (see Library::notebookTrashRefusal).
-    readonly property string notebookTrashReason: serviceLibrary && library.canTrash ? library.notebookTrashRefusal() : ""
+    // Why no notebook can move to the Trash in the open library, or "" when one can. A source
+    // that declares no notebook trash, such as the Web Clipper service, refuses it by contract
+    // (see Library::notebookTrashRefusal).
+    readonly property string notebookTrashReason: library.canTrash && !library.canTrashNotebooks ? library.notebookTrashRefusal() : ""
     // Whether a list's Delete key may move a note or notebook to the Trash now. The key is inert
     // while a draft is open.
     readonly property bool trashKeyEnabled: canTrash && !pending && !editing
@@ -2958,6 +3067,32 @@ C.ApplicationWindow {
     }
     Connections {
         target: library
+        // The sign-in dialog shows why and retries when the server wants the password, while no
+        // library shows, and while the dialog is open. An open library shows the reason instead.
+        function onServerConnectionFailed(status, reason, passwordRequired) {
+            win.pending = false
+            serverSignIn.reauthenticating = false
+            if (passwordRequired || win.firstRun || serverSignIn.visible) {
+                win.problem = ""
+                serverSignIn.ask(reason)
+            } else {
+                win.problem = reason
+            }
+        }
+        // After a new sign-in to the open account, the library, the open note and a draft stay.
+        function onServerSignedIn() {
+            if (serverSignIn.reauthenticating) {
+                serverSignIn.reauthenticating = false
+                win.problem = ""
+            } else if (!win.serverAttempt) {
+                return
+            }
+            win.storeServerAccount()
+            serverSignIn.close()
+        }
+        function onServerSignOutFailed(reason) {
+            win.problem = reason
+        }
         function onResourceDeleted(id, deleted) {
             win.finishDelete(id, deleted)
         }
@@ -2980,12 +3115,12 @@ C.ApplicationWindow {
     Connections {
         target: win.viewLibrary
         function onLibraryReady(){
-            const connected = win.viewLibrary.source === "service"
+            const connected = win.viewLibrary.sourceKind === LibrarySource.Service
             win.closeSearch()
             win.searchNotebookRequests=new Map()
             win.searchState="loading"
             win.openingNote=null
-            win.librarySource=win.viewLibrary.source;win.problem=""
+            win.librarySource=win.viewLibrary.sourceKind;win.problem=""
             if(connected){
                 win.connectedPort=library.servicePort()
                 if(win.validPort(win.connectedPort))connectionPrefs.setValue("port",win.connectedPort)
@@ -3005,11 +3140,13 @@ C.ApplicationWindow {
             // (issue #18). A library that arrives in parts is ready more than once.
             win.libraryReadyForTrash()
             if(connected)connection.close()
+            // Rows also show from the offline cache, so only onServerSignedIn stores the account.
+            if(win.viewLibrary.sourceKind === LibrarySource.Server && win.serverAttempt)serverSignIn.close()
         }
         // A library that arrives in parts may list the last read note only after it shows
         // (JOPL-0211, JOPL-0213).
         function onLoadingChanged() {
-            if (!win.viewLibrary.loading && !win.lastReadId && win.librarySource === win.viewLibrary.source && win.librarySource !== "none")
+            if (!win.viewLibrary.loading && !win.lastReadId && win.librarySource === win.viewLibrary.sourceKind && win.librarySource !== LibrarySource.None)
                 win.restoreLastRead()
         }
         function onSearchNotesReconciled(updated) {
@@ -3150,15 +3287,17 @@ C.ApplicationWindow {
             if(win.importing){win.failImport(reason);return}
             win.pending=false
             if(connection.visible)connection.problem=reason
+            else if(serverSignIn.visible){serverSignIn.problem=reason;serverSignIn.reauthenticating=false}
             else win.problem=reason
         }
     }
-    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.firstRun&&!win.editing&&!win.pending&&!connection.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.startSearch()}
+    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.firstRun&&!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.startSearch()}
     Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.up()}
     Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
     Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
-    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:configure.open()}
+    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:configure.open()}
+    Shortcut {id:refreshServerShortcut;objectName:"refreshServerShortcut";sequence:StandardKey.Refresh;enabled:win.canRefreshServer&&!connection.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.refreshServerLibrary()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
     Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.toggleSidebar()}
@@ -4674,6 +4813,15 @@ C.ApplicationWindow {
                         }
                         C.MenuSeparator {visible:win.serviceLibrary}
                         C.MenuItem {
+                            objectName:"refreshServerAction"
+                            visible:win.serverLibrary
+                            enabled:win.canRefreshServer
+                            text:win.withShortcut(qsTr("Refresh"), refreshServerShortcut)
+                            icon.name:win.themedIcon("view-refresh")
+                            onTriggered:appMenu.afterClose(() => win.refreshServerLibrary())
+                        }
+                        C.MenuSeparator {visible:win.serverLibrary}
+                        C.MenuItem {
                             objectName:"importAction"
                             visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing
                             enabled:win.canImport
@@ -4735,14 +4883,14 @@ C.ApplicationWindow {
             Layout.margins:K.Units.largeSpacing
             wrapMode:Text.Wrap
             // The service sends its notes a page at a time with no total (JOPL-0213).
-            text:win.viewLibrary.source === "service"
+            text:win.viewLibrary.sourceKind === LibrarySource.Service
                 ? (win.viewLibrary.loadedItems > 0 ? qsTr("Loading notes from Joplin… %1 notes").arg(Number(win.viewLibrary.loadedItems).toLocaleString(Qt.locale(), "f", 0))
                                            : qsTr("Loading notes from Joplin…"))
                 : win.viewLibrary.itemCount > 0
                 ? qsTr("Loading the sync folder… %1 of %2 items").arg(Number(win.viewLibrary.loadedItems).toLocaleString(Qt.locale(), "f", 0))
                                                                  .arg(Number(win.viewLibrary.itemCount).toLocaleString(Qt.locale(), "f", 0))
                 : qsTr("Loading the sync folder…")
-            Accessible.name:win.viewLibrary.source === "service" ? qsTr("Loading notes from Joplin…") : qsTr("Loading the sync folder…")
+            Accessible.name:win.viewLibrary.sourceKind === LibrarySource.Service ? qsTr("Loading notes from Joplin…") : qsTr("Loading the sync folder…")
             Announcer {target:libraryLoadingStatus}
         }
         FirstRunPage {
@@ -4755,6 +4903,7 @@ C.ApplicationWindow {
             onChooseFolder:win.showSyncFolderDialog()
             onStartLibrary:win.showNewLibraryDialog()
             onConnectService:connection.open()
+            onConnectServer:serverSignIn.open()
             onOpenScratchpad:win.openScratchpad()
         }
         RowLayout {
@@ -6453,9 +6602,9 @@ C.ApplicationWindow {
                         Layout.maximumWidth:Math.max(8*win.u, implicitWidth)
                         Layout.fillWidth:false
                         Accessible.name:text
-                        Accessible.description:win.librarySource === "folder" ? win.syncFolderPath : ""
+                        Accessible.description:win.librarySource === LibrarySource.Folder ? win.syncFolderPath : ""
                         HoverHandler {id:libraryNameHover}
-                        C.ToolTip.visible:libraryNameHover.hovered && !!win.syncFolderPath && win.librarySource === "folder"
+                        C.ToolTip.visible:libraryNameHover.hovered && !!win.syncFolderPath && win.librarySource === LibrarySource.Folder
                         C.ToolTip.text:win.syncFolderPath
                     }
                     Item {Layout.fillWidth:true}
@@ -6547,7 +6696,11 @@ C.ApplicationWindow {
         onTriggered:trashUndo.visible = false
     }
     C.Dialog {
-        id:connection;objectName:"connectionDialog";modal:true;anchors.centerIn:parent;width:Math.min(25*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
+        id:connection;objectName:"connectionDialog";modal:true;anchors.centerIn:parent;width:Math.min(32*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Connect to local Joplin")
+        padding:K.Units.gridUnit
+        // A heading aligned with the form, as in the Joplin Server sign-in dialog.
+        header:K.Heading {level:3;text:connection.title;wrapMode:Text.Wrap
+            leftPadding:K.Units.gridUnit;rightPadding:K.Units.gridUnit;topPadding:K.Units.gridUnit;bottomPadding:0}
         property string problem: ""
         readonly property bool canConnect: !!token.text.trim()&&!win.pending
         function submit() {
@@ -6559,14 +6712,24 @@ C.ApplicationWindow {
         }
         closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
         contentItem:ColumnLayout {
-            spacing:K.Units.mediumSpacing
+            spacing:K.Units.largeSpacing
             Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("In Joplin Desktop, open Tools → Options → Web Clipper. Enable the service, then copy its authorization token and check its port.")}
-            C.TextField {id:token;Layout.fillWidth:true;placeholderText:qsTr("Authorization token");echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:placeholderText;onAccepted:connection.submit()}
-            RowLayout {Txt {id:portLabel;text:qsTr("Local port")} C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:portLabel.text
-                    Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}}
-            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Faristol remembers the port. It keeps the token only for this session.")}
+            // Labelled rows: the labels align right and the fields take the rest of the width.
+            GridLayout {
+                Layout.fillWidth:true
+                columns:2;columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.mediumSpacing
+                Txt {text:qsTr("Authorization token:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:token;objectName:"connectionTokenField";Layout.fillWidth:true;echoMode:TextInput.Password;enabled:!win.pending;Accessible.name:qsTr("Authorization token");onAccepted:connection.submit()}
+                Txt {id:portLabel;text:qsTr("Local port:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.SpinBox {id:portBox;from:1;to:65535;editable:true;enabled:!win.pending&&!win.editing;Accessible.name:qsTr("Local port")
+                    // A port shows as typed, without digit grouping, as in Configure.
+                    textFromValue:(value, locale) => String(value);valueFromText:(text, locale) => Number(text)
+                    Keys.onReturnPressed:connection.submit();Keys.onEnterPressed:connection.submit()}
+            }
             Alert {objectName:"connectionError";visible:!!connection.problem;text:connection.problem;Layout.fillWidth:true}
-            RowLayout {Layout.alignment:Qt.AlignRight
+            Caption {Layout.fillWidth:true;Layout.topMargin:K.Units.smallSpacing;wrapMode:Text.Wrap
+                text:qsTr("Faristol remembers the port. It keeps the token only for this session.")}
+            RowLayout {Layout.alignment:Qt.AlignRight;Layout.topMargin:K.Units.largeSpacing;spacing:K.Units.mediumSpacing
                 C.Button {text:qsTr("Cancel");enabled:!win.pending;onClicked:connection.close()}
                 C.Button {
                     text:win.pending?qsTr("Connecting…"):qsTr("Connect")
@@ -6578,6 +6741,103 @@ C.ApplicationWindow {
         onAboutToShow:portBox.value=win.connectedPort
         onOpened:token.forceActiveFocus()
         onClosed:{token.clear();connection.problem=""}
+    }
+    // Sign in to a self-hosted Joplin Server account. The password field is cleared once Library takes it.
+    C.Dialog {
+        id:serverSignIn;objectName:"serverSignInDialog";modal:true;anchors.centerIn:parent
+        width:Math.min(32*win.u,win.width-2*K.Units.largeSpacing);title:qsTr("Sign in to Joplin Server")
+        padding:K.Units.gridUnit
+        header:K.Heading {level:3;text:serverSignIn.title;wrapMode:Text.Wrap
+            leftPadding:K.Units.gridUnit;rightPadding:K.Units.gridUnit;topPadding:K.Units.gridUnit;bottomPadding:0}
+        property string problem: ""
+        // The open account signs in again and keeps its library. Cancel stays available meanwhile.
+        property bool reauthenticating: false
+        readonly property bool busy: win.pending||reauthenticating
+        readonly property bool canSubmit: !!serverUrlField.text.trim()&&!!serverEmailField.text.trim()&&!busy
+        function ask(reason) {
+            problem=reason
+            if(!visible)open()
+            else serverPasswordField.forceActiveFocus()
+        }
+        function submit() {
+            if(!canSubmit)return
+            problem=""
+            const url=serverUrlField.text.trim(), email=serverEmailField.text.trim()
+            if(library.reauthenticateServer(url, email, serverPasswordField.text)){
+                serverPasswordField.clear()
+                reauthenticating=true
+                return
+            }
+            // Another sign-in replaces the library, and the draft would go with it.
+            if(win.editing){
+                problem=qsTr("Enter the password of the open account. To sign in to another account, first save or discard the open note.")
+                serverPasswordField.forceActiveFocus()
+                return
+            }
+            const reason=win.connectServer(url, email, serverPasswordField.text)
+            if(reason){
+                problem=reason
+                serverUrlField.forceActiveFocus()
+                return
+            }
+            serverPasswordField.clear()
+            win.pending=true
+        }
+        closePolicy:win.pending?C.Popup.NoAutoClose:C.Popup.CloseOnEscape
+        contentItem:ColumnLayout {
+            spacing:K.Units.largeSpacing
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Use the Joplin Server account that your other devices sync with.")}
+            GridLayout {
+                Layout.fillWidth:true
+                columns:2;columnSpacing:K.Units.largeSpacing;rowSpacing:K.Units.mediumSpacing
+                Txt {text:qsTr("Server address:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:serverUrlField;objectName:"serverUrlField";Layout.fillWidth:true
+                    placeholderText:qsTr("https://joplin.example.com");enabled:!serverSignIn.busy
+                    inputMethodHints:Qt.ImhUrlCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:qsTr("Server address")
+                    Accessible.description:serverUrlHint.text;onAccepted:serverSignIn.submit()}
+                Item {Layout.preferredWidth:0;Layout.preferredHeight:0}
+                Caption {id:serverUrlHint;Layout.fillWidth:true;Layout.topMargin:-K.Units.smallSpacing;wrapMode:Text.Wrap
+                    text:qsTr("Use https://. Plain http:// works only for a server on this computer.")}
+                Txt {text:qsTr("Email:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:serverEmailField;objectName:"serverEmailField";Layout.fillWidth:true
+                    placeholderText:qsTr("name@example.com");enabled:!serverSignIn.busy
+                    inputMethodHints:Qt.ImhEmailCharactersOnly|Qt.ImhNoAutoUppercase|Qt.ImhNoPredictiveText;Accessible.name:qsTr("Email")
+                    onAccepted:serverSignIn.submit()}
+                Txt {text:qsTr("Password:");Layout.alignment:Qt.AlignRight|Qt.AlignVCenter}
+                C.TextField {id:serverPasswordField;objectName:"serverPasswordField";Layout.fillWidth:true
+                    echoMode:TextInput.Password;enabled:!serverSignIn.busy
+                    inputMethodHints:Qt.ImhSensitiveData|Qt.ImhNoPredictiveText;Accessible.name:qsTr("Password");onAccepted:serverSignIn.submit()}
+            }
+            Alert {objectName:"serverSignInError";visible:!!serverSignIn.problem;text:serverSignIn.problem;Layout.fillWidth:true}
+            Caption {Layout.fillWidth:true;Layout.topMargin:K.Units.smallSpacing;wrapMode:Text.Wrap
+                text:qsTr("Faristol remembers the address and the email. The system keyring keeps the password; without a keyring, Faristol asks for it again when the session ends.")}
+            RowLayout {Layout.alignment:Qt.AlignRight;Layout.topMargin:K.Units.largeSpacing;spacing:K.Units.mediumSpacing
+                C.Button {objectName:"serverSignInCancel";text:qsTr("Cancel");enabled:!win.pending;Accessible.name:text;onClicked:serverSignIn.close()}
+                C.Button {
+                    objectName:"serverSignInButton"
+                    text:serverSignIn.busy?qsTr("Signing in…"):qsTr("Sign in")
+                    Accessible.name:text
+                    enabled:serverSignIn.canSubmit
+                    onClicked:serverSignIn.submit()
+                }
+            }
+        }
+        // The stored account fills the fields; the password is never stored.
+        onAboutToShow:{
+            const account=win.storedServerAccount()
+            if(account.url)serverUrlField.text=account.url
+            if(account.email)serverEmailField.text=account.email
+        }
+        onOpened:{
+            if(!serverUrlField.text)serverUrlField.forceActiveFocus()
+            else if(!serverEmailField.text)serverEmailField.forceActiveFocus()
+            else serverPasswordField.forceActiveFocus()
+        }
+        // A draft that waited for the sign-in takes the focus back.
+        onClosed:{
+            serverPasswordField.clear();serverSignIn.problem="";reauthenticating=false
+            if(win.editing)win.queueFocusMove(win.focusNote)
+        }
     }
     // The desktop's folder dialog. On KDE and in a sandbox it is the portal's native dialog.
     D.FolderDialog {
@@ -7287,6 +7547,13 @@ C.ApplicationWindow {
             onOpenAbout:win.openAbout(null)
             portEditable:!win.editing&&!win.pending
             syncFolderEditable:!win.editing&&!win.pending
+            serverAccount:win.serverAccountLabel
+            serverEditable:!win.editing&&!win.pending
+            onSignInServer:{
+                configure.close()
+                serverSignIn.open()
+            }
+            onSignOutServer:win.signOutServer()
             lockedReason:win.editing ? qsTr("Save or discard the open note first.")
                 : win.pending ? qsTr("Wait until Faristol finishes loading or saving.") : ""
             onPortEdited: port => win.setPortPreference(port)
@@ -7305,7 +7572,7 @@ C.ApplicationWindow {
             win.restoreDefaultPreferences()
             configurePage.showStoredPort()
         }
-        onAboutToShow:syncFolder=library.source === "folder" ? String(connectionPrefs.value("syncFolder", "")) : ""
+        onAboutToShow:syncFolder=library.sourceKind === LibrarySource.Folder ? String(connectionPrefs.value("syncFolder", "")) : ""
         // Back from API Server or About gives the focus to the button that opened that page.
         property var backFocus:null
         onOpened: {

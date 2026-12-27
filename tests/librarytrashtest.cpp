@@ -146,6 +146,7 @@ private Q_SLOTS:
     void unwritableMemberBlocksNotebook_data();
     void unwritableMemberBlocksNotebook();
     void canTrashFollowsSource();
+    void capabilitiesFollowSource();
     void clipperTrash();
 };
 
@@ -293,11 +294,11 @@ void LibraryTrashTest::canTrashFollowsSource()
     QSignalSpy changed(&library, &Library::canTrashChanged);
 
     library.openFixture({QVariantMap{{u"id"_s, folderId}, {u"title"_s, u"Fixture notebook"_s}, {u"parent_id"_s, QString()}}}, {});
-    QTRY_COMPARE(library.source(), u"fixture"_s);
+    QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Fixture);
     QVERIFY(!library.canTrash());
 
     QCOMPARE(library.openSyncFolder(readOnly.files.path()), QString());
-    QTRY_COMPARE(library.source(), u"folder"_s);
+    QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Folder);
     QVERIFY(library.syncFolderReadOnly());
     QVERIFY(!library.canTrash());
     const auto refused = moveToTrash(library, false, noteId, {}).result;
@@ -309,6 +310,63 @@ void LibraryTrashTest::canTrashFollowsSource()
     QVERIFY(open(library, writable));
     QVERIFY(library.canTrash());
     QVERIFY(!changed.isEmpty());
+}
+
+// Each source declares what Faristol may offer. A sync folder answers while it opens, before its
+// rows arrive, and a folder with end-to-end encryption offers no writes.
+void LibraryTrashTest::capabilitiesFollowSource()
+{
+    SyncFolder writable;
+    QVERIFY(writable.seed());
+    SyncFolder readOnly;
+    QVERIFY(readOnly.seed(true));
+    Library library(nullptr, nullptr, writable.index);
+    // {canSaveNotes, canCreateNotebooks, canTrashNotebooks, canOpenInJoplin}
+    const auto capabilities = [](const Library &shown) {
+        return QList<bool>{shown.canSaveNotes(), shown.canCreateNotebooks(), shown.canTrashNotebooks(), shown.canOpenInJoplin()};
+    };
+    // What the properties answered at each change signal.
+    QList<QList<bool>> notified;
+    connect(&library, &Library::capabilitiesChanged, &library, [&]() {
+        notified.append(capabilities(library));
+    });
+    QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, false}));
+
+    // No library is active yet, so only the opening folder can change the answers.
+    QCOMPARE(library.openSyncFolder(writable.files.path()), QString());
+    QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
+    QCOMPARE(capabilities(library), QList<bool>({true, true, true, true}));
+    QVERIFY(!notified.isEmpty());
+    QCOMPARE(notified.last(), capabilities(library));
+    QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Folder);
+    QCOMPARE(capabilities(library), QList<bool>({true, true, true, true}));
+    QCOMPARE(library.notebookTrashRefusal(), QString());
+
+    notified.clear();
+    QCOMPARE(library.openSyncFolder(readOnly.files.path()), QString());
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, true}));
+    QCOMPARE(notified.last(), capabilities(library));
+    QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Folder);
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, true}));
+
+    notified.clear();
+    library.openFixture({QVariantMap{{u"id"_s, folderId}, {u"title"_s, u"Fixture notebook"_s}, {u"parent_id"_s, QString()}}}, {});
+    QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Fixture);
+    QCOMPARE(capabilities(library), QList<bool>({true, false, false, false}));
+    QCOMPARE(notified.last(), capabilities(library));
+
+    auto *scratchpad = library.scratchpad();
+    QVERIFY(scratchpad);
+    QCOMPARE(scratchpad->openScratchpad(), QString());
+    QTRY_COMPARE(scratchpad->sourceKind(), LibrarySource::Kind::Scratchpad);
+    QCOMPARE(capabilities(*scratchpad), QList<bool>({true, false, false, false}));
+
+    notified.clear();
+    library.close();
+    QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, false}));
+    QCOMPARE(notified.last(), capabilities(library));
 }
 
 // The Web Clipper service trashes and restores notes, but cannot list locked notes, so it never
@@ -328,8 +386,13 @@ void LibraryTrashTest::clipperTrash()
     Library library(&service, nullptr, directory.filePath(u"index"_s));
     library.connectService(u"loopback-clipper-fixture"_s, clipper.port());
     QTRY_VERIFY_WITH_TIMEOUT(library.apiMetadataReady(), signalTimeout);
-    QCOMPARE(library.source(), u"service"_s);
+    QCOMPARE(library.sourceKind(), LibrarySource::Kind::Service);
     QVERIFY(library.canTrash());
+    QVERIFY(library.canSaveNotes());
+    QVERIFY(library.canCreateNotebooks());
+    QVERIFY(library.canOpenInJoplin());
+    QVERIFY(!library.canTrashNotebooks());
+    QVERIFY(!library.notebookTrashRefusal().isEmpty());
 
     const auto trashed = moveToTrash(library, false, noteId, u"clipper-note-trash"_s).result;
     QVERIFY2(trashed.value(u"ok"_s).toBool(), qPrintable(trashed.value(u"reason"_s).toString()));

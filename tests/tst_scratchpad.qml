@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as C
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 TestCase {
@@ -82,7 +83,7 @@ TestCase {
             keyClick(Qt.Key_Tab)
         verify(button.activeFocus, name + " is reachable by Tab")
         keyClick(Qt.Key_Space)
-        tryCompare(win, "librarySource", "scratchpad")
+        tryCompare(win, "librarySource", LibrarySource.Scratchpad)
         compare(win.book.title, "Scratchpad")
         compare(win.book.parent_id, "")
     }
@@ -196,7 +197,7 @@ TestCase {
         compare(fixture.syncFolderSnapshot(sync), before)
 
         click("libraryAction")
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         verify(win.books.has(folderId))
         verify(!win.notes.has(savedId))
 

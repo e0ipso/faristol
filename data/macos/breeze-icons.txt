@@ -68,6 +68,7 @@ media-playback-stop
 network-connect
 network-disconnect
 network-server
+network-workgroup
 overflow-menu
 remove-link
 search

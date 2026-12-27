@@ -6,6 +6,8 @@ Keep UI colors, focus indicators, icons, and sizing tied to the active KDE theme
 On macOS, icon and style code uses the bundled Breeze icons and Fusion instead; the macOS CI job builds with KDE Craft.
 Add every new CI job to the needs list of the ci-ok job in .github/workflows/ci.yml. ci-ok is the only check that the main ruleset requires.
 Use a disposable Joplin profile or a loopback fixture for integration tests.
+Server-source tests use the loopback fake Joplin Server in tests/joplinserverfixture.h.
+Faristol is only an HTTP client of Joplin Server. Do not copy Joplin Server code.
 Write Conventional Commits without co-author trailers, AI attribution, or Sift ticket IDs.
 
 <!-- >>> kenkeep:kk-index >>> -->

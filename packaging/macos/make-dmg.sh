@@ -19,8 +19,8 @@
 #    directory, so each Craft QML directory is given with -qmlimport. sign_ad_hoc then signs the
 #    whole bundle ad hoc and verifies it, which Apple silicon needs to start it.
 # 2. check_bundle checks that the bundle has every row of packaging/runtime-modules.txt except
-#    org.kde.desktop (the Linux style), the OpenSSL TLS backend, libcrypto and
-#    KSyntaxHighlighting. It prints each missing item.
+#    org.kde.desktop (the Linux style), the OpenSSL TLS backend, libcrypto, KSyntaxHighlighting
+#    and QtKeychain. It prints each missing item.
 # 3. hdiutil makes a compressed (UDZO) image of the bundle and an /Applications link.
 # 4. sign_and_notarize signs the bundle and the image with a Developer ID, notarizes the image
 #    and staples the ticket, but only when APPLE_CERTIFICATE_P12_BASE64 (base64 of the .p12),
@@ -86,6 +86,8 @@ check_bundle() {
         || { echo "missing: Contents/Frameworks/libcrypto*.dylib (OpenSSL libcrypto)" >&2; missing=$((missing + 1)); }
     compgen -G "$frameworks/*KF6SyntaxHighlighting*" >/dev/null \
         || { echo "missing: Contents/Frameworks/*KF6SyntaxHighlighting* (KSyntaxHighlighting)" >&2; missing=$((missing + 1)); }
+    compgen -G "$frameworks/libqt6keychain*.dylib" >/dev/null \
+        || { echo "missing: Contents/Frameworks/libqt6keychain*.dylib (QtKeychain)" >&2; missing=$((missing + 1)); }
     [ "$missing" -eq 0 ] || fail "$missing runtime items are missing from $app"
     pass "$app has every runtime item"
 }

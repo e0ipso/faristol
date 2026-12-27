@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 // Rename… in the notebook actions: the sidebar header, the shelf card and the tree menu share one
@@ -76,7 +77,7 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         tryVerify(() => win.books.count > 0 && win.notes.has(packing), 20000)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
     }
     function openBook(id) {
         win.openBook(win.bookById(id))

@@ -18,6 +18,37 @@ class LibrarySource : public QObject
 public:
     using QObject::QObject;
 
+    // What kind of library a source reads. Library::sourceKind is None while no source is active.
+    // QML reads the values as LibrarySource.Folder and so on (see Library.cpp).
+    enum class Kind {
+        None,
+        // A Joplin File system sync target (SyncFolderSource).
+        Folder,
+        // The Web Clipper service of Joplin Desktop (Api).
+        Service,
+        // A Joplin Server or Joplin Cloud account.
+        Server,
+        // The in-memory rows that only tests inject (FixtureSource).
+        Fixture,
+        // Faristol's own local notes (ScratchpadSource).
+        Scratchpad,
+    };
+    Q_ENUM(Kind)
+    virtual Kind kind() const = 0;
+    // What Faristol may offer for the open library. Each source declares its own values; a
+    // capability that a source does not declare stays off.
+    struct Capabilities {
+        // Edit notes and create notes.
+        bool saveNotes = false;
+        // Create notebooks.
+        bool createNotebooks = false;
+        // Move notebooks to the Trash. A source that cannot list every note of a notebook refuses.
+        bool trashNotebooks = false;
+        // Hand a note ID to Joplin Desktop through a joplin:// link. The notes carry real Joplin IDs.
+        bool openInJoplin = false;
+    };
+    virtual Capabilities capabilities() const;
+
     // Load note: emits noteReady or noteOpenFailed with the same request ID.
     // A note without a readable body has no `body` key.
     Q_INVOKABLE virtual void loadNote(QString id, int requestId) = 0;
@@ -49,6 +80,10 @@ public:
         AttachmentTooLarge,
         RestoreParentUnavailable,
         InvalidState,
+        // The library's backend needs the owner to sign in again in Faristol, for example after a
+        // Joplin Server session ended. AuthenticationRequired is about the API client instead.
+        // Append new values: the create journal stores the numbers.
+        BackendSignInRequired,
     };
     Q_ENUM(WriteStatus)
     struct WriteResult {
@@ -70,7 +105,8 @@ public:
     using WriteDone = std::function<void(WriteResult)>;
     using StillCurrent = std::function<bool()>;
     using NotebookPath = QList<QPair<QString, QString>>;
-    using PathVerified = std::function<void(bool)>;
+    // Confirmed, ItemNotFound for a moved or missing notebook, or the status of a backend failure.
+    using PathVerified = std::function<void(WriteStatus)>;
     struct NotebookTree {
         QVariantList folders;
         QVariantList notes;
@@ -239,17 +275,33 @@ protected:
     using Failure = std::function<void(QString)>;
     using LibraryListed = std::function<void(QVariantList, QVariantList)>;
 
-    // List folders and list notes. Each calls `ready` once with every row that is not in the
-    // trash, or `failure` once. A note row has no body.
-    virtual void listFolders(RowsReady ready, Failure failure) = 0;
-    virtual void listNotes(RowsReady ready, Failure failure) = 0;
+    // Hooks for a source that loads through listLibrary; the defaults do nothing. List folders and
+    // list notes each call `ready` once with every row that is not in the trash, or `failure` once.
+    // A note row has no body.
+    virtual void listFolders(RowsReady, Failure)
+    {
+    }
+    virtual void listNotes(RowsReady, Failure)
+    {
+    }
     // Search bodies: reads the bodies of these note rows and emits searchBodiesReady (see searchBodyEntry),
     // searchNotesReconciled and, last, searchLoadFinished.
-    virtual void searchBodies(QVariantList notes) = 0;
+    virtual void searchBodies(QVariantList)
+    {
+    }
     // Lists the folders, then the notes, and gives both lists to `listed`.
     void listLibrary(LibraryListed listed, Failure failure);
     // One searchBodiesReady entry for a note as the reader gets it, without a stamp.
     static QVariantMap searchBodyEntry(const QVariantMap &note);
+    // A parsed Joplin note item (JoplinItemCodec) as the reader gets it from a source that stores
+    // Joplin items. The encrypted text goes. An encrypted note shows as "Encrypted note", with no
+    // content. A locked note and markup that Faristol cannot show have no body. `editable` and
+    // `read_only_reason` follow readOnlyReason, and a library that Faristol must not write to
+    // (`canWrite` false) is read-only as a whole, with the reason "library".
+    static QVariantMap joplinNoteForReader(QVariantMap note, bool canWrite);
+    // Whether a Joplin note item shows in its notebook: trashed notes and conflict copies do not,
+    // as in Joplin Desktop. Both can still be opened by ID.
+    static bool listedJoplinNote(const QVariantMap &note);
     // One resourceLoaded entry: {id, title, mime, data}. `title` falls back to `filename`.
     static QVariantMap resourceEntry(const QString &id, const QVariantMap &metadata, const QByteArray &data);
     // A resourceLoaded entry whose bytes are in the local file `file`: {id, title, mime, file,

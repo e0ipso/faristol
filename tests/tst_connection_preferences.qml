@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtCore
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 TestCase {
@@ -56,7 +57,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", folder)
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(win.problem, "")
         compare(win.sourceName, "Sync folder")
         compare(win.books.count, 0)
@@ -67,7 +68,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", missingFolder)
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(win.problem.includes(missingFolder), win.problem)
         compare(win.sourceName, "")
         compare(win.books.count, 0)
@@ -80,7 +81,7 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", "relative/folder")
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         verify(!!win.problem)
         compare(win.books.count, 0)
     }
@@ -92,10 +93,10 @@ TestCase {
     function test_chosenFolderIsStoredWithoutCredentials() {
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         const folder = existingFolder()
         verify(win.openSyncFolder(folder))
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(storedFolder(), folder)
         win.destroy()
         win = null
@@ -108,7 +109,7 @@ TestCase {
         win = faristol.createObject(test)
         verify(win)
         verify(!win.openSyncFolder(missingFolder))
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         win.destroy()
         win = null
         wait(0)
@@ -157,7 +158,7 @@ TestCase {
     }
 
     function tokenField() {
-        return findVisibleItem(overlay(), item => item.placeholderText === "Authorization token")
+        return findVisibleItem(overlay(), item => item.objectName === "connectionTokenField")
     }
 
     // Opens the connect dialog and returns the port it offers.
@@ -197,7 +198,7 @@ TestCase {
         compare(win.connectedPort, fixture.port)
         compare(offeredPort(), fixture.port)
         // Remembering the port never connects on its own.
-        compare(win.librarySource, "none")
+        compare(win.librarySource, LibrarySource.None)
         compare(fixture.requests.length, 0)
     }
 

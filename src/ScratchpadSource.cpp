@@ -71,6 +71,16 @@ QString ScratchpadSource::open()
     return {};
 }
 
+LibrarySource::Kind ScratchpadSource::kind() const
+{
+    return Kind::Scratchpad;
+}
+
+LibrarySource::Capabilities ScratchpadSource::capabilities() const
+{
+    return {.saveNotes = true};
+}
+
 QVariantMap ScratchpadSource::notebook() const
 {
     return {{u"id"_s, notebookId}, {u"parent_id"_s, QString()}, {u"title"_s, tr("Scratchpad")}};

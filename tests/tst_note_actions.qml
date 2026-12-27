@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 // Show in File Manager and Export as Markdown… (issue #45) in the note menu and the toolbar More
@@ -83,7 +84,7 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         tryVerify(() => win.books.count > 0 && win.notes.has(packing), 20000)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
     }
     function openNote(id) {
         win.openNoteInNotebook(win.notes.get(id))

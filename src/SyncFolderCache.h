@@ -32,7 +32,8 @@ public:
     // Reads the entries that `write` stored for `folder`. Returns nothing when the file is missing,
     // damaged, of another format or for another folder.
     static std::optional<Entries> read(const QString &file, const QString &folder);
-    // Replaces the cache file atomically, readable by the owner only. Makes its directory when
-    // needed. Returns false when a step fails; the previous file then stays.
+    // Replaces the cache file atomically, readable by the owner only (OwnerOnlyFile). Makes its
+    // directory, owner-only, when needed, and refuses a directory that another user can read.
+    // Returns false when a step fails; the previous file then stays.
     static bool write(const QString &file, const QString &folder, const Entries &entries);
 };

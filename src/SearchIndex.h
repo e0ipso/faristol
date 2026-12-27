@@ -78,6 +78,12 @@ public:
     // it. A source reads the returned stamps to skip the notes that have not changed.
     std::shared_ptr<const IndexStamps> open(const QString &name, const QStringList &ids);
     void close();
+    // Deletes the database of the index `name` and its SQLite side files (-wal, -shm, -journal),
+    // as when the person signs out of its library. Closes the index first when `name` is open.
+    // The writer thread deletes the files once the reader thread has closed them too, and before
+    // any later open, so an index opened after this call starts empty. Refuses a name with a path
+    // separator.
+    void removeIndex(const QString &name);
     // Adds or replaces notes: each entry is {id, stamp, title, body, markup_language}, where
     // `stamp` may be missing. The worker reads only a body that differs from the indexed one; an
     // unchanged body updates the stamp and the title only. A note without a body leaves the index.

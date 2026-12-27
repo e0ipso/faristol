@@ -208,7 +208,8 @@ private:
             // keeps the outcome unconfirmed, while a missing or changed member
             // requires reconciliation.
             if (self->started)
-                return self->reply(result.status == Status::BackendUnavailable ? Status::WriteUnconfirmed : Status::RecoveryRequired);
+                return self->reply(result.status == Status::BackendUnavailable || result.status == Status::BackendSignInRequired ? Status::WriteUnconfirmed
+                                                                                                                                 : Status::RecoveryRequired);
             const bool purged = result.status == Status::ItemNotFound;
             const bool outsideBatch = result.status == Status::Confirmed && result.note.value(trashStamp).toLongLong() != stamp;
             if (!purged && !outsideBatch)

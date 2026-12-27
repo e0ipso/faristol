@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 // Move a note to another notebook (issue #19): the Move… menu items, the Move dialog, drops on the
@@ -83,7 +84,7 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         tryVerify(() => win.books.count > 0 && win.notes.has(packing), 20000)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
     }
     function openTravel(path) {
         openWindow(path)

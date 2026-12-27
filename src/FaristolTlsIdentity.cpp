@@ -1,18 +1,16 @@
 #include "FaristolTlsIdentity.h"
 #include "FaristolServer.h"
+#include "OwnerOnlyFile.h"
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QDir>
 #include <QFileInfo>
 #include <QLockFile>
 #include <QRandomGenerator>
-#include <QSaveFile>
 #include <QSslCertificate>
 #include <QSslKey>
 #include <QSslSocket>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
-#include <unistd.h>
 
 namespace
 {
@@ -23,9 +21,6 @@ using Key = OpenSslPtr<EVP_PKEY, EVP_PKEY_free>;
 using Certificate = OpenSslPtr<X509, X509_free>;
 using CertificateName = OpenSslPtr<X509_NAME, X509_NAME_free>;
 
-constexpr auto privateFile = QFile::ReadOwner | QFile::WriteOwner;
-constexpr auto privateDirectory = privateFile | QFile::ExeOwner;
-constexpr auto sharedPermissions = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
 constexpr auto maxPemSize = 64 * 1024;
 
 struct FaristolTlsIdentity {
@@ -107,11 +102,6 @@ QByteArray issueCertificate(EVP_PKEY *key, const QHostAddress &address)
     return bio && PEM_write_bio_X509(bio.get(), cert) == 1 ? bioBytes(bio.get()) : QByteArray();
 }
 
-bool isPrivate(const QFileInfo &info)
-{
-    return !info.isSymLink() && info.ownerId() == geteuid() && !(info.permissions() & sharedPermissions);
-}
-
 QByteArray readPem(const QFileInfo &info)
 {
     QFile file(info.absoluteFilePath());
@@ -119,12 +109,6 @@ QByteArray readPem(const QFileInfo &info)
         return {};
     const auto pem = file.read(maxPemSize + 1);
     return pem.size() <= maxPemSize && file.error() == QFile::NoError ? pem : QByteArray();
-}
-
-bool savePem(const QString &path, const QByteArray &pem)
-{
-    QSaveFile file(path);
-    return file.open(QIODevice::WriteOnly) && file.setPermissions(privateFile) && file.write(pem) == pem.size() && file.commit();
 }
 
 QString loadStoredIdentity(const QHostAddress &address, const FaristolServerPaths &paths, QSslConfiguration &tls)
@@ -139,7 +123,7 @@ QString loadStoredIdentity(const QHostAddress &address, const FaristolServerPath
             "private HTTPS identity directory.");
     }
 
-    if (!QDir().mkpath(folder, privateDirectory) || !isPrivate(QFileInfo(folder))) {
+    if (!OwnerOnlyFile::makePrivateDirectory(folder)) {
         return FaristolTlsIdentity::tr(
                    "Cannot use the HTTPS identity directory at %1. Give your "
                    "account exclusive access to this directory.")
@@ -162,7 +146,7 @@ QString loadStoredIdentity(const QHostAddress &address, const FaristolServerPath
     Key key(nullptr, EVP_PKEY_free);
     QByteArray keyPem;
     if (keyFile.exists() || keyFile.isSymLink()) {
-        if (!isPrivate(keyFile)) {
+        if (!OwnerOnlyFile::isPrivate(keyFile)) {
             return FaristolTlsIdentity::tr(
                        "Cannot use the HTTPS private key at %1. Use a regular "
                        "file owned by your account with permissions 0600.")
@@ -194,7 +178,7 @@ QString loadStoredIdentity(const QHostAddress &address, const FaristolServerPath
                 "OpenSSL installation.");
         }
         keyPem = bioBytes(bio.get());
-        if (!savePem(paths.privateKey, keyPem))
+        if (!OwnerOnlyFile::write(paths.privateKey, keyPem))
             return FaristolTlsIdentity::tr(
                        "Could not save the HTTPS private key at %1. Check that "
                        "the identity directory is writable.")
@@ -214,7 +198,7 @@ QString loadStoredIdentity(const QHostAddress &address, const FaristolServerPath
                        "Could not issue an HTTPS certificate for %1. Check your "
                        "OpenSSL installation.")
                 .arg(address.toString());
-        if (!savePem(paths.certificate, pem))
+        if (!OwnerOnlyFile::write(paths.certificate, pem))
             return FaristolTlsIdentity::tr(
                        "Could not save the HTTPS certificate at %1. Check that "
                        "the identity directory is writable.")

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as C
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 // The Configure Faristol page and its Restore defaults action (JOPL-0065).
@@ -944,7 +945,7 @@ TestCase {
         fixture.setSetting("Shelf/noteOrder", "title-asc")
         fixture.setSetting("Layout/showSidebar", false)
         openWindow()
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(win.sidebarPreferred, false)
         const dialog = openWithShortcut()
         compare(findChild(dialog.contentItem, "syncFolderPreference").text, folder)
@@ -982,7 +983,7 @@ TestCase {
         compare(Number(stored["Window/width"]), 760)
         compare(Number(stored["Window/height"]), 600)
         compare(Number(stored["NotebookCovers/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]), 3)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(fixture.syncFolderSnapshot(folder), before)
     }
 
@@ -1160,7 +1161,7 @@ TestCase {
         const dialog = openWithShortcut()
         verify(dialog.width <= win.width, dialog.width + " fits " + win.width)
         verify(dialog.height <= win.height, dialog.height + " fits " + win.height)
-        for (const name of ["syncFolderPreference", "chooseSyncFolderPreference", "portPreference",
+        for (const name of ["syncFolderPreference", "chooseSyncFolderPreference", "serverSignInPreference", "portPreference",
                 "cardSizePreference", "textSizeChoice", "notebookOrderPreference", "noteOrderPreference",
                 "restoreDefaultsScope", "aboutButton"]) {
             const control = findChild(dialog.contentItem, name)
@@ -1273,6 +1274,7 @@ TestCase {
         const reason = "Wait until Faristol finishes loading or saving."
         verify(!findChild(dialog.contentItem, "portPreference").enabled)
         verify(!findChild(dialog.contentItem, "chooseSyncFolderPreference").enabled)
+        verify(!findChild(dialog.contentItem, "serverSignInPreference").enabled)
         let shown = 0
         const count = item => {
             if (item.visible && item.text === reason)
@@ -1281,7 +1283,7 @@ TestCase {
                 count(child)
         }
         count(dialog.contentItem)
-        compare(shown, 2, "the sync folder and the port both state the reason")
+        compare(shown, 3, "the sync folder, the Joplin Server account and the port state the reason")
         win.pending = false
         verify(findChild(dialog.contentItem, "portPreference").enabled)
         verify(!visibleText(dialog.contentItem, reason))

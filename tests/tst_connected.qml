@@ -3,6 +3,7 @@ import QtQuick.Controls as Controls
 import QtTest
 import org.kde.kirigami as K
 import com.canpicasoft.faristol.markdown
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 TestCase {
@@ -916,9 +917,9 @@ TestCase {
 
     function test_handoffBySource_data() {
         return [
-            {tag: "fixture", source: "fixture", handoff: false},
-            {tag: "folder", source: "folder", handoff: true},
-            {tag: "service", source: "service", handoff: true}
+            {tag: "fixture", source: LibrarySource.Fixture, handoff: false},
+            {tag: "folder", source: LibrarySource.Folder, handoff: true},
+            {tag: "service", source: LibrarySource.Service, handoff: true}
         ]
     }
 
@@ -928,19 +929,34 @@ TestCase {
         const missingUrl = "joplin://x-callback-url/openNote?id=" + missingId
         const body = "[Missing note](:/" + missingId + ")"
         resetFixture(body)
-        if (data.source === "service") {
+        if (data.source === LibrarySource.Service) {
             connectFixture()
             openFixtureNotebook()
         } else {
-            win = faristol.createObject(test, {
-                fixtureBooks: [{id: folderId, parent_id: "", title: "Fixture notebook"}],
-                fixtureNotes: [{id: noteId, parent_id: folderId, title: "Known title", body: body,
-                                updated_time: detailTime, markup_language: 1}]
-            })
+            if (data.source === LibrarySource.Folder) {
+                // The same notebook and note as a sync folder that Faristol opens at start.
+                const path = fixture.makeSyncFolder(JSON.stringify({version: 3, e2ee: {value: false, updatedTime: 0}, appMinVersion: "3.7.0"}))
+                fixture.writeSyncFile(path, folderId + ".md", syncItem("Fixture notebook", "", {
+                    id: folderId, parent_id: "", created_time: "2026-11-01T09:00:00.000Z",
+                    updated_time: "2026-11-01T09:00:00.000Z", deleted_time: 0, encryption_applied: 0, type_: 2
+                }))
+                fixture.writeSyncFile(path, noteId + ".md", syncItem("Known title", body, {
+                    id: noteId, parent_id: folderId, created_time: "2026-11-01T09:00:00.000Z",
+                    updated_time: "2026-11-02T09:00:00.000Z", is_conflict: 0, is_todo: 0, markup_language: 1,
+                    encryption_applied: 0, deleted_time: 0, type_: 1
+                }))
+                fixture.setSetting("Connection/syncFolder", path)
+                win = faristol.createObject(test)
+            } else {
+                win = faristol.createObject(test, {
+                    fixtureBooks: [{id: folderId, parent_id: "", title: "Fixture notebook"}],
+                    fixtureNotes: [{id: noteId, parent_id: folderId, title: "Known title", body: body,
+                                    updated_time: detailTime, markup_language: 1}]
+                })
+            }
             verify(win)
-            // The sample source serves the rows for both cases until the folder source reads
-            // notes (JOPL-0101). Only the source label decides whether the handoff shows.
-            win.librarySource = data.source
+            tryVerify(() => win.librarySource === data.source && win.books.count === 1 && win.notes.count === 1, 5000,
+                      "The library loads")
             win.openBook(win.books.at(0))
             tryVerify(() => !win.pending && win.current?.id === noteId)
         }
@@ -2192,7 +2208,7 @@ TestCase {
         compare(win.firstRun, initial, "Only the first connection starts from the first-run state")
         openConnectionOpener()
         const overlay = dialogOverlay(win.contentItem)
-        const tokenField = () => findVisibleItem(overlay, item => item.placeholderText === "Authorization token")
+        const tokenField = () => findVisibleItem(overlay, item => item.objectName === "connectionTokenField")
         tryVerify(() => !!tokenField())
         const port = findVisibleItem(overlay, item => item instanceof Controls.SpinBox)
         verify(port)
@@ -2226,7 +2242,7 @@ TestCase {
         verify(popup)
         tryCompare(popup, "opened", true)
         const overlay = dialogOverlay(win.contentItem)
-        const tokenField = findVisibleItem(overlay, item => item.placeholderText === "Authorization token")
+        const tokenField = findVisibleItem(overlay, item => item.objectName === "connectionTokenField")
         verify(tokenField)
         const port = findVisibleItem(overlay, item => item instanceof Controls.SpinBox)
         verify(port)
@@ -2267,19 +2283,19 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         win = faristol.createObject(test)
         verify(win)
-        tryVerify(() => win.librarySource === "folder" && win.notes.count === 1, 5000, "The sync folder library loads")
+        tryVerify(() => win.librarySource === LibrarySource.Folder && win.notes.count === 1, 5000, "The sync folder library loads")
         return path
     }
 
     // The library source that was open before the connection attempt is still the one shown.
-    // "none" is the first-run state (JOPL-0104); "folder" is the sync folder library (JOPL-0098).
+    // None is the first-run state (JOPL-0104); Folder is the sync folder library (JOPL-0098).
     function verifyLibrarySource(source) {
         verify(!win.serviceLibrary)
         compare(win.librarySource, source)
-        compare(win.firstRun, source === "none")
-        compare(findChild(win.contentItem, "firstRun").visible, source === "none", "First-run state visibility")
+        compare(win.firstRun, source === LibrarySource.None)
+        compare(findChild(win.contentItem, "firstRun").visible, source === LibrarySource.None, "First-run state visibility")
         verify(!findVisibleText(win.contentItem, "Sample library"), "No sample library")
-        if (source === "none") {
+        if (source === LibrarySource.None) {
             compare(win.books.count, 0)
             compare(win.notes.count, 0)
         } else {
@@ -2290,7 +2306,7 @@ TestCase {
         }
     }
 
-    function waitForDialogProblem(dialog, problem, source = "none") {
+    function waitForDialogProblem(dialog, problem, source = LibrarySource.None) {
         tryVerify(() => !win.pending && !!findVisibleText(dialog.overlay, problem), 10000, problem)
         verify(dialog.popup.opened)
         verifyLibrarySource(source)
@@ -2348,12 +2364,12 @@ TestCase {
 
         closeConnectionDialog(dialog, data.escape)
         compare(dialog.tokenField.text, "")
-        verifyLibrarySource("none")
+        verifyLibrarySource(LibrarySource.None)
 
         dialog = openConnectionDialog()
         compare(dialog.tokenField.text, "")
         verify(!findVisibleText(dialog.overlay, rejectedProblem))
-        verifyLibrarySource("none")
+        verifyLibrarySource(LibrarySource.None)
     }
 
     function test_failedConnectionKeepsTheSyncFolder_data() {
@@ -2367,13 +2383,13 @@ TestCase {
     function test_failedConnectionKeepsTheSyncFolder(data) {
         resetFixture("Original Markdown")
         const path = openFolderWindow()
-        verifyLibrarySource("folder")
+        verifyLibrarySource(LibrarySource.Folder)
         const dialog = openConnectionDialog()
         submitConnection(dialog, data.token, data.closedPort ? fixture.closedPort : fixture.port)
-        waitForDialogProblem(dialog, data.problem, "folder")
+        waitForDialogProblem(dialog, data.problem, LibrarySource.Folder)
 
         closeConnectionDialog(dialog, data.escape)
-        verifyLibrarySource("folder")
+        verifyLibrarySource(LibrarySource.Folder)
         compare(win.problem, "")
         compare(fixture.settingsValues()["Connection/syncFolder"], path)
     }
@@ -2744,7 +2760,7 @@ TestCase {
             }
             win = faristol.createObject(test)
             verify(win)
-            tryVerify(() => win.librarySource === "folder" && win.notes.count === 2, 5000, "The sync folder library loads")
+            tryVerify(() => win.librarySource === LibrarySource.Folder && win.notes.count === 2, 5000, "The sync folder library loads")
         }
         const connect = () => {
             service.connectLibrary("fixture", fixture.port)
@@ -3163,7 +3179,7 @@ TestCase {
                             markup_language: 1, is_todo: 0}]
         })
         verify(win)
-        tryCompare(win, "librarySource", "fixture")
+        tryCompare(win, "librarySource", LibrarySource.Fixture)
         openFixtureNotebook()
         win.edit(false)
         verify(win.editing)

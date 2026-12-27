@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import com.canpicasoft.faristol.library
 import "../src" as Faristol
 import "../src/NotebookArtwork.js" as NotebookArtwork
 import "../src/Sample.js" as Sample
@@ -103,7 +104,8 @@ TestCase {
             service.connectLibrary("fixture", fixture.port)
             tryCompare(win, "serviceLibrary", true)
         }
-        tryVerify(() => win.librarySource === source && win.byId.has(folderId) && win.byId.has(archiveId))
+        const kind = source === "folder" ? LibrarySource.Folder : LibrarySource.Service
+        tryVerify(() => win.librarySource === kind && win.byId.has(folderId) && win.byId.has(archiveId))
         tryCompare(win, "searchState", "complete")
     }
 
@@ -299,7 +301,7 @@ TestCase {
             win.destroy()
         win = faristol.createObject(test, {fixtureBooks: Sample.books, fixtureNotes: Sample.notes()})
         verify(win)
-        tryCompare(win, "librarySource", "fixture")
+        tryCompare(win, "librarySource", LibrarySource.Fixture)
     }
 
     function test_fixtureResetReturnsFixtureCover() {

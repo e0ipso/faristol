@@ -1,5 +1,6 @@
 import QtQml
 import QtTest
+import com.canpicasoft.faristol.library
 
 TestCase {
     id: test
@@ -213,7 +214,7 @@ TestCase {
         tryCompare(started, "count", 1, 20000)
         tryVerify(() => lib.loading, 5000, "The notes load after the notebooks show")
         lib.disconnectService()
-        compare(lib.source, "none")
+        compare(lib.sourceKind, LibrarySource.None)
         compare(lib.loading, false, "Loading ends with the disconnect")
         compare(lib.loadedItems, 0)
         wait(500)
@@ -247,7 +248,7 @@ TestCase {
         lib.connectService("fixture", fixture.port)
         // A library that starts stops the searches of the one before it.
         tryCompare(started, "count", 1, 20000)
-        compare(lib.source, "service")
+        compare(lib.sourceKind, LibrarySource.Service)
         verify(lib.searchIndex.remote)
         const generation = lib.searchIndex.search("lighthouse", 50)
         tryCompare(results, "count", 1, 20000)
@@ -283,7 +284,7 @@ TestCase {
         lib.connectService("fixture", fixture.port)
         // A library that starts stops the searches of the one before it.
         tryCompare(started, "count", 1, 20000)
-        compare(lib.source, "service")
+        compare(lib.sourceKind, LibrarySource.Service)
         fixture.holdSearches(true)
         const stale = lib.searchIndex.search("lighthouse", 50)
         tryCompare(fixture, "heldSearchCount", 1)
@@ -317,7 +318,7 @@ TestCase {
         }, {}, [], false)
         lib.connectService("fixture", fixture.port)
         tryCompare(started, "count", 1, 20000)
-        compare(lib.source, "service")
+        compare(lib.sourceKind, LibrarySource.Service)
         const generation = lib.searchIndex.search("C++", 50)
         tryCompare(results, "count", 1, 20000)
         const [resultGeneration, term, notes] = results.signalArguments[0]

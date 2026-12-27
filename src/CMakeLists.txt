@@ -14,13 +14,21 @@ qt_add_library(faristol-library STATIC
     FaristolTlsIdentity.cpp FaristolTlsIdentity.h
     FaristolTransferTickets.cpp FaristolTransferTickets.h
     FaristolTrashTree.cpp FaristolTrashTree.h
+    JoplinItemCodec.cpp JoplinItemCodec.h
+    JoplinServerCache.cpp JoplinServerCache.h
+    JoplinServerCredentials.cpp JoplinServerCredentials.h
+    JoplinServerRequests.h
+    JoplinServerSource.cpp JoplinServerSource.h
+    JoplinServerWrites.cpp
     LibraryModel.cpp LibraryModel.h
     LibraryOperations.cpp LibraryOperations.h
     LibraryCreates.cpp
     LibraryTrash.cpp
     LibrarySource.cpp LibrarySource.h
     NoteCache.cpp NoteCache.h
+    OwnerOnlyFile.cpp OwnerOnlyFile.h
     RemoteSearch.h
+    RequestQueue.cpp RequestQueue.h
     SearchIndex.cpp SearchIndex.h
     SyncFolderCache.cpp SyncFolderCache.h
     SyncFolderSource.cpp SyncFolderSource.h
@@ -28,7 +36,8 @@ qt_add_library(faristol-library STATIC
 )
 target_include_directories(faristol-library PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(faristol-library PRIVATE FARISTOL_VERSION_STRING="${FARISTOL_RESOLVED_VERSION}")
-target_link_libraries(faristol-library PUBLIC Qt6::Core Qt6::Network PRIVATE Qt6::Gui Qt6::HttpServer Qt6::Qml Qt6::Sql OpenSSL::Crypto)
+target_link_libraries(faristol-library PUBLIC Qt6::Core Qt6::Network PRIVATE Qt6::Gui Qt6::HttpServer Qt6::Qml Qt6::Sql OpenSSL::Crypto
+    Qt6Keychain::Qt6Keychain)
 # The scripts run in the search workers' JS engines.
 qt_add_resources(faristol-library "faristol_search_scripts"
     PREFIX "/faristol/search"

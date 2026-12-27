@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import com.canpicasoft.faristol.library
 import QtQuick.Controls as Controls
 import "../src" as Faristol
 import "../src/AnnouncementQueue.js" as AnnouncementQueue
@@ -166,7 +167,7 @@ TestCase {
         compare(lib.openSyncFolder(path), "")
         tryCompare(listed, "count", 1, 120000)
         compare(ready.count, 1)
-        compare(lib.source, "folder")
+        compare(lib.sourceKind, LibrarySource.Folder)
         const folders = lib.notebooks.rows().sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         const notes = lib.notes.rows().sort((a, b) => b.updated_time - a.updated_time || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         return {folders: folders, notes: notes}
@@ -744,11 +745,11 @@ TestCase {
         const path = libraryFolder()
         compare(lib.openSyncFolder(path), "")
         lib.openFixture([{id: "f", title: "Sample"}], [])
-        compare(lib.source, "fixture")
+        compare(lib.sourceKind, LibrarySource.Fixture)
         compare(ready.count, 1)
         wait(50)
         compare(ready.count, 1, "The dropped folder read never replaces the sample library")
-        compare(lib.source, "fixture")
+        compare(lib.sourceKind, LibrarySource.Fixture)
     }
 
     // JOPL-0225: the sample library finds a note by its ID at once, so 20,000 notes open in a
@@ -832,7 +833,7 @@ TestCase {
         fixture.releaseWorkers()
         tryCompare(listed, "count", 1, 120000)
         fixture.stopGuiTimer()
-        compare(lib.source, "folder")
+        compare(lib.sourceKind, LibrarySource.Folder)
         compare(lib.notebooks.rows().length, largeBooks)
         compare(lib.notes.rows().length, largeCount)
     }
@@ -1061,7 +1062,7 @@ TestCase {
         compare(ready.count, 1, "The dropped read of the large folder never replaces the small one")
         compare(searchDone.count, 1)
         compare(Object.keys(searchBatches()).sort(), [htmlNote, packing, route].sort())
-        compare(lib.source, "folder")
+        compare(lib.sourceKind, LibrarySource.Folder)
         opened.clear()
         lib.loadNote(largeId("e", 1), 1)
         tryCompare(openFailures, "count", 1)
@@ -1071,7 +1072,7 @@ TestCase {
         lib.openFixture([{id: "f", title: "Sample"}], [])
         wait(2 * duration + 200)
         compare(ready.count, 2, "The dropped read never replaces the sample library")
-        compare(lib.source, "fixture")
+        compare(lib.sourceKind, LibrarySource.Fixture)
     }
 
     // JOPL-0155, JOPL-0204, JOPL-0205: a large folder shows a loading status with its item count
@@ -1188,10 +1189,10 @@ TestCase {
         fixture.setSetting("Connection/syncFolder", path)
         win = faristol.createObject(test)
         verify(win)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         // The folder is read after Main finishes opening it.
         tryVerify(() => win.books.count > 0)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         compare(win.problem, "")
         compare(win.books.rows().map(book => book.id), [archive, lockedBook, travel])
         compare(win.notes.rows().map(row => row.id), [packing, route, htmlNote, lockedNote])
@@ -1440,7 +1441,7 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         tryVerify(() => win.books.count > 0)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
     }
 
     // Cross-ticket flow: a sync folder library (JOPL-0101) opens a note in the reader with the
@@ -1653,7 +1654,7 @@ TestCase {
         tryCompare(win, "active", true)
         const path = fixture.makeEmptyFolder()
         verify(win.createSyncFolder("file://" + path), win.problem)
-        compare(win.librarySource, "folder")
+        compare(win.librarySource, LibrarySource.Folder)
         tryVerify(() => !win.pending)
         compare(win.books.count, 0)
 

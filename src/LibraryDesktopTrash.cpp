@@ -16,8 +16,9 @@ using LibraryDesktopRequests::retryable;
 
 bool Library::canTrash() const
 {
+    // A library that refuses note saves, such as one with end-to-end encryption, is read-only.
     const auto *source = activeSource();
-    return source && source->supportsApiWrites() && !syncFolderReadOnly();
+    return source && source->supportsApiWrites() && source->capabilities().saveNotes && !syncFolderReadOnly();
 }
 
 LibrarySource::WriteStatus Library::trashRefusal(const QString &id) const
@@ -192,7 +193,7 @@ QString Library::incompleteInventoryRefusal()
 
 QString Library::notebookTrashRefusal() const
 {
-    return canTrash() && activeSource() == service ? incompleteInventoryRefusal() : QString();
+    return canTrash() && !canTrashNotebooks() ? incompleteInventoryRefusal() : QString();
 }
 
 QString Library::trashReason(Status status)
@@ -226,6 +227,8 @@ QString Library::trashReason(Status status)
         return tr("An earlier change to these items was interrupted, and Faristol cannot finish it safely. Check the items in Joplin.");
     case Status::AuthenticationRequired:
         return tr("Faristol is not connected to the library.");
+    case Status::BackendSignInRequired:
+        return tr("Sign in to the library again, then try again.");
     case Status::PreconditionRequired:
     case Status::InvalidRequest:
     case Status::IdempotencyKeyReused:

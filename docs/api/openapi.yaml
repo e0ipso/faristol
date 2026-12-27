@@ -1530,6 +1530,7 @@ components:
             - unsupported_media_type
             - precondition_required
             - backend_unavailable
+            - backend_sign_in_required
             - write_unconfirmed
             - internal_error
         message: {type: string}

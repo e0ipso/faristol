@@ -1,8 +1,8 @@
 #include "FaristolClientCredentials.h"
 #include "FaristolOAuth.h"
+#include "OwnerOnlyFile.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
-#include <QDir>
 #include <QFileInfo>
 #include <QHttpServerRequest>
 #include <QHttpServerResponse>
@@ -10,12 +10,10 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QMessageAuthenticationCode>
-#include <QSaveFile>
 #include <QUuid>
 #include <algorithm>
 #include <openssl/crypto.h>
 #include <optional>
-#include <unistd.h>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -30,9 +28,6 @@ constexpr int requestsPerWindow = 120;
 constexpr qsizetype maxFormSize = 4096;
 constexpr qsizetype maxRegistrySize = 1024 * 1024;
 constexpr qsizetype maxNameSize = 128;
-constexpr auto privateFile = QFile::ReadOwner | QFile::WriteOwner;
-constexpr auto privateDirectory = privateFile | QFile::ExeOwner;
-constexpr auto sharedPermissions = QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther;
 constexpr auto clientIdBytes = 16;
 constexpr auto saltBytes = 16;
 constexpr auto secretBytes = 32;
@@ -48,11 +43,6 @@ struct CredentialMessages {
 QString registryError()
 {
     return CredentialMessages::tr("Faristol cannot access its client registry. Check that the file is valid and Faristol can read and write it privately.");
-}
-
-bool isPrivate(const QFileInfo &info)
-{
-    return !info.isSymLink() && info.ownerId() == geteuid() && !(info.permissions() & sharedPermissions);
 }
 
 bool isHex(const QString &value, qsizetype bytes)
@@ -102,9 +92,7 @@ public:
 
     bool lockForWrite()
     {
-        const auto parent = file.absoluteDir();
-        const auto parentInfo = QFileInfo(parent.absolutePath());
-        return file.isAbsolute() && QDir().mkpath(parent.absolutePath(), privateDirectory) && isPrivate(parentInfo) && lock.tryLock() && read();
+        return file.isAbsolute() && OwnerOnlyFile::makePrivateDirectory(file.absolutePath()) && lock.tryLock() && read();
     }
 
     bool read()
@@ -112,15 +100,12 @@ public:
         if (!file.isAbsolute())
             return false;
         const QFileInfo parent(file.absolutePath());
-        if ((parent.exists() || parent.isSymLink()) && (!parent.isDir() || !isPrivate(parent)))
+        if ((parent.exists() || parent.isSymLink()) && (!parent.isDir() || !OwnerOnlyFile::isPrivate(parent)))
             return false;
         if (!file.exists() && !file.isSymLink())
             return true;
-        QFile in(file.filePath());
-        if (!file.isFile() || !isPrivate(file) || !in.open(QIODevice::ReadOnly))
-            return false;
-        const auto data = in.read(maxRegistrySize + 1);
-        if (data.size() > maxRegistrySize || in.error() != QFile::NoError)
+        QByteArray data;
+        if (!OwnerOnlyFile::read(file, maxRegistrySize, data))
             return false;
         const auto root = QJsonDocument::fromJson(data).object();
         const auto entries = root.value(u"clients"_s);
@@ -143,9 +128,7 @@ public:
     bool save() const
     {
         const auto data = QJsonDocument(QJsonObject{{u"version"_s, 1}, {u"clients"_s, clients}}).toJson();
-        QSaveFile out(file.filePath());
-        return data.size() <= maxRegistrySize && out.open(QIODevice::WriteOnly) && out.setPermissions(privateFile) && out.write(data) == data.size()
-            && out.commit();
+        return data.size() <= maxRegistrySize && OwnerOnlyFile::write(file.filePath(), data);
     }
 
     QJsonObject clients;

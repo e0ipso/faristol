@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QJSEngine>
 #include <QRegularExpression>
+#include <QSemaphore>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -929,6 +930,28 @@ void SearchIndex::close()
     stopDeferring();
     QMetaObject::invokeMethod(reader, &IndexReader::close);
     QMetaObject::invokeMethod(writer, &IndexWriter::close);
+}
+
+void SearchIndex::removeIndex(const QString &name)
+{
+    if (name.isEmpty() || folder.isEmpty() || name.contains(u'/') || name.contains(u'\\'))
+        return;
+    const auto file = QDir(folder).filePath(name + u".sqlite"_s);
+    if (file == writerFile) {
+        close();
+        writerFile.clear();
+    }
+    // Every close of the file is already queued on both threads. The writer deletes it once the
+    // reader has run its queue up to this point, and before any open that comes after this call.
+    auto readerDone = std::make_shared<QSemaphore>();
+    QMetaObject::invokeMethod(reader, [readerDone]() {
+        readerDone->release();
+    });
+    QMetaObject::invokeMethod(writer, [file, readerDone]() {
+        readerDone->acquire();
+        for (const auto &suffix : {u""_s, u"-wal"_s, u"-shm"_s, u"-journal"_s})
+            QFile::remove(file + suffix);
+    });
 }
 
 void SearchIndex::write(const QVariantList &entries)

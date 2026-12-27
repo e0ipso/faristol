@@ -45,6 +45,25 @@ target_link_libraries(faristol-api-create-tests PRIVATE Qt6::Test Qt6::HttpServe
 add_test(NAME faristol.headless-api-create COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
     --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-api-create-tests>")
 
+# The Joplin Server credential store and server URL check. The test points the session bus at an
+# address with no bus, so the keyring is unavailable and no real keyring is touched.
+qt_add_executable(faristol-credentials-tests credentialstoretest.cpp)
+target_link_libraries(faristol-credentials-tests PRIVATE Qt6::Test faristol-library)
+add_test(NAME faristol.headless-credentials COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-credentials-tests>")
+
+# The loopback fake Joplin Server (docs/research/joplin-server-sync.md, "Fake server scope").
+qt_add_library(faristol-joplin-server-fixture STATIC joplinserverfixture.cpp joplinserverfixture.h)
+target_include_directories(faristol-joplin-server-fixture PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(faristol-joplin-server-fixture PUBLIC Qt6::Core Qt6::Network Qt6::HttpServer faristol-library)
+
+# The Joplin Server library source against the fake server. Its credential stores keep their
+# keyring in memory.
+qt_add_executable(faristol-joplin-server-tests joplinserversourcetest.cpp)
+target_link_libraries(faristol-joplin-server-tests PRIVATE Qt6::Test faristol-desktop-library faristol-joplin-server-fixture)
+add_test(NAME faristol.headless-joplin-server COMMAND "${CMAKE_COMMAND}" -E env --unset=DISPLAY --unset=WAYLAND_DISPLAY
+    --unset=DBUS_SESSION_BUS_ADDRESS --unset=KDE_FULL_SESSION "$<TARGET_FILE:faristol-joplin-server-tests>")
+
 # The text size factor on the application fonts (issue #71).
 qt_add_executable(faristol-text-scale-tests textscaletest.cpp)
 target_link_libraries(faristol-text-scale-tests PRIVATE Qt6::Test Qt6::Widgets faristol-markdown)
@@ -71,7 +90,7 @@ faristol_add_sample_attachments(faristol-connected-tests)
 target_compile_definitions(faristol-connected-tests PRIVATE FARISTOL_ATTACHMENTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/attachments"
     FARISTOL_WORD_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/word" FARISTOL_VERSION_STRING="${FARISTOL_RESOLVED_VERSION}")
 target_link_libraries(faristol-connected-tests PRIVATE Qt6::QuickTest Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Sql
-    faristol-desktop-library faristol-markdownplugin)
+    faristol-desktop-library faristol-markdownplugin faristol-joplin-server-fixture)
 faristol_link_dbus(faristol-connected-tests)
 # On macOS, watchSyncCreations reads file events from FSEvents, part of CoreServices.
 if(APPLE)
@@ -108,19 +127,20 @@ add_test(NAME faristol.formcard COMMAND faristol-connected-tests -input "${CMAKE
 add_test(NAME faristol.startup COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_startup.qml")
 add_test(NAME faristol.background COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_background.qml")
 add_test(NAME faristol.note-actions COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_note_actions.qml")
+add_test(NAME faristol.joplin-server COMMAND faristol-connected-tests -input "${CMAKE_CURRENT_SOURCE_DIR}/tst_joplin_server.qml")
 # The style that the app sets when none is given (main.cpp).
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(faristol_test_style org.kde.desktop)
 else()
     set(faristol_test_style Fusion)
 endif()
-set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.rename-notebook faristol.announcements faristol.read-only faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup faristol.background faristol.note-actions PROPERTIES
+set_tests_properties(faristol.connected-reader faristol.loopback-api faristol.notebook-navigation faristol.search faristol.connection-actions faristol.connection-preferences faristol.window-state faristol.sync-target faristol.fixture-attachments faristol.sync-folder faristol.trash faristol.move faristol.rename-notebook faristol.announcements faristol.read-only faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.formcard faristol.startup faristol.background faristol.note-actions faristol.joplin-server PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${faristol_test_style}")
 # These suites open Main.qml. A binding loop there may show while a test file loads, before
 # QtTest can catch it, so ctest fails them on the warning (JOPL-0182, JOPL-0186).
 set_tests_properties(faristol.connected-reader faristol.notebook-navigation faristol.search faristol.connection-actions
     faristol.connection-preferences faristol.window-state faristol.sync-folder faristol.trash faristol.move faristol.rename-notebook faristol.announcements faristol.read-only
-    faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup faristol.background faristol.note-actions PROPERTIES
+    faristol.configure faristol.about faristol.cover-override faristol.first-run faristol.scratchpad faristol.import faristol.startup faristol.background faristol.note-actions faristol.joplin-server PROPERTIES
     FAIL_REGULAR_EXPRESSION "Binding loop detected")
 
 qt_add_executable(faristol-scratchpad-storage-tests scratchpadstoragetest.cpp)

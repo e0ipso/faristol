@@ -1,5 +1,7 @@
 #pragma once
 #include "FixtureSource.h"
+#include "JoplinServerCredentials.h"
+#include "JoplinServerSource.h"
 #include "LibraryOperations.h"
 #include "LibraryRows.h"
 #include "ScratchpadSource.h"
@@ -22,10 +24,21 @@ class Api;
 class Library : public LibraryOperations
 {
     Q_OBJECT
-    // "none", "folder", "service" or "fixture".
-    Q_PROPERTY(QString source READ source NOTIFY sourceChanged)
+    // The kind of the active source, or None while no source is active. A sync folder that is
+    // still opening is not active yet. QML compares it with LibrarySource.Folder and so on.
+    Q_PROPERTY(LibrarySource::Kind sourceKind READ sourceKind NOTIFY sourceChanged)
+    // What Faristol may offer for the shown library, as its source declares it (see
+    // LibrarySource::Capabilities). The shown library is the active source or, like for
+    // syncFolderReadOnly, the sync folder while it opens. All are false with no library.
+    Q_PROPERTY(bool canSaveNotes READ canSaveNotes NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool canCreateNotebooks READ canCreateNotebooks NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool canTrashNotebooks READ canTrashNotebooks NOTIFY capabilitiesChanged)
+    Q_PROPERTY(bool canOpenInJoplin READ canOpenInJoplin NOTIFY capabilitiesChanged)
     // The open sync folder uses end-to-end encryption, so Faristol must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
+    // The open Joplin Server library shows its offline cache because the server cannot be reached
+    // (see JoplinServerSource::offline). It stays true until a request to the server succeeds.
+    Q_PROPERTY(bool serverOffline READ serverOffline NOTIFY serverOfflineChanged)
     // Faristol can move items of the open library to the trash: a writable sync folder or the
     // service. False for the fixture, Scratchpad, a read-only sync folder and no library.
     Q_PROPERTY(bool canTrash READ canTrash NOTIFY canTrashChanged)
@@ -61,8 +74,13 @@ public:
     // disposable directory that also isolates imported covers.
     explicit Library(Api *service, QObject *parent = nullptr, const QString &indexDirectory = QString());
 
-    QString source() const;
+    LibrarySource::Kind sourceKind() const;
+    bool canSaveNotes() const;
+    bool canCreateNotebooks() const;
+    bool canTrashNotebooks() const;
+    bool canOpenInJoplin() const;
     bool syncFolderReadOnly() const;
+    bool serverOffline() const;
     bool canTrash() const;
     LibraryRows *noteRows();
     LibraryRows *notebookRows();
@@ -98,6 +116,25 @@ public:
     // Makes the empty folder a new Joplin sync target, then opens it like openSyncFolder. Returns
     // why Faristol cannot create or open it, or an empty string.
     Q_INVOKABLE QString createSyncFolder(const QString &path);
+    // Opens the Joplin Server account `email` on `serverUrl` (see JoplinServerSource::open). With a
+    // password, it signs in and stores the session and password; without one, it uses the stored
+    // session. Returns why Faristol refuses the address or the email, and the open library stays.
+    // Otherwise it closes the open library; the rows or serverConnectionFailed follow.
+    Q_INVOKABLE QString connectServer(const QString &serverUrl, const QString &email, const QString &password = QString());
+    // Applies the changes that the open Joplin Server account has had since its last read.
+    Q_INVOKABLE void refreshServer();
+    // Signs in again to the account that connectServer last opened and keeps its rows, so the open
+    // note and a draft stay (see JoplinServerSource::signInAgain). serverSignedIn or
+    // serverConnectionFailed follows. Returns false, and does nothing, for another account, when no
+    // library of the account shows, or with no password: then use connectServer.
+    Q_INVOKABLE bool reauthenticateServer(const QString &serverUrl, const QString &email, const QString &password);
+    // Removes the stored session and password of the account, closes its library if connectServer
+    // last opened it, and deletes its offline cache and search index. An invalid address changes
+    // nothing. When the store cannot remove the sign-in, serverSignOutFailed follows.
+    Q_INVOKABLE void signOutServer(const QString &serverUrl, const QString &email);
+    // Replaces the store of Joplin Server sign-ins. Without a call, the first connectServer makes
+    // the default store (the OS keyring and the app data folder).
+    void setServerCredentials(std::unique_ptr<JoplinServerCredentials> store);
 
     Q_INVOKABLE void saveNote(const QString &folder, const QVariantMap &original, const QVariantMap &edits, int requestId = 0) override;
     Q_INVOKABLE QString createChildNotebook(const QString &parentId, const QString &title, const QString &retryId);
@@ -119,8 +156,9 @@ public:
     // result has `notebooks` (the notebooks inside it), `notes`, and `blockedReason`: why Faristol
     // cannot move it, or empty.
     Q_INVOKABLE QString inspectTrash(bool notebook, const QString &id);
-    // Why no notebook of the open library can move to the trash, or empty. The Web Clipper service
-    // cannot list every note of a notebook, so the pipeline refuses notebook trash there.
+    // Why no notebook of the open library can move to the trash, or empty. A source that cannot
+    // list every note of a notebook, such as the Web Clipper service, declares no notebook trash
+    // (canTrashNotebooks), and the pipeline refuses notebook trash there.
     Q_INVOKABLE QString notebookTrashRefusal() const;
     // The text that tells the person why a trash or restore ended with `status`; empty for Confirmed.
     static QString trashReason(LibrarySource::WriteStatus status);
@@ -221,6 +259,15 @@ public:
 
 Q_SIGNALS:
     void syncFolderChanged();
+    // See JoplinServerSource::connectionFailed. `passwordRequired` asks the person for the password.
+    void serverConnectionFailed(LibrarySource::WriteStatus status, QString reason, bool passwordRequired);
+    // The server accepted the sign-in (see JoplinServerSource::signedIn). Rows from the offline
+    // cache can come before it, or without it.
+    void serverSignedIn();
+    // signOutServer closed the account, but the credential store may still keep its sign-in.
+    void serverSignOutFailed(QString reason);
+    void serverOfflineChanged();
+    void capabilitiesChanged();
     void canTrashChanged();
     void trashRevisionRead(QString requestId, QString revision);
     void trashFinished(QString requestId, QVariantMap result);
@@ -257,6 +304,13 @@ private:
     ShelfRows previewLineRows{&previewShelf, &previewContents, this};
     FixtureSource fixture;
     SyncFolderSource folder;
+    // QtKeychain runs one job at a time in the process, so every server sign-in uses this one
+    // store. It outlives `server`, which only points to it.
+    std::unique_ptr<JoplinServerCredentials> serverStore;
+    JoplinServerSource server;
+    // The normalized server URL and the email that connectServer last opened, or empty.
+    QString serverAccountUrl;
+    QString serverAccountEmail;
     const QString scratchDirectory;
     const QString coverDirectory;
     std::unique_ptr<ScratchpadSource> scratchSource;
@@ -325,6 +379,9 @@ private:
 
     void connectPresentation();
     void attach(LibrarySource *source, RemoteSearch *remote = nullptr);
+    // The source of the shown library: the active source, or the sync folder while it opens.
+    const LibrarySource *shownSource() const;
+    LibrarySource::Capabilities capabilities() const;
     void setSyncFolder(const QString &path, bool encrypted);
     // Names the resource `id` of `source` with the library it belongs to, so two libraries that
     // use the same ID never share an entry.

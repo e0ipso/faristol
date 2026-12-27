@@ -65,7 +65,7 @@ bool hasAttachmentParagraph(const QString &body, const QString &id)
 bool pending(Status status)
 {
     return status == Status::WriteUnconfirmed || status == Status::RecoveryRequired || status == Status::BackendUnavailable || status == Status::LibraryChanged
-        || status == Status::PermissionDenied;
+        || status == Status::PermissionDenied || status == Status::BackendSignInRequired;
 }
 }
 

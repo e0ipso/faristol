@@ -13,6 +13,7 @@ libs/qt6/qtdeclarative
 libs/qt6/qtsvg
 libs/qt6/qthttpserver
 libs/qt6/qtmultimedia
+qt-libs/qtkeychain
 kde/frameworks/tier1/kirigami
 kde/frameworks/tier1/syntax-highlighting
 kde/unreleased/kirigami-addons
