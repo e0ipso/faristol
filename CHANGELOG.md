@@ -1,3 +1,9 @@
+## [0.28.0](https://github.com/e0ipso/faristol/compare/v0.27.0...v0.28.0) (2026-12-27)
+
+### Features
+
+* add self-hosted Joplin Server as a library source ([#96](https://github.com/e0ipso/faristol/issues/96)) ([5985c5f](https://github.com/e0ipso/faristol/commit/5985c5f9e1a5783fbe39b2b8dc9b79b25134a3ad))
+
 ## [0.27.0](https://github.com/e0ipso/faristol/compare/v0.26.0...v0.27.0) (2026-12-16)
 
 ### Features
