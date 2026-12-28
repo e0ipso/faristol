@@ -230,13 +230,6 @@ void JoplinServerSource::checkTarget(WriteNext next)
         });
 }
 
-void JoplinServerSource::checkParent(const QString &id, bool notebookWrite, WriteNext next)
-{
-    checkParentShare(id, notebookWrite, [next = std::move(next)](std::optional<WriteResult> refused, const QString &) {
-        next(std::move(refused));
-    });
-}
-
 void JoplinServerSource::checkParentShare(const QString &id, bool notebookWrite, ShareNext next)
 {
     const WriteResult refused{WriteStatus::InvalidParent, {}, tr("The destination notebook could not be verified on the Joplin Server.")};

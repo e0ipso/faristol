@@ -249,13 +249,11 @@ private:
     void confirmItem(const std::shared_ptr<ItemWrite> &write, const JoplinItemCodec::Item &planned);
     WriteResult acceptItem(const QString &id, const JoplinItemCodec::Item &item, const QByteArray &content);
     void checkTarget(WriteNext next);
-    // InvalidParent unless the notebook exists and takes new items. `notebookWrite` also refuses a
-    // shared or locked notebook.
-    void checkParent(const QString &id, bool notebookWrite, WriteNext next);
     // Goes on with a write as WriteNext does. `shareId` is the checked notebook's share_id, which a
     // new item in it takes, or empty when the check refuses.
     using ShareNext = std::function<void(std::optional<WriteResult> refused, const QString &shareId)>;
-    // checkParent, which also gives the notebook's share_id.
+    // InvalidParent unless the notebook exists and takes new items. `notebookWrite` also refuses a
+    // notebook with is_shared or is_locked set. Gives the notebook's share_id.
     void checkParentShare(const QString &id, bool notebookWrite, ShareNext next);
     // A non-empty `shareId` goes in the share_id query. Only a resource blob sends it: the server
     // reads the share of an <id>.md item from its content, and a blob has no properties.
