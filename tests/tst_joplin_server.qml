@@ -338,6 +338,35 @@ TestCase {
 
     // Another client changes the note while it is in the draft: Save offers Reload and keeps the
     // draft, and the server keeps the other client's version.
+    // The Joplin Server decides whether a share member may write, so a shared note shows no shared
+    // notice, opens a draft, and its save keeps the share.
+    function test_sharedNoteIsEditable() {
+        const id = joplinServer.noteIds[0]
+        const names = [joplinServer.notebookId + ".md", id + ".md"]
+        const before = names.map(name => joplinServer.content(name))
+        try {
+            for (const name of names)
+                joplinServer.editRemotely(name, joplinServer.content(name).replace("\nshare_id: \n", "\nshare_id: share-a\n"))
+            openWindow()
+            signIn()
+            openNote(id)
+            compare(win.current.share_id, "share-a")
+            compare(win.current.read_only_reason ?? "", "")
+            verify(win.canEdit)
+            compare(win.readOnlyText, "")
+            verify(!control("readOnlyNotice").visible)
+            editBody("Edited in a share")
+            saveDraftWithShortcut()
+            tryVerify(() => !win.editing && !win.pending, 10000, win.problem)
+            compare(win.problem, "")
+            const saved = joplinServer.content(id + ".md")
+            verify(saved.includes("Edited in a share"))
+            verify(saved.includes("\nshare_id: share-a\n"), saved)
+        } finally {
+            names.forEach((name, index) => joplinServer.editRemotely(name, before[index]))
+        }
+    }
+
     function test_remoteEditThenSaveOffersReloadAndKeepsTheDraft() {
         openWindow()
         signIn()

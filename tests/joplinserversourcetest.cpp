@@ -9,6 +9,7 @@
 #include "joplinserverfixture.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -171,6 +172,36 @@ QString notePath(const QString &id)
     return u"/v1/notes/"_s + id;
 }
 
+// The field `name` of the item `id` as the fake server stores it, or "no item".
+QString storedField(const JoplinServerFixture &server, const QString &id, const QString &name)
+{
+    const auto item = JoplinItemCodec::parseItem(server.content(itemName(id)).toUtf8(), id);
+    return item ? item->fields.value(name).toString() : u"no item"_s;
+}
+
+// Puts the stored items `ids` in the share `shareId`, as the server does when a person shares
+// their notebook.
+void shareRemotely(JoplinServerFixture &server, const QStringList &ids, const QString &shareId)
+{
+    for (const auto &id : ids)
+        server.editRemotely(itemName(id), server.content(itemName(id)).replace(u"\nshare_id: \n"_s, u"\nshare_id: "_s + shareId + u'\n'));
+}
+
+// Shares the fixture's notebook and its notes as "share-a", and adds the notebooks `sharedChild`
+// and `sharedSibling` inside it (also "share-a") and the unshared top-level notebook `unshared`.
+const auto sharedChild = u"c1000000000000000000000000000001"_s;
+const auto sharedSibling = u"c1000000000000000000000000000002"_s;
+const auto unshared = u"c1000000000000000000000000000003"_s;
+void seedShares(JoplinServerFixture &server)
+{
+    const auto notebook = JoplinServerFixture::notebookId();
+    shareRemotely(server, QStringList{notebook} + JoplinServerFixture::noteIds(), u"share-a"_s);
+    const auto time = QDateTime::currentMSecsSinceEpoch();
+    server.editRemotely(itemName(sharedChild), QString::fromUtf8(JoplinItemCodec::newFolderContent(sharedChild, notebook, u"Shared child"_s, time, u"share-a"_s)));
+    server.editRemotely(itemName(sharedSibling), QString::fromUtf8(JoplinItemCodec::newFolderContent(sharedSibling, notebook, u"Shared sibling"_s, time, u"share-a"_s)));
+    server.editRemotely(itemName(unshared), QString::fromUtf8(JoplinItemCodec::newFolderContent(unshared, {}, u"Unshared"_s, time, {})));
+}
+
 Status connectionStatus(const QSignalSpy &spy)
 {
     return spy.isEmpty() ? Status::Confirmed : spy.last().at(0).value<Status>();
@@ -263,6 +294,21 @@ std::optional<Status> save(LibrarySource &source, const QVariantMap &original, c
             done);
     });
     return result ? std::optional(result->status) : std::nullopt;
+}
+
+// Moves the note `id` to `notebook` from the desktop and returns the noteMoveFinished entry, or an
+// empty map.
+QVariantMap moveNote(Library &library, const QString &id, const QString &notebook)
+{
+    QSignalSpy finished(&library, &Library::noteMoveFinished);
+    const auto requestId = library.moveNote(id, notebook, {});
+    if (!QTest::qWaitFor(
+            [&finished]() {
+                return !finished.isEmpty();
+            },
+            timeout))
+        return {};
+    return finished.first().at(0).toString() == requestId ? finished.first().at(1).toMap() : QVariantMap();
 }
 
 // Writes the planned item `plan` and returns the status of the answer.
@@ -574,13 +620,11 @@ private Q_SLOTS:
         QVERIFY(server.start());
         const auto notebook = JoplinServerFixture::notebookId();
         const auto sharedNote = JoplinServerFixture::noteIds().at(0);
-        for (const auto &id : {notebook, sharedNote})
-            server.editRemotely(itemName(id), server.content(itemName(id)).replace(u"\nshare_id: \n"_s, u"\nshare_id: share-a\n"_s));
+        shareRemotely(server, {notebook, sharedNote}, u"share-a"_s);
         Client client;
         QVERIFY(client.list(server.url().toString()));
         const auto shareOf = [&server](const QString &id) {
-            const auto item = JoplinItemCodec::parseItem(server.content(itemName(id)).toUtf8(), id);
-            return item ? item->fields.value(u"share_id"_s).toString() : u"no item"_s;
+            return storedField(server, id, u"share_id"_s);
         };
         using Kind = LibrarySource::CreateKind;
 
@@ -642,6 +686,99 @@ private Q_SLOTS:
         const auto plain = created.at(1).at(1).toMap().value(u"id"_s).toString();
         QCOMPARE(shareOf(plain), QString());
         QCOMPARE(server.uploadQuery(u".resource/"_s + plain), QString());
+    }
+
+    // In a Joplin Server library, the server decides whether a share member may write, so a shared
+    // note opens editable and its save keeps the share. A move out of the share is refused before
+    // any upload, and a move inside the share lands.
+    void editsAndMovesASharedNote()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        seedShares(server);
+        QTemporaryDir directory;
+        ServerLibrary library(directory);
+        QVERIFY(library.load(server.url().toString()));
+        const auto id = JoplinServerFixture::noteIds().at(0);
+
+        const auto note = loadedNote(library, id);
+        QCOMPARE(note.value(u"share_id"_s).toString(), u"share-a"_s);
+        QVERIFY(note.value(u"editable"_s).toBool());
+        QCOMPARE(note.value(u"read_only_reason"_s).toString(), QString());
+        QVERIFY(library.editable(note));
+        QSignalSpy saved(&library, &LibraryOperations::desktopSaveFinished);
+        library.saveNote(JoplinServerFixture::notebookId(), note, {{u"body"_s, u"Shared edit"_s}}, 7);
+        QTRY_COMPARE_WITH_TIMEOUT(saved.count(), 1, timeout);
+        QCOMPARE(saved.first().at(2).toString(), QString());
+        QCOMPARE(storedField(server, id, u"body"_s), u"Shared edit"_s);
+        QCOMPARE(storedField(server, id, u"share_id"_s), u"share-a"_s);
+        const auto reread = loadedNote(library, id);
+        QCOMPARE(reread.value(u"body"_s).toString(), u"Shared edit"_s);
+        QCOMPARE(reread.value(u"share_id"_s).toString(), u"share-a"_s);
+
+        const auto stored = server.content(itemName(id));
+        const auto refused = moveNote(library, id, unshared);
+        QCOMPARE(refused.value(u"status"_s).toString(), u"ReadOnly"_s);
+        QCOMPARE(refused.value(u"reason"_s).toString(), LibrarySource::crossShareReason());
+        QCOMPARE(server.content(itemName(id)), stored);
+
+        const auto moved = moveNote(library, id, sharedChild);
+        QVERIFY2(moved.value(u"ok"_s).toBool(), qPrintable(moved.value(u"reason"_s).toString()));
+        QCOMPARE(storedField(server, id, u"parent_id"_s), sharedChild);
+        QCOMPARE(storedField(server, id, u"share_id"_s), u"share-a"_s);
+    }
+
+    // The API refuses a note or notebook move out of its share before any upload, and the source
+    // refuses one that reaches it. Moves inside the share land.
+    void apiMovesStayInsideOneShare()
+    {
+        ServerApi api;
+        seedShares(api.joplin);
+        const auto started = api.start();
+        QVERIFY2(started.isEmpty(), qPrintable(started));
+        // The fixture client sees only the shared notebook, so this one gets the whole library.
+        QString error;
+        const auto whole = api.server.clientCredentials().createClient(u"Whole library"_s, {api.source.mutationIdentity(), {}, true, true}, error);
+        QVERIFY2(!whole.isEmpty(), qPrintable(error));
+        FixtureHttpsClient rest(api.listener.connectionSettings());
+        rest.timeout = timeout;
+        QCOMPARE(FaristolTest::signIn(rest, whole), 200);
+        const auto move = [&rest](const QString &path, const QString &key, const QJsonObject &body) {
+            return rest.send("PATCH", path, {}, QJsonDocument(body).toJson(QJsonDocument::Compact), key.toLatin1(), rest.send("GET", path).etag);
+        };
+        const auto ids = JoplinServerFixture::noteIds();
+
+        const auto note = notePath(ids.at(1));
+        auto stored = api.joplin.content(itemName(ids.at(1)));
+        QCOMPARE(errorCode(move(note, u"note-out"_s, {{u"notebookId"_s, unshared}})), u"403 content_restricted"_s);
+        QCOMPARE(api.joplin.content(itemName(ids.at(1))), stored);
+        QCOMPARE(move(note, u"note-in"_s, {{u"notebookId"_s, sharedChild}}).status, 200);
+        QCOMPARE(storedField(api.joplin, ids.at(1), u"parent_id"_s), sharedChild);
+        QCOMPARE(storedField(api.joplin, ids.at(1), u"share_id"_s), u"share-a"_s);
+
+        const auto notebook = u"/v1/notebooks/"_s + sharedSibling;
+        stored = api.joplin.content(itemName(sharedSibling));
+        QCOMPARE(errorCode(move(notebook, u"notebook-out"_s, {{u"parentId"_s, unshared}})), u"403 content_restricted"_s);
+        QCOMPARE(api.joplin.content(itemName(sharedSibling)), stored);
+        QCOMPARE(move(notebook, u"notebook-in"_s, {{u"parentId"_s, sharedChild}}).status, 200);
+        QCOMPARE(storedField(api.joplin, sharedSibling, u"parent_id"_s), sharedChild);
+
+        // The source checks the destination's share on the server too, as when the library rows
+        // are behind it.
+        const auto original = loadedNote(api.source, ids.at(2));
+        stored = api.joplin.content(itemName(ids.at(2)));
+        const auto refused = awaitValue<LibrarySource::WriteResult>([&](const auto &done) {
+            api.source.writeNote(
+                {{}, ids.at(2), original, {{u"parent_id"_s, unshared}}, LibrarySource::noteETag(original), true},
+                [] {
+                    return true;
+                },
+                done);
+        });
+        QVERIFY(refused);
+        QCOMPARE(refused->status, Status::ReadOnly);
+        QCOMPARE(refused->reason, LibrarySource::crossShareReason());
+        QCOMPARE(api.joplin.content(itemName(ids.at(2))), stored);
     }
 
     // A session that ends renews with the password in the keyring. Without a keyring, the file
