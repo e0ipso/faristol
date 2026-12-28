@@ -192,7 +192,8 @@ public:
     // same ID. Only an image's bytes are read into memory (see readsIntoMemory).
     virtual void loadResource(QString id) = 0;
     // Create resource: stores `data` as a new Joplin resource. `file` names the file for Joplin:
-    // {title, mime, extension}. Emits resourceCreated or resourceCreateFailed with the same request
+    // {title, mime, extension}, and `notebook` is the notebook of the note that will link it, so a
+    // source can put the resource in that notebook's share. Emits resourceCreated or resourceCreateFailed with the same request
     // ID, never before control returns to the event loop.
     virtual void createResource(QByteArray data, QVariantMap file, int requestId) = 0;
     // Delete unlinked resource: deletes the resource `id` that createResource stored, unless a
@@ -206,6 +207,13 @@ public:
     // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that
     // Faristol cannot show, then "trash", "shared" and "html".
     static QString readOnlyReason(bool locked, qint64 markup, bool trashed, bool shared);
+    // Whether moving `item` into the notebook `destinationId` (empty for the root) changes its
+    // share. `destination` is that notebook's row, or empty for the root. The root, an empty and a
+    // missing share_id are all no share. An item that stays in its parent does not move. Faristol
+    // refuses such a move instead of rewriting the share_id of the item and its descendants.
+    static bool movesAcrossShares(const QVariantMap &item, const QString &destinationId, const QVariantMap &destination);
+    // The refusal text for such a move.
+    static QString crossShareReason();
 
 Q_SIGNALS:
     // The whole library: every notebook and note row.

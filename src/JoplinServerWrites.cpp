@@ -70,8 +70,9 @@ QString newItemId()
     return QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
 }
 
-// The resource item of a planned attachment, as SyncFolderSource::storePlannedResource checks it.
-bool matchesPlannedResource(const std::optional<Item> &item, const LibrarySource::PlannedCreate &plan)
+// The resource item of a planned attachment, as SyncFolderSource::storePlannedResource checks it,
+// with the share_id of the note that links it.
+bool matchesPlannedResource(const std::optional<Item> &item, const LibrarySource::PlannedCreate &plan, const QString &shareId)
 {
     if (!item || item->type != resourceType)
         return false;
@@ -79,7 +80,7 @@ bool matchesPlannedResource(const std::optional<Item> &item, const LibrarySource
     return fields.value(u"title"_s).toString() == plan.title && fields.value(u"mime"_s).toString() == plan.mime
         && fields.value(u"file_extension"_s).toString() == plan.extension && fields.value(u"size"_s).toLongLong() == plan.dataSize()
         && !flag(fields, u"encryption_applied"_s) && !flag(fields, u"encryption_blob_encrypted"_s) && !flag(fields, u"is_locked"_s)
-        && fields.value(u"share_id"_s).toString().isEmpty();
+        && fields.value(u"share_id"_s).toString() == shareId;
 }
 }
 
@@ -231,18 +232,28 @@ void JoplinServerSource::checkTarget(WriteNext next)
 
 void JoplinServerSource::checkParent(const QString &id, bool notebookWrite, WriteNext next)
 {
+    checkParentShare(id, notebookWrite, [next = std::move(next)](std::optional<WriteResult> refused, const QString &) {
+        next(std::move(refused));
+    });
+}
+
+void JoplinServerSource::checkParentShare(const QString &id, bool notebookWrite, ShareNext next)
+{
     const WriteResult refused{WriteStatus::InvalidParent, {}, tr("The destination notebook could not be verified on the Joplin Server.")};
     if (!itemId().match(id).hasMatch()) {
-        next(refused);
+        next(refused, {});
         return;
     }
     fetchItem(
         id,
         [next, notebookWrite, sharesEnforced = capabilities().sourceEnforcesShares, refused](std::optional<Item> item, bool, const QByteArray &) {
-            next(writableNotebook(item, notebookWrite, sharesEnforced) ? std::nullopt : std::optional(refused));
+            if (writableNotebook(item, notebookWrite, sharesEnforced))
+                next(std::nullopt, item->fields.value(u"share_id"_s).toString());
+            else
+                next(refused, {});
         },
         [this, next](const Problem &problem) {
-            next(readFailure(problem));
+            next(readFailure(problem), {});
         });
 }
 
@@ -304,6 +315,7 @@ void JoplinServerSource::uploadItem(const std::shared_ptr<ItemWrite> &write, con
     upload(
         write->id + u".md"_s,
         content,
+        {},
         [this, write, item = *planned]() {
             confirmItem(write, item);
         },
@@ -348,21 +360,22 @@ LibrarySource::WriteResult JoplinServerSource::acceptItem(const QString &id, con
     return {WriteStatus::Confirmed, item.fields, {}};
 }
 
-void JoplinServerSource::upload(const QString &name, const QByteArray &content, std::function<void()> stored, ProblemDone failed)
+void JoplinServerSource::upload(const QString &name, const QByteArray &content, const QString &shareId, std::function<void()> stored, ProblemDone failed)
 {
     call(
-        {.method = "PUT", .path = contentPath(name), .body = content, .contentType = "application/octet-stream"},
+        {.method = "PUT", .path = contentPath(name), .shareId = shareId, .body = content, .contentType = "application/octet-stream"},
         [stored = std::move(stored)](const Reply &) {
             stored();
         },
         std::move(failed));
 }
 
-void JoplinServerSource::uploadBlob(const QString &name, const QByteArray &data, const QString &unconfirmed, WriteNext next)
+void JoplinServerSource::uploadBlob(const QString &name, const QByteArray &data, const QString &shareId, const QString &unconfirmed, WriteNext next)
 {
     upload(
         name,
         data,
+        shareId,
         [this, name, data, unconfirmed, next]() {
             call(
                 {.path = contentPath(name), .maxBytes = data.size()},
@@ -516,12 +529,17 @@ void JoplinServerSource::updateNote(const NoteWrite &write, StillCurrent current
         tr("Faristol could not confirm the save on the Joplin Server. Your draft stays available. Check the note in Joplin before you save again.");
     // Only the API moves a note in a write (see writeNote).
     const auto destination = write.edits.value(u"parent_id"_s).toString();
+    // The destination notebook's fields that the move check reads.
+    const auto parent = std::make_shared<QVariantMap>();
     if (!destination.isEmpty()) {
-        item->before = [this, destination](WriteNext next) {
-            checkParent(destination, false, std::move(next));
+        item->before = [this, destination, parent](WriteNext next) {
+            checkParentShare(destination, false, [parent, next = std::move(next)](std::optional<WriteResult> refused, const QString &shareId) {
+                parent->insert(u"share_id"_s, shareId);
+                next(std::move(refused));
+            });
         };
     }
-    item->plan = [this, write, destination](const std::optional<Item> &stored, bool, const QByteArray &content) {
+    item->plan = [this, write, destination, parent](const std::optional<Item> &stored, bool, const QByteArray &content) {
         const auto unverified = tr("The draft’s original note could not be verified in its notebook.");
         if (!stored || stored->type != noteType)
             return ItemWrite::refuse(WriteStatus::ItemNotFound, unverified);
@@ -550,6 +568,8 @@ void JoplinServerSource::updateNote(const NoteWrite &write, StillCurrent current
             return ItemWrite::refuse(WriteStatus::InvalidRequest, unverified);
         if (!reader.value(u"editable"_s).toBool())
             return ItemWrite::refuse(WriteStatus::ReadOnly, tr("Faristol cannot save this note. Edit it in Joplin."));
+        if (!destination.isEmpty() && movesAcrossShares(fields, destination, *parent))
+            return ItemWrite::refuse(WriteStatus::ReadOnly, crossShareReason());
         // The server's item keeps every property that the write does not change.
         const auto title = write.edits.value(u"title"_s, fields.value(u"title"_s)).toString();
         const auto body = write.edits.value(u"body"_s, fields.value(u"body"_s)).toString();
@@ -572,13 +592,18 @@ void JoplinServerSource::createNote(const QString &folder, const QString &title,
         done(std::move(result));
     });
     item->unconfirmed = tr("Faristol could not confirm the new note on the Joplin Server. Your draft stays available. Save again to check it.");
-    item->before = [this, folder](WriteNext next) {
-        checkParent(folder, false, std::move(next));
+    // The note takes its notebook's share_id.
+    const auto shareId = std::make_shared<QString>();
+    item->before = [this, folder, shareId](WriteNext next) {
+        checkParentShare(folder, false, [shareId, next = std::move(next)](std::optional<WriteResult> refused, const QString &share) {
+            *shareId = share;
+            next(std::move(refused));
+        });
     };
-    item->plan = [this, id, folder, title, body, retrying](const std::optional<Item> &stored, bool found, const QByteArray &) {
+    item->plan = [this, id, folder, title, body, retrying, shareId](const std::optional<Item> &stored, bool found, const QByteArray &) {
         if (!found) {
             unconfirmedCreate = id;
-            return ItemWrite::upload(newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch()));
+            return ItemWrite::upload(newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch(), *shareId));
         }
         if (!retrying)
             return ItemWrite::refuse(WriteStatus::WriteUnconfirmed,
@@ -626,21 +651,26 @@ void JoplinServerSource::writePlannedCreate(PlannedCreate plan, bool confirmOnly
     item->pending = startWrite(std::move(done));
     item->unconfirmed = notebook ? tr("Faristol could not confirm notebook creation on the Joplin Server. Check the notebook in Joplin before you try again.")
                                  : tr("Faristol could not confirm the new note on the Joplin Server. Check the note in Joplin before you try again.");
+    // The item takes its notebook's share_id. A notebook at the top level has none.
+    const auto shareId = std::make_shared<QString>();
     if (!notebook || !plan.parent.isEmpty()) {
-        item->before = [this, parent = plan.parent, notebook](WriteNext next) {
-            checkParent(parent, notebook, std::move(next));
+        item->before = [this, parent = plan.parent, notebook, shareId](WriteNext next) {
+            checkParentShare(parent, notebook, [shareId, next = std::move(next)](std::optional<WriteResult> refused, const QString &share) {
+                *shareId = share;
+                next(std::move(refused));
+            });
         };
     }
-    item->plan = [this, plan, notebook](const std::optional<Item> &stored, bool found, const QByteArray &) {
+    item->plan = [this, plan, notebook, shareId](const std::optional<Item> &stored, bool found, const QByteArray &) {
         const auto time = QDateTime::currentMSecsSinceEpoch();
         if (!found)
-            return ItemWrite::upload(notebook ? newFolderContent(plan.id, plan.parent, plan.title, time)
-                                              : newNoteContent(plan.id, plan.parent, plan.title, plan.body, time));
+            return ItemWrite::upload(notebook ? newFolderContent(plan.id, plan.parent, plan.title, time, *shareId)
+                                              : newNoteContent(plan.id, plan.parent, plan.title, plan.body, time, *shareId));
         // An earlier try of the same plan stored the item.
         const auto &fields = stored ? stored->fields : QVariantMap();
         const bool matches = stored && stored->type == (notebook ? folderType : noteType) && fields.value(u"parent_id"_s).toString() == plan.parent
             && fields.value(u"title"_s).toString() == plan.title && !flag(fields, u"deleted_time"_s) && !flag(fields, u"encryption_applied"_s)
-            && fields.value(u"share_id"_s).toString().isEmpty()
+            && fields.value(u"share_id"_s).toString() == *shareId
             && (notebook ? !flag(fields, u"is_shared"_s) && !flag(fields, u"is_locked"_s)
                          : forReader(fields).value(u"editable"_s).toBool() && fields.value(u"body"_s).toString() == plan.body);
         if (matches)
@@ -663,29 +693,42 @@ void JoplinServerSource::createPlannedResource(const PlannedCreate &plan, bool c
         done(std::move(result));
     });
     item->unconfirmed = tr("The Joplin Server did not confirm the planned attachment.");
+    // The resource takes the share_id of `plan.parent`: the note that links it, or for an attachment
+    // from the editor, the note's notebook.
+    const auto shareId = std::make_shared<QString>();
     // The file goes first, as createResource sends it, so no client reads an item whose file is
     // missing. The item as the server has it decides whether a missing file may still go.
-    item->before = [this, plan, confirmOnly, mismatch, current = item->current, pending = item->pending](WriteNext next) {
-        fetchItem(
-            plan.id,
-            [this, plan, confirmOnly, mismatch, current, pending, next](std::optional<Item> stored, bool found, const QByteArray &) {
-                if (found && !matchesPlannedResource(stored, plan))
-                    next(WriteResult{WriteStatus::RecoveryRequired, {}, mismatch});
-                else if (!current())
-                    next(WriteResult{WriteStatus::LibraryChanged, {}, tr("The library changed before Faristol could write to the Joplin Server.")});
-                else
-                    storePlannedBlob(plan, confirmOnly, found, pending, next);
-            },
-            [this, next](const Problem &problem) {
-                next(readFailure(problem));
-            });
+    item->before = [this, plan, confirmOnly, mismatch, shareId, current = item->current, pending = item->pending](WriteNext next) {
+        const auto checkStored = [this, plan, confirmOnly, mismatch, shareId, current, pending, next]() {
+            fetchItem(
+                plan.id,
+                [this, plan, confirmOnly, mismatch, shareId, current, pending, next](std::optional<Item> stored, bool found, const QByteArray &) {
+                    if (found && !matchesPlannedResource(stored, plan, *shareId))
+                        next(WriteResult{WriteStatus::RecoveryRequired, {}, mismatch});
+                    else if (!current())
+                        next(WriteResult{WriteStatus::LibraryChanged, {}, tr("The library changed before Faristol could write to the Joplin Server.")});
+                    else
+                        storePlannedBlob(plan, *shareId, confirmOnly, found, pending, next);
+                },
+                [this, next](const Problem &problem) {
+                    next(readFailure(problem));
+                });
+        };
+        readContainerShare(plan.parent, [shareId, next, checkStored](std::optional<WriteResult> refused, const QString &share) {
+            *shareId = share;
+            if (refused)
+                next(std::move(refused));
+            else
+                checkStored();
+        });
     };
-    item->plan = [plan, confirmOnly, mismatch](const std::optional<Item> &stored, bool found, const QByteArray &) {
+    item->plan = [plan, confirmOnly, mismatch, shareId](const std::optional<Item> &stored, bool found, const QByteArray &) {
         if (found)
-            return matchesPlannedResource(stored, plan) ? ItemWrite::keepStored() : ItemWrite::refuse(WriteStatus::RecoveryRequired, mismatch);
+            return matchesPlannedResource(stored, plan, *shareId) ? ItemWrite::keepStored() : ItemWrite::refuse(WriteStatus::RecoveryRequired, mismatch);
         if (confirmOnly)
             return ItemWrite::refuse(WriteStatus::RecoveryRequired, mismatch);
-        return ItemWrite::upload(newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.dataSize(), QDateTime::currentMSecsSinceEpoch()));
+        return ItemWrite::upload(
+            newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.dataSize(), QDateTime::currentMSecsSinceEpoch(), *shareId));
     };
     // The cache keeps a file that is in memory, so the note shows it offline too.
     if (!plan.staged.file) {
@@ -696,7 +739,32 @@ void JoplinServerSource::createPlannedResource(const PlannedCreate &plan, bool c
     writeItem(item);
 }
 
+void JoplinServerSource::readContainerShare(const QString &id, ShareNext next)
+{
+    if (id.isEmpty()) {
+        next(std::nullopt, {});
+        return;
+    }
+    const WriteResult missing{WriteStatus::ItemNotFound, {}, tr("The attachment's note or notebook is not on the Joplin Server.")};
+    if (!itemId().match(id).hasMatch()) {
+        next(missing, {});
+        return;
+    }
+    fetchItem(
+        id,
+        [next, missing](std::optional<Item> item, bool, const QByteArray &) {
+            if (item && (item->type == noteType || item->type == folderType))
+                next(std::nullopt, item->fields.value(u"share_id"_s).toString());
+            else
+                next(missing, {});
+        },
+        [this, next](const Problem &problem) {
+            next(readFailure(problem), {});
+        });
+}
+
 void JoplinServerSource::storePlannedBlob(const PlannedCreate &plan,
+                                          const QString &shareId,
                                           bool confirmOnly,
                                           bool itemFound,
                                           const std::shared_ptr<PendingWrite> &pending,
@@ -712,7 +780,7 @@ void JoplinServerSource::storePlannedBlob(const PlannedCreate &plan,
             const bool same = reply.body.size() == plan.dataSize() && QCryptographicHash::hash(reply.body, QCryptographicHash::Sha256) == plan.dataDigest();
             next(same ? std::nullopt : std::optional(mismatch));
         },
-        [this, plan, confirmOnly, itemFound, pending, mismatch, unconfirmed, name, next](const Problem &problem) {
+        [this, plan, shareId, confirmOnly, itemFound, pending, mismatch, unconfirmed, name, next](const Problem &problem) {
             if (problem.status == WriteStatus::PayloadTooLarge) {
                 next(mismatch);
                 return;
@@ -741,7 +809,7 @@ void JoplinServerSource::storePlannedBlob(const PlannedCreate &plan,
                 return;
             }
             pending->uploaded = true;
-            uploadBlob(name, data, unconfirmed, next);
+            uploadBlob(name, data, shareId, unconfirmed, next);
         });
 }
 
@@ -761,17 +829,24 @@ void JoplinServerSource::writeNotebook(const QString &id, const QVariantMap &edi
     item->pending = startWrite(std::move(done));
     item->unconfirmed = tr("Faristol could not confirm the notebook changes on the Joplin Server. Check the notebook in Joplin before you try again.");
     const auto parent = edits.value(u"parent_id"_s);
+    // The destination notebook's fields that the move check reads, or none for the root.
+    const auto destination = std::make_shared<QVariantMap>();
     if (!parent.toString().isEmpty()) {
-        item->before = [this, parent = parent.toString()](WriteNext next) {
-            checkParent(parent, true, std::move(next));
+        item->before = [this, parent = parent.toString(), destination](WriteNext next) {
+            checkParentShare(parent, true, [destination, next = std::move(next)](std::optional<WriteResult> refused, const QString &shareId) {
+                destination->insert(u"share_id"_s, shareId);
+                next(std::move(refused));
+            });
         };
     }
-    item->plan = [edits, ifMatch, parent](const std::optional<Item> &stored, bool, const QByteArray &content) {
+    item->plan = [edits, ifMatch, parent, destination](const std::optional<Item> &stored, bool, const QByteArray &content) {
         if (!stored || stored->type != folderType)
             return ItemWrite::refuse(WriteStatus::ItemNotFound);
         const auto &fields = stored->fields;
         if (flag(fields, u"encryption_applied"_s))
             return ItemWrite::refuse(WriteStatus::ReadOnly);
+        if (parent.isValid() && movesAcrossShares(fields, parent.toString(), *destination))
+            return ItemWrite::refuse(WriteStatus::ReadOnly, crossShareReason());
         if (noteETag(fields) != ifMatch)
             return ItemWrite::refuse(WriteStatus::StaleRevision);
         auto text = splitItem(content);
@@ -810,7 +885,23 @@ void JoplinServerSource::writeTrashItem(const TrashStep &step, StillCurrent curr
     item->current = std::move(current);
     item->pending = startWrite(std::move(done));
     item->unconfirmed = tr("Faristol could not confirm the Trash change on the Joplin Server.");
-    item->plan = [this, step](const std::optional<Item> &stored, bool, const QByteArray &content) {
+    // A restore to another parent reads that notebook's fields for the move check. The root has none.
+    const auto destination = std::make_shared<QVariantMap>();
+    if (step.parent != step.originalParent && !step.parent.isEmpty()) {
+        item->before = [this, parent = step.parent, destination](WriteNext next) {
+            fetchItem(
+                parent,
+                [destination, next](std::optional<Item> stored, bool, const QByteArray &) {
+                    if (stored)
+                        *destination = stored->fields;
+                    next(std::nullopt);
+                },
+                [this, next](const Problem &problem) {
+                    next(readFailure(problem));
+                });
+        };
+    }
+    item->plan = [this, step, destination](const std::optional<Item> &stored, bool, const QByteArray &content) {
         const auto proof = [this, &step](const QVariantMap &fields) {
             return noteETag(step.notebook ? fields : forReader(fields));
         };
@@ -818,6 +909,8 @@ void JoplinServerSource::writeTrashItem(const TrashStep &step, StillCurrent curr
             return ItemWrite::refuse(WriteStatus::RecoveryRequired);
         if (flag(stored->fields, u"encryption_applied"_s))
             return ItemWrite::refuse(WriteStatus::ReadOnly);
+        if (step.parent != step.originalParent && movesAcrossShares(stored->fields, step.parent, *destination))
+            return ItemWrite::refuse(WriteStatus::ReadOnly, crossShareReason());
         auto text = splitItem(content);
         if (!text)
             return ItemWrite::refuse(WriteStatus::RecoveryRequired);
@@ -840,7 +933,7 @@ void JoplinServerSource::createResource(QByteArray data, QVariantMap file, int r
 {
     PlannedCreate plan{CreateKind::Attachment,
                        newItemId(),
-                       {},
+                       file.value(u"notebook"_s).toString(),
                        file.value(u"title"_s).toString(),
                        {},
                        file.value(u"mime"_s).toString(),

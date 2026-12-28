@@ -174,7 +174,7 @@ std::optional<Item> parseItem(const QByteArray &content, const QString &id)
     return item;
 }
 
-QByteArray newNoteContent(const QString &id, const QString &folder, const QString &title, const QString &body, qint64 time)
+QByteArray newNoteContent(const QString &id, const QString &folder, const QString &title, const QString &body, qint64 time, const QString &shareId)
 {
     // The properties of a note that Joplin Desktop 3.7.24 wrote, in its order. Joplin writes an
     // empty value as `key: `.
@@ -203,7 +203,7 @@ QByteArray newNoteContent(const QString &id, const QString &folder, const QStrin
         {u"encryption_applied"_s, u"0"_s},
         {u"markup_language"_s, u"1"_s},
         {u"is_shared"_s, u"0"_s},
-        {u"share_id"_s, {}},
+        {u"share_id"_s, shareId},
         {u"conflict_original_id"_s, {}},
         {u"master_key_id"_s, {}},
         {u"user_data"_s, {}},
@@ -218,7 +218,7 @@ QByteArray newNoteContent(const QString &id, const QString &folder, const QStrin
     return serializeItem(item);
 }
 
-QByteArray newFolderContent(const QString &id, const QString &parent, const QString &title, qint64 time)
+QByteArray newFolderContent(const QString &id, const QString &parent, const QString &title, qint64 time, const QString &shareId)
 {
     const auto stamp = joplinTime(time);
     return serializeItem({title,
@@ -232,7 +232,7 @@ QByteArray newFolderContent(const QString &id, const QString &parent, const QStr
                            u"encryption_applied: 0"_s,
                            u"parent_id: "_s + parent,
                            u"is_shared: 0"_s,
-                           u"share_id: "_s,
+                           u"share_id: "_s + shareId,
                            u"master_key_id: "_s,
                            u"icon: "_s,
                            u"user_data: "_s,
@@ -246,7 +246,8 @@ qint64 nextTime(const QVariantMap &fields)
     return std::max(QDateTime::currentMSecsSinceEpoch(), previous + 1);
 }
 
-QByteArray newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time)
+QByteArray
+newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time, const QString &shareId)
 {
     // The properties of a resource that Joplin Desktop 3.7.24 wrote, in its order
     // (docs/research/joplin-filesystem-sync.md). Values are those of a new resource.
@@ -265,7 +266,7 @@ QByteArray newResourceContent(const QString &id, const QString &title, const QSt
         {u"encryption_blob_encrypted"_s, u"0"_s},
         {u"size"_s, QString::number(size)},
         {u"is_shared"_s, u"0"_s},
-        {u"share_id"_s, {}},
+        {u"share_id"_s, shareId},
         {u"master_key_id"_s, {}},
         {u"user_data"_s, {}},
         {u"blob_updated_time"_s, QString::number(time)},

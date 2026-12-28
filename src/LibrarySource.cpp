@@ -190,6 +190,17 @@ QString LibrarySource::readOnlyReason(bool locked, qint64 markup, bool trashed, 
     return {};
 }
 
+bool LibrarySource::movesAcrossShares(const QVariantMap &item, const QString &destinationId, const QVariantMap &destination)
+{
+    const auto share = u"share_id"_s;
+    return item.value(u"parent_id"_s).toString() != destinationId && item.value(share).toString() != destination.value(share).toString();
+}
+
+QString LibrarySource::crossShareReason()
+{
+    return tr("Faristol can't move items between shared and unshared notebooks, or between different shares.");
+}
+
 QVariantMap LibrarySource::searchBodyEntry(const QVariantMap &note)
 {
     return {{u"body"_s, note.value(u"body"_s)}, {u"markup_language"_s, note.value(u"markup_language"_s, 1)}};

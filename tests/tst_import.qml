@@ -782,8 +782,8 @@ TestCase {
     // one and any resource that Faristol did not store.
     function test_sampleLibraryDeletesOnlyUnlinkedStoredImages() {
         openSample()
-        faristolLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 901)
-        faristolLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 902)
+        faristolLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 901, "")
+        faristolLibrary.attachFile(fixture.attachmentFileUrl("whiteboard.png"), 902, "")
         tryCompare(created, "count", 2)
         const unlinked = created.signalArguments[0][1].id
         const linked = created.signalArguments[1][1].id

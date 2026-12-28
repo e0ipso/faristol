@@ -174,10 +174,15 @@ QStringList FaristolTrashTree::restoreSubtree(const QString &start, const QVaria
 FaristolTrashTree::Status
 FaristolTrashTree::restoreDestination(const QString &root, const QString &itemKey, const QString &destination, bool explicitParent, bool sharesEnforced) const
 {
+    // A restore to the original parent keeps the item's share. Another parent must be in the same
+    // share. A source without `sharesEnforced` refuses every shared item already.
+    const auto otherShare = explicitParent ? Status::ReadOnly : Status::RestoreParentUnavailable;
     if (destination.isEmpty()) {
         if (!notebook(itemKey))
             return Status::RestoreParentUnavailable;
-        return root.isEmpty() ? Status::Confirmed : explicitParent ? Status::PermissionDenied : Status::RestoreParentUnavailable;
+        if (!root.isEmpty())
+            return explicitParent ? Status::PermissionDenied : Status::RestoreParentUnavailable;
+        return sharesEnforced && LibrarySource::movesAcrossShares(item(itemKey), destination, {}) ? otherShare : Status::Confirmed;
     }
     const auto target = key(true, destination);
     if (!visible(root, target))
@@ -188,6 +193,8 @@ FaristolTrashTree::restoreDestination(const QString &root, const QString &itemKe
         return Status::RestoreParentUnavailable;
     if (!writable(item(target), sharesEnforced) || (notebook(itemKey) && id(itemKey) == root && destination != item(itemKey).value(parentKey).toString()))
         return explicitParent ? Status::PermissionDenied : Status::RestoreParentUnavailable;
+    if (sharesEnforced && LibrarySource::movesAcrossShares(item(itemKey), destination, item(target)))
+        return otherShare;
     return Status::Confirmed;
 }
 

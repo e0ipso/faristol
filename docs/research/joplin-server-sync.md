@@ -172,6 +172,8 @@ a follow-up issue.
 - Take no sync lock.
 - Refuse writes when `info.json` has `e2ee.value` true, a `version` other than 3, or an
   `appMinVersion` newer than the validated Joplin version, and refuse to edit an encrypted item.
+- Refuse a note or notebook move, or a restore to another parent, that changes the item's
+  `share_id`, instead of rewriting the `share_id` of the item and its descendants.
 
 ## Fake server scope
 

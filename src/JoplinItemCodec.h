@@ -38,21 +38,24 @@ const QRegularExpression &itemId();
 // differs from `id`.
 std::optional<Item> parseItem(const QByteArray &content, const QString &id);
 // The item content of a new note, as Joplin's BaseItem.serialize writes it: every property a
-// Joplin note has, in Joplin's order, and no final newline.
-QByteArray newNoteContent(const QString &id, const QString &folder, const QString &title, const QString &body, qint64 time);
+// Joplin note has, in Joplin's order, and no final newline. `shareId` is the note's share_id: its
+// notebook's on a source that writes to shares, empty otherwise.
+QByteArray newNoteContent(const QString &id, const QString &folder, const QString &title, const QString &body, qint64 time, const QString &shareId);
 // The item content after an edit: `content` with a new title and body, and `updated_time` and
 // `user_updated_time` set to `time`. Every other byte of the property block stays the same.
 // Returns nothing when `content` is not a note item.
 std::optional<QByteArray> editedNoteContent(const QByteArray &content, const QString &title, const QString &body, qint64 time, const QString &parent = {});
 // The item content of a new notebook, as Joplin's BaseItem.serialize writes it, with no final
-// newline. An empty `parent` puts it at the top level.
-QByteArray newFolderContent(const QString &id, const QString &parent, const QString &title, qint64 time);
+// newline. An empty `parent` puts it at the top level. `shareId` is as for newNoteContent.
+QByteArray newFolderContent(const QString &id, const QString &parent, const QString &title, qint64 time, const QString &shareId);
 // The next `updated_time` of an item with these fields: now, but always later than the item's
 // `updated_time` and `user_updated_time`, so Joplin reads the item as changed.
 qint64 nextTime(const QVariantMap &fields);
 // The item content of a new resource, as Joplin writes one: the title line, then every property
-// a Joplin resource has, in Joplin's order, and no final newline.
-QByteArray newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time);
+// a Joplin resource has, in Joplin's order, and no final newline. `shareId` is the share_id of the
+// note that links the resource on a source that writes to shares, empty otherwise.
+QByteArray
+newResourceContent(const QString &id, const QString &title, const QString &mime, const QString &extension, qint64 size, qint64 time, const QString &shareId);
 
 // BaseItem.unserialize: properties are read upward from the last line up to the first blank
 // line. Returns the properties and sets `end` to the index of that blank line, or 0 when every

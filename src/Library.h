@@ -233,7 +233,8 @@ public:
     // open library. Emits resourceCreated(requestId, {id, title, mime}) or resourceCreateFailed
     // with the same request ID, never before control returns to the event loop. A library that
     // Faristol does not write to, a folder, and a file larger than maxResourceSize are refused.
-    Q_INVOKABLE void attachFile(const QUrl &file, int requestId);
+    // `notebookId` is the notebook of the note that will link the file (see createResource).
+    Q_INVOKABLE void attachFile(const QUrl &file, int requestId, const QString &notebookId);
     // Gives the paths of the files that a drag with the FileTransfer portal key `key` carries, as
     // this process can read them, or none.
     using DroppedFileResolver = std::function<QStringList(const QString &key)>;

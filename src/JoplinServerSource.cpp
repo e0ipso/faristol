@@ -13,6 +13,7 @@
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -435,6 +436,12 @@ QNetworkRequest JoplinServerSource::networkRequest(const Request &request, bool 
     QUrl url(account.serverUrl + u'/' + request.path);
     if (!request.cursor.isEmpty())
         url.setQuery(u"cursor="_s + QString::fromLatin1(QUrl::toPercentEncoding(request.cursor)), QUrl::StrictMode);
+    if (!request.shareId.isEmpty()) {
+        // QUrlQuery keeps the percent-encoded value as it is, so a "+" stays a plus sign.
+        QUrlQuery query(url);
+        query.addQueryItem(u"share_id"_s, QString::fromLatin1(QUrl::toPercentEncoding(request.shareId)));
+        url.setQuery(query);
+    }
     QNetworkRequest result(url);
     result.setRawHeader("X-API-MIN-VERSION", "2.6.0");
     if (withSession && !account.token.isEmpty())

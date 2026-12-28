@@ -405,7 +405,13 @@ FaristolApiAccess::Status FaristolApiAccess::noteWrite(const Scope &access, cons
         return Status::ItemNotFound;
     if (!access.grant.notesWrite)
         return Status::PermissionDenied;
-    return destination ? writableParent(access, *destination, false) : Status::Confirmed;
+    if (!destination)
+        return Status::Confirmed;
+    if (const auto parent = writableParent(access, *destination, false); parent != Status::Confirmed)
+        return parent;
+    // A source without sharesEnforced refuses every shared item already.
+    const bool crossShare = access.sharesEnforced && LibrarySource::movesAcrossShares(note, *destination, row(library->notebooks(), *destination));
+    return crossShare ? Status::ReadOnly : Status::Confirmed;
 }
 
 FaristolApiAccess::Status FaristolApiAccess::notebookMutationScope(const Scope &access,
@@ -457,6 +463,8 @@ FaristolApiAccess::Status FaristolApiAccess::notebookMutationScope(const Scope &
             if (parent == id)
                 return Status::InvalidParent;
         }
+        if (access.sharesEnforced && LibrarySource::movesAcrossShares(lookup(id), *destination, lookup(*destination)))
+            return Status::ReadOnly;
     }
     for (const auto &parent : paths) {
         if (parent.isEmpty() && !access.grant.root.isEmpty())

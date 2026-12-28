@@ -1006,7 +1006,7 @@ SyncFolderSource::WriteResult SyncFolderSource::storePlannedItem(const PlannedCr
         return {WriteStatus::InvalidParent, {}, tr("The destination notebook could not be verified in the sync folder.")};
     const auto time = QDateTime::currentMSecsSinceEpoch();
     const auto content =
-        notebook ? newFolderContent(plan.id, plan.parent, plan.title, time) : newNoteContent(plan.id, plan.parent, plan.title, plan.body, time);
+        notebook ? newFolderContent(plan.id, plan.parent, plan.title, time, {}) : newNoteContent(plan.id, plan.parent, plan.title, plan.body, time, {});
     if (content.size() > maxItemSize)
         return {WriteStatus::PayloadTooLarge, {}, tr("The item is too large for the sync folder.")};
     return commitItem(plan.id, content, file, {}, type);
@@ -1105,7 +1105,7 @@ SyncFolderSource::WriteResult SyncFolderSource::createNote(const QString &folder
         before = earlier->content;
         content = *edited;
     } else {
-        content = newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch());
+        content = newNoteContent(id, folder, title, body, QDateTime::currentMSecsSinceEpoch(), {});
     }
     unconfirmedCreate = id;
     auto result = commitNote(id, content, file, before);
@@ -1274,7 +1274,7 @@ QVariantMap SyncFolderSource::writeResource(const QByteArray &data, const QVaria
     // Joplin uploads the blob before the item, so it never reads an item whose file is missing.
     const auto title = file.value(u"title"_s).toString();
     const auto mime = file.value(u"mime"_s).toString();
-    const auto content = newResourceContent(id, title, mime, file.value(u"extension"_s).toString(), data.size(), QDateTime::currentMSecsSinceEpoch());
+    const auto content = newResourceContent(id, title, mime, file.value(u"extension"_s).toString(), data.size(), QDateTime::currentMSecsSinceEpoch(), {});
     if (!replaceFile(blobName, data, {}))
         return failure(unsaved);
     if (!replaceFile(id + u".md"_s, content, {})) {
@@ -1358,7 +1358,7 @@ SyncFolderSource::WriteResult SyncFolderSource::storePlannedResource(const Plann
     if (!itemExists) {
         if (confirmOnly)
             return mismatch;
-        const auto content = newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.dataSize(), QDateTime::currentMSecsSinceEpoch());
+        const auto content = newResourceContent(plan.id, plan.title, plan.mime, plan.extension, plan.dataSize(), QDateTime::currentMSecsSinceEpoch(), {});
         if (!replaceFile(itemName, content, {}, [&]() {
                 return absent(itemName);
             }))

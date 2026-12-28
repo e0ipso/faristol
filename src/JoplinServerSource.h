@@ -252,8 +252,15 @@ private:
     // InvalidParent unless the notebook exists and takes new items. `notebookWrite` also refuses a
     // shared or locked notebook.
     void checkParent(const QString &id, bool notebookWrite, WriteNext next);
-    void upload(const QString &name, const QByteArray &content, std::function<void()> stored, ProblemDone failed);
-    void uploadBlob(const QString &name, const QByteArray &data, const QString &unconfirmed, WriteNext next);
+    // Goes on with a write as WriteNext does. `shareId` is the checked notebook's share_id, which a
+    // new item in it takes, or empty when the check refuses.
+    using ShareNext = std::function<void(std::optional<WriteResult> refused, const QString &shareId)>;
+    // checkParent, which also gives the notebook's share_id.
+    void checkParentShare(const QString &id, bool notebookWrite, ShareNext next);
+    // A non-empty `shareId` goes in the share_id query. Only a resource blob sends it: the server
+    // reads the share of an <id>.md item from its content, and a blob has no properties.
+    void upload(const QString &name, const QByteArray &content, const QString &shareId, std::function<void()> stored, ProblemDone failed);
+    void uploadBlob(const QString &name, const QByteArray &data, const QString &shareId, const QString &unconfirmed, WriteNext next);
     WriteResult readFailure(const Problem &problem);
     // A refused session is BackendSignInRequired: the account needs a new sign-in, and the caller
     // of the API has done nothing wrong.
@@ -266,8 +273,17 @@ private:
     void createNote(const QString &folder, const QString &title, const QString &body, StillCurrent current, WriteDone done);
     void updateNote(const NoteWrite &write, StillCurrent current, WriteDone done);
     void createPlannedResource(const PlannedCreate &plan, bool confirmOnly, StillCurrent current, WriteDone done);
-    // A missing file is uploaded only when neither `confirmOnly` nor `itemFound` is set.
-    void storePlannedBlob(const PlannedCreate &plan, bool confirmOnly, bool itemFound, const std::shared_ptr<PendingWrite> &pending, WriteNext next);
+    // Gives the share_id of the note or notebook `id`, which an attachment of a note in it takes, or
+    // an empty one for an empty `id`. ItemNotFound when the server has no such note or notebook.
+    void readContainerShare(const QString &id, ShareNext next);
+    // A missing file is uploaded only when neither `confirmOnly` nor `itemFound` is set. `shareId`
+    // is the share_id of the resource.
+    void storePlannedBlob(const PlannedCreate &plan,
+                          const QString &shareId,
+                          bool confirmOnly,
+                          bool itemFound,
+                          const std::shared_ptr<PendingWrite> &pending,
+                          WriteNext next);
 
     JoplinServerCache cache;
     QNetworkAccessManager network;

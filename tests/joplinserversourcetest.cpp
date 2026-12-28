@@ -265,6 +265,21 @@ std::optional<Status> save(LibrarySource &source, const QVariantMap &original, c
     return result ? std::optional(result->status) : std::nullopt;
 }
 
+// Writes the planned item `plan` and returns the status of the answer.
+std::optional<Status> writePlanned(LibrarySource &source, const LibrarySource::PlannedCreate &plan, bool confirmOnly = false)
+{
+    const auto result = awaitValue<LibrarySource::WriteResult>([&](const auto &done) {
+        source.writePlannedCreate(
+            plan,
+            confirmOnly,
+            [] {
+                return true;
+            },
+            done);
+    });
+    return result ? std::optional(result->status) : std::nullopt;
+}
+
 // The HTTP status and the API error code of a response, such as "412 stale_revision".
 QString errorCode(const HttpsResponse &response)
 {
@@ -548,6 +563,85 @@ private Q_SLOTS:
         QVERIFY(server.editNoteRemotely(id, u"Second note"_s, u"Remote body"_s));
         QCOMPARE(save(client.source, {}, second), Status::StaleRevision);
         QVERIFY(server.content(itemName(id)).contains(u"Remote body"_s));
+    }
+
+    // A new note or notebook takes its notebook's share_id, and a new attachment its note's. A
+    // retry finds the item that it stored. Only the upload of a shared attachment's file sends the
+    // share_id query (docs/research/joplin-server-sync.md, "info.json, encryption and shares").
+    void newItemsTakeTheirContainersShare()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto notebook = JoplinServerFixture::notebookId();
+        const auto sharedNote = JoplinServerFixture::noteIds().at(0);
+        for (const auto &id : {notebook, sharedNote})
+            server.editRemotely(itemName(id), server.content(itemName(id)).replace(u"\nshare_id: \n"_s, u"\nshare_id: share-a\n"_s));
+        Client client;
+        QVERIFY(client.list(server.url().toString()));
+        const auto shareOf = [&server](const QString &id) {
+            const auto item = JoplinItemCodec::parseItem(server.content(itemName(id)).toUtf8(), id);
+            return item ? item->fields.value(u"share_id"_s).toString() : u"no item"_s;
+        };
+        using Kind = LibrarySource::CreateKind;
+
+        const LibrarySource::PlannedCreate note{Kind::Note, u"a1000000000000000000000000000001"_s, notebook, u"Shared new note"_s, u"Body"_s, {}, {}, {}};
+        QCOMPARE(writePlanned(client.source, note), Status::Confirmed);
+        QCOMPARE(shareOf(note.id), u"share-a"_s);
+        QCOMPARE(server.uploadQuery(itemName(note.id)), QString());
+        QCOMPARE(writePlanned(client.source, note), Status::Confirmed);
+
+        const LibrarySource::PlannedCreate child{Kind::Notebook, u"a1000000000000000000000000000002"_s, notebook, u"Shared child"_s, {}, {}, {}, {}};
+        QCOMPARE(writePlanned(client.source, child), Status::Confirmed);
+        QCOMPARE(shareOf(child.id), u"share-a"_s);
+        QCOMPARE(writePlanned(client.source, child), Status::Confirmed);
+
+        const LibrarySource::PlannedCreate top{Kind::Notebook, u"a1000000000000000000000000000003"_s, {}, u"Top notebook"_s, {}, {}, {}, {}};
+        QCOMPARE(writePlanned(client.source, top), Status::Confirmed);
+        QCOMPARE(shareOf(top.id), QString());
+
+        const auto draft = awaitValue<LibrarySource::WriteResult>([&](const auto &done) {
+            client.source.writeNote(
+                {notebook, {}, {}, {{u"title"_s, u"Desktop note"_s}, {u"body"_s, u"Draft"_s}}, {}, false},
+                [] {
+                    return true;
+                },
+                done);
+        });
+        QVERIFY(draft && draft->status == Status::Confirmed);
+        QCOMPARE(shareOf(draft->note.value(u"id"_s).toString()), u"share-a"_s);
+
+        const LibrarySource::PlannedCreate attachment{Kind::Attachment,
+                                                      u"a1000000000000000000000000000004"_s,
+                                                      sharedNote,
+                                                      u"shared.txt"_s,
+                                                      {},
+                                                      u"text/plain"_s,
+                                                      u"txt"_s,
+                                                      "A shared file, longer than the fixture's answer to a missing item"};
+        QCOMPARE(writePlanned(client.source, attachment), Status::Confirmed);
+        QCOMPARE(shareOf(attachment.id), u"share-a"_s);
+        QCOMPARE(server.uploadQuery(u".resource/"_s + attachment.id), u"share_id=share-a"_s);
+        QCOMPARE(server.uploadQuery(itemName(attachment.id)), QString());
+        QCOMPARE(writePlanned(client.source, attachment, true), Status::Confirmed);
+
+        // An attachment from the editor takes the share of the note's notebook; one at no notebook
+        // has none.
+        QSignalSpy created(&client.source, &LibrarySource::resourceCreated);
+        const auto createFile = [&client](const QString &title, const QString &notebookId, int requestId) {
+            client.source.createResource("A file from the editor, longer than the fixture's answer to a missing item",
+                                         {{u"title"_s, title}, {u"mime"_s, u"text/plain"_s}, {u"extension"_s, u"txt"_s}, {u"notebook"_s, notebookId}},
+                                         requestId);
+        };
+        createFile(u"editor.txt"_s, notebook, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(created.count(), 1, timeout);
+        const auto editor = created.at(0).at(1).toMap().value(u"id"_s).toString();
+        QCOMPARE(shareOf(editor), u"share-a"_s);
+        QCOMPARE(server.uploadQuery(u".resource/"_s + editor), u"share_id=share-a"_s);
+        createFile(u"plain.txt"_s, {}, 2);
+        QTRY_COMPARE_WITH_TIMEOUT(created.count(), 2, timeout);
+        const auto plain = created.at(1).at(1).toMap().value(u"id"_s).toString();
+        QCOMPARE(shareOf(plain), QString());
+        QCOMPARE(server.uploadQuery(u".resource/"_s + plain), QString());
     }
 
     // A session that ends renews with the password in the keyring. Without a keyring, the file

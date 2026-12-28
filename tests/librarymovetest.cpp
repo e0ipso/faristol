@@ -158,6 +158,8 @@ class LibraryMoveTest : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void crossShareMove_data();
+    void crossShareMove();
     void syncFolderMove();
     void syncFolderRefusesDestination_data();
     void syncFolderRefusesDestination();
@@ -168,6 +170,39 @@ private Q_SLOTS:
     void readOnlySyncFolderRefusesRename();
     void clipperRename();
 };
+
+void LibraryMoveTest::crossShareMove_data()
+{
+    QTest::addColumn<QVariantMap>("item");
+    QTest::addColumn<QString>("destinationId");
+    QTest::addColumn<QVariantMap>("destination");
+    QTest::addColumn<bool>("refused");
+    const QVariantMap unshared{{parentKey, folderId}};
+    const QVariantMap sharedA{{parentKey, folderId}, {u"share_id"_s, u"share-a"_s}};
+    const QVariantMap emptyShare{{parentKey, destinationId}, {u"share_id"_s, QString()}};
+    const QVariantMap destinationA{{u"id"_s, destinationId}, {u"share_id"_s, u"share-a"_s}};
+    const QVariantMap destinationB{{u"id"_s, destinationId}, {u"share_id"_s, u"share-b"_s}};
+    QTest::newRow("unshared to unshared") << unshared << destinationId << emptyShare << false;
+    QTest::newRow("inside one share") << sharedA << destinationId << destinationA << false;
+    QTest::newRow("shared to unshared") << sharedA << destinationId << emptyShare << true;
+    QTest::newRow("unshared to shared") << unshared << destinationId << destinationA << true;
+    QTest::newRow("share A to share B") << sharedA << destinationId << destinationB << true;
+    QTest::newRow("shared to the root") << sharedA << QString() << QVariantMap() << true;
+    QTest::newRow("unshared to the root") << unshared << QString() << QVariantMap() << false;
+    // A share's top notebook stays at the root, and a restore to the original parent is no move.
+    QTest::newRow("same parent") << QVariantMap{{u"share_id"_s, u"share-a"_s}} << QString() << QVariantMap() << false;
+}
+
+// One rule decides every move: the item and the destination must be in the same share.
+void LibraryMoveTest::crossShareMove()
+{
+    QFETCH(QVariantMap, item);
+    QFETCH(QString, destinationId);
+    QFETCH(QVariantMap, destination);
+    QFETCH(bool, refused);
+    QCOMPARE(LibrarySource::movesAcrossShares(item, destinationId, destination), refused);
+    QVERIFY(!LibrarySource::crossShareReason().isEmpty());
+}
 
 // A move writes the new parent and a later updated_time, moves the counts, refuses the current
 // notebook, and a retry with the same key replays the result without a second write.
