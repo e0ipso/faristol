@@ -249,12 +249,10 @@ private:
     void confirmItem(const std::shared_ptr<ItemWrite> &write, const JoplinItemCodec::Item &planned);
     WriteResult acceptItem(const QString &id, const JoplinItemCodec::Item &item, const QByteArray &content);
     void checkTarget(WriteNext next);
-    // Goes on with a write as WriteNext does. `shareId` is the checked notebook's share_id, which a
-    // new item in it takes, or empty when the check refuses.
-    using ShareNext = std::function<void(std::optional<WriteResult> refused, const QString &shareId)>;
     // InvalidParent unless the notebook exists and takes new items. `notebookWrite` also refuses a
-    // notebook with is_shared or is_locked set. Gives the notebook's share_id.
-    void checkParentShare(const QString &id, bool notebookWrite, ShareNext next);
+    // notebook with is_shared or is_locked set. When the check passes, `shareId` is the notebook's
+    // share_id, which a new item in it takes.
+    void checkParentShare(const QString &id, bool notebookWrite, std::shared_ptr<QString> shareId, WriteNext next);
     // A non-empty `shareId` goes in the share_id query. Only a resource blob sends it: the server
     // reads the share of an <id>.md item from its content, and a blob has no properties.
     void upload(const QString &name, const QByteArray &content, const QString &shareId, std::function<void()> stored, ProblemDone failed);
@@ -271,9 +269,9 @@ private:
     void createNote(const QString &folder, const QString &title, const QString &body, StillCurrent current, WriteDone done);
     void updateNote(const NoteWrite &write, StillCurrent current, WriteDone done);
     void createPlannedResource(const PlannedCreate &plan, bool confirmOnly, StillCurrent current, WriteDone done);
-    // Gives the share_id of the note or notebook `id`, which an attachment of a note in it takes, or
-    // an empty one for an empty `id`. ItemNotFound when the server has no such note or notebook.
-    void readContainerShare(const QString &id, ShareNext next);
+    // Sets `shareId` to the share_id of the note or notebook `id`, which an attachment of a note in
+    // it takes. An empty `id` leaves it empty. ItemNotFound when the server has no such note or notebook.
+    void readContainerShare(const QString &id, std::shared_ptr<QString> shareId, WriteNext next);
     // A missing file is uploaded only when neither `confirmOnly` nor `itemFound` is set. `shareId`
     // is the share_id of the resource.
     void storePlannedBlob(const PlannedCreate &plan,

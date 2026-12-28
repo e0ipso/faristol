@@ -196,12 +196,13 @@ void seedShares(JoplinServerFixture &server)
 {
     const auto notebook = JoplinServerFixture::notebookId();
     shareRemotely(server, QStringList{notebook} + JoplinServerFixture::noteIds(), u"share-a"_s);
-    const auto time = QDateTime::currentMSecsSinceEpoch();
-    server.editRemotely(itemName(sharedChild),
-                        QString::fromUtf8(JoplinItemCodec::newFolderContent(sharedChild, notebook, u"Shared child"_s, time, u"share-a"_s)));
-    server.editRemotely(itemName(sharedSibling),
-                        QString::fromUtf8(JoplinItemCodec::newFolderContent(sharedSibling, notebook, u"Shared sibling"_s, time, u"share-a"_s)));
-    server.editRemotely(itemName(unshared), QString::fromUtf8(JoplinItemCodec::newFolderContent(unshared, {}, u"Unshared"_s, time, {})));
+    const auto addFolder = [&server](const QString &id, const QString &parent, const QString &title, const QString &shareId) {
+        server.editRemotely(itemName(id),
+                            QString::fromUtf8(JoplinItemCodec::newFolderContent(id, parent, title, QDateTime::currentMSecsSinceEpoch(), shareId)));
+    };
+    addFolder(sharedChild, notebook, u"Shared child"_s, u"share-a"_s);
+    addFolder(sharedSibling, notebook, u"Shared sibling"_s, u"share-a"_s);
+    addFolder(unshared, {}, u"Unshared"_s, {});
 }
 
 Status connectionStatus(const QSignalSpy &spy)

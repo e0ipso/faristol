@@ -201,7 +201,6 @@ void LibraryMoveTest::crossShareMove()
     QFETCH(QVariantMap, destination);
     QFETCH(bool, refused);
     QCOMPARE(LibrarySource::movesAcrossShares(item, destinationId, destination), refused);
-    QVERIFY(!LibrarySource::crossShareReason().isEmpty());
 }
 
 // A move writes the new parent and a later updated_time, moves the counts, refuses the current

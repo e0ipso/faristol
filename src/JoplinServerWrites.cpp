@@ -230,23 +230,25 @@ void JoplinServerSource::checkTarget(WriteNext next)
         });
 }
 
-void JoplinServerSource::checkParentShare(const QString &id, bool notebookWrite, ShareNext next)
+void JoplinServerSource::checkParentShare(const QString &id, bool notebookWrite, std::shared_ptr<QString> shareId, WriteNext next)
 {
     const WriteResult refused{WriteStatus::InvalidParent, {}, tr("The destination notebook could not be verified on the Joplin Server.")};
     if (!itemId().match(id).hasMatch()) {
-        next(refused, {});
+        next(refused);
         return;
     }
     fetchItem(
         id,
-        [next, notebookWrite, sharesEnforced = capabilities().sourceEnforcesShares, refused](std::optional<Item> item, bool, const QByteArray &) {
-            if (writableNotebook(item, notebookWrite, sharesEnforced))
-                next(std::nullopt, item->fields.value(u"share_id"_s).toString());
-            else
-                next(refused, {});
+        [next, notebookWrite, shareId, sharesEnforced = capabilities().sourceEnforcesShares, refused](std::optional<Item> item, bool, const QByteArray &) {
+            if (!writableNotebook(item, notebookWrite, sharesEnforced)) {
+                next(refused);
+                return;
+            }
+            *shareId = item->fields.value(u"share_id"_s).toString();
+            next(std::nullopt);
         },
         [this, next](const Problem &problem) {
-            next(readFailure(problem), {});
+            next(readFailure(problem));
         });
 }
 
@@ -522,17 +524,14 @@ void JoplinServerSource::updateNote(const NoteWrite &write, StillCurrent current
         tr("Faristol could not confirm the save on the Joplin Server. Your draft stays available. Check the note in Joplin before you save again.");
     // Only the API moves a note in a write (see writeNote).
     const auto destination = write.edits.value(u"parent_id"_s).toString();
-    // The destination notebook's fields that the move check reads.
-    const auto parent = std::make_shared<QVariantMap>();
+    // The destination notebook's share_id, for the move check.
+    const auto parentShare = std::make_shared<QString>();
     if (!destination.isEmpty()) {
-        item->before = [this, destination, parent](WriteNext next) {
-            checkParentShare(destination, false, [parent, next = std::move(next)](std::optional<WriteResult> refused, const QString &shareId) {
-                parent->insert(u"share_id"_s, shareId);
-                next(std::move(refused));
-            });
+        item->before = [this, destination, parentShare](WriteNext next) {
+            checkParentShare(destination, false, parentShare, std::move(next));
         };
     }
-    item->plan = [this, write, destination, parent](const std::optional<Item> &stored, bool, const QByteArray &content) {
+    item->plan = [this, write, destination, parentShare](const std::optional<Item> &stored, bool, const QByteArray &content) {
         const auto unverified = tr("The draft’s original note could not be verified in its notebook.");
         if (!stored || stored->type != noteType)
             return ItemWrite::refuse(WriteStatus::ItemNotFound, unverified);
@@ -561,7 +560,7 @@ void JoplinServerSource::updateNote(const NoteWrite &write, StillCurrent current
             return ItemWrite::refuse(WriteStatus::InvalidRequest, unverified);
         if (!reader.value(u"editable"_s).toBool())
             return ItemWrite::refuse(WriteStatus::ReadOnly, tr("Faristol cannot save this note. Edit it in Joplin."));
-        if (!destination.isEmpty() && movesAcrossShares(fields, destination, *parent))
+        if (!destination.isEmpty() && movesAcrossShares(fields, destination, {{u"share_id"_s, *parentShare}}))
             return ItemWrite::refuse(WriteStatus::ReadOnly, crossShareReason());
         // The server's item keeps every property that the write does not change.
         const auto title = write.edits.value(u"title"_s, fields.value(u"title"_s)).toString();
@@ -588,10 +587,7 @@ void JoplinServerSource::createNote(const QString &folder, const QString &title,
     // The note takes its notebook's share_id.
     const auto shareId = std::make_shared<QString>();
     item->before = [this, folder, shareId](WriteNext next) {
-        checkParentShare(folder, false, [shareId, next = std::move(next)](std::optional<WriteResult> refused, const QString &share) {
-            *shareId = share;
-            next(std::move(refused));
-        });
+        checkParentShare(folder, false, shareId, std::move(next));
     };
     item->plan = [this, id, folder, title, body, retrying, shareId](const std::optional<Item> &stored, bool found, const QByteArray &) {
         if (!found) {
@@ -648,10 +644,7 @@ void JoplinServerSource::writePlannedCreate(PlannedCreate plan, bool confirmOnly
     const auto shareId = std::make_shared<QString>();
     if (!notebook || !plan.parent.isEmpty()) {
         item->before = [this, parent = plan.parent, notebook, shareId](WriteNext next) {
-            checkParentShare(parent, notebook, [shareId, next = std::move(next)](std::optional<WriteResult> refused, const QString &share) {
-                *shareId = share;
-                next(std::move(refused));
-            });
+            checkParentShare(parent, notebook, shareId, std::move(next));
         };
     }
     item->plan = [this, plan, notebook, shareId](const std::optional<Item> &stored, bool found, const QByteArray &) {
@@ -707,8 +700,7 @@ void JoplinServerSource::createPlannedResource(const PlannedCreate &plan, bool c
                     next(readFailure(problem));
                 });
         };
-        readContainerShare(plan.parent, [shareId, next, checkStored](std::optional<WriteResult> refused, const QString &share) {
-            *shareId = share;
+        readContainerShare(plan.parent, shareId, [next, checkStored](std::optional<WriteResult> refused) {
             if (refused)
                 next(std::move(refused));
             else
@@ -732,27 +724,29 @@ void JoplinServerSource::createPlannedResource(const PlannedCreate &plan, bool c
     writeItem(item);
 }
 
-void JoplinServerSource::readContainerShare(const QString &id, ShareNext next)
+void JoplinServerSource::readContainerShare(const QString &id, std::shared_ptr<QString> shareId, WriteNext next)
 {
     if (id.isEmpty()) {
-        next(std::nullopt, {});
+        next(std::nullopt);
         return;
     }
     const WriteResult missing{WriteStatus::ItemNotFound, {}, tr("The attachment's note or notebook is not on the Joplin Server.")};
     if (!itemId().match(id).hasMatch()) {
-        next(missing, {});
+        next(missing);
         return;
     }
     fetchItem(
         id,
-        [next, missing](std::optional<Item> item, bool, const QByteArray &) {
-            if (item && (item->type == noteType || item->type == folderType))
-                next(std::nullopt, item->fields.value(u"share_id"_s).toString());
-            else
-                next(missing, {});
+        [next, shareId, missing](std::optional<Item> item, bool, const QByteArray &) {
+            if (!item || (item->type != noteType && item->type != folderType)) {
+                next(missing);
+                return;
+            }
+            *shareId = item->fields.value(u"share_id"_s).toString();
+            next(std::nullopt);
         },
         [this, next](const Problem &problem) {
-            next(readFailure(problem), {});
+            next(readFailure(problem));
         });
 }
 
@@ -822,23 +816,20 @@ void JoplinServerSource::writeNotebook(const QString &id, const QVariantMap &edi
     item->pending = startWrite(std::move(done));
     item->unconfirmed = tr("Faristol could not confirm the notebook changes on the Joplin Server. Check the notebook in Joplin before you try again.");
     const auto parent = edits.value(u"parent_id"_s);
-    // The destination notebook's fields that the move check reads, or none for the root.
-    const auto destination = std::make_shared<QVariantMap>();
+    // The destination notebook's share_id, for the move check. The root has none.
+    const auto parentShare = std::make_shared<QString>();
     if (!parent.toString().isEmpty()) {
-        item->before = [this, parent = parent.toString(), destination](WriteNext next) {
-            checkParentShare(parent, true, [destination, next = std::move(next)](std::optional<WriteResult> refused, const QString &shareId) {
-                destination->insert(u"share_id"_s, shareId);
-                next(std::move(refused));
-            });
+        item->before = [this, parent = parent.toString(), parentShare](WriteNext next) {
+            checkParentShare(parent, true, parentShare, std::move(next));
         };
     }
-    item->plan = [edits, ifMatch, parent, destination](const std::optional<Item> &stored, bool, const QByteArray &content) {
+    item->plan = [edits, ifMatch, parent, parentShare](const std::optional<Item> &stored, bool, const QByteArray &content) {
         if (!stored || stored->type != folderType)
             return ItemWrite::refuse(WriteStatus::ItemNotFound);
         const auto &fields = stored->fields;
         if (flag(fields, u"encryption_applied"_s))
             return ItemWrite::refuse(WriteStatus::ReadOnly);
-        if (parent.isValid() && movesAcrossShares(fields, parent.toString(), *destination))
+        if (parent.isValid() && movesAcrossShares(fields, parent.toString(), {{u"share_id"_s, *parentShare}}))
             return ItemWrite::refuse(WriteStatus::ReadOnly, crossShareReason());
         if (noteETag(fields) != ifMatch)
             return ItemWrite::refuse(WriteStatus::StaleRevision);

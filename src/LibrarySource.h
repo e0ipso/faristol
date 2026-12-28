@@ -193,8 +193,9 @@ public:
     virtual void loadResource(QString id) = 0;
     // Create resource: stores `data` as a new Joplin resource. `file` names the file for Joplin:
     // {title, mime, extension}, and `container` is the note that will link it or, for a note not
-    // saved yet, its notebook, so a source can put the resource in that share. Emits resourceCreated or resourceCreateFailed with the same request
-    // ID, never before control returns to the event loop.
+    // saved yet, its notebook, so a source can put the resource in that share. Emits
+    // resourceCreated or resourceCreateFailed with the same request ID, never before control
+    // returns to the event loop.
     virtual void createResource(QByteArray data, QVariantMap file, int requestId) = 0;
     // Delete unlinked resource: deletes the resource `id` that createResource stored, unless a
     // note links it or may link it: a saved note, the new note whose save is not confirmed now, or

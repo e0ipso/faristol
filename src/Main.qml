@@ -2223,12 +2223,12 @@ C.ApplicationWindow {
         for (const entry of waiting)
             win.viewLibrary.attachFile(entry.url, entry.requestId, notebookId)
     }
-    // Records a stored or failed image of the running import and saves the note after the last
-    // one. Returns false when `requestId` is not an image of the import.
     // A stored image belongs to its notebook's share, so a retry in another notebook stores it again.
     function importImageKey(notebookId, url) {
         return notebookId + "\n" + String(url)
     }
+    // Records a stored or failed image of the running import and saves the note after the last
+    // one. Returns false when `requestId` is not an image of the import.
     function finishImportImage(requestId, resource) {
         const entry = importRequest?.waiting.find(item => item.requestId === requestId)
         if (!entry)
