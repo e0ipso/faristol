@@ -759,7 +759,9 @@ void JoplinServerSource::storePlannedBlob(const PlannedCreate &plan,
 {
     const WriteResult mismatch{WriteStatus::RecoveryRequired, {}, tr("The planned attachment does not match the file on the Joplin Server.")};
     const auto unconfirmed = tr("The Joplin Server did not confirm the planned attachment.");
-    const auto name = u".resource/"_s + plan.id;
+    // A QString, not auto: with QT_USE_QSTRINGBUILDER, auto keeps a reference to plan.id, and the
+    // upload callback below runs after `plan` is gone.
+    const QString name = u".resource/"_s + plan.id;
     // A larger file is not the planned one.
     call(
         {.path = contentPath(name), .maxBytes = plan.dataSize()},
