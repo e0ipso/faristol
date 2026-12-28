@@ -25,10 +25,10 @@ bool live(const QVariantMap &item)
     return !item.isEmpty() && item.value(u"deleted_time"_s).toLongLong() == 0;
 }
 
-bool writable(const QVariantMap &item)
+bool writable(const QVariantMap &item, bool sharesEnforced)
 {
     return live(item) && !item.value(u"encryption_applied"_s).toBool() && !item.value(u"is_locked"_s).toBool()
-        && item.value(u"share_id"_s).toString().isEmpty();
+        && (sharesEnforced || item.value(u"share_id"_s).toString().isEmpty());
 }
 
 template<typename Lookup>
@@ -117,7 +117,7 @@ FaristolApiAccess::Scope FaristolApiAccess::scope() const
         return {Status::LibraryChanged};
     if (!client->grant || client->grant->library != identity)
         return {Status::ItemNotFound};
-    return {Status::Confirmed, *client->grant};
+    return {Status::Confirmed, *client->grant, source->capabilities().sourceEnforcesShares};
 }
 
 FaristolApiAccess::Status FaristolApiAccess::status() const
@@ -382,13 +382,13 @@ void FaristolApiAccess::readAttachment(const QString &noteId, const QString &res
         });
 }
 
-FaristolApiAccess::Status FaristolApiAccess::writableParent(const FaristolClientCredentials::Grant &grant, const QString &id, bool rootAllowed) const
+FaristolApiAccess::Status FaristolApiAccess::writableParent(const Scope &access, const QString &id, bool rootAllowed) const
 {
     if (id.isEmpty())
-        return rootAllowed && grant.root.isEmpty() ? Status::Confirmed : Status::PermissionDenied;
-    if (!visibleNotebook(grant, id))
+        return rootAllowed && access.grant.root.isEmpty() ? Status::Confirmed : Status::PermissionDenied;
+    if (!visibleNotebook(access.grant, id))
         return Status::ItemNotFound;
-    return writable(row(library->notebooks(), id)) ? Status::Confirmed : Status::PermissionDenied;
+    return writable(row(library->notebooks(), id), access.sharesEnforced) ? Status::Confirmed : Status::PermissionDenied;
 }
 
 FaristolApiAccess::Status FaristolApiAccess::noteWrite(const Scope &access, const QVariantMap &note, std::optional<QString> destination) const
@@ -405,7 +405,7 @@ FaristolApiAccess::Status FaristolApiAccess::noteWrite(const Scope &access, cons
         return Status::ItemNotFound;
     if (!access.grant.notesWrite)
         return Status::PermissionDenied;
-    return destination ? writableParent(access.grant, *destination, false) : Status::Confirmed;
+    return destination ? writableParent(access, *destination, false) : Status::Confirmed;
 }
 
 FaristolApiAccess::Status FaristolApiAccess::notebookMutationScope(const Scope &access,
@@ -435,8 +435,8 @@ FaristolApiAccess::Status FaristolApiAccess::notebookMutationScope(const Scope &
     const auto visible = [&](const QString &id) {
         return visibleNotebookUsing(access.grant.root, id, lookup);
     };
-    const auto canWrite = [](const QVariantMap &item) {
-        return writable(item) && !item.value(u"is_shared"_s).toBool();
+    const auto canWrite = [&access](const QVariantMap &item) {
+        return writable(item, access.sharesEnforced) && !item.value(u"is_shared"_s).toBool();
     };
     if (!visible(id))
         return Status::ItemNotFound;
@@ -702,7 +702,7 @@ FaristolApiAccess::Status FaristolApiAccess::createPermission(const LibraryOpera
     if (request.kind == Kind::Attachment)
         return noteWrite(access, row(library->notes(), request.target), {});
     const bool notebook = request.kind == Kind::Notebook;
-    const auto parent = writableParent(access.grant, request.target, notebook);
+    const auto parent = writableParent(access, request.target, notebook);
     if (parent != Status::Confirmed)
         return parent;
     if (notebook ? !access.grant.notebooksWrite : !access.grant.notesWrite)

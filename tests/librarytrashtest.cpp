@@ -321,9 +321,9 @@ void LibraryTrashTest::capabilitiesFollowSource()
     SyncFolder readOnly;
     QVERIFY(readOnly.seed(true));
     Library library(nullptr, nullptr, writable.index);
-    // {canSaveNotes, canCreateNotebooks, canTrashNotebooks, canOpenInJoplin}
+    // {canSaveNotes, canCreateNotebooks, canTrashNotebooks, canOpenInJoplin, canEditShared}
     const auto capabilities = [](const Library &shown) {
-        return QList<bool>{shown.canSaveNotes(), shown.canCreateNotebooks(), shown.canTrashNotebooks(), shown.canOpenInJoplin()};
+        return QList<bool>{shown.canSaveNotes(), shown.canCreateNotebooks(), shown.canTrashNotebooks(), shown.canOpenInJoplin(), shown.canEditShared()};
     };
     // What the properties answered at each change signal.
     QList<QList<bool>> notified;
@@ -331,41 +331,41 @@ void LibraryTrashTest::capabilitiesFollowSource()
         notified.append(capabilities(library));
     });
     QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
-    QCOMPARE(capabilities(library), QList<bool>({false, false, false, false}));
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, false, false}));
 
     // No library is active yet, so only the opening folder can change the answers.
     QCOMPARE(library.openSyncFolder(writable.files.path()), QString());
     QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
-    QCOMPARE(capabilities(library), QList<bool>({true, true, true, true}));
+    QCOMPARE(capabilities(library), QList<bool>({true, true, true, true, false}));
     QVERIFY(!notified.isEmpty());
     QCOMPARE(notified.last(), capabilities(library));
     QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Folder);
-    QCOMPARE(capabilities(library), QList<bool>({true, true, true, true}));
+    QCOMPARE(capabilities(library), QList<bool>({true, true, true, true, false}));
     QCOMPARE(library.notebookTrashRefusal(), QString());
 
     notified.clear();
     QCOMPARE(library.openSyncFolder(readOnly.files.path()), QString());
-    QCOMPARE(capabilities(library), QList<bool>({false, false, false, true}));
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, true, false}));
     QCOMPARE(notified.last(), capabilities(library));
     QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Folder);
-    QCOMPARE(capabilities(library), QList<bool>({false, false, false, true}));
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, true, false}));
 
     notified.clear();
     library.openFixture({QVariantMap{{u"id"_s, folderId}, {u"title"_s, u"Fixture notebook"_s}, {u"parent_id"_s, QString()}}}, {});
     QTRY_COMPARE(library.sourceKind(), LibrarySource::Kind::Fixture);
-    QCOMPARE(capabilities(library), QList<bool>({true, false, false, false}));
+    QCOMPARE(capabilities(library), QList<bool>({true, false, false, false, false}));
     QCOMPARE(notified.last(), capabilities(library));
 
     auto *scratchpad = library.scratchpad();
     QVERIFY(scratchpad);
     QCOMPARE(scratchpad->openScratchpad(), QString());
     QTRY_COMPARE(scratchpad->sourceKind(), LibrarySource::Kind::Scratchpad);
-    QCOMPARE(capabilities(*scratchpad), QList<bool>({true, false, false, false}));
+    QCOMPARE(capabilities(*scratchpad), QList<bool>({true, false, false, false, false}));
 
     notified.clear();
     library.close();
     QCOMPARE(library.sourceKind(), LibrarySource::Kind::None);
-    QCOMPARE(capabilities(library), QList<bool>({false, false, false, false}));
+    QCOMPARE(capabilities(library), QList<bool>({false, false, false, false, false}));
     QCOMPARE(notified.last(), capabilities(library));
 }
 

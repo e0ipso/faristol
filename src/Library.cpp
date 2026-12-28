@@ -1001,6 +1001,11 @@ bool Library::canOpenInJoplin() const
     return capabilities().openInJoplin;
 }
 
+bool Library::canEditShared() const
+{
+    return capabilities().sourceEnforcesShares;
+}
+
 void Library::close()
 {
     LibraryOperations::close();

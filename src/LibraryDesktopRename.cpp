@@ -15,9 +15,9 @@ using LibraryDesktopRequests::retryable;
 const auto titleKey = u"title"_s;
 
 // The notebooks that Faristol keeps out of its writes, as for the Trash.
-bool writable(const QVariantMap &notebook)
+bool writable(const QVariantMap &notebook, bool sharesEnforced)
 {
-    return !FaristolTrashTree::trashed(notebook) && FaristolTrashTree::writable(notebook);
+    return !FaristolTrashTree::trashed(notebook) && FaristolTrashTree::writable(notebook, sharesEnforced);
 }
 }
 
@@ -56,7 +56,7 @@ LibrarySource::WriteStatus Library::renameRefusal(const QString &notebookId, con
         return Status::ItemNotFound;
     if (title.isEmpty() || title.contains(u'\n') || title.contains(u'\r'))
         return Status::InvalidRequest;
-    return writable(notebooks()->get(notebookId).toMap()) ? Status::Confirmed : Status::ReadOnly;
+    return writable(notebooks()->get(notebookId).toMap(), capabilities().sourceEnforcesShares) ? Status::Confirmed : Status::ReadOnly;
 }
 
 void Library::changeTitle(quint64 libraryId, const QString &requestId, RenameRequest request, const QByteArray &ifMatch)
@@ -65,7 +65,7 @@ void Library::changeTitle(quint64 libraryId, const QString &requestId, RenameReq
     const auto authorize = [self, libraryId, notebookId = request.id](const QVariantMap &notebook) {
         if (!self || libraryId != self->mutationLibraryId())
             return Status::LibraryChanged;
-        if (self->syncFolderReadOnly() || (!notebook.isEmpty() && !writable(notebook)))
+        if (self->syncFolderReadOnly() || (!notebook.isEmpty() && !writable(notebook, self->capabilities().sourceEnforcesShares)))
             return Status::ReadOnly;
         // As in changeParent: a trash batch that touches the notebook is still running.
         const auto pending = self->pendingTrash({}, notebookId, TrashIntersection::Notebook);

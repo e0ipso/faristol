@@ -53,14 +53,16 @@ QVariantList confirmedValues(const Item &item)
 }
 
 // A notebook that takes new items, as SyncFolderSource::writableNotebook checks it: it is not in
-// the Trash, encrypted or in a share. A notebook write also refuses a shared or locked parent.
-bool writableNotebook(const std::optional<Item> &item, bool notebookWrite)
+// the Trash, encrypted or, unless `sharesEnforced`, in a share. A notebook write also refuses a
+// shared or locked parent.
+bool writableNotebook(const std::optional<Item> &item, bool notebookWrite, bool sharesEnforced)
 {
     if (!item || item->type != folderType)
         return false;
     const auto &fields = item->fields;
     return !flag(fields, u"deleted_time"_s) && !flag(fields, u"encryption_applied"_s)
-        && (!notebookWrite || (!flag(fields, u"is_shared"_s) && !flag(fields, u"is_locked"_s))) && fields.value(u"share_id"_s).toString().isEmpty();
+        && (!notebookWrite || (!flag(fields, u"is_shared"_s) && !flag(fields, u"is_locked"_s)))
+        && (sharesEnforced || fields.value(u"share_id"_s).toString().isEmpty());
 }
 
 QString newItemId()
@@ -236,8 +238,8 @@ void JoplinServerSource::checkParent(const QString &id, bool notebookWrite, Writ
     }
     fetchItem(
         id,
-        [next, notebookWrite, refused](std::optional<Item> item, bool, const QByteArray &) {
-            next(writableNotebook(item, notebookWrite) ? std::nullopt : std::optional(refused));
+        [next, notebookWrite, sharesEnforced = capabilities().sourceEnforcesShares, refused](std::optional<Item> item, bool, const QByteArray &) {
+            next(writableNotebook(item, notebookWrite, sharesEnforced) ? std::nullopt : std::optional(refused));
         },
         [this, next](const Problem &problem) {
             next(readFailure(problem));

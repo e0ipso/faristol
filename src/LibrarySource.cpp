@@ -195,7 +195,7 @@ QVariantMap LibrarySource::searchBodyEntry(const QVariantMap &note)
     return {{u"body"_s, note.value(u"body"_s)}, {u"markup_language"_s, note.value(u"markup_language"_s, 1)}};
 }
 
-QVariantMap LibrarySource::joplinNoteForReader(QVariantMap note, bool canWrite)
+QVariantMap LibrarySource::joplinNoteForReader(QVariantMap note, bool canWrite, bool sharesEnforced)
 {
     const auto flag = [&note](const QString &key) {
         return note.value(key).toLongLong() != 0;
@@ -211,7 +211,8 @@ QVariantMap LibrarySource::joplinNoteForReader(QVariantMap note, bool canWrite)
     const bool locked = encrypted || flag(u"is_locked"_s);
     if (locked || (markup != 1 && markup != 2))
         note.remove(u"body"_s);
-    const auto reason = readOnlyReason(locked, markup, flag(u"deleted_time"_s), !note.value(u"share_id"_s).toString().isEmpty());
+    const bool shared = !sharesEnforced && !note.value(u"share_id"_s).toString().isEmpty();
+    const auto reason = readOnlyReason(locked, markup, flag(u"deleted_time"_s), shared);
     // A library with end-to-end encryption is read-only as a whole.
     note.insert(u"editable"_s, canWrite && reason.isEmpty());
     note.insert(u"read_only_reason"_s, reason.isEmpty() && !canWrite ? u"library"_s : reason);

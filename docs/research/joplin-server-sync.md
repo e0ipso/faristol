@@ -11,7 +11,8 @@ and the Docker check in the plan's Self Validation cover those.
 `packages/lib` is AGPL-3.0-or-later
 ([package.json#L7](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/lib/package.json#L7)),
 not MIT as the plan said, and `packages/server` has its own licence. Faristol (GPL-3.0-or-later)
-implements the HTTP behaviour described here, copies no Joplin code and cites no server code.
+implements the HTTP behaviour described here and copies no Joplin code. Links to server code are
+evidence of server behaviour only.
 
 ## Requests
 
@@ -128,6 +129,28 @@ and deletes `<id>.md` before the blob
   [#L1161-L1162](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/lib/models/BaseItem.ts#L1161-L1162)
 - A note's `share_id` must equal its notebook's.
   [models/Folder.ts#L591-L616](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/lib/models/Folder.ts#L591-L616)
+- Joplin sends the `share_id` query only when it uploads a resource blob, and only when the
+  resource has a `share_id`. It sends none for `<id>.md`.
+  [Synchronizer.ts#L944](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/lib/Synchronizer.ts#L944),
+  [file-api-driver-joplinServer.ts#L195-L199](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/lib/file-api-driver-joplinServer.ts#L195-L199),
+  [ItemUploader.ts#L56-L57](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/lib/services/synchronizer/ItemUploader.ts#L56-L57)
+  The server takes the share of `<id>.md` from its content. A blob has no metadata, so only the
+  query can set its share. A new blob without it gets no share, so share members do not get it.
+  An upload over an existing blob without it keeps the old share.
+  [items.ts#L47-L54](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/server/src/routes/api/items.ts#L47-L54),
+  [ItemModel.ts#L688-L731](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/server/src/models/ItemModel.ts#L688-L731),
+  [ShareModel.ts#L246-L272](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/server/src/models/ShareModel.ts#L246-L272)
+  A user who did not accept the share gets 403, without the code `isReadOnly`.
+  [ItemModel.ts#L124-L141](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/server/src/models/ItemModel.ts#L124-L141)
+  Faristol sends `share_id` on the `PUT` of a `.resource/<id>` blob whose resource has a
+  `share_id`, and on no other upload.
+- A self-hosted server at this commit has no read-only shares. It reports `can_write: 1` for every
+  share member
+  [share_users.ts#L43-L49](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/server/src/routes/api/share_users.ts#L43-L49),
+  its write check looks only at accepted membership (link above), and it declares `isReadOnly`
+  [errors.ts#L9](https://github.com/laurent22/joplin/blob/80dea1733bce/packages/server/src/utils/errors.ts#L9)
+  but a search of `packages/server/src` finds no code that uses it.
+  **Unverified:** whether Joplin Cloud or another server version refuses with `isReadOnly`.
 
 ## Decision: Joplin Cloud sign-in
 

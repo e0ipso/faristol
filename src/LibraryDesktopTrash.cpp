@@ -119,12 +119,13 @@ QString Library::inspectTrash(bool notebook, const QString &id)
 {
     const auto requestId = newRequestId({});
     const auto libraryId = mutationLibraryId();
-    const auto inspected = [self = QPointer(this), requestId, notebook, id](Status status, const LibrarySource::NotebookTree &rows) {
+    const bool sharesEnforced = capabilities().sourceEnforcesShares;
+    const auto inspected = [self = QPointer(this), requestId, notebook, id, sharesEnforced](Status status, const LibrarySource::NotebookTree &rows) {
         if (!self)
             return;
         QMetaObject::invokeMethod(
             self,
-            [self, requestId, result = trashInspection(status, rows, notebook, id)] {
+            [self, requestId, result = trashInspection(status, rows, notebook, id, sharesEnforced)] {
                 Q_EMIT self->trashInspected(requestId, result);
             },
             Qt::QueuedConnection);
@@ -136,7 +137,7 @@ QString Library::inspectTrash(bool notebook, const QString &id)
     return requestId;
 }
 
-QVariantMap Library::trashInspection(Status status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id)
+QVariantMap Library::trashInspection(Status status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id, bool sharesEnforced)
 {
     QVariantMap result{{u"notebooks"_s, 0}, {u"notes"_s, 0}, {u"blockedReason"_s, QString()}};
     const auto block = [&result](const QString &reason) {
@@ -173,7 +174,7 @@ QVariantMap Library::trashInspection(Status status, const LibrarySource::Noteboo
         return block(trashReason(Status::InvalidState));
     for (const auto &key : members) {
         const auto member = tree.item(key);
-        if (FaristolTrashTree::writable(member))
+        if (FaristolTrashTree::writable(member, sharesEnforced))
             continue;
         if (key == itemKey)
             return block(trashReason(Status::ReadOnly));

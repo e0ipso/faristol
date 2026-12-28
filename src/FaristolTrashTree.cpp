@@ -50,10 +50,11 @@ bool FaristolTrashTree::trashed(const QVariantMap &row)
     return row.value(deletedKey).toLongLong() != 0;
 }
 
-bool FaristolTrashTree::writable(const QVariantMap &row)
+bool FaristolTrashTree::writable(const QVariantMap &row, bool sharesEnforced)
 {
     return !row.isEmpty() && !row.value(u"encryption_applied"_s).toBool() && !row.value(u"is_locked"_s).toBool() && !row.value(u"is_shared"_s).toBool()
-        && row.value(u"share_id"_s).toString().isEmpty() && !row.value(u"is_conflict"_s).toBool() && row.value(u"markup_language"_s, 1).toInt() == 1;
+        && (sharesEnforced || row.value(u"share_id"_s).toString().isEmpty()) && !row.value(u"is_conflict"_s).toBool()
+        && row.value(u"markup_language"_s, 1).toInt() == 1;
 }
 
 bool FaristolTrashTree::valid() const
@@ -171,7 +172,7 @@ QStringList FaristolTrashTree::restoreSubtree(const QString &start, const QVaria
 }
 
 FaristolTrashTree::Status
-FaristolTrashTree::restoreDestination(const QString &root, const QString &itemKey, const QString &destination, bool explicitParent) const
+FaristolTrashTree::restoreDestination(const QString &root, const QString &itemKey, const QString &destination, bool explicitParent, bool sharesEnforced) const
 {
     if (destination.isEmpty()) {
         if (!notebook(itemKey))
@@ -185,7 +186,7 @@ FaristolTrashTree::restoreDestination(const QString &root, const QString &itemKe
         return Status::InvalidParent;
     if (!livePath(destination))
         return Status::RestoreParentUnavailable;
-    if (!writable(item(target)) || (notebook(itemKey) && id(itemKey) == root && destination != item(itemKey).value(parentKey).toString()))
+    if (!writable(item(target), sharesEnforced) || (notebook(itemKey) && id(itemKey) == root && destination != item(itemKey).value(parentKey).toString()))
         return explicitParent ? Status::PermissionDenied : Status::RestoreParentUnavailable;
     return Status::Confirmed;
 }

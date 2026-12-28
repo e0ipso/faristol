@@ -17,7 +17,9 @@ public:
     static bool notebook(const QString &key);
     static QString id(const QString &key);
     static bool trashed(const QVariantMap &row);
-    static bool writable(const QVariantMap &row);
+    // Faristol may write the row. A row in a share (a non-empty share_id) is writable only when
+    // `sharesEnforced` (LibrarySource::Capabilities::sourceEnforcesShares).
+    static bool writable(const QVariantMap &row, bool sharesEnforced);
     bool valid() const;
     QVariantMap item(const QString &key) const;
     QStringList path(QString folder) const;
@@ -28,7 +30,7 @@ public:
     QStringList trashItems(const QString &root) const;
     QStringList liveSubtree(const QString &start, const QSet<QString> &inProgress = {}) const;
     QStringList restoreSubtree(const QString &start, const QVariantMap &batch, QMap<QString, qint64> &missing) const;
-    Status restoreDestination(const QString &root, const QString &item, const QString &destination, bool explicitParent) const;
+    Status restoreDestination(const QString &root, const QString &item, const QString &destination, bool explicitParent, bool sharesEnforced) const;
     bool validRestore(const QList<Step> &steps) const;
 
     static QVariantMap encode(const Step &step);

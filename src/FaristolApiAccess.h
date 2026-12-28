@@ -72,6 +72,8 @@ private:
     struct Scope {
         Status status;
         FaristolClientCredentials::Grant grant = {};
+        // The bound source enforces share permissions (LibrarySource::Capabilities::sourceEnforcesShares).
+        bool sharesEnforced = false;
     };
     Scope scope() const;
     QVariantMap projectNotebook(const FaristolClientCredentials::Grant &grant, QVariantMap row) const;
@@ -85,7 +87,7 @@ private:
                                         const QStringList &paths = {});
     void
     verifyNotebookMutation(const QString &id, const std::optional<QString> &destination, const QStringList &paths, LibrarySource::NotebookTreeDone done) const;
-    Status writableParent(const FaristolClientCredentials::Grant &grant, const QString &id, bool rootAllowed) const;
+    Status writableParent(const Scope &scope, const QString &id, bool rootAllowed) const;
     Status noteWrite(const Scope &scope, const QVariantMap &row, std::optional<QString> destination) const;
     Status createPermission(const LibraryOperations::ApiCreateRequest &request, const QString &resultId) const;
 

@@ -46,6 +46,9 @@ public:
         bool trashNotebooks = false;
         // Hand a note ID to Joplin Desktop through a joplin:// link. The notes carry real Joplin IDs.
         bool openInJoplin = false;
+        // The source enforces share permissions itself: its server decides whether a share member
+        // may write. So an item in a share (a non-empty share_id) is not read-only here.
+        bool sourceEnforcesShares = false;
     };
     virtual Capabilities capabilities() const;
 
@@ -297,8 +300,9 @@ protected:
     // Joplin items. The encrypted text goes. An encrypted note shows as "Encrypted note", with no
     // content. A locked note and markup that Faristol cannot show have no body. `editable` and
     // `read_only_reason` follow readOnlyReason, and a library that Faristol must not write to
-    // (`canWrite` false) is read-only as a whole, with the reason "library".
-    static QVariantMap joplinNoteForReader(QVariantMap note, bool canWrite);
+    // (`canWrite` false) is read-only as a whole, with the reason "library". A note in a share is
+    // read-only with the reason "shared" unless `sharesEnforced` (Capabilities::sourceEnforcesShares).
+    static QVariantMap joplinNoteForReader(QVariantMap note, bool canWrite, bool sharesEnforced = false);
     // Whether a Joplin note item shows in its notebook: trashed notes and conflict copies do not,
     // as in Joplin Desktop. Both can still be opened by ID.
     static bool listedJoplinNote(const QVariantMap &note);

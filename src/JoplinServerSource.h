@@ -137,7 +137,7 @@ Q_SIGNALS:
 
 protected:
     static QVariantList shownFolders(const QHash<QString, QVariantMap> &folders);
-    static QVariantList shownNotes(const QHash<QString, QVariantMap> &notes, bool canWrite);
+    static QVariantList shownNotes(const QHash<QString, QVariantMap> &notes, bool canWrite, bool sharesEnforced);
     // The search entry of a reader row, with its stamp, or empty without a body or in the trash.
     static QVariantMap bodyEntry(const QVariantMap &row);
 

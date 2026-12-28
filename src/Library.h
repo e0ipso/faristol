@@ -34,6 +34,9 @@ class Library : public LibraryOperations
     Q_PROPERTY(bool canCreateNotebooks READ canCreateNotebooks NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool canTrashNotebooks READ canTrashNotebooks NOTIFY capabilitiesChanged)
     Q_PROPERTY(bool canOpenInJoplin READ canOpenInJoplin NOTIFY capabilitiesChanged)
+    // Items in a share (a non-empty share_id) are not read-only, because the source enforces share
+    // permissions itself (LibrarySource::Capabilities::sourceEnforcesShares).
+    Q_PROPERTY(bool canEditShared READ canEditShared NOTIFY capabilitiesChanged)
     // The open sync folder uses end-to-end encryption, so Faristol must not write to it.
     Q_PROPERTY(bool syncFolderReadOnly READ syncFolderReadOnly NOTIFY syncFolderChanged)
     // The open Joplin Server library shows its offline cache because the server cannot be reached
@@ -79,6 +82,7 @@ public:
     bool canCreateNotebooks() const;
     bool canTrashNotebooks() const;
     bool canOpenInJoplin() const;
+    bool canEditShared() const;
     bool syncFolderReadOnly() const;
     bool serverOffline() const;
     bool canTrash() const;
@@ -176,8 +180,9 @@ public:
     // Rename notebook: gives the notebook `notebookId` of the open library the title `title`,
     // trimmed, through the journaled patch pipeline. Faristol renames notebooks where it can trash
     // them (canTrash). It refuses an empty title, a title with a line break, and an encrypted,
-    // locked, shared or trashed notebook. A retry passes the `retryKey` of an unconfirmed request;
-    // an empty key starts a new request. Returns the request ID (the key, or a new one) and emits
+    // locked, shared or trashed notebook (a notebook in a share only without canEditShared). A
+    // retry passes the `retryKey` of an unconfirmed request; an empty key starts a new request.
+    // Returns the request ID (the key, or a new one) and emits
     // notebookRenameFinished once with it, never before control returns to the event loop. The
     // result has `ok`, `id`, `title` (the new title), `status` (the WriteStatus
     // key), `reason` (empty on success) and `unconfirmed` (retry with the same key).
@@ -375,7 +380,8 @@ private:
     LibrarySource::WriteStatus renameRefusal(const QString &notebookId, const QString &title);
     void changeTitle(quint64 libraryId, const QString &requestId, RenameRequest request, const QByteArray &ifMatch);
     void finishRename(const QString &requestId, const RenameRequest &request, LibrarySource::WriteStatus status, const QString &reason);
-    static QVariantMap trashInspection(LibrarySource::WriteStatus status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id);
+    static QVariantMap
+    trashInspection(LibrarySource::WriteStatus status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id, bool sharesEnforced);
 
     void connectPresentation();
     void attach(LibrarySource *source, RemoteSearch *remote = nullptr);
