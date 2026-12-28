@@ -337,7 +337,7 @@ jobs:
     # On a pull request analyze-release is skipped, and a job without its own condition is
     # skipped with it.
     if: "!cancelled() && needs.select.result == 'success'"
-    runs-on: macos-15
+    runs-on: macos-latest
     # Enough for a cold Craft root that must build packages missing from KDE's binary cache.
     timeout-minutes: 360
     permissions:
