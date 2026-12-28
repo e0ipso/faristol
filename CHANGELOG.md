@@ -1,3 +1,13 @@
+## [0.29.0](https://github.com/e0ipso/faristol/compare/v0.28.0...v0.29.0) (2026-12-28)
+
+### Features
+
+* allow editing shared notes in Joplin Server libraries ([#98](https://github.com/e0ipso/faristol/issues/98)) ([9f197cb](https://github.com/e0ipso/faristol/commit/9f197cba42fb8b2c0c8585975b0c98634471925e)), closes [#97](https://github.com/e0ipso/faristol/issues/97)
+
+### Bug Fixes
+
+* keep the attachment path alive for the Joplin Server upload ([7e06936](https://github.com/e0ipso/faristol/commit/7e0693660382859cd153b7010c65282cfda7068f))
+
 ## [0.28.0](https://github.com/e0ipso/faristol/compare/v0.27.0...v0.28.0) (2026-12-27)
 
 ### Features
