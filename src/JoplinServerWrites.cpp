@@ -686,8 +686,8 @@ void JoplinServerSource::createPlannedResource(const PlannedCreate &plan, bool c
         done(std::move(result));
     });
     item->unconfirmed = tr("The Joplin Server did not confirm the planned attachment.");
-    // The resource takes the share_id of `plan.parent`: the note that links it, or for an attachment
-    // from the editor, the note's notebook.
+    // The resource takes the share_id of `plan.parent`: the note that links it, or the notebook of a
+    // note not saved yet.
     const auto shareId = std::make_shared<QString>();
     // The file goes first, as createResource sends it, so no client reads an item whose file is
     // missing. The item as the server has it decides whether a missing file may still go.
@@ -879,14 +879,18 @@ void JoplinServerSource::writeTrashItem(const TrashStep &step, StillCurrent curr
     item->pending = startWrite(std::move(done));
     item->unconfirmed = tr("Faristol could not confirm the Trash change on the Joplin Server.");
     // A restore to another parent reads that notebook's fields for the move check. The root has none.
+    // A notebook that is gone from the server since the Trash check takes nothing.
     const auto destination = std::make_shared<QVariantMap>();
     if (step.parent != step.originalParent && !step.parent.isEmpty()) {
         item->before = [this, parent = step.parent, destination](WriteNext next) {
             fetchItem(
                 parent,
-                [destination, next](std::optional<Item> stored, bool, const QByteArray &) {
-                    if (stored)
-                        *destination = stored->fields;
+                [destination, next](std::optional<Item> stored, bool found, const QByteArray &) {
+                    if (!found || !stored || stored->type != folderType) {
+                        next(WriteResult{WriteStatus::RestoreParentUnavailable, {}, {}});
+                        return;
+                    }
+                    *destination = stored->fields;
                     next(std::nullopt);
                 },
                 [this, next](const Problem &problem) {
@@ -926,7 +930,7 @@ void JoplinServerSource::createResource(QByteArray data, QVariantMap file, int r
 {
     PlannedCreate plan{CreateKind::Attachment,
                        newItemId(),
-                       file.value(u"notebook"_s).toString(),
+                       file.value(u"container"_s).toString(),
                        file.value(u"title"_s).toString(),
                        {},
                        file.value(u"mime"_s).toString(),

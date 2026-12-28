@@ -2042,7 +2042,7 @@ C.ApplicationWindow {
         problem = ""
         attachments = attachments.concat(added)
         for (const entry of added)
-            win.viewLibrary.attachFile(entry.file, entry.requestId, book.id)
+            win.viewLibrary.attachFile(entry.file, entry.requestId, creating ? book.id : current.id)
     }
     function finishAttach(requestId, resource, reason) {
         const entry = attachments.find(item => item.requestId === requestId)
@@ -2211,7 +2211,7 @@ C.ApplicationWindow {
         pending = true
         const links = {}, waiting = []
         for (const image of images ?? []) {
-            const stored = importedImages[String(image.url)]
+            const stored = importedImages[importImageKey(notebookId, image.url)]
             if (stored)
                 links[image.link] = ":/" + stored
             else
@@ -2225,13 +2225,17 @@ C.ApplicationWindow {
     }
     // Records a stored or failed image of the running import and saves the note after the last
     // one. Returns false when `requestId` is not an image of the import.
+    // A stored image belongs to its notebook's share, so a retry in another notebook stores it again.
+    function importImageKey(notebookId, url) {
+        return notebookId + "\n" + String(url)
+    }
     function finishImportImage(requestId, resource) {
         const entry = importRequest?.waiting.find(item => item.requestId === requestId)
         if (!entry)
             return false
         importRequest.waiting = importRequest.waiting.filter(item => item !== entry)
         if (resource) {
-            importedImages[String(entry.url)] = resource.id
+            importedImages[importImageKey(importRequest.notebookId, entry.url)] = resource.id
             importRequest.links[entry.link] = ":/" + resource.id
         }
         if (!importRequest.waiting.length)

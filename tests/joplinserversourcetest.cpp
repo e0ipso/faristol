@@ -675,7 +675,7 @@ private Q_SLOTS:
         QSignalSpy created(&client.source, &LibrarySource::resourceCreated);
         const auto createFile = [&client](const QString &title, const QString &notebookId, int requestId) {
             client.source.createResource("A file from the editor, longer than the fixture's answer to a missing item",
-                                         {{u"title"_s, title}, {u"mime"_s, u"text/plain"_s}, {u"extension"_s, u"txt"_s}, {u"notebook"_s, notebookId}},
+                                         {{u"title"_s, title}, {u"mime"_s, u"text/plain"_s}, {u"extension"_s, u"txt"_s}, {u"container"_s, notebookId}},
                                          requestId);
         };
         createFile(u"editor.txt"_s, notebook, 1);

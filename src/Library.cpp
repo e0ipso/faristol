@@ -827,7 +827,7 @@ void Library::refuseAttach(int requestId, const QString &reason)
     });
 }
 
-void Library::attachFile(const QUrl &file, int requestId, const QString &notebookId)
+void Library::attachFile(const QUrl &file, int requestId, const QString &container)
 {
     if (!activeSource()) {
         refuseAttach(requestId, tr("No library is open, so Faristol cannot attach this file."));
@@ -879,7 +879,7 @@ void Library::attachFile(const QUrl &file, int requestId, const QString &noteboo
         return;
     }
     const auto mime = QMimeDatabase().mimeTypeForFileNameAndData(name, data);
-    const QVariantMap details{{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}, {u"notebook"_s, notebookId}};
+    const QVariantMap details{{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}, {u"container"_s, container}};
     attaching.insert(requestId, activeSource());
     const auto library = mutationLibraryId();
     enqueueMutation(
