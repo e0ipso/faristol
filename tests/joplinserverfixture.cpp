@@ -159,7 +159,8 @@ QHttpServerResponse JoplinServerFixture::handle(const QHttpServerRequest &reques
     if (request.headers().value("X-API-MIN-VERSION") != "2.6.0")
         ++withoutMinVersion;
     const auto path = request.url().path(QUrl::FullyDecoded);
-    qWarning().noquote() << "DIAG" << request.method() << request.url().toString(QUrl::FullyEncoded) << "query:" << request.url().query() << "q:" << request.query().toString();
+    qWarning().noquote() << "DIAG" << request.method() << request.url().toString(QUrl::FullyEncoded) << "query:" << request.url().query()
+                         << "q:" << request.query().toString();
     if (path == u"/api/sessions"_s && request.method() == Method::Post)
         return signIn(request);
     if (!sessions.contains(request.headers().value("X-API-AUTH").toByteArray()))
