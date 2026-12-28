@@ -30,6 +30,8 @@ struct JoplinServerSource::Request {
     QString path{};
     // The delta cursor, sent only when it is not empty.
     QString cursor{};
+    // The share_id query of a resource blob upload, sent only when it is not empty.
+    QString shareId{};
     QByteArray body{};
     // The Content-Type of the body. Empty sends application/json with a body that is not empty.
     QByteArray contentType{};

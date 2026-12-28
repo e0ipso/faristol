@@ -43,6 +43,7 @@ public:
     void start(LibrarySource *source, LibrarySource::StillCurrent current, MutationDone settled)
     {
         this->source = source;
+        sharesEnforced = source->capabilities().sourceEnforcesShares;
         this->current = std::move(current);
         this->settled = std::move(settled);
         const auto self = shared_from_this();
@@ -70,6 +71,8 @@ private:
     ApiCreateJournal::Admission request;
     QString itemKey;
     QPointer<LibrarySource> source;
+    // The source enforces share permissions (LibrarySource::Capabilities::sourceEnforcesShares).
+    bool sharesEnforced = false;
     LibrarySource::StillCurrent current;
     MutationDone settled;
     std::optional<FaristolTrashTree> tree;
@@ -96,11 +99,11 @@ private:
         if (!access.writable)
             return started && !replay ? Status::RecoveryRequired : Status::PermissionDenied;
         for (const auto &key : items) {
-            if (!tree->visible(access.root, key) || (!replay && !FaristolTrashTree::writable(tree->item(key))))
+            if (!tree->visible(access.root, key) || (!replay && !FaristolTrashTree::writable(tree->item(key), sharesEnforced)))
                 return started && !replay ? Status::RecoveryRequired : (key == itemKey ? Status::ReadOnly : Status::PermissionDenied);
         }
         if (write.restore && (!noop || write.parent) && !replay) {
-            const auto checked = tree->restoreDestination(access.root, itemKey, destination, write.parent.has_value());
+            const auto checked = tree->restoreDestination(access.root, itemKey, destination, write.parent.has_value(), sharesEnforced);
             if (checked != Status::Confirmed)
                 return started ? Status::RecoveryRequired : checked;
         }
@@ -302,7 +305,7 @@ private:
             resultTag = etag;
             return admit();
         }
-        if (!FaristolTrashTree::writable(result.note))
+        if (!FaristolTrashTree::writable(result.note, sharesEnforced))
             return reply(key == itemKey ? Status::ReadOnly : Status::PermissionDenied);
         const auto lastUpdated = std::max(result.note.value(u"updated_time"_s).toLongLong(), result.note.value(u"user_updated_time"_s).toLongLong());
         if (lastUpdated >= 8640000000000000LL)

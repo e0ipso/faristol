@@ -90,12 +90,12 @@ JoplinServerFixture::JoplinServerFixture(QObject *parent)
     store(
         u"info.json"_s,
         R"({"version":3,"e2ee":{"value":false,"updatedTime":0},"activeMasterKeyId":{"value":"","updatedTime":0},"masterKeys":[],"ppk":{"value":null,"updatedTime":0},"appMinVersion":"3.7.0"})");
-    store(notebookId() + u".md"_s, JoplinItemCodec::newFolderContent(notebookId(), {}, u"Server notebook"_s, seedTime));
+    store(notebookId() + u".md"_s, JoplinItemCodec::newFolderContent(notebookId(), {}, u"Server notebook"_s, seedTime, {}));
     const auto notes = noteIds();
     for (qsizetype index = 0; index < notes.size(); ++index) {
         const auto number = QString::number(index + 1);
         store(notes.at(index) + u".md"_s,
-              JoplinItemCodec::newNoteContent(notes.at(index), notebookId(), u"Server note "_s + number, u"Server body "_s + number, seedTime + index + 1));
+              JoplinItemCodec::newNoteContent(notes.at(index), notebookId(), u"Server note "_s + number, u"Server body "_s + number, seedTime + index + 1, {}));
     }
 }
 
@@ -191,6 +191,7 @@ QHttpServerResponse JoplinServerFixture::signIn(const QHttpServerRequest &reques
 QHttpServerResponse JoplinServerFixture::handleItem(const QHttpServerRequest &request, const QString &name, bool contentRoute)
 {
     if (contentRoute && request.method() == Method::Put) {
+        uploadQueries.insert(name, request.url().query());
         store(name, request.body());
         failNextRead = std::exchange(failReadAfterUpload, false);
         const auto &item = items[name];
@@ -292,5 +293,10 @@ void JoplinServerFixture::setOnline(bool value)
 QString JoplinServerFixture::content(const QString &name) const
 {
     return QString::fromUtf8(items.value(name).content);
+}
+
+QString JoplinServerFixture::uploadQuery(const QString &name) const
+{
+    return uploadQueries.value(name);
 }
 } // namespace FaristolTest

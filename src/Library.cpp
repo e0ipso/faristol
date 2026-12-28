@@ -827,7 +827,7 @@ void Library::refuseAttach(int requestId, const QString &reason)
     });
 }
 
-void Library::attachFile(const QUrl &file, int requestId)
+void Library::attachFile(const QUrl &file, int requestId, const QString &container)
 {
     if (!activeSource()) {
         refuseAttach(requestId, tr("No library is open, so Faristol cannot attach this file."));
@@ -879,7 +879,7 @@ void Library::attachFile(const QUrl &file, int requestId)
         return;
     }
     const auto mime = QMimeDatabase().mimeTypeForFileNameAndData(name, data);
-    const QVariantMap details{{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}};
+    const QVariantMap details{{u"title"_s, name}, {u"mime"_s, mime.name()}, {u"extension"_s, info.suffix().toLower()}, {u"container"_s, container}};
     attaching.insert(requestId, activeSource());
     const auto library = mutationLibraryId();
     enqueueMutation(
@@ -999,6 +999,11 @@ bool Library::canTrashNotebooks() const
 bool Library::canOpenInJoplin() const
 {
     return capabilities().openInJoplin;
+}
+
+bool Library::canEditShared() const
+{
+    return capabilities().sourceEnforcesShares;
 }
 
 void Library::close()

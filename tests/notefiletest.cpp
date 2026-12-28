@@ -37,7 +37,7 @@ QString writeSyncFolder(const QDir &dir, const QString &name)
     const auto notePath = sync.filePath(noteId + u".md"_s);
     const auto written = writeFile(sync.filePath(u"info.json"_s), R"({"version":3})")
         && writeFile(sync.filePath(folderId + u".md"_s), "Fixture notebook\n\nid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent_id: \ntype_: 2")
-        && writeFile(notePath, JoplinItemCodec::newNoteContent(noteId, folderId, u"Fixture note"_s, u"Body"_s, 1700000000000));
+        && writeFile(notePath, JoplinItemCodec::newNoteContent(noteId, folderId, u"Fixture note"_s, u"Body"_s, 1700000000000, {}));
     return written ? notePath : QString();
 }
 }

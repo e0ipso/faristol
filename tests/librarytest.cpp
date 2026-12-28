@@ -99,7 +99,7 @@ void LibraryTest::browseSearchAndEdit()
     const auto infoPath = sync.filePath(u"info.json"_s);
     QVERIFY(writeFile(infoPath, R"({"version":3})"));
     QVERIFY(writeFile(sync.filePath(folderId + u".md"_s), "Fixture notebook\n\nid: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nparent_id: \ntype_: 2"));
-    const auto original = JoplinItemCodec::newNoteContent(noteId, folderId, u"Fixture note"_s, u"Searchable alder text"_s, 1700000000000);
+    const auto original = JoplinItemCodec::newNoteContent(noteId, folderId, u"Fixture note"_s, u"Searchable alder text"_s, 1700000000000, {});
     QVERIFY(writeFile(notePath, original));
 
     LoopbackListener listener;

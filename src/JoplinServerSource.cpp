@@ -13,6 +13,7 @@
 #include <QTemporaryFile>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -215,9 +216,10 @@ void JoplinServerSource::showCache(std::function<void()> then)
         return;
     }
     cache.readLibrary(
-        [canWrite = writable()](const JoplinServerCache::Library &library, QVariantList &folderRows, QVariantList &noteRows) {
+        [canWrite = writable(),
+         sharesEnforced = capabilities().sourceEnforcesShares](const JoplinServerCache::Library &library, QVariantList &folderRows, QVariantList &noteRows) {
             folderRows = shownFolders(library.folders);
-            noteRows = shownNotes(library.notes, canWrite && !library.encrypted);
+            noteRows = shownNotes(library.notes, canWrite && !library.encrypted, sharesEnforced);
         },
         [this, expected = generation, then = std::move(then)](std::optional<JoplinServerCache::Library> library,
                                                               QVariantList folderRows,
@@ -311,8 +313,8 @@ void JoplinServerSource::loadCachedBodies()
     cache.readBodies(
         std::move(wanted),
         indexedStamps,
-        [canWrite = writable() && !encrypted](const Item &item) {
-            return bodyEntry(joplinNoteForReader(item.fields, canWrite));
+        [canWrite = writable() && !encrypted, sharesEnforced = capabilities().sourceEnforcesShares](const Item &item) {
+            return bodyEntry(joplinNoteForReader(item.fields, canWrite, sharesEnforced));
         },
         [this, expected = generation, incomplete = std::make_shared<bool>(false)](QVariantMap entries, const QStringList &missing, bool finished) {
             if (expected != generation)
@@ -434,6 +436,12 @@ QNetworkRequest JoplinServerSource::networkRequest(const Request &request, bool 
     QUrl url(account.serverUrl + u'/' + request.path);
     if (!request.cursor.isEmpty())
         url.setQuery(u"cursor="_s + QString::fromLatin1(QUrl::toPercentEncoding(request.cursor)), QUrl::StrictMode);
+    if (!request.shareId.isEmpty()) {
+        // QUrlQuery keeps the percent-encoded value as it is, so a "+" stays a plus sign.
+        QUrlQuery query(url);
+        query.addQueryItem(u"share_id"_s, QString::fromLatin1(QUrl::toPercentEncoding(request.shareId)));
+        url.setQuery(query);
+    }
     QNetworkRequest result(url);
     result.setRawHeader("X-API-MIN-VERSION", "2.6.0");
     if (withSession && !account.token.isEmpty())
@@ -1177,7 +1185,7 @@ bool JoplinServerSource::supportsApiWrites() const
 LibrarySource::Capabilities JoplinServerSource::capabilities() const
 {
     const bool canWrite = writable() && !encrypted;
-    return {.saveNotes = canWrite, .createNotebooks = canWrite, .trashNotebooks = canWrite, .openInJoplin = true};
+    return {.saveNotes = canWrite, .createNotebooks = canWrite, .trashNotebooks = canWrite, .openInJoplin = true, .sourceEnforcesShares = true};
 }
 
 QByteArray JoplinServerSource::accountDigest(const QString &serverUrl, const QString &email)
@@ -1225,7 +1233,7 @@ bool JoplinServerSource::writable() const
 
 QVariantMap JoplinServerSource::forReader(QVariantMap note) const
 {
-    return joplinNoteForReader(std::move(note), writable() && !encrypted);
+    return joplinNoteForReader(std::move(note), writable() && !encrypted, capabilities().sourceEnforcesShares);
 }
 
 void JoplinServerSource::loadResource(QString id)
@@ -1499,12 +1507,12 @@ QVariantList JoplinServerSource::shownFolders(const QHash<QString, QVariantMap> 
     return rows;
 }
 
-QVariantList JoplinServerSource::shownNotes(const QHash<QString, QVariantMap> &notes, bool canWrite)
+QVariantList JoplinServerSource::shownNotes(const QHash<QString, QVariantMap> &notes, bool canWrite, bool sharesEnforced)
 {
     QVariantList rows;
     for (const auto &note : notes) {
         if (listedJoplinNote(note))
-            rows.append(joplinNoteForReader(note, canWrite));
+            rows.append(joplinNoteForReader(note, canWrite, sharesEnforced));
     }
     return rows;
 }

@@ -30,6 +30,11 @@ QString Library::moveNote(const QString &noteId, const QString &notebookId, cons
         finishMove(requestId, request, refused, moveReason(refused));
         return requestId;
     }
+    // A source without the capability refuses every shared item already, with its own reason.
+    if (canEditShared() && LibrarySource::movesAcrossShares(row, notebookId, notebooks()->get(notebookId).toMap())) {
+        finishMove(requestId, request, Status::ReadOnly, LibrarySource::crossShareReason());
+        return requestId;
+    }
     // A retry of a known request continues it, even when the rows show the note in its new notebook.
     if (!moveRevisions.contains(requestId) && row.value(parentKey).toString() == notebookId) {
         finishMove(requestId, request, Status::InvalidParent, tr("The note is already in that notebook."));

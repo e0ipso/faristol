@@ -73,6 +73,9 @@ public:
     Q_INVOKABLE void setOnline(bool value);
     // The stored bytes of the item `name` as UTF-8 text, or an empty string when it is missing.
     Q_INVOKABLE QString content(const QString &name) const;
+    // The query string of the last upload of the item `name`, such as "share_id=<id>", or an empty
+    // string when that upload had no query or no upload came.
+    Q_INVOKABLE QString uploadQuery(const QString &name) const;
 
 private:
     struct StoredItem {
@@ -109,6 +112,8 @@ private:
     bool failNextRead = false;
     QSet<QByteArray> sessions;
     QHash<QString, StoredItem> items;
+    // The query of the last upload of each item.
+    QHash<QString, QString> uploadQueries;
     QList<Change> changes;
     qint64 time = 0;
 };

@@ -128,6 +128,9 @@ C.ApplicationWindow {
     // end-to-end encryption.
     readonly property bool canSaveNotes: win.viewLibrary.canSaveNotes
     readonly property bool canCreateNotebooks: win.viewLibrary.canCreateNotebooks
+    // Writes to items in a share. A source whose server enforces shares (Joplin Server) offers
+    // them; other sources refuse an item with a share_id.
+    readonly property bool canEditShared: win.viewLibrary.canEditShared
     property int connectedPort: 41184
     property bool pending: false
     property bool editing: false
@@ -2039,7 +2042,7 @@ C.ApplicationWindow {
         problem = ""
         attachments = attachments.concat(added)
         for (const entry of added)
-            win.viewLibrary.attachFile(entry.file, entry.requestId)
+            win.viewLibrary.attachFile(entry.file, entry.requestId, creating ? book.id : current.id)
     }
     function finishAttach(requestId, resource, reason) {
         const entry = attachments.find(item => item.requestId === requestId)
@@ -2208,7 +2211,7 @@ C.ApplicationWindow {
         pending = true
         const links = {}, waiting = []
         for (const image of images ?? []) {
-            const stored = importedImages[String(image.url)]
+            const stored = importedImages[importImageKey(notebookId, image.url)]
             if (stored)
                 links[image.link] = ":/" + stored
             else
@@ -2218,7 +2221,11 @@ C.ApplicationWindow {
         if (!waiting.length)
             saveImport()
         for (const entry of waiting)
-            win.viewLibrary.attachFile(entry.url, entry.requestId)
+            win.viewLibrary.attachFile(entry.url, entry.requestId, notebookId)
+    }
+    // A stored image belongs to its notebook's share, so a retry in another notebook stores it again.
+    function importImageKey(notebookId, url) {
+        return notebookId + "\n" + String(url)
     }
     // Records a stored or failed image of the running import and saves the note after the last
     // one. Returns false when `requestId` is not an image of the import.
@@ -2228,7 +2235,7 @@ C.ApplicationWindow {
             return false
         importRequest.waiting = importRequest.waiting.filter(item => item !== entry)
         if (resource) {
-            importedImages[String(entry.url)] = resource.id
+            importedImages[importImageKey(importRequest.notebookId, entry.url)] = resource.id
             importRequest.links[entry.link] = ":/" + resource.id
         }
         if (!importRequest.waiting.length)
@@ -2315,7 +2322,7 @@ C.ApplicationWindow {
     // Rename… in the notebook actions. Library renames notebooks where it can trash them.
     readonly property bool canRenameNotebooks: canTrash
     // Why the notebook row `notebook` cannot be renamed, or "". Both backends refuse an encrypted,
-    // locked or shared notebook, as for notes moving into it.
+    // locked or shared notebook, as for notes moving into it (notebookAcceptsNotes).
     function notebookRenameReason(notebook) {
         if (!notebook?.id || notebookAcceptsNotes(notebook))
             return ""
@@ -2465,7 +2472,7 @@ C.ApplicationWindow {
             return "conflict"
         if (Number(note.encryption_applied) || Number(note.is_locked) || note.read_only_reason === "encrypted")
             return "locked"
-        if (Number(note.is_shared) || !!note.share_id || note.read_only_reason === "shared")
+        if (Number(note.is_shared) || (!canEditShared && !!note.share_id) || note.read_only_reason === "shared")
             return "shared"
         if (Number(note.deleted_time) || note.read_only_reason === "trash")
             return "trash"
@@ -2849,10 +2856,11 @@ C.ApplicationWindow {
         return ""
     }
     // Whether notes can move into the notebook row `notebook`. Both backends refuse a notebook in
-    // the Trash, an encrypted or locked one and a shared one (writableNotebook, verifyNotebook).
+    // the Trash, an encrypted or locked one and a shared one (writableNotebook, verifyNotebook). A
+    // notebook in a share takes notes where the source enforces shares (canEditShared).
     function notebookAcceptsNotes(notebook) {
         return !!notebook && !Number(notebook.deleted_time) && !Number(notebook.encryption_applied)
-            && !Number(notebook.is_locked) && !Number(notebook.is_shared) && !notebook.share_id
+            && !Number(notebook.is_locked) && !Number(notebook.is_shared) && (canEditShared || !notebook.share_id)
     }
     // Whether the note `note` can move into the notebook `notebookId` now. The note's notebook comes
     // from the rows when they have it, because a menu or a drag can hold an older copy.

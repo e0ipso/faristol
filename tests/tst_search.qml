@@ -303,7 +303,7 @@ TestCase {
             sampleNote("linked-image", "Linked whiteboard", "[whiteboard.png](:/" + Sample.attachments.image + ")")
         ])})
         createdSpy.clear()
-        lib.attachFile("file://" + folder + "/photo.heic", 901)
+        lib.attachFile("file://" + folder + "/photo.heic", 901, "")
         tryCompare(createdSpy, "count", 1)
         const heic = createdSpy.signalArguments[0][1]
         compare(heic.mime, "image/heif")

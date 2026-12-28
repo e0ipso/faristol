@@ -46,6 +46,9 @@ public:
         bool trashNotebooks = false;
         // Hand a note ID to Joplin Desktop through a joplin:// link. The notes carry real Joplin IDs.
         bool openInJoplin = false;
+        // The source enforces share permissions itself: its server decides whether a share member
+        // may write. So an item in a share (a non-empty share_id) is not read-only here.
+        bool sourceEnforcesShares = false;
     };
     virtual Capabilities capabilities() const;
 
@@ -189,8 +192,10 @@ public:
     // same ID. Only an image's bytes are read into memory (see readsIntoMemory).
     virtual void loadResource(QString id) = 0;
     // Create resource: stores `data` as a new Joplin resource. `file` names the file for Joplin:
-    // {title, mime, extension}. Emits resourceCreated or resourceCreateFailed with the same request
-    // ID, never before control returns to the event loop.
+    // {title, mime, extension}, and `container` is the note that will link it or, for a note not
+    // saved yet, its notebook, so a source can put the resource in that share. Emits
+    // resourceCreated or resourceCreateFailed with the same request ID, never before control
+    // returns to the event loop.
     virtual void createResource(QByteArray data, QVariantMap file, int requestId) = 0;
     // Delete unlinked resource: deletes the resource `id` that createResource stored, unless a
     // note links it or may link it: a saved note, the new note whose save is not confirmed now, or
@@ -203,6 +208,13 @@ public:
     // `read_only_reason`: "encrypted" for an encrypted or locked note, "format" for markup that
     // Faristol cannot show, then "trash", "shared" and "html".
     static QString readOnlyReason(bool locked, qint64 markup, bool trashed, bool shared);
+    // Whether moving `item` into the notebook `destinationId` (empty for the root) changes its
+    // share. `destination` is that notebook's row, or empty for the root. The root, an empty and a
+    // missing share_id are all no share. An item that stays in its parent does not move. Faristol
+    // refuses such a move instead of rewriting the share_id of the item and its descendants.
+    static bool movesAcrossShares(const QVariantMap &item, const QString &destinationId, const QVariantMap &destination);
+    // The refusal text for such a move.
+    static QString crossShareReason();
 
 Q_SIGNALS:
     // The whole library: every notebook and note row.
@@ -297,8 +309,9 @@ protected:
     // Joplin items. The encrypted text goes. An encrypted note shows as "Encrypted note", with no
     // content. A locked note and markup that Faristol cannot show have no body. `editable` and
     // `read_only_reason` follow readOnlyReason, and a library that Faristol must not write to
-    // (`canWrite` false) is read-only as a whole, with the reason "library".
-    static QVariantMap joplinNoteForReader(QVariantMap note, bool canWrite);
+    // (`canWrite` false) is read-only as a whole, with the reason "library". A note in a share is
+    // read-only with the reason "shared" unless `sharesEnforced` (Capabilities::sourceEnforcesShares).
+    static QVariantMap joplinNoteForReader(QVariantMap note, bool canWrite, bool sharesEnforced = false);
     // Whether a Joplin note item shows in its notebook: trashed notes and conflict copies do not,
     // as in Joplin Desktop. Both can still be opened by ID.
     static bool listedJoplinNote(const QVariantMap &note);
