@@ -2,6 +2,7 @@
 #include <QLocale>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -72,7 +73,7 @@ QVariant LibraryModel::get(const QString &id) const
 
 bool LibraryModel::has(const QString &id) const
 {
-    return positions.contains(id);
+    return rowsById().contains(id);
 }
 
 QVariantMap LibraryModel::at(int row) const
@@ -107,13 +108,16 @@ LibraryModel::Row LibraryModel::makeRow(const QVariantMap &data) const
                collator.sortKey(title)};
 }
 
-void LibraryModel::reindex()
+const QHash<QString, int> &LibraryModel::rowsById() const
 {
-    // A repeated ID finds its first row, as notes.find() did in QML.
-    positions.clear();
-    positions.reserve(count());
-    for (int row = count() - 1; row >= 0; --row)
-        positions.insert(entries[row].id, row);
+    if (std::exchange(positionsStale, false)) {
+        // A repeated ID finds its first row, as notes.find() did in QML.
+        positions.clear();
+        positions.reserve(count());
+        for (int row = count() - 1; row >= 0; --row)
+            positions.insert(entries[row].id, row);
+    }
+    return positions;
 }
 
 void LibraryModel::changed(bool counted)
@@ -136,7 +140,7 @@ void LibraryModel::reset(const QVariantList &rows)
         ++children[row.parentId];
         entries.push_back(std::move(row));
     }
-    reindex();
+    positionsStale = true;
     endResetModel();
     changed(counted);
 }
@@ -163,7 +167,7 @@ void LibraryModel::upsert(const QVariantMap &data, Place place)
     beginInsertRows({}, position, position);
     ++children[row.parentId];
     entries.insert(entries.begin() + position, std::move(row));
-    reindex();
+    positionsStale = true;
     endInsertRows();
     changed(true);
 }
@@ -223,20 +227,27 @@ void LibraryModel::update(const QString &id, const QVariantMap &fields)
 
 void LibraryModel::remove(const QStringList &ids)
 {
-    QList<int> gone;
+    std::vector<int> gone;
     for (const auto &id : ids) {
         const int row = rowOf(id);
-        if (row >= 0 && !gone.contains(row))
-            gone.append(row);
+        if (row >= 0)
+            gone.push_back(row);
     }
-    if (gone.isEmpty())
+    if (gone.empty())
         return;
     std::sort(gone.begin(), gone.end(), std::greater<>());
-    for (const int row : std::as_const(gone)) {
-        beginRemoveRows({}, row, row);
-        --children[entries[row].parentId];
-        entries.erase(entries.begin() + row);
-        reindex();
+    gone.erase(std::unique(gone.begin(), gone.end()), gone.end());
+    // Neighbours go in one step, the last ones first, so the earlier rows keep their numbers.
+    for (auto next = gone.cbegin(); next != gone.cend();) {
+        const int last = *next;
+        int first = last;
+        while (++next != gone.cend() && *next == first - 1)
+            first = *next;
+        beginRemoveRows({}, first, last);
+        for (int row = first; row <= last; ++row)
+            --children[entries[row].parentId];
+        entries.erase(entries.begin() + first, entries.begin() + last + 1);
+        positionsStale = true;
         endRemoveRows();
     }
     changed(true);
@@ -244,7 +255,7 @@ void LibraryModel::remove(const QStringList &ids)
 
 int LibraryModel::rowOf(const QString &id) const
 {
-    return positions.value(id, -1);
+    return rowsById().value(id, -1);
 }
 
 const QString &LibraryModel::id(int row) const
@@ -260,7 +271,7 @@ const QString &LibraryModel::parentId(int row) const
 QString LibraryModel::shelfOf(int row) const
 {
     const auto &parent = entries[row].parentId;
-    return kind == Kind::Notes || positions.contains(parent) ? parent : QString();
+    return kind == Kind::Notes || rowsById().contains(parent) ? parent : QString();
 }
 
 const QString &LibraryModel::title(int row) const

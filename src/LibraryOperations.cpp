@@ -57,6 +57,7 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
     connect(source, &LibrarySource::libraryChanged, this, [this, source](const QVariantList &folders, const QVariantList &notes, const QStringList &removed) {
         if (source != active)
             return;
+        const int shownNotes = noteModel.revision();
         notebookModel.upsertRows(folders);
         noteModel.upsertRows(notes);
         if (!removed.isEmpty()) {
@@ -64,6 +65,10 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
             noteModel.remove(removed);
             index.remove(removed);
         }
+        // The service searches its own notes, so a sync that changed them can change its results. The
+        // pages of a first listing do not.
+        if (activeRemote && listed && noteModel.revision() != shownNotes)
+            index.notesEdited();
     });
     connect(source, &LibrarySource::libraryListed, this, [this, source, indexName, remote]() {
         if (source != active)

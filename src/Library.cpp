@@ -234,6 +234,9 @@ Library::Library(Api *service, QObject *parent, const QString &indexDirectory)
     attach(&fixture);
     attach(&folder);
     attach(&server);
+    connect(&folder, &SyncFolderSource::encryptionChanged, this, [this](bool encrypted) {
+        setSyncFolder(syncFolder, encrypted);
+    });
     connect(&server, &JoplinServerSource::connectionFailed, this, [this](LibrarySource::WriteStatus status, const QString &reason) {
         Q_EMIT serverConnectionFailed(status, reason, server.passwordRequired());
     });

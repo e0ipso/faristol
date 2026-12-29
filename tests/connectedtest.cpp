@@ -544,6 +544,7 @@ public:
         redirectPath.clear();
         paginated = false;
         storedListed = true;
+        storedChanged = false;
         setWriteReply({}, true);
         handoff.clear();
         resourceReply = 200;
@@ -746,6 +747,7 @@ public:
     Q_INVOKABLE void advanceVersion()
     {
         stored.insert(u"updated_time"_s, stored.value(u"updated_time"_s).toInteger() + 1);
+        storedChanged = true;
     }
 
     // Changes the stored note as an edit in Joplin would, which also advances its version.
@@ -1597,8 +1599,10 @@ private:
             return writeReply(note);
         } else if (path == u"/notes") {
             // The list and the detail carry distinct versions so a save using the list version fails.
+            // A change gives both the new version, as in Joplin.
             auto summary = stored;
-            summary.insert(u"updated_time"_s, 1700000000000LL);
+            if (!storedChanged)
+                summary.insert(u"updated_time"_s, 1700000000000LL);
             QJsonArray notes;
             // Without pagination every note is on the first page, and a later page is empty.
             const bool firstPage = page <= 1;
@@ -1618,8 +1622,10 @@ private:
                 for (auto it = written.constBegin(); it != written.constEnd(); ++it)
                     candidate.insert(it.key(), it.value());
                 candidate.insert(u"updated_time"_s, candidate.value(u"updated_time"_s).toInteger() + 1);
-                if (commitWrite)
+                if (commitWrite) {
                     stored = candidate;
+                    storedChanged = true;
+                }
                 return writeReply(candidate);
             } else {
                 if (fields.contains(u"body"_s) && denyDetails)
@@ -1892,6 +1898,7 @@ private:
     QString replyMode;
     bool paginated = false;
     bool storedListed = true;
+    bool storedChanged = false;
     bool commitWrite = true;
     bool denyDetails = false;
     QString handoff;

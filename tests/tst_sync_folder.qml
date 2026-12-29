@@ -54,6 +54,7 @@ TestCase {
     SignalSpy { id: createFailures; target: test.lib; signalName: "resourceCreateFailed" }
     SignalSpy { id: deletions; target: test.lib; signalName: "resourceDeleted" }
     SignalSpy { id: notebookCreates; target: test.lib; signalName: "notebookCreateFinished" }
+    SignalSpy { id: synced; target: test.lib; signalName: "syncFinished" }
     Component { id: searchResults; SignalSpy {} }
     // Holds the worker threads as soon as the folder's rows are listed, before the source queues
     // its search body read (JOPL-0230).
@@ -67,7 +68,7 @@ TestCase {
     }
 
     function init() {
-        for (const spy of [ready, listed, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions, notebookCreates])
+        for (const spy of [ready, listed, bodies, searchDone, reconciled, failures, opened, openFailures, previews, previewFailures, notebooks, saves, conflicts, deletions, notebookCreates, synced])
             spy.clear()
     }
 
@@ -404,6 +405,35 @@ TestCase {
         verify(failures.signalArguments[0][0].indexOf("end-to-end encryption") >= 0, failures.signalArguments[0][0])
         compare(saves.count, 0)
         compare(fixture.syncFolderSnapshot(path), before)
+    }
+
+    // Joplin turns end-to-end encryption on or off while the folder is open. A sync updates what the
+    // library offers and its note rows.
+    function test_syncFollowsTheEncryptionState() {
+        const info = on => JSON.stringify({version: 3, e2ee: {value: on, updatedTime: 0}, appMinVersion: "3.7.0"})
+        const path = makeFolder({
+            [travel + ".md"]: notebook(travel, "Travel", {}),
+            [packing + ".md"]: note(packing, travel, "Packing list", "Body", "2026-11-03T10:00:00.000Z", {})
+        })
+        load(path)
+        for (const encrypted of [true, false]) {
+            verify(lib.canSync)
+            synced.clear()
+            fixture.writeSyncFile(path, "info.json", info(encrypted))
+            const before = fixture.syncFolderSnapshot(path)
+            lib.sync()
+            tryCompare(synced, "count", 1)
+            compare(synced.signalArguments[0][0], "")
+            compare(lib.syncFolderReadOnly, encrypted)
+            compare(lib.canSaveNotes, !encrypted)
+            compare(lib.canCreateNotebooks, !encrypted)
+            compare(lib.canTrash, !encrypted)
+            compare(lib.notes.get(packing).editable, !encrypted)
+            compare(lib.notes.get(packing).read_only_reason, encrypted ? "library" : "")
+            compare(fixture.syncFolderSnapshot(path), before)
+        }
+        lib.saveNote(travel, loaded(packing), {body: "Changed"})
+        compare(saves.count, 1)
     }
 
     // JOPL-0137: each folder note says why Faristol cannot edit it.

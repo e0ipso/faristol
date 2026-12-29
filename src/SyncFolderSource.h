@@ -2,6 +2,7 @@
 #include "JoplinItemCodec.h"
 #include "LibrarySource.h"
 #include "NoteCache.h"
+#include "SyncFolderCache.h"
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHash>
@@ -54,6 +55,12 @@ public:
     void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
     void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
     void readTrashTree(StillCurrent current, NotebookTreeDone done) override;
+    // Reads the folder again on a worker thread, as the check of a cached library does, and writes
+    // nothing in it. The search bodies come from the changed notes only. The reason is
+    // SyncTarget::inspect's when the folder is not a sync target before or after the read; then no
+    // row changes. A file that is not a valid item now, for example because Joplin is writing it, is
+    // no failure: its row stays, and the next sync reads the file again.
+    void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done) override;
     void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
     void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override;
     WriteStatus trashWriteStatus() const override;
@@ -82,20 +89,19 @@ public:
     // worker thread (JOPL-0218); a close before it removes a file answers false.
     void deleteUnlinkedResource(QString id, QString earlierNote) override;
 
-protected:
-    void listFolders(RowsReady ready, Failure failure) override;
-    void listNotes(RowsReady ready, Failure failure) override;
-    void searchBodies(QVariantList notes) override;
+Q_SIGNALS:
+    // A sync found that Joplin turned end-to-end encryption on or off, so capabilities changed. The
+    // libraryChanged with the rows of the notes follows.
+    void encryptionChanged(bool encrypted);
 
 private:
     void readApiTree(bool includeTrash, StillCurrent current, NotebookTreeDone done);
     QString path;
     bool writable = false;
     quint64 generation = 0;
-    QHash<QString, QVariantMap> folders;
-    // The notes' metadata, without bodies (JOPL-0208).
-    QHash<QString, QVariantMap> notes;
-    int skipped = 0;
+    // The item files as the source last read or wrote them, by item ID, without bodies (JOPL-0208).
+    // A file that a sync could not read keeps its earlier entry.
+    SyncFolderCache::Entries files;
     // The notes opened most recently, with their bodies.
     NoteCache opened{8, 32 * 1024 * 1024};
     // The ID of a new note whose save was not confirmed. The next save of the draft writes the
@@ -104,9 +110,7 @@ private:
 
     QString cacheDirectory;
 
-    // A part of a folder read, as the worker thread sends it (JOPL-0211). `folders` and `notes`
-    // hold item fields by ID: a folder as its row, a note without its body. `removed` holds the IDs
-    // whose file is gone or is no longer a notebook or a note.
+    // A part of a folder read, as the worker thread sends it (JOPL-0211).
     struct ScanPart {
         enum class Kind {
             // The library as the metadata cache has it; the check follows.
@@ -117,15 +121,15 @@ private:
             Done,
         };
         Kind kind = Kind::Found;
-        QHash<QString, QVariantMap> folders;
-        QHash<QString, QVariantMap> notes;
-        QStringList removed;
-        // The rows that show, sorted as listFolders and listNotes sort them, and the IDs of the
-        // rows that no longer show: `removed`, and notebooks and notes now trashed.
+        // The new and changed files, and the IDs whose file is gone.
+        SyncFolderCache::Entries files;
+        QStringList gone;
+        // The rows of the notebooks and notes to show, sorted as the source sends them, and the IDs
+        // of the rows to remove.
         QVariantList folderRows;
         QVariantList noteRows;
         QStringList hidden;
-        // The number of files that are not valid items, in a Cached or Done part.
+        // The number of files that are not valid items.
         int skipped = 0;
     };
     // The read of the open folder, or nothing when no read is running.
@@ -134,6 +138,21 @@ private:
     bool started = false;
     // The read showed the cached library, so it checks the folder without progress.
     bool checking = false;
+
+    // What a sync read.
+    struct SyncResult {
+        // Why the sync failed, or an empty string. A failed sync has nothing else.
+        QString problem;
+        ScanPart part;
+        bool canWrite = false;
+        // The searchBodiesReady entries of the notes with new or changed files.
+        QVariantMap bodies;
+    };
+    // The running sync, or nothing.
+    QFutureWatcher<SyncResult> *syncing = nullptr;
+    // The items that Faristol wrote while `reading` or `syncing` runs. The worker may have read an
+    // older version of them.
+    QSet<QString> writtenDuringScan;
 
     // What the search body worker has read and the GUI thread has not emitted yet. The worker
     // adds to it and the GUI thread takes it, both under `mutex`.
@@ -148,6 +167,7 @@ private:
     QFutureWatcher<void> *searching = nullptr;
     // The notes whose bodies the last search body read could not read, for retrySearchLoad.
     QStringList searchFailed;
+    // The notes that Faristol wrote, or that a sync brought, while the search body read runs.
     QSet<QString> writtenDuringSearch;
     // A note file as a worker read it. `stamp` is the file's stamp, or nothing when the file
     // changed during the read.
@@ -160,24 +180,43 @@ private:
     // cache file, and stops early when `promise` is canceled. Sends ScanPart results. Reports the
     // number of item files as its progress range and the files read as its value.
     static void scan(const QString &folder, bool canWrite, const QString &cacheFile, QPromise<ScanPart> &promise);
-    // Runs on a worker thread. Sets the rows of `part` from its items.
-    static void listPart(ScanPart &part, bool canWrite);
+    // Runs on a worker thread, as scan does, for a library that has the files `known` and shows the
+    // rows `shown`.
+    static SyncResult scanAgain(const QString &folder,
+                                bool canWrite,
+                                const QString &cacheFile,
+                                SyncFolderCache::Entries known,
+                                const NotebookTree &shown,
+                                QPromise<SyncResult> &promise);
+    // Runs on a worker thread. What changes in a library that has the files `known` and shows the
+    // rows with the IDs `shown`, when the files are `current`.
+    static ScanPart difference(const SyncFolderCache::Entries &known, const SyncFolderCache::Entries &current, const QStringList &shown, bool canWrite);
+    // Runs on the GUI thread. Keeps the items of a part, and drops from it what Faristol wrote since
+    // the read started.
+    void keep(ScanPart &part);
     // Runs on the GUI thread. Keeps the items of a part and shows its rows.
-    void apply(const ScanPart &part);
-    // The listNotes rows of the notes `items`, newest first, for a folder that `canWrite` or not.
-    static QVariantList noteRows(const QHash<QString, QVariantMap> &items, bool canWrite);
+    void apply(ScanPart part);
+    // Runs on the GUI thread. Applies what a sync read and returns the reason of its failure.
+    QString applySync(SyncResult result);
+    // Whether a file is a notebook or a note that shows: not in the trash and not a conflict copy.
+    static bool listed(const SyncFolderCache::Entry &entry);
+    // The row of the notebook with the item fields `fields`.
+    static QVariantMap folderRow(QVariantMap fields);
+    // The rows of the listed notebooks in `items`, by title.
+    static QVariantList folderRows(const SyncFolderCache::Entries &items);
+    // The rows of the listed notes in `items`, newest first, for a folder that `canWrite` or not.
+    static QVariantList noteRows(const SyncFolderCache::Entries &items, bool canWrite);
+    // The searchBodiesReady entry of the note with the item fields `fields`, or an empty map when it
+    // has no readable body or is in the trash.
+    static QVariantMap bodyEntry(const QVariantMap &fields, const QString &stamp);
     // Reads the bodies of the notes `ids` on a worker thread for search, and drops a read that
     // is still running. Emits searchBodiesReady in batches, searchNotesReconciled for notes whose
     // file is gone, and searchLoadFinished last.
     void readSearchBodies(const QStringList &ids);
     // Runs on a worker thread. Reads only `folder` and stops early when `promise` is canceled.
     // Skips the notes that `known`, the search index's stamps, holds unchanged.
-    static void readBodies(const QString &folder,
-                           bool canWrite,
-                           const QStringList &ids,
-                           const std::shared_ptr<const IndexStamps> &known,
-                           BodyBatches &batches,
-                           QPromise<void> &promise);
+    static void
+    readBodies(const QString &folder, const QStringList &ids, const std::shared_ptr<const IndexStamps> &known, BodyBatches &batches, QPromise<void> &promise);
     void emitSearchBatch(BodyBatches &batches);
     // The file of the note `id` and its stamp, or nothing when `id` is not an item ID or the file
     // is not a regular file.
@@ -207,7 +246,8 @@ private:
     WriteResult createNote(const QString &folder, const QString &title, const QString &body);
     WriteResult storePlannedItem(const PlannedCreate &plan);
     WriteResult storePlannedResource(const PlannedCreate &plan, bool confirmOnly) const;
-    WriteResult acceptStoredItem(const QString &id, const Item &item);
+    // Keeps an item that Faristol wrote, or found as it wants to write it, in the file `file`.
+    WriteResult acceptStoredItem(const QFileInfo &file, const QString &id, const Item &item);
     // Checks the preflight bytes again before replacing the file, then verifies the saved bytes.
     WriteResult commitNote(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before);
     WriteResult commitItem(const QString &id, const QByteArray &content, const QFileInfo &previous, const QByteArray &before, int type);
