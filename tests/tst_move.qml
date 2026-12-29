@@ -433,15 +433,18 @@ TestCase {
     }
 
     // Scrolling pools tree rows and reuses them for other notebooks. A reused row does not keep the
-    // highlight of the drag that its last notebook showed.
-    function test_reusedTreeRowDropsHighlight() {
+    // highlight of the note or notebook drag that its last notebook showed.
+    function test_reusedTreeRowDropsHighlight_data() {
+        return [{tag: "note", source: () => dragSource(tickets)},
+                {tag: "notebook", source: () => notebookDrag("d01".padEnd(32, "0"))}]
+    }
+    function test_reusedTreeRowDropsHighlight(data) {
         const path = folder()
         for (let i = 0; i < 40; ++i) {
             const id = ("d" + String(i).padStart(2, "0")).padEnd(32, "0")
             fixture.writeSyncFile(path, id + ".md", notebook(id, "Extra " + String(i).padStart(2, "0"), {}))
         }
         openTravel(path)
-        const source = dragSource(tickets)
         const tree = control("notebookTree")
         const list = control("notebookTreeList")
         tryVerify(() => tree.visibleRows.length > 40)
@@ -453,7 +456,7 @@ TestCase {
         let row
         tryVerify(() => !!(row = list.itemAtIndex(first)))
         verify(list.height < list.contentHeight, "The tree scrolls: " + list.height + " < " + list.contentHeight)
-        verify(hover(row, source))
+        verify(hover(row, data.source()))
         verify(highlighted(row))
         const rowId = row.modelData.id
         // The view hands out its oldest pooled row first. How many rows an earlier layout left in
@@ -541,6 +544,12 @@ TestCase {
         tryVerify(() => tree.navigationFocus && tree.cursorId === id
                   && tree.visibleRows[tree.cursorIndex]?.id === id, 5000, tree.cursorId + " " + win.activeFocusItem)
     }
+    // Presses Down until the focused picker `p` chooses the notebook `id`.
+    function pickWithKeys(p, id) {
+        for (let step = 0; step < p.count && p.currentValue !== id; ++step)
+            keyClick(Qt.Key_Down)
+        compare(p.currentValue, id, "The arrow keys reach the notebook")
+    }
     function trail() {
         return win.lineage(win.book).map(part => part.label).join("/")
     }
@@ -583,9 +592,37 @@ TestCase {
         verify(!p.pinnedEnabled)
         keyClick(Qt.Key_Down)
         compare(p.currentValue, archive, "The keys skip the disabled row")
+        keyClick(Qt.Key_Up)
+        compare(p.currentValue, archive, "Up does not reach the disabled row")
+        const topLevel = findChild(findChild(p, "notebookScopeAllRow"), "notebookScopeEntry")
+        compare(topLevel.text, "Top level")
+        verify(!topLevel.enabled)
+        verify(waitForPolish(win))
+        mouseClick(topLevel)
+        compare(p.currentValue, archive, "A click does not choose the disabled row")
         keyClick(Qt.Key_Escape)
         tryCompare(d, "visible", false)
         compare(parentOf(path, archive), "")
+    }
+
+    // With the keyboard, Cancel closes the dialog after a valid choice, and nothing moves.
+    function test_notebookDialogCancel() {
+        const path = notebookFolder()
+        openTravel(path)
+        const before = fixture.readSyncFile(path, archive + ".md")
+        win.chooseNotebookMove(win.bookById(archive), null)
+        const d = openedNotebookDialog(archive)
+        pickWithKeys(findChild(d.contentItem, "moveNotebookPicker"), work)
+        verify(findChild(d.footer, "moveNotebookConfirm").enabled)
+        const cancel = findChild(d.footer, "moveNotebookCancel")
+        for (let step = 0; step < 10 && !cancel.activeFocus; ++step)
+            keyClick(Qt.Key_Tab)
+        verify(cancel.activeFocus, "Tab reaches Cancel")
+        keyClick(Qt.Key_Space)
+        tryCompare(d, "visible", false)
+        wait(200)
+        verify(!win.pending)
+        compare(fixture.readSyncFile(path, archive + ".md"), before)
     }
 
     // Move stays disabled with a reason on the notebook itself, a notebook inside it, its current
@@ -647,7 +684,7 @@ TestCase {
         const d = openedNotebookDialog(work)
         const p = findChild(d.contentItem, "moveNotebookPicker")
         verify(!p.pinnedEnabled)
-        p.choose(travel)
+        pickWithKeys(p, travel)
         keyClick(Qt.Key_Return)
         tryVerify(() => parentOf(path, work) === travel && !win.pending, 10000, win.trashProblem)
         verify(!win.book)
@@ -663,10 +700,12 @@ TestCase {
     }
 
     // A notebook dropped on another notebook row moves there. The row highlights only while the drag
-    // is over it. The drag carries only the notebook type and offers only a move.
+    // is over it. The drag carries only the notebook type and offers only a move. The open note in
+    // the moved notebook stays open, and the tree shows the notebook inside its new parent.
     function test_treeDropMovesNotebook() {
         const path = notebookFolder()
         openTravel(path)
+        openNote(route)
         const source = notebookDrag(archive)
         verify(source.enabled)
         compare(Object.keys(source.mimeData), ["application/x-faristol-notebook"])
@@ -683,6 +722,36 @@ TestCase {
         verify(!highlighted(row), "The drop clears the highlight")
         tryVerify(() => parentOf(path, archive) === work && !win.pending, 10000, win.trashProblem)
         verifyTreeCursor(archive)
+        const rows = control("notebookTree").visibleRows, moved = rows.findIndex(entry => entry.id === archive)
+        compare(rows[moved].depth, 1)
+        compare(rows[moved - 1].id, work, "The tree shows Archive inside Work")
+        compare(trail(), "Work/Archive")
+        compare(win.current?.id, route)
+        verify(win.current.body.includes("Coastal road"))
+        compare(parentOf(path, route), archive)
+    }
+
+    // A notebook that holds an encrypted note does not move. The reason shows, and the library, the
+    // tree and the open note stay as they were.
+    function test_treeDropWithEncryptedNoteShowsReason() {
+        const path = notebookFolder()
+        const secret = "4123456789abcdef0123456789abcdef"
+        fixture.writeSyncFile(path, secret + ".md", note(secret, archive, "", "", "2026-11-02T09:00:00.000Z")
+            .replace("encryption_cipher_text: ", "encryption_cipher_text: JED01").replace("encryption_applied: 0", "encryption_applied: 1"))
+        openTravel(path)
+        openNote(route)
+        const before = fixture.readSyncFile(path, archive + ".md")
+        const row = treeRow(work)
+        const rows = JSON.stringify(control("notebookTree").visibleRows)
+        compare(drop(row, notebookDrag(archive)), Qt.MoveAction)
+        const error = control("trashError")
+        tryVerify(() => error.visible && !win.pending, 10000)
+        compare(error.text, "Faristol could not move “Archive”. Faristol cannot move this notebook. "
+                + "A note or notebook inside it is locked, encrypted or shared.")
+        compare(fixture.readSyncFile(path, archive + ".md"), before)
+        compare(JSON.stringify(control("notebookTree").visibleRows), rows)
+        compare(trail(), "Travel/Archive")
+        compare(win.current?.id, route)
     }
 
     // A notebook drop on the notebook itself, on a notebook inside it, on its parent or on a shared
@@ -725,14 +794,18 @@ TestCase {
         fixture.leaveDrag(area)
         compare(drop(area, source), Qt.IgnoreAction)
         compare(area.text, text)
-        compare(drop(treeRow(work), source), Qt.IgnoreAction)
+        const target = treeRow(work)
+        verify(!hover(target, source), "The tree refuses the drag while editing")
+        verify(!highlighted(target))
+        fixture.leaveDrag(target)
+        compare(drop(target, source), Qt.IgnoreAction)
         compare(parentOf(path, archive), travel)
         win.cancelEdit()
         tryVerify(() => !win.editing)
     }
 
     // A mouse drag on a tree row drags the notebook and does not scroll the list or click the row.
-    // The wheel and the scroll bar still scroll the list.
+    // A plain click on the same row opens the notebook. The wheel and the scroll bar still scroll the list.
     function test_mouseDragsNotebookWithoutScrolling() {
         const path = notebookFolder()
         for (let i = 0; i < 40; ++i) {
@@ -755,6 +828,10 @@ TestCase {
         wait(50)
         compare(list.contentY, top)
         compare(win.book.id, travel, "The drag did not click the row")
+        verify(source.enabled)
+        mouseClick(row, x, y)
+        tryVerify(() => win.book?.id === id && !win.pending, 5000, "A click opens the notebook")
+        list.positionViewAtBeginning()
         mouseWheel(list, list.width / 2, list.height / 2, 0, -120)
         tryVerify(() => list.contentY > top, 5000, "The wheel scrolls the tree")
         const bar = control("notebookTree").Controls.ScrollBar.vertical

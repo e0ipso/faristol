@@ -18,6 +18,8 @@ Done with a note or a notebook? Move it to Joplin’s Trash. Right-click a note 
 
 To put a note in another notebook, choose **Move…** next to **Move to Trash**, pick the notebook, and click **Move**. You can also drag the note from the Notes list onto a notebook in the notebook tree. An open note stays open in its new notebook. Save or cancel your draft first. Encrypted and locked notebooks don’t take notes. Shared notebooks take notes only in a Joplin Server library, where the server decides who can write.
 
+You can move a notebook too, and everything inside it comes along. Drag it onto another notebook in the notebook tree, or choose **Move…** next to its Trash item. In the dialog, pick a notebook, or **Top level** to take it out of its parent, and click **Move**. If it holds anything encrypted or locked, nothing moves and Faristol tells you why. Shared notes and notebooks inside it stop the move too, except in a Joplin Server library. There, a shared notebook can move, but only inside its own share.
+
 Right-click a note or open **More actions** in the toolbar to choose **Show in File Manager**, which isn’t available with Joplin’s Web Clipper service, or **Export as Markdown…**, which saves the note’s text without its attachments.
 
 To give a note or notebook to an agent or an API call, choose **Copy Note ID** from the same menus, or **Copy Notebook ID** from a notebook’s cover menu or the notebook tree. Faristol copies the ID on its own, ready to paste.

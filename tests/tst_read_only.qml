@@ -233,7 +233,10 @@ TestCase {
         closeMenu(covers)
         const tree = control("notebookTree")
         verify(!tree.canTrash)
-        verify(!tree.canMove)
+        const treeMenu = openTreeMenu(win.book.id)
+        verify(!menuItem(treeMenu, "treeTrashNotebook").visible)
+        verify(!menuItem(treeMenu, "treeMoveNotebook").visible, "The tree hides Move… with Move to Trash…")
+        closeMenu(treeMenu)
         verify(!win.moveNotebook(win.book, ""), "A notebook cannot move")
         const toolbar = openToolbarMenu()
         verify(!menuItem(toolbar, "toolbarMoveNote").visible, "The toolbar has no Move…")
@@ -380,6 +383,11 @@ TestCase {
         tryCompare(covers, "visible", false)
         const tree = control("notebookTree")
         compare(tree.trashReason, cover.Accessible.description)
+        const treeMenu = openTreeMenu(win.book.id)
+        const treeTrash = menuItem(treeMenu, "treeTrashNotebook"), treeMove = menuItem(treeMenu, "treeMoveNotebook")
+        verify(treeTrash.visible && !treeTrash.enabled)
+        verify(treeMove.visible && treeMove.enabled, treeMove.Accessible.description)
+        closeMenu(treeMenu)
         verify(!win.trashNotebookFromKey(win.book))
 
         const reason = "Faristol moves only Markdown notes to the Trash. Move this note in Joplin."
