@@ -1,6 +1,7 @@
 #include "FaristolApiAccess.h"
 #include "FaristolResourceLinks.h"
 #include "FaristolTrashTree.h"
+#include "NotebookMove.h"
 
 #include <QRegularExpression>
 #include <QSet>
@@ -12,6 +13,8 @@ namespace
 {
 using Status = FaristolApiAccess::Status;
 using Kind = LibrarySource::CreateKind;
+using NotebookMove::live;
+using NotebookMove::writable;
 const auto idKey = u"id"_s;
 const auto parentKey = u"parent_id"_s;
 
@@ -20,15 +23,20 @@ QVariantMap row(const LibraryModel *model, const QString &id)
     return LibrarySource::validResourceId(id) ? model->get(id).toMap() : QVariantMap();
 }
 
-bool live(const QVariantMap &item)
+Status moveStatus(NotebookMove::Refusal refusal)
 {
-    return !item.isEmpty() && item.value(u"deleted_time"_s).toLongLong() == 0;
-}
-
-bool writable(const QVariantMap &item, bool sharesEnforced)
-{
-    return live(item) && !item.value(u"encryption_applied"_s).toBool() && !item.value(u"is_locked"_s).toBool()
-        && (sharesEnforced || item.value(u"share_id"_s).toString().isEmpty());
+    switch (refusal) {
+    case NotebookMove::Refusal::None:
+        return Status::Confirmed;
+    case NotebookMove::Refusal::DestinationInsideNotebook:
+        return Status::InvalidParent;
+    case NotebookMove::Refusal::CrossShare:
+        return Status::ReadOnly;
+    case NotebookMove::Refusal::UnwritableDestination:
+    case NotebookMove::Refusal::UnwritableSubtree:
+        return Status::PermissionDenied;
+    }
+    return Status::PermissionDenied;
 }
 
 template<typename Lookup>
@@ -423,26 +431,13 @@ FaristolApiAccess::Status FaristolApiAccess::notebookMutationScope(const Scope &
     if (access.status != Status::Confirmed)
         return access.status;
 
-    QHash<QString, QVariantMap> folders;
-    QMultiHash<QString, QString> children;
-    for (const auto &value : tree.folders) {
-        auto item = value.toMap();
-        const auto id = item.value(idKey).toString();
-        if (!live(item))
-            continue;
-        if (folders.contains(id))
-            return Status::BackendUnavailable;
-        children.insert(item.value(parentKey).toString(), id);
-        folders.insert(id, std::move(item));
-    }
-    const auto lookup = [&folders](const QString &id) {
-        return folders.value(id);
-    };
-    const auto visible = [&](const QString &id) {
-        return visibleNotebookUsing(access.grant.root, id, lookup);
-    };
-    const auto canWrite = [&access](const QVariantMap &item) {
-        return writable(item, access.sharesEnforced) && !item.value(u"is_shared"_s).toBool();
+    const auto notebooks = NotebookMove::liveNotebooks(tree);
+    if (!notebooks)
+        return Status::BackendUnavailable;
+    const auto visible = [&access, &notebooks](const QString &id) {
+        return visibleNotebookUsing(access.grant.root, id, [&notebooks](const QString &id) {
+            return notebooks->rows.value(id);
+        });
     };
     if (!visible(id))
         return Status::ItemNotFound;
@@ -457,14 +452,8 @@ FaristolApiAccess::Status FaristolApiAccess::notebookMutationScope(const Scope &
             return Status::PermissionDenied;
         if (!destination->isEmpty() && !visible(*destination))
             return Status::ItemNotFound;
-        if (!destination->isEmpty() && !canWrite(lookup(*destination)))
-            return Status::PermissionDenied;
-        for (auto parent = *destination; !parent.isEmpty(); parent = lookup(parent).value(parentKey).toString()) {
-            if (parent == id)
-                return Status::InvalidParent;
-        }
-        if (access.sharesEnforced && LibrarySource::movesAcrossShares(lookup(id), *destination, lookup(*destination)))
-            return Status::ReadOnly;
+        if (const auto checked = moveStatus(NotebookMove::checkDestination(*notebooks, id, *destination, access.sharesEnforced)); checked != Status::Confirmed)
+            return checked;
     }
     for (const auto &parent : paths) {
         if (parent.isEmpty() && !access.grant.root.isEmpty())
@@ -472,22 +461,7 @@ FaristolApiAccess::Status FaristolApiAccess::notebookMutationScope(const Scope &
         if (!parent.isEmpty() && !visible(parent))
             return Status::ItemNotFound;
     }
-
-    QStringList pending{id};
-    QSet<QString> seen;
-    while (!pending.isEmpty()) {
-        const auto id = pending.takeLast();
-        if (seen.contains(id) || !canWrite(lookup(id)))
-            return Status::PermissionDenied;
-        seen.insert(id);
-        pending.append(children.values(id));
-    }
-    for (const auto &value : tree.notes) {
-        const auto note = value.toMap();
-        if (live(note) && seen.contains(note.value(parentKey).toString()) && !canWrite(note))
-            return Status::PermissionDenied;
-    }
-    return Status::Confirmed;
+    return moveStatus(NotebookMove::checkSubtree(*notebooks, tree.notes, id, access.sharesEnforced));
 }
 
 void FaristolApiAccess::manageNotebook(const QString &id, std::optional<QString> destination, Checked done) const

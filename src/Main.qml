@@ -2118,6 +2118,12 @@ C.ApplicationWindow {
         add(null, 0)
         return rows
     }
+    // The notebooks in tree order, in the {value, text, depth, parent, path} shape of
+    // NotebookScopePicker, for the Move dialogs.
+    function notebookPickerRows() {
+        return notebookTree(true).map(row => ({value: row.id, text: row.label, depth: row.depth, path: row.path,
+                                               parent: notebookParent(bookById(row.id))}))
+    }
     readonly property bool canImport: !inScratchpad && canSaveNotes && books.count > 0 && !editing && !pending && !searchActive
     function startImport() {
         if (!canImport)
@@ -2622,6 +2628,10 @@ C.ApplicationWindow {
     // Statuses after which the change may still be partly made; the pending entry stays, so the
     // request resumes when the library is ready again.
     readonly property var unsettledTrashStatuses: ["WriteUnconfirmed", "OperationInProgress", "LibraryChanged", "BackendUnavailable"]
+    // Whether a trash, restore or move has not finished.
+    function changesRunning() {
+        return Object.keys(trashRequests).length > 0 || Object.keys(moveRequests).length > 0
+    }
     function finishTrash(requestId, result) {
         const operation = trashRequests[requestId]
         if (!operation)
@@ -2635,7 +2645,7 @@ C.ApplicationWindow {
         const requests = Object.assign({}, trashRequests)
         delete requests[requestId]
         trashRequests = requests
-        if (!Object.keys(requests).length)
+        if (!changesRunning())
             pending = false
         if (result.ok || !unsettledTrashStatuses.includes(result.status))
             forgetPendingTrash(operation)
@@ -2826,10 +2836,12 @@ C.ApplicationWindow {
         trashUndo.visible = false
         trashError.visible = false
     }
-    // Move a note to another notebook (issue #19). Faristol moves notes where it can trash them
-    // (canTrash). The Move dialog and the notebook tree both call moveNote. Requests that have not
-    // finished, by retry key: {id, title, notebookId, retryKey, retried, focus}. `focus` is the
-    // list row that had the focus before the move (see focusedListRow).
+    // Move a note (issue #19) or a notebook (issue #100) to another notebook. Faristol moves them
+    // where it can trash notes (canTrash). The Move dialogs and the notebook tree call moveNote and
+    // moveNotebook. Requests that have not finished, by retry key: {notebook, id, title, notebookId,
+    // retryKey, retried, focus}. `notebook` says that the request moves a notebook. `notebookId` is
+    // the destination, or "" for the top level. `focus` is the list row that had the focus before
+    // the move (see focusedListRow).
     property var moveRequests: ({})
     // Why the note row `note` cannot move to another notebook now, or "" when it can. The note
     // rules are those of noteWriteBlock. A move never starts while a draft is open, because the
@@ -2882,8 +2894,67 @@ C.ApplicationWindow {
         if (!canMoveNoteTo(note, notebookId))
             return false
         hideTrashMessages()
-        sendMove({id: note.id, title: note.title || qsTr("Untitled note"), notebookId: notebookId, retryKey: newTrashKey(),
+        sendMove({notebook: false, id: note.id, title: note.title || qsTr("Untitled note"), notebookId: notebookId, retryKey: newTrashKey(),
                   retried: false, focus: focusedListRow()})
+        return true
+    }
+    // The live parent of the notebook row `notebook`, or "" at the top level, as in notebookTree.
+    function notebookParent(notebook) {
+        return hasBook(notebook?.parent_id) ? notebook.parent_id : ""
+    }
+    // Why the notebook row `notebook` cannot move now, or "" when it can. Library::moveNotebook
+    // also checks what is inside the notebook.
+    function notebookMoveReason(notebook) {
+        if (!notebook?.id)
+            return ""
+        if (!hasBook(notebook.id))
+            return qsTr("The notebook is no longer in this library.")
+        if (!notebookAcceptsNotes(bookById(notebook.id)))
+            return qsTr("Faristol cannot move an encrypted, locked or shared notebook.")
+        if (editing)
+            return qsTr("Save or cancel the draft before you move a notebook.")
+        if (pending)
+            return qsTr("Wait until Faristol finishes the current change.")
+        return ""
+    }
+    // Why the notebook row `notebook` cannot move into the notebook `parentId`, or into the top
+    // level for "". Empty when it can. The rules are those of NotebookMove, on the live rows.
+    function notebookTargetReason(notebook, parentId) {
+        const source = bookById(notebook?.id), target = bookById(parentId)
+        if (!source)
+            return ""
+        if (parentId === source.id)
+            return qsTr("A notebook cannot move into itself.")
+        if (parentId === notebookParent(source))
+            return parentId ? qsTr("The notebook is already in this notebook.") : qsTr("The notebook is already at the top level.")
+        if (parentId && !notebookAcceptsNotes(target))
+            return qsTr("Faristol cannot move notebooks into a shared, encrypted or locked notebook.")
+        if (lineage(target).some(part => part.id === source.id))
+            return qsTr("A notebook cannot move into a notebook inside it.")
+        if (canEditShared && (source.share_id ?? "") !== (target?.share_id ?? ""))
+            return qsTr("Faristol cannot move notebooks between shared and unshared notebooks, or between different shares.")
+        return ""
+    }
+    // Whether the notebook row `notebook` can move into the notebook `parentId` now. "" is the top
+    // level, and undefined is no choice.
+    function canMoveNotebookTo(notebook, parentId) {
+        return canTrash && !!notebook?.id && typeof parentId === "string"
+            && !notebookMoveReason(notebook) && !notebookTargetReason(notebook, parentId)
+    }
+    // Opens the Move dialog for `notebook`. `returnFocus` takes the focus when the dialog closes.
+    function chooseNotebookMove(notebook, returnFocus) {
+        if (!canTrash || !notebook?.id || notebookMoveReason(notebook))
+            return
+        moveNotebookDialog.choose(notebook, returnFocus)
+    }
+    // Moves `notebook`, with everything inside it, into the notebook `parentId`, or to the top level
+    // for "". Returns whether the move started.
+    function moveNotebook(notebook, parentId) {
+        if (!canMoveNotebookTo(notebook, parentId))
+            return false
+        hideTrashMessages()
+        sendMove({notebook: true, id: notebook.id, title: bookById(notebook.id).title || qsTr("Untitled notebook"), notebookId: parentId,
+                  retryKey: newTrashKey(), retried: false, focus: focusedListRow()})
         return true
     }
     function sendMove(operation) {
@@ -2891,13 +2962,16 @@ C.ApplicationWindow {
         requests[operation.retryKey] = operation
         moveRequests = requests
         pending = true
-        library.moveNote(operation.id, operation.notebookId, operation.retryKey)
+        if (operation.notebook)
+            library.moveNotebook(operation.id, operation.notebookId, operation.retryKey)
+        else
+            library.moveNote(operation.id, operation.notebookId, operation.retryKey)
     }
     function finishMove(requestId, result) {
         const operation = moveRequests[requestId]
         if (!operation)
             return
-        // An unconfirmed write, or a note in an unfinished trash batch, is sent once more with the
+        // An unconfirmed write, or an item in an unfinished trash batch, is sent once more with the
         // same key before it counts as failed.
         if (result.unconfirmed && !operation.retried) {
             operation.retried = true
@@ -2907,32 +2981,42 @@ C.ApplicationWindow {
         const requests = Object.assign({}, moveRequests)
         delete requests[requestId]
         moveRequests = requests
-        if (!Object.keys(requests).length && !Object.keys(trashRequests).length)
+        if (!changesRunning())
             pending = false
         const title = result.title || operation.title
         const destination = bookById(operation.notebookId)
         if (!result.ok) {
-            const reason = result.reason || qsTr("The note stays in its notebook.")
+            const reason = result.reason || (operation.notebook ? qsTr("The notebook stays where it is.") : qsTr("The note stays in its notebook."))
             showTrashProblem(qsTr("Faristol could not move “%1”. %2").arg(title).arg(reason))
             return
         }
         // The Undo message also shows other results without Undo, and its Announcer speaks them.
-        const text = destination ? qsTr("Moved “%1” to “%2”").arg(title).arg(label(destination)) : qsTr("Moved “%1”").arg(title)
+        const text = destination ? qsTr("Moved “%1” to “%2”").arg(title).arg(label(destination))
+            : operation.notebook && !operation.notebookId ? qsTr("Moved “%1” to the top level").arg(title) : qsTr("Moved “%1”").arg(title)
+        // The open notebook is a copy of its row, so the breadcrumbs follow it once it is read again.
+        // showBook would close the open note.
+        if (operation.notebook && book?.id === operation.id && hasBook(operation.id))
+            book = bookById(operation.id)
         showTrashNotice({text: text, spoken: text, undoable: false})
         Qt.callLater(focusAfterMove, operation)
     }
     // Focus after a successful move. A moved open note stays open in its new notebook, so its
     // sidebar row takes the focus there; any other row that left a list is replaced as after a
-    // trash (focusAfterTrash). A closing Move dialog gives the focus back first.
+    // trash (focusAfterTrash). A moved notebook takes the focus on its row when the tree shows. A
+    // closing Move dialog gives the focus back first.
     function focusAfterMove(operation) {
-        if (moveNoteDialog.visible) {
+        const dialog = operation.notebook ? moveNotebookDialog : moveNoteDialog
+        if (dialog.visible) {
             const later = () => {
-                moveNoteDialog.closed.disconnect(later)
+                dialog.closed.disconnect(later)
                 Qt.callLater(focusAfterMove, operation)
             }
-            moveNoteDialog.closed.connect(later)
+            dialog.closed.connect(later)
             return
         }
+        if (operation.notebook && !editing && !searchActive && !discard.visible && !connection.visible
+                && shown(notebookNavigation) && notebookNavigation.revealNotebook(operation.id))
+            return
         if (operation.focus.list === "sidebar" && current?.id === operation.id && !editing && !searchActive
                 && focusSidebarRow(sidebarIndex(operation.id)))
             return
@@ -3114,6 +3198,9 @@ C.ApplicationWindow {
             trashNotebookDialog.finishInspection(requestId, result)
         }
         function onNoteMoveFinished(requestId, result) {
+            win.finishMove(requestId, result)
+        }
+        function onNotebookMoveFinished(requestId, result) {
             win.finishMove(requestId, result)
         }
         function onNotebookRenameFinished(requestId, result) {
@@ -3299,17 +3386,17 @@ C.ApplicationWindow {
             else win.problem=reason
         }
     }
-    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.firstRun&&!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.startSearch()}
-    Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.up()}
+    Shortcut {id:searchShortcut;objectName:"searchShortcut";sequence:"Ctrl+K";enabled:!win.firstRun&&!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.startSearch()}
+    Shortcut {id:parentShortcut;objectName:"parentShortcut";sequence:"Alt+Up";enabled:!!win.book&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.up()}
     Shortcut {id:saveShortcut;objectName:"saveShortcut";sequence:StandardKey.Save;enabled:win.editing;onActivated:win.save()}
-    Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.edit(true)}
+    Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
-    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:configure.open()}
-    Shortcut {id:refreshServerShortcut;objectName:"refreshServerShortcut";sequence:StandardKey.Refresh;enabled:win.canRefreshServer&&!connection.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.refreshServerLibrary()}
+    Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:configure.open()}
+    Shortcut {id:refreshServerShortcut;objectName:"refreshServerShortcut";sequence:StandardKey.Refresh;enabled:win.canRefreshServer&&!connection.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.refreshServerLibrary()}
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
-    Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.toggleSidebar()}
-    Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible;onActivated:win.edit(false)}
+    Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.toggleSidebar()}
+    Shortcut {id:editShortcut;objectName:"editShortcut";sequence:"F2";enabled:win.canEdit&&!win.editing&&!win.pending&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.edit(false)}
     // Ctrl+F finds in the note text from anywhere in the draft; the editor handles it while it has the focus (JOPL-0048).
     // Ctrl+Z undoes the last trash while its Undo message shows, as in Dolphin. It is off while a
     // draft is open, so the editor keeps its own Undo, and while a dialog or menu is open. A text
@@ -3319,7 +3406,7 @@ C.ApplicationWindow {
         objectName:"undoTrashShortcut"
         sequences:[StandardKey.Undo]
         enabled:trashUndo.visible && trashUndoAction.visible && trashUndoAction.enabled && !win.editing
-            && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !moveNoteDialog.visible && !connection.visible
+            && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !moveNoteDialog.visible && !moveNotebookDialog.visible && !connection.visible
             && !importer.visible && !configure.visible && !notebookCreate.visible && !notebookRename.visible && !coverMenu.visible && !coverPicker.visible
             && !noteMenu.visible && !toolbarMenu.visible
             && !apiSettings.visible && !aboutDialog.visible && !mcpConsent.visible
@@ -3349,7 +3436,7 @@ C.ApplicationWindow {
     Shortcut {id:findInDraftShortcut;objectName:"findInDraftShortcut";sequences:[StandardKey.Find];enabled:win.editing&&!win.pending&&!bodyInput.activeFocus&&!discard.visible&&!connection.visible&&!formatBar.popupOpen;onActivated:bodyInput.openFind()}
     Shortcut {
         sequence:"Escape"
-        enabled:!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
+        enabled:!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible&&!connection.visible&&!importer.visible&&!win.pending&&!formatBar.popupOpen
         onActivated: {
             if (win.sidebarOverlayOpen)
                 win.closeSidebarOverlay()
@@ -5034,16 +5121,22 @@ C.ApplicationWindow {
                             trashReason:win.notebookTrashReason
                             canRename:win.canRenameNotebooks
                             renameReason:notebookId => win.notebookRenameReason(win.bookById(notebookId))
+                            canMove:win.canTrash
+                            moveReason:notebookId => win.notebookMoveReason(win.bookById(notebookId))
                             canCopyId:true
                             refreshingIcons:win.refreshingIcons
                             // A sidebar note dropped on a notebook row moves there, by the Move dialog's rules.
                             canDropNote:(noteId, notebookId) => win.canMoveNoteTo(win.notes.get(noteId), notebookId)
                             onNoteMoveRequested: (noteId, notebookId) => win.moveNote(win.notes.get(noteId), notebookId)
+                            // A notebook row dropped on another row moves into it, by the same rules as its Move dialog.
+                            canDropNotebook:(notebookId, parentId) => win.canMoveNotebookTo(win.bookById(notebookId), parentId)
+                            onNotebookDropped: (notebookId, parentId) => win.moveNotebook(win.bookById(notebookId), parentId)
                             onNotebookActivated: notebookId => win.pickFromSidebar(() => win.openBook(win.bookById(notebookId)))
                             onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)
                             onTrashNotebookRequested: notebookId => win.trashNotebook(win.bookById(notebookId))
                             onRenameNotebookRequested: notebookId => notebookRename.choose(win.bookById(notebookId), notebookNavigation.contentItem)
+                            onMoveNotebookRequested: notebookId => win.chooseNotebookMove(win.bookById(notebookId), notebookNavigation.contentItem)
                             onCopyIdRequested: notebookId => win.copyItemId(win.bookById(notebookId), true)
                         }
                         }
@@ -7114,8 +7207,21 @@ C.ApplicationWindow {
             enabled:!!coverMenu.book?.id
             onTriggered:win.copyItemId(coverMenu.book, true)
         }
-        // Move to Trash is the last group, apart from the cover actions (issue #18).
+        // Move… and Move to Trash are the last group, apart from the cover actions (issue #18).
         C.MenuSeparator {visible:win.canTrash}
+        ReasonMenuItem {
+            objectName:"moveNotebookCover"
+            text:qsTr("Move…")
+            icon.name:win.themedIcon("edit-move")
+            visible:win.canTrash
+            reason:win.notebookMoveReason(coverMenu.book)
+            enabled:!win.pending && !win.editing && !reason
+            onTriggered: {
+                const notebook = coverMenu.book
+                const returnFocus = coverMenu.origin
+                coverMenu.afterClose(() => win.chooseNotebookMove(notebook, returnFocus))
+            }
+        }
         ReasonMenuItem {
             objectName:"trashNotebookCover"
             text:qsTr("Move Notebook to Trash…")
@@ -8043,14 +8149,6 @@ C.ApplicationWindow {
                 return qsTr("Faristol cannot move notes into a shared, encrypted or locked notebook.")
             return win.noteMoveReason(note)
         }
-        // The notebooks in tree order, in the picker's {value, text, depth, parent, path} shape.
-        function rows() {
-            return win.notebookTree(true).map(row => {
-                const notebook = win.bookById(row.id)
-                return {value: row.id, text: row.label, depth: row.depth, path: row.path,
-                        parent: notebook && win.hasBook(notebook.parent_id) ? notebook.parent_id : ""}
-            })
-        }
         function choose(target) {
             note = target
             returnFocus = win.activeFocusItem
@@ -8085,7 +8183,7 @@ C.ApplicationWindow {
                 allowAll:false
                 showCovered:false
                 accessibleName:qsTr("Destination notebook")
-                notebooks:moveNoteDialog.note && win.books.revision >= 0 ? moveNoteDialog.rows() : []
+                notebooks:moveNoteDialog.note && win.books.revision >= 0 ? win.notebookPickerRows() : []
                 Keys.onReturnPressed:moveNoteDialog.confirm()
                 Keys.onEnterPressed:moveNoteDialog.confirm()
             }
@@ -8114,6 +8212,97 @@ C.ApplicationWindow {
             }
             C.Button {
                 objectName:"moveNoteCancel"
+                text:qsTr("Cancel")
+                icon.name:win.themedIcon("dialog-cancel")
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.RejectRole
+            }
+        }
+    }
+    // Moves one notebook, with everything inside it, to another notebook or to the top level (issue
+    // #100). Nothing is chosen at first, and Move stays disabled until the choice is a valid target.
+    C.Dialog {
+        id:moveNotebookDialog
+        objectName:"moveNotebookDialog"
+        modal:true
+        anchors.centerIn:parent
+        width:Math.min(28*win.u,win.width-2*K.Units.largeSpacing)
+        title:qsTr("Move “%1”").arg(notebookTitle)
+        closePolicy:C.Popup.CloseOnEscape
+
+        // The notebook to move. It stays after the dialog closes, as in moveNoteDialog.
+        property var notebook:null
+        property Item returnFocus
+        readonly property string notebookTitle:notebook ? notebook.title || qsTr("Untitled notebook") : ""
+        // The chosen notebook ID, "" for the top level, or undefined for no choice.
+        readonly property var chosenId:moveNotebookPicker.currentValue
+        readonly property bool canMove:win.canMoveNotebookTo(notebook, chosenId)
+        // Why Move is disabled for the chosen target, or "".
+        readonly property string blockedReason:!notebook || chosenId === undefined ? ""
+            : win.notebookTargetReason(notebook, chosenId) || win.notebookMoveReason(notebook)
+        function choose(target, focusTarget) {
+            notebook = target
+            returnFocus = focusTarget
+            moveNotebookPicker.reset("-")
+            open()
+        }
+        function confirm() {
+            if (!canMove)
+                return
+            const target = notebook, parentId = chosenId
+            close()
+            win.moveNotebook(target, parentId)
+        }
+        onAccepted:confirm()
+        onOpened:moveNotebookPicker.forceActiveFocus(Qt.TabFocusReason)
+        onClosed:{
+            // A successful move places the focus again once its result arrives (focusAfterMove).
+            win.queueFocusMove(() => {
+                if (returnFocus?.visible)
+                    returnFocus.forceActiveFocus(Qt.OtherFocusReason)
+                else
+                    win.restoreFocus("view")
+            })
+        }
+
+        contentItem:ColumnLayout {
+            NotebookScopePicker {
+                id:moveNotebookPicker
+                objectName:"moveNotebookPicker"
+                Layout.fillWidth:true
+                Layout.fillHeight:true
+                allowAll:true
+                pinnedLabel:qsTr("Top level")
+                pinnedEnabled:!!moveNotebookDialog.notebook && !!win.notebookParent(win.bookById(moveNotebookDialog.notebook.id))
+                showCovered:false
+                accessibleName:qsTr("Destination notebook")
+                notebooks:moveNotebookDialog.notebook && win.books.revision >= 0 ? win.notebookPickerRows() : []
+                Keys.onReturnPressed:moveNotebookDialog.confirm()
+                Keys.onEnterPressed:moveNotebookDialog.confirm()
+            }
+            C.Label {
+                objectName:"moveNotebookBlocked"
+                Layout.fillWidth:true
+                visible:!!moveNotebookDialog.blockedReason
+                text:moveNotebookDialog.blockedReason
+                textFormat:Text.PlainText
+                wrapMode:Text.Wrap
+                activeFocusOnTab:true
+                Accessible.role:Accessible.StaticText
+                Accessible.name:text
+            }
+        }
+        footer:C.DialogButtonBox {
+            C.Button {
+                objectName:"moveNotebookConfirm"
+                text:qsTr("Move")
+                icon.name:win.themedIcon("edit-move")
+                enabled:moveNotebookDialog.canMove
+                Accessible.name:text
+                Accessible.description:moveNotebookDialog.blockedReason
+                C.DialogButtonBox.buttonRole:C.DialogButtonBox.AcceptRole
+            }
+            C.Button {
+                objectName:"moveNotebookCancel"
                 text:qsTr("Cancel")
                 icon.name:win.themedIcon("dialog-cancel")
                 C.DialogButtonBox.buttonRole:C.DialogButtonBox.RejectRole

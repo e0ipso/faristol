@@ -17,9 +17,13 @@ FocusScope {
     // The notebooks in depth-first order, as FaristolApiHost::notebooks() gives them:
     // {value, text, depth, parent, path}.
     property var notebooks: []
-    // Shows a pinned "All notebooks" row first, with the value "".
+    // Shows a pinned row first, with the value "".
     property bool allowAll: false
-    // The chosen notebook ID, "" for "All notebooks", or "-" for no choice. An ID that is not in
+    // The label of the pinned row.
+    property string pinnedLabel: qsTr("All notebooks")
+    // Lets the user choose the pinned row. Off, the row shows as disabled.
+    property bool pinnedEnabled: true
+    // The chosen notebook ID, "" for the pinned row, or "-" for no choice. An ID that is not in
     // `notebooks` is no choice too. The picker writes it when the user chooses a row.
     property string selectedId: "-"
     // The notebooks that show their children.
@@ -43,7 +47,7 @@ FocusScope {
     // The rows that show: {id, label, depth, hasChildren, expanded}, and `all` on the pinned row.
     // The pinned row is the list's header, so it stays in view while the notebooks scroll.
     readonly property var shown: allowAll
-        ? [{id: "", label: qsTr("All notebooks"), depth: 0, hasChildren: false, expanded: false, all: true}].concat(rows)
+        ? [{id: "", label: pinnedLabel, depth: 0, hasChildren: false, expanded: false, all: true}].concat(rows)
         : rows
     // The index in `shown` of the first notebook row.
     readonly property int firstNotebookIndex: allowAll ? 1 : 0
@@ -53,13 +57,13 @@ FocusScope {
     readonly property bool hasSelection: (allowAll && selectedId === "") || rowsById.has(selectedId)
     // The index of the chosen row in the rows that show, or -1. The pinned row is 0 when it shows.
     readonly property int currentIndex: hasSelection ? shown.findIndex(row => row.id === selectedId) : -1
-    // The chosen notebook ID, "" for "All notebooks", or undefined when nothing is chosen.
+    // The chosen notebook ID, "" for the pinned row, or undefined when nothing is chosen.
     readonly property var currentValue: currentIndex >= 0 ? selectedId : undefined
     readonly property int count: shown.length
     readonly property string currentPath: currentIndex < 0 ? ""
-        : selectedId === "" ? qsTr("All notebooks") : rowsById.get(selectedId)?.path ?? ""
+        : selectedId === "" ? pinnedLabel : rowsById.get(selectedId)?.path ?? ""
     // The notebooks inside the scope but not chosen themselves: the descendants of the chosen
-    // notebook, or every notebook when "All notebooks" is chosen.
+    // notebook, or every notebook when the pinned row is chosen.
     readonly property var coveredIds: {
         const covered = new Set()
         if (!showCovered || currentIndex < 0)
@@ -132,8 +136,10 @@ FocusScope {
         reveal(rowsById)
     }
 
-    // Chooses a row for the user.
+    // Chooses a row for the user, except a disabled pinned row.
     function choose(id: string) {
+        if (id === "" && !pinnedEnabled)
+            return
         selectedId = id
     }
 
@@ -164,16 +170,17 @@ FocusScope {
         expandedIds = branches
     }
 
-    // Chooses the row at `index` in the rows that show, kept within the rows.
+    // Chooses the row at `index` in the rows that show, kept within the rows that the user can choose.
     function moveTo(index: int) {
-        if (!shown.length)
+        const first = pinnedEnabled ? 0 : firstNotebookIndex
+        if (first >= shown.length)
             return
-        const target = shown[Math.max(0, Math.min(shown.length - 1, index))]
+        const target = shown[Math.max(first, Math.min(shown.length - 1, index))]
         if (currentIndex < 0 || target.id !== selectedId)
             choose(target.id)
     }
 
-    // Moves `offset` rows from the chosen row. With no choice, it chooses the first row.
+    // Moves `offset` rows from the chosen row. With no choice, it chooses the first row that it can.
     function move(offset: int) {
         moveTo(currentIndex < 0 ? 0 : currentIndex + offset)
     }
@@ -368,7 +375,7 @@ FocusScope {
                     }
                 }
 
-                // "All notebooks" stays above the notebooks as they scroll. Its opaque view
+                // The pinned row stays above the notebooks as they scroll. Its opaque view
                 // background hides the rows that scroll below it.
                 Component {
                     id: allRow
@@ -382,14 +389,22 @@ FocusScope {
                         K.Theme.inherit: false
                         color: K.Theme.backgroundColor
 
+                        // A disabled row lets the pointer through to the notebooks that scroll
+                        // below it, so this area stops it.
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !picker.pinnedEnabled
+                            hoverEnabled: true
+                        }
                         C.ItemDelegate {
                             id: allEntry
                             objectName: "notebookScopeEntry"
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.leftMargin: K.Units.smallSpacing + K.Units.gridUnit
+                            enabled: picker.pinnedEnabled
                             focusPolicy: Qt.NoFocus
-                            text: qsTr("All notebooks")
+                            text: picker.pinnedLabel
                             highlighted: parent.selected
                             Accessible.role: Accessible.TreeItem
                             Accessible.name: text
@@ -410,7 +425,8 @@ FocusScope {
                                     text: allEntry.text
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
-                                    color: allEntry.highlighted ? K.Theme.highlightedTextColor : K.Theme.textColor
+                                    color: !allEntry.enabled ? K.Theme.disabledTextColor
+                                        : allEntry.highlighted ? K.Theme.highlightedTextColor : K.Theme.textColor
                                 }
                             }
                             Rectangle {

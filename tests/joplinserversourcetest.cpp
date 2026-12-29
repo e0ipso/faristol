@@ -314,6 +314,21 @@ QVariantMap moveNote(Library &library, const QString &id, const QString &noteboo
     return finished.first().at(0).toString() == requestId ? finished.first().at(1).toMap() : QVariantMap();
 }
 
+// Moves the notebook `id` into `parent` from the desktop and returns the notebookMoveFinished entry,
+// or an empty map.
+QVariantMap moveNotebook(Library &library, const QString &id, const QString &parent)
+{
+    QSignalSpy finished(&library, &Library::notebookMoveFinished);
+    const auto requestId = library.moveNotebook(id, parent, {});
+    if (!QTest::qWaitFor(
+            [&finished]() {
+                return !finished.isEmpty();
+            },
+            timeout))
+        return {};
+    return finished.first().at(0).toString() == requestId ? finished.first().at(1).toMap() : QVariantMap();
+}
+
 // Writes the planned item `plan` and returns the status of the answer.
 std::optional<Status> writePlanned(LibrarySource &source, const LibrarySource::PlannedCreate &plan, bool confirmOnly = false)
 {
@@ -729,6 +744,49 @@ private Q_SLOTS:
         QVERIFY2(moved.value(u"ok"_s).toBool(), qPrintable(moved.value(u"reason"_s).toString()));
         QCOMPARE(storedField(server, id, u"parent_id"_s), sharedChild);
         QCOMPARE(storedField(server, id, u"share_id"_s), u"share-a"_s);
+    }
+
+    // The desktop refuses a notebook move out of its share, to another notebook or to the top level,
+    // and a move of or into a notebook whose trash is not confirmed. A move inside the share lands.
+    void movesASharedNotebookInsideItsShare()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        seedShares(server);
+        QTemporaryDir directory;
+        ServerLibrary library(directory);
+        QVERIFY(library.load(server.url().toString()));
+
+        auto stored = server.content(itemName(sharedSibling));
+        for (const auto &parent : {unshared, QString()}) {
+            const auto refused = moveNotebook(library, sharedSibling, parent);
+            QCOMPARE(refused.value(u"status"_s).toString(), u"ReadOnly"_s);
+            QCOMPARE(refused.value(u"reason"_s).toString(), LibrarySource::crossShareReason());
+            QCOMPARE(server.content(itemName(sharedSibling)), stored);
+        }
+
+        for (const auto &parent : {sharedChild, JoplinServerFixture::notebookId()}) {
+            const auto moved = moveNotebook(library, sharedSibling, parent);
+            QVERIFY2(moved.value(u"ok"_s).toBool(), qPrintable(moved.value(u"reason"_s).toString()));
+            QCOMPARE(storedField(server, sharedSibling, u"parent_id"_s), parent);
+            QCOMPARE(storedField(server, sharedSibling, u"share_id"_s), u"share-a"_s);
+        }
+
+        QSignalSpy trashed(&library, &Library::trashFinished);
+        server.failReadAfterNextUpload();
+        library.moveToTrash(true, sharedChild, {});
+        QTRY_COMPARE_WITH_TIMEOUT(trashed.count(), 1, timeout);
+        QCOMPARE(trashed.first().at(1).toMap().value(u"status"_s).toString(), u"WriteUnconfirmed"_s);
+        stored = server.content(itemName(sharedSibling));
+        const auto trashedContent = server.content(itemName(sharedChild));
+        // The server already has the source in the trash, but the rows still show it.
+        for (const auto &[id, parent] : {std::pair{sharedSibling, sharedChild}, std::pair{sharedChild, sharedSibling}}) {
+            const auto pending = moveNotebook(library, id, parent);
+            QCOMPARE(pending.value(u"status"_s).toString(), u"OperationInProgress"_s);
+            QCOMPARE(pending.value(u"reason"_s).toString(), Library::notebookMoveReason(Status::OperationInProgress));
+        }
+        QCOMPARE(server.content(itemName(sharedSibling)), stored);
+        QCOMPARE(server.content(itemName(sharedChild)), trashedContent);
     }
 
     // The API refuses a note or notebook move out of its share before any upload, and the source

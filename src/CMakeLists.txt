@@ -26,6 +26,7 @@ qt_add_library(faristol-library STATIC
     LibraryTrash.cpp
     LibrarySource.cpp LibrarySource.h
     NoteCache.cpp NoteCache.h
+    NotebookMove.cpp NotebookMove.h
     OwnerOnlyFile.cpp OwnerOnlyFile.h
     RemoteSearch.h
     RequestQueue.cpp RequestQueue.h
@@ -79,6 +80,7 @@ qt_add_library(faristol-desktop-library STATIC
     FaristolApiMutation.h
     Library.cpp Library.h
     LibraryDesktopMove.cpp
+    LibraryDesktopNotebookMove.cpp
     LibraryDesktopRename.cpp
     LibraryDesktopRequests.h
     LibraryDesktopTrash.cpp
