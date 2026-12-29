@@ -407,35 +407,6 @@ TestCase {
         compare(fixture.syncFolderSnapshot(path), before)
     }
 
-    // Joplin turns end-to-end encryption on or off while the folder is open. A sync updates what the
-    // library offers and its note rows.
-    function test_syncFollowsTheEncryptionState() {
-        const info = on => JSON.stringify({version: 3, e2ee: {value: on, updatedTime: 0}, appMinVersion: "3.7.0"})
-        const path = makeFolder({
-            [travel + ".md"]: notebook(travel, "Travel", {}),
-            [packing + ".md"]: note(packing, travel, "Packing list", "Body", "2026-11-03T10:00:00.000Z", {})
-        })
-        load(path)
-        for (const encrypted of [true, false]) {
-            verify(lib.canSync)
-            synced.clear()
-            fixture.writeSyncFile(path, "info.json", info(encrypted))
-            const before = fixture.syncFolderSnapshot(path)
-            lib.sync()
-            tryCompare(synced, "count", 1)
-            compare(synced.signalArguments[0][0], "")
-            compare(lib.syncFolderReadOnly, encrypted)
-            compare(lib.canSaveNotes, !encrypted)
-            compare(lib.canCreateNotebooks, !encrypted)
-            compare(lib.canTrash, !encrypted)
-            compare(lib.notes.get(packing).editable, !encrypted)
-            compare(lib.notes.get(packing).read_only_reason, encrypted ? "library" : "")
-            compare(fixture.syncFolderSnapshot(path), before)
-        }
-        lib.saveNote(travel, loaded(packing), {body: "Changed"})
-        compare(saves.count, 1)
-    }
-
     // JOPL-0137: each folder note says why Faristol cannot edit it.
     function test_readOnlyReasons() {
         const path = libraryFolder()
@@ -1876,6 +1847,283 @@ TestCase {
         tryVerify(() => fixture.apiNoteResult(oldLibrary).status === "LibraryChanged")
         compare(property(fixture.readSyncFile(path, name), "parent_id"), archive)
         compare(fixture.readSyncFile(path, name).split("\n")[0], "API title")
+    }
+
+    // Syncs the folder in the window as an automatic sync does, and returns the reason of a failure.
+    function syncWindow() {
+        synced.clear()
+        lib.sync()
+        tryCompare(synced, "count", 1)
+        return synced.signalArguments[0][0]
+    }
+
+    function openWindowNote(id) {
+        win.openNoteInNotebook(win.notes.get(id))
+        tryVerify(() => win.current?.id === id && !win.pending)
+        // The note's row takes the focus last.
+        tryVerify(() => control("sidebarList").activeFocus)
+    }
+
+    function test_syncUpdatesTheOpenNote_data() {
+        return [{tag: "short note", count: 120}, {tag: "long note in parts", count: 2000}]
+    }
+
+    // The open note takes the title, the body and the notebook that another program gave it. The
+    // reader stays where it is, and the focus stays on another control.
+    function test_syncUpdatesTheOpenNote(data) {
+        failOnWarning(/TypeError|ReferenceError/)
+        const body = Array.from({length: data.count}, (_, index) => "Paragraph " + index + " with some words to fill the line.").join("\n\n")
+        const path = makeFolder({
+            [travel + ".md"]: notebook(travel, "Travel", {}),
+            [archive + ".md"]: notebook(archive, "Archive", {}),
+            [packing + ".md"]: note(packing, travel, "Packing list", body, "2026-11-03T10:00:00.000Z", {})
+        })
+        openFolderWindow(path)
+        openWindowNote(packing)
+        const view = win.noteViews[0]
+        tryVerify(() => view.contentHeight > 3 * view.height)
+        view.contentY = view.originY + view.contentHeight / 2
+        const inParts = data.count > 1000
+        // The parts in view take their real heights over several frames.
+        const settledPlace = () => {
+            const place = () => inParts ? win.currentNotePositions()[0] : {part: 0, offset: view.contentY, fraction: false}
+            tryVerify(() => !win.notePositions && (!inParts || !!place()?.fraction))
+            wait(200)
+            return place()
+        }
+        const before = settledPlace()
+        const button = visibleControl("syncAction")
+        button.forceActiveFocus(Qt.TabFocusReason)
+
+        const changed = body + "\n\nAdded elsewhere."
+        fixture.writeSyncFile(path, packing + ".md", note(packing, archive, "Packing plan", changed, "2026-11-04T10:00:00.000Z", {}))
+        compare(syncWindow(), "")
+        tryVerify(() => win.current?.body === changed && win.current.title === "Packing plan")
+        compare(win.book.id, archive)
+        const now = settledPlace()
+        compare(now.part, before.part)
+        fuzzyCompare(now.offset, before.offset, before.fraction ? .02 : 1)
+        verify(button.activeFocus, "The focus stays: " + win.activeFocusItem)
+        compare(win.problem, "")
+
+        // The open notebook is a copy of its row.
+        fixture.writeSyncFile(path, archive + ".md", notebook(archive, "Old trips", {updated_time: "2026-11-05T09:00:00.000Z"}))
+        compare(syncWindow(), "")
+        tryVerify(() => win.book.title === "Old trips")
+
+        // A library that becomes encrypted is read-only, and so is the open note.
+        for (const encrypted of [true, false]) {
+            fixture.writeSyncFile(path, "info.json", JSON.stringify({version: 3, e2ee: {value: encrypted, updatedTime: 0}, appMinVersion: "3.7.0"}))
+            compare(syncWindow(), "")
+            compare(lib.syncFolderReadOnly, encrypted)
+            tryVerify(() => win.canEdit !== encrypted)
+        }
+        fixture.clearSettings()
+    }
+
+    // A note that is gone closes and shows its notebook, or the shelf when that is gone too. The window
+    // says why, and the focus moves only from what closed.
+    function test_syncClosesWhatWasRemoved() {
+        failOnWarning(/TypeError|ReferenceError/)
+        const path = makeFolder({
+            [travel + ".md"]: notebook(travel, "Travel", {}),
+            [archive + ".md"]: notebook(archive, "Archive", {}),
+            [trashedBook + ".md"]: notebook(trashedBook, "Plans", {}),
+            [packing + ".md"]: note(packing, travel, "Packing list", "Passport", "2026-11-03T10:00:00.000Z", {}),
+            [route + ".md"]: note(route, travel, "Route", "Coastal road", "2026-11-02T10:00:00.000Z", {}),
+            [htmlNote + ".md"]: note(htmlNote, archive, "Ferry", "Harbour", "2026-11-02T10:00:00.000Z", {})
+        })
+        openFolderWindow(path)
+        const banner = control("problemBanner")
+        const button = visibleControl("syncAction")
+        const syncWithout = ids => {
+            for (const id of ids)
+                fixture.removeSyncFile(path, id + ".md")
+            compare(syncWindow(), "")
+            tryVerify(() => banner.visible)
+            verify(!win.current && !win.openingNote && !win.pending)
+        }
+
+        openWindowNote(packing)
+        button.forceActiveFocus(Qt.TabFocusReason)
+        fixture.recordAnnouncements(true)
+        syncWithout([packing])
+        compare(win.book.id, travel)
+        compare(banner.text, "“Packing list” was removed outside Faristol, so the note closed.")
+        // A focus move would come after the event.
+        wait(100)
+        verify(button.activeFocus, "The focus stays: " + win.activeFocusItem)
+        tryVerify(() => fixture.announcements().some(entry => entry.message.includes("was removed outside Faristol")))
+        fixture.recordAnnouncements(false)
+
+        // The focus was in the note, so it goes to the notebook.
+        openWindowNote(route)
+        win.focusNote()
+        syncWithout([route])
+        tryVerify(() => win.shown(win.activeFocusItem) && win.activeFocusItem !== win.contentItem)
+
+        openWindowNote(htmlNote)
+        syncWithout([htmlNote, archive])
+        verify(win.onShelf)
+        compare(banner.text, "“Ferry” and its notebook were removed outside Faristol, so the note closed.")
+
+        // An open notebook without a note.
+        win.openBook(win.books.get(trashedBook))
+        compare(win.problem, "")
+        syncWithout([trashedBook])
+        verify(win.onShelf)
+        compare(banner.text, "The notebook “Plans” was removed outside Faristol, so it closed.")
+        fixture.clearSettings()
+    }
+
+    function test_syncKeepsTheDraft() {
+        failOnWarning(/TypeError|ReferenceError/)
+        const name = packing + ".md"
+        const path = makeFolder({
+            [travel + ".md"]: notebook(travel, "Travel", {}),
+            [packing + ".md"]: note(packing, travel, "Packing list", "Passport", "2026-11-03T10:00:00.000Z", {})
+        })
+        openFolderWindow(path)
+        openWindowNote(packing)
+        const banner = control("problemBanner")
+        const reload = banner.actions[0]
+        const body = control("draftBody")
+        const version = win.current
+        win.edit(false)
+        body.text = "My draft"
+
+        // A write of this window that a sync reports is not a conflict.
+        opened.clear()
+        lib.itemsChangedElsewhere([packing], [])
+        tryCompare(opened, "count", 1)
+        verify(!win.saveConflicted && !win.problem)
+
+        fixture.writeSyncFile(path, name, note(packing, travel, "Packing list", "Changed elsewhere", "2030-01-01T00:00:00.000Z", {}))
+        const outside = fixture.readSyncFile(path, name)
+        compare(syncWindow(), "")
+        tryVerify(() => win.saveConflicted)
+        verify(banner.visible && /changed while you were editing.*Reload/.test(banner.text), banner.text)
+        verify(reload.visible && win.editing)
+        compare(body.text, "My draft")
+        compare(win.current, version)
+        saveDraftWithShortcut()
+        tryVerify(() => !win.pending && /changed in the sync folder/.test(win.problem), 5000, win.problem)
+        compare(fixture.readSyncFile(path, name), outside, "Save writes nothing")
+        win.discardDraft()
+        tryVerify(() => win.current.body === "Changed elsewhere")
+        compare(win.problem, "")
+
+        // The note goes away under the draft.
+        win.edit(false)
+        body.text = "My second draft"
+        fixture.removeSyncFile(path, name)
+        compare(syncWindow(), "")
+        tryVerify(() => banner.visible)
+        compare(banner.text, "This note was removed while you were editing, so Faristol cannot save it. Your draft stays available. Copy the text that you want to keep.")
+        verify(!reload.visible, "There is no version to reload")
+        saveDraftWithShortcut()
+        tryVerify(() => !win.pending && banner.visible)
+        verify(!reload.visible && win.editing)
+        compare(body.text, "My second draft")
+        compare(fixture.readSyncFile(path, name), "", "Save does not bring the note back")
+        win.discardDraft()
+        tryVerify(() => !win.current && win.problem.startsWith("“Packing list” was removed"))
+        fixture.clearSettings()
+    }
+
+    // The rows that a sync inserts, moves and removes leave the sidebar where it is. The selection and
+    // the focus stay on their note, not on its row number.
+    function test_syncKeepsTheSidebar() {
+        failOnWarning(/TypeError|ReferenceError/)
+        const itemId = (prefix, index) => prefix + index.toString(16).padStart(31, "0")
+        const time = minutes => new Date(Date.parse("2026-11-03T10:00:00.000Z") + minutes * 60000).toISOString()
+        const files = {
+            [travel + ".md"]: notebook(travel, "Travel", {}),
+            [archive + ".md"]: notebook(archive, "Archive", {parent_id: travel})
+        }
+        for (let index = 0; index < 60; ++index)
+            files[itemId("e", index) + ".md"] = note(itemId("e", index), travel, "Note " + index, "Body", time(-index), {})
+        for (let index = 0; index < 40; ++index)
+            files[itemId("f", index) + ".md"] = notebook(itemId("f", index), "Book " + String(index).padStart(2, "0"), {})
+        const path = makeFolder(files)
+        openFolderWindow(path)
+        tryCompare(lib, "canSync", true)
+        const open = itemId("e", 30)
+        openWindowNote(open)
+        const list = control("sidebarList")
+        const tree = control("notebookTree")
+        const branches = control("notebookTreeList")
+        tree.setBranchExpanded(travel, true)
+        verify(waitForPolish(win))
+        branches.contentY = branches.originY + 6.5 * branches.itemAtIndex(0).height
+        list.itemAtIndex(list.currentIndex).item.forceActiveFocus(Qt.TabFocusReason)
+        verify(waitForPolish(win))
+        list.contentY = list.itemAtIndex(list.currentIndex).y - list.height / 2
+        // The first notebook in view, and the place of the open note's row in the list.
+        const place = () => {
+            const branch = branches.itemAtIndex(branches.indexAt(0, branches.contentY))
+            const row = list.itemAtIndex(win.sidebarRows.indexOf(open))
+            return [branches.contentY - branch.y, (row?.y ?? -1) - list.contentY, branch.modelData.label, Array.from(tree.expandedIds).join(),
+                    row?.item.highlighted, list.currentIndex === win.sidebarRows.indexOf(open)]
+        }
+        // A list can round its position to a pixel.
+        const same = (a, b) => a.every((value, index) => index < 2 ? Math.abs(value - b[index]) <= 1 : value === b[index])
+        const before = place()
+
+        // New notes above the view, a new notebook, and a note in view that goes.
+        const below = list.itemAtIndex(list.currentIndex + 1).entry.note.id
+        for (let index = 100; index < 105; ++index)
+            fixture.writeSyncFile(path, itemId("e", index) + ".md", note(itemId("e", index), travel, "New " + index, "New", time(index), {}))
+        fixture.writeSyncFile(path, itemId("f", 50) + ".md", notebook(itemId("f", 50), "Abbey", {}))
+        fixture.removeSyncFile(path, below + ".md")
+        const count = list.count
+        compare(syncWindow(), "")
+        tryCompare(list, "count", count + 4)
+        tryVerify(() => same(place(), before), 5000, before + " " + place())
+        verify(list.itemAtIndex(list.currentIndex).item.activeFocus, "The row keeps the focus: " + win.activeFocusItem)
+        fixture.clearSettings()
+    }
+
+    function test_syncUpdatesTheSearch() {
+        failOnWarning(/TypeError|ReferenceError/)
+        const path = makeFolder({
+            [archive + ".md"]: notebook(archive, "Archive", {}),
+            [packing + ".md"]: note(packing, archive, "Packing list", "Passport", "2026-11-03T10:00:00.000Z", {})
+        })
+        openFolderWindow(path)
+        tryCompare(win, "searchState", "complete")
+        win.startSearch()
+        control("searchField").text = "passport"
+        tryVerify(() => win.searchPreviewNote?.id === packing)
+        fixture.writeSyncFile(path, packing + ".md", note(packing, archive, "Packing list", "Passport and visa", "2026-11-04T10:00:00.000Z", {}))
+        fixture.writeSyncFile(path, archive + ".md", notebook(archive, "Old trips", {updated_time: "2026-11-05T09:00:00.000Z"}))
+        compare(syncWindow(), "")
+        tryVerify(() => win.searchPreviewNote.body === "Passport and visa")
+        tryVerify(() => win.searchHits[0]?.path === "Old trips", 5000, JSON.stringify(win.searchHits))
+        fixture.clearSettings()
+    }
+
+    // A change that arrives while the window works waits until it ends. A trash of this window keeps its
+    // own navigation and its own message.
+    function test_syncWaitsForTheWindow() {
+        failOnWarning(/TypeError|ReferenceError/)
+        const path = makeFolder({
+            [travel + ".md"]: notebook(travel, "Travel", {}),
+            [packing + ".md"]: note(packing, travel, "Packing list", "Passport", "2026-11-03T10:00:00.000Z", {}),
+            [route + ".md"]: note(route, travel, "Route", "Coastal road", "2026-11-02T10:00:00.000Z", {})
+        })
+        openFolderWindow(path)
+        tryCompare(lib, "canSync", true)
+        openWindowNote(packing)
+        win.trashNote(win.current)
+        verify(win.pending)
+        lib.itemsChangedElsewhere([], [packing])
+        tryVerify(() => win.current?.id === route && !win.pending, 10000, win.trashProblem)
+        wait(100)
+        compare(win.current.id, route)
+        compare(win.problem, "")
+        verify(control("trashUndo").visible)
+        fixture.clearSettings()
     }
 
     // JOPL-0154: an end-to-end encrypted sync folder stays read-only and says why.

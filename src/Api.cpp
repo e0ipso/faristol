@@ -123,15 +123,6 @@ resourceForm(const QByteArray &data, const QString &title, const QString &mime, 
 }
 }
 
-void Api::LibrarySync::add(bool notebook, const QVariantMap &row)
-{
-    const auto id = row.value(u"id"_s).toString();
-    found.insert(id);
-    // A row that is on two pages changed page in between, so the later one is newer.
-    if (replacesRow(row, start.value(id)))
-        (notebook ? folders : notes).insert(id, row);
-}
-
 Api::Api()
 {
     network.setProxy(QNetworkProxy::NoProxy);
@@ -618,14 +609,6 @@ void Api::syncLibrary(ShownRows shown, StillCurrent current, SyncDone done)
 {
     const auto sync = std::make_shared<LibrarySync>(LibrarySync{.shown = std::move(shown), .current = std::move(current), .done = std::move(done)});
     librarySync = sync;
-    const auto rows = sync->shown();
-    sync->start.reserve(rows.folders.size() + rows.notes.size());
-    for (const auto &list : {rows.folders, rows.notes}) {
-        for (const auto &value : list) {
-            const auto row = value.toMap();
-            sync->start.insert(row.value(u"id"_s).toString(), row);
-        }
-    }
     listForSync(sync, true, [this, sync]() {
         listForSync(sync, false, [this, sync]() {
             confirmMissing(sync);
@@ -642,7 +625,8 @@ void Api::listForSync(const std::shared_ptr<LibrarySync> &sync, bool notebooks, 
             return syncRuns(sync);
         },
         [sync, notebooks](const QVariantMap &row) {
-            sync->add(notebooks, row);
+            // A row that is on two pages changed page in between, so the later one is newer.
+            (notebooks ? sync->folders : sync->notes).insert(row.value(u"id"_s).toString(), row);
         },
         std::move(listed),
         [this, sync](const QString &reason) {
@@ -656,7 +640,7 @@ void Api::confirmMissing(const std::shared_ptr<LibrarySync> &sync)
     for (const bool notebook : {true, false}) {
         for (const auto &row : notebook ? rows.folders : rows.notes) {
             const auto id = row.toMap().value(u"id"_s).toString();
-            if (!sync->found.contains(id) && !sync->gone.contains(id) && !sync->written.contains(id))
+            if (!(notebook ? sync->folders : sync->notes).contains(id) && !sync->gone.contains(id) && !sync->written.contains(id))
                 sync->missing.append({notebook, id});
         }
     }
@@ -693,7 +677,7 @@ void Api::readMissing(const std::shared_ptr<LibrarySync> &sync)
                 if (row.value(u"deleted_time"_s).toInteger())
                     sync->gone.insert(id);
                 else
-                    sync->add(notebook, row.toVariantMap());
+                    (notebook ? sync->folders : sync->notes).insert(id, row.toVariantMap());
                 readMissing(sync);
             },
             [this, sync, id](int status) {
@@ -717,19 +701,19 @@ void Api::applySync(const std::shared_ptr<LibrarySync> &sync, const NotebookTree
         sync->gone.remove(id);
     }
     QStringList removed;
-    // Takes the rows that the library shows out of `different`, so the ones that stay are new.
-    const auto changes = [&sync, &removed](QHash<QString, QVariantMap> &different, const QVariantList &shown) {
+    // Takes the rows that the library shows out of `listed`, so the ones that stay are new.
+    const auto changes = [&sync, &removed](QHash<QString, QVariantMap> &listed, const QVariantList &shown) {
         QVariantList changed;
         for (const auto &value : shown) {
             const auto row = value.toMap();
             const auto id = row.value(u"id"_s).toString();
-            const auto found = different.take(id);
+            const auto found = listed.take(id);
             if (!found.isEmpty() && replacesRow(found, row))
                 changed.append(found);
             if (sync->gone.contains(id))
                 removed.append(id);
         }
-        for (const auto &row : std::as_const(different))
+        for (const auto &row : std::as_const(listed))
             changed.append(row);
         return changed;
     };

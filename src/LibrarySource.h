@@ -124,17 +124,13 @@ public:
     virtual void readTrashTree(StillCurrent current, NotebookTreeDone done);
     // Gives an empty reason, or why the sync could not load every change.
     using SyncDone = std::function<void(QString)>;
-    // Copies the rows that the open library shows when it is called, so a source that keeps no list
-    // can compare with them. Call it only while `current` is true.
+    // Copies the rows that the library shows at the call. Call it only while `current` is true.
     using ShownRows = std::function<NotebookTree()>;
-    // Sync: reads the library again and applies only the differences, through libraryChanged and
-    // searchBodiesReady. LibraryOperations calls it only for a listed library whose source declares
-    // Capabilities::sync, and never again before `done`. Calls `done` once, after the last of those
-    // signals; an answer after `current` became false is dropped. A sync emits none of libraryReady,
-    // libraryStarted, libraryListed, loadProgress and failed.
+    // Reads a listed library again, sends only the differences through libraryChanged and
+    // searchBodiesReady, and then calls `done` once. It emits none of libraryReady, libraryStarted,
+    // libraryListed, loadProgress and failed, and never runs twice at once.
     virtual void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done);
-    // Goes on with a first listing that stopped before libraryListed. Does nothing while the listing
-    // runs, or in a source that cannot go on.
+    // Goes on with a first listing that stopped before libraryListed, if the source can.
     virtual void resumeListing();
     struct TrashStep {
         bool notebook;

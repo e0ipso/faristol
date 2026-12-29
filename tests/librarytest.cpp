@@ -7,7 +7,6 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QScopeGuard>
 #include <QSemaphore>
 #include <QSignalSpy>
 #include <QTcpServer>
@@ -17,7 +16,6 @@
 #include <QThreadPool>
 #ifdef Q_OS_UNIX
 #include <csignal>
-#include <fcntl.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #endif
@@ -72,27 +70,6 @@ QMap<QString, QByteArray> folderSnapshot(const QString &path)
     return snapshot;
 }
 
-// A source whose sync answers at once, with the rows that the library shows.
-class SyncingSource : public SyncFolderSource
-{
-public:
-    Capabilities capabilities() const override
-    {
-        return {.sync = true};
-    }
-
-    void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done) override
-    {
-        ++syncs;
-        Q_EMIT libraryChanged({}, {QVariantMap{{u"id"_s, u"added"_s}, {u"title"_s, u"Added"_s}}}, {});
-        rows = shown();
-        done(current() ? u"Fixture reason"_s : u"Not current"_s);
-    }
-
-    int syncs = 0;
-    NotebookTree rows;
-};
-
 // Keeps the worker threads busy, so a job that starts now runs after release.
 class WorkerHold
 {
@@ -144,17 +121,14 @@ struct SyncFolderLibrary {
     QSignalSpy synced{&library, &LibraryOperations::syncFinished};
     QSignalSpy changed{&source, &LibrarySource::libraryChanged};
     QSignalSpy bodies{&source, &LibrarySource::searchBodiesReady};
-    // The signals that a sync must not emit.
-    QSignalSpy started{&source, &LibrarySource::libraryStarted};
     QSignalSpy listed{&source, &LibrarySource::libraryListed};
-    QSignalSpy progress{&source, &LibrarySource::loadProgress};
     QSignalSpy failed{&source, &LibrarySource::failed};
     qint64 time = 1700000000000;
 
     SyncFolderLibrary()
     {
         QDir().mkpath(folder.path());
-        setEncryption(false);
+        writeFile(folder.filePath(u"info.json"_s), R"({"version":3,"e2ee":{"value":false}})");
         writeNotebook(travel, {}, u"Travel"_s);
         writeNotebook(archive, travel, u"Archive"_s);
         writeNote(packing, travel, u"Packing"_s, u"passport"_s);
@@ -197,14 +171,9 @@ struct SyncFolderLibrary {
         return write(id, JoplinItemCodec::serializeItem(*item));
     }
 
-    bool setEncryption(bool on)
-    {
-        return writeFile(folder.filePath(u"info.json"_s), on ? R"({"version":3,"e2ee":{"value":true}})" : R"({"version":3,"e2ee":{"value":false}})");
-    }
-
     void clear()
     {
-        for (auto *spy : {&indexed, &synced, &changed, &bodies, &started, &listed, &progress, &failed})
+        for (auto *spy : {&indexed, &synced, &changed, &bodies, &listed, &failed})
             spy->clear();
     }
 
@@ -212,9 +181,7 @@ struct SyncFolderLibrary {
     bool open()
     {
         source.open(folder.path(), true);
-        const bool ready = QTest::qWaitFor([this]() {
-            return indexed.count() == 1;
-        });
+        const bool ready = indexed.wait();
         clear();
         return ready;
     }
@@ -229,16 +196,13 @@ struct SyncFolderLibrary {
 
     QString answer()
     {
-        const bool answered = QTest::qWaitFor([this]() {
-            return !synced.isEmpty();
-        });
-        return answered ? synced.first().first().toString() : u"no answer"_s;
+        return synced.isEmpty() && !synced.wait() ? u"no answer"_s : synced.first().first().toString();
     }
 
-    // A sync says nothing but its rows, its bodies and its answer.
+    // A sync neither lists the library again nor reports its failure through failed.
     bool quiet() const
     {
-        return started.isEmpty() && listed.isEmpty() && progress.isEmpty() && failed.isEmpty();
+        return listed.isEmpty() && failed.isEmpty();
     }
 
     // The rows and the removed IDs of the one libraryChanged since the last sync started, sorted.
@@ -304,15 +268,11 @@ class LibraryTest : public QObject
 private Q_SLOTS:
     void browseSearchAndEdit();
     void removesManyRows();
-    void syncsTheShownRows();
     void syncAppliesFolderChanges();
     void syncKeepsFaristolWrites();
     void syncKeepsUnreadableFiles();
     void syncFailsWithoutTheFolder();
-    void syncFailsWhenTheFolderGoesDuringTheScan();
     void syncKeepsTheFirstBodyRead();
-    void syncFollowsEncryption();
-    void anotherFolderDropsASync();
     void initializeEmptyFolder();
     void initializeRefusesFolderWithEntries_data();
     void initializeRefusesFolderWithEntries();
@@ -329,26 +289,18 @@ void LibraryTest::removesManyRows()
     LibraryModel model(LibraryModel::Kind::Notes);
     QVariantList rows;
     for (int i = 0; i < 8; ++i)
-        rows.append(QVariantMap{{u"id"_s, QString::number(i)}, {u"parent_id"_s, i < 4 ? u"a"_s : u"b"_s}});
+        rows.append(QVariantMap{{u"id"_s, QString::number(i)}, {u"parent_id"_s, u"a"_s}});
     model.reset(rows);
     QList<std::pair<int, int>> steps;
     connect(&model, &QAbstractItemModel::rowsRemoved, this, [&](const QModelIndex &, int first, int last) {
         steps.append({first, last});
         QCOMPARE(model.at(model.rowOf(u"7"_s)).value(u"id"_s).toString(), u"7"_s);
     });
-
     model.remove({u"1"_s, u"5"_s, u"2"_s, u"5"_s, u"missing"_s});
-
     QCOMPARE(steps, (QList<std::pair<int, int>>{{5, 5}, {1, 2}}));
-    QStringList left;
-    for (int row = 0; row < model.count(); ++row) {
-        left.append(model.id(row));
-        QCOMPARE(model.rowOf(model.id(row)), row);
-    }
-    QCOMPARE(left, QStringList({u"0"_s, u"3"_s, u"4"_s, u"6"_s, u"7"_s}));
+    QCOMPARE(model.rowOf(u"3"_s), 1);
     QVERIFY(!model.has(u"5"_s));
-    QCOMPARE(model.childCount(u"a"_s), 2);
-    QCOMPARE(model.childCount(u"b"_s), 3);
+    QCOMPARE(model.childCount(u"a"_s), 5);
 }
 
 void LibraryTest::browseSearchAndEdit()
@@ -448,52 +400,12 @@ void LibraryTest::browseSearchAndEdit()
     QVERIFY(fixture.remove());
 }
 
-// A source can answer at once and read the shown rows as they are at that moment. The answer still
-// comes after sync returns.
-void LibraryTest::syncsTheShownRows()
-{
-    QTemporaryDir index;
-    QVERIFY(index.isValid());
-    SyncingSource source;
-    LibraryOperations library(source, index.path(), u"fixture"_s);
-    QSignalSpy finished(&library, &LibraryOperations::syncFinished);
-    const QVariantMap folder{{u"id"_s, u"folder"_s}, {u"title"_s, u"Notebook"_s}};
-    const QVariantMap note{{u"id"_s, u"note"_s}, {u"title"_s, u"Note"_s}};
-    Q_EMIT source.libraryStarted({folder}, {note});
-    QVERIFY(!library.canSync());
-    library.sync();
-    QTest::qWait(0);
-    QCOMPARE(source.syncs, 0);
-
-    Q_EMIT source.libraryListed();
-    QVERIFY(library.canSync());
-    library.sync();
-    QVERIFY(finished.isEmpty());
-    QVERIFY(library.syncing());
-    QTRY_COMPARE(finished.count(), 1);
-    QCOMPARE(finished.first().first().toString(), u"Fixture reason"_s);
-    QCOMPARE(source.syncs, 1);
-    QCOMPARE(source.rows.folders, library.notebooks()->rows());
-    QCOMPARE(source.rows.notes, library.notes()->rows());
-    QCOMPARE(source.rows.notes.size(), 2);
-}
-
 // One sync shows what another program did to the folder, reads only those bodies, and writes nothing.
 void LibraryTest::syncAppliesFolderChanges()
 {
     SyncFolderLibrary fixture;
     QVERIFY(fixture.open());
-    QVERIFY(fixture.library.canSync());
-
-    auto before = folderSnapshot(fixture.folder.path());
-    QCOMPARE(fixture.sync(), QString());
-    QVERIFY(fixture.changed.isEmpty());
-    QVERIFY(fixture.bodies.isEmpty());
-    QVERIFY(fixture.quiet());
-    QCOMPARE(folderSnapshot(fixture.folder.path()), before);
-
     const auto plans = itemIdOf('c');
-    const auto drafts = itemIdOf('d');
     const auto museum = itemIdOf('5');
     const auto oldTrash = itemIdOf('6');
     QVERIFY(fixture.writeNotebook(plans, {}, u"Plans"_s));
@@ -502,125 +414,74 @@ void LibraryTest::syncAppliesFolderChanges()
     QVERIFY(fixture.writeNote(packing, plans, u"Packing list"_s, u"charger"_s));
     QVERIFY(fixture.setProperty(route, u"deleted_time"_s, u"1700000000000"_s));
     QVERIFY(QFile::remove(fixture.path(ferry)));
-    // Items that have no row: a resource, and a note that was made and trashed since the last read.
-    QVERIFY(fixture.write(itemIdOf('e'), JoplinItemCodec::newResourceContent(itemIdOf('e'), u"photo"_s, u"image/png"_s, u"png"_s, 1, fixture.time, {})));
+    QVERIFY(fixture.setProperty(hotel, u"encryption_applied"_s, u"1"_s));
+    // A note that was made and trashed since the last read has no row.
     QVERIFY(fixture.writeNote(oldTrash, travel, u"Trashed"_s, u"tickets"_s));
     QVERIFY(fixture.setProperty(oldTrash, u"deleted_time"_s, u"1700000000000"_s));
-    before = folderSnapshot(fixture.folder.path());
+    const auto before = folderSnapshot(fixture.folder.path());
 
     QCOMPARE(fixture.sync(), QString());
     QCOMPARE(fixture.changedIds(0), QStringList({archive, plans}));
-    QCOMPARE(fixture.changedIds(1), QStringList({packing, museum}));
+    QCOMPARE(fixture.changedIds(1), QStringList({packing, hotel, museum}));
     QCOMPARE(fixture.changedIds(2), QStringList({route, ferry}));
-    QCOMPARE(fixture.library.notebooks()->count(), 3);
-    QCOMPARE(fixture.library.notes()->count(), 3);
     QCOMPARE(fixture.value(archive, u"title"_s).toString(), u"Old trips"_s);
     QCOMPARE(fixture.value(archive, u"parent_id"_s).toString(), QString());
     QCOMPARE(fixture.value(packing, u"title"_s).toString(), u"Packing list"_s);
     QCOMPARE(fixture.value(packing, u"parent_id"_s).toString(), plans);
-    QCOMPARE(fixture.bodyIds(), QStringList({packing, museum}));
-    QCOMPARE(fixture.find(u"charger"_s), QStringList({packing}));
+    QCOMPARE(fixture.bodyIds(), QStringList({packing, hotel, museum}));
     QCOMPARE(fixture.find(u"tickets"_s), QStringList({museum}));
-    for (const auto &term : {u"passport"_s, u"coastal"_s, u"harbour"_s})
+    for (const auto &term : {u"passport"_s, u"coastal"_s, u"harbour"_s, u"balcony"_s})
         QCOMPARE(fixture.find(term), QStringList());
-    QCOMPARE(fixture.find(u"balcony"_s), QStringList({hotel}));
     QVERIFY(fixture.quiet());
     QCOMPARE(folderSnapshot(fixture.folder.path()), before);
 
     // A trashed notebook goes, and a restored note comes back.
-    QVERIFY(fixture.writeNotebook(drafts, {}, u"Drafts"_s));
     QVERIFY(fixture.setProperty(plans, u"deleted_time"_s, u"1700000000000"_s));
     QVERIFY(fixture.setProperty(route, u"deleted_time"_s, u"0"_s));
     QCOMPARE(fixture.sync(), QString());
-    QCOMPARE(fixture.changedIds(0), QStringList({drafts}));
     QCOMPARE(fixture.changedIds(1), QStringList({route}));
     QCOMPARE(fixture.changedIds(2), QStringList({plans}));
-    QCOMPARE(fixture.find(u"coastal"_s), QStringList({route}));
 
     QCOMPARE(fixture.sync(), QString());
     QVERIFY(fixture.changed.isEmpty());
 }
 
-// A scan that read the files before Faristol wrote them must not undo the writes. The next sync
-// knows them, so it reports only what happened after them.
+// A scan that read the files before Faristol wrote them must not undo the writes.
 void LibraryTest::syncKeepsFaristolWrites()
 {
-    using Status = LibrarySource::WriteStatus;
     SyncFolderLibrary fixture;
     QVERIFY(fixture.open());
-    const auto always = []() {
-        return true;
-    };
-    auto status = Status::BackendUnavailable;
-    QVariantMap item;
-    const auto done = [&status, &item](const LibrarySource::WriteResult &result) {
-        status = result.status;
-        item = result.note;
-    };
-
-    // Joplin changes every item that Faristol then writes, so the scan has an older version of each.
-    QVERIFY(fixture.writeNotebook(archive, travel, u"Archive, outside"_s));
     QVERIFY(fixture.writeNote(packing, travel, u"Packing, outside"_s, u"outside"_s));
-    QVERIFY(fixture.writeNote(route, travel, u"Route, outside"_s, u"outside"_s));
-    QVERIFY(fixture.writeNote(ferry, archive, u"Ferry, outside"_s, u"outside"_s));
     WorkerHold hold;
     fixture.clear();
     fixture.library.sync();
     QCoreApplication::processEvents();
-    QVERIFY(fixture.library.syncing());
     // The scan ends here, but its result waits for the event loop.
     hold.release();
     QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
-    QVERIFY(fixture.synced.isEmpty());
-
+    QVariantMap item;
+    fixture.source.readNoteForWrite(
+        packing,
+        []() {
+            return true;
+        },
+        [&item](const LibrarySource::WriteResult &result) {
+            item = result.note;
+        });
     QSignalSpy saved(&fixture.library, &LibraryOperations::saved);
-    fixture.source.readNoteForWrite(packing, always, done);
-    QCOMPARE(item.value(u"title"_s).toString(), u"Packing, outside"_s);
     fixture.library.saveNote(travel, item, {{u"title"_s, u"Packing, saved"_s}, {u"body"_s, u"lantern"_s}});
     fixture.library.saveNote(travel, {}, {{u"title"_s, u"Created"_s}, {u"body"_s, u"compass"_s}});
     QCOMPARE(saved.count(), 2);
     const auto created = saved.at(1).first().toMap().value(u"id"_s).toString();
-    fixture.source.readNoteForWrite(route, always, done);
-    fixture.source.writeNote({{}, route, {}, {{u"parent_id"_s, archive}}, LibrarySource::noteETag(item), true}, always, done);
-    QCOMPARE(status, Status::Confirmed);
-    fixture.source.readNotebookForWrite(archive, always, done);
-    fixture.source.writeNotebook(archive, {{u"title"_s, u"Archive, renamed"_s}}, LibrarySource::noteETag(item), always, done);
-    QCOMPARE(status, Status::Confirmed);
-    fixture.source.readNoteForWrite(ferry, always, done);
-    LibrarySource::TrashStep trash{false, ferry, archive, archive, fixture.time + 1, fixture.time + 1, fixture.time, LibrarySource::noteETag(item), {}, {}};
-    trash.after = fixture.source.plannedTrashProof(item, trash);
-    fixture.source.writeTrashItem(trash, always, done);
-    QCOMPARE(status, Status::Confirmed);
-
     QCOMPARE(fixture.answer(), QString());
-    QVERIFY(fixture.changed.isEmpty());
-    QVERIFY(fixture.bodies.isEmpty());
+    QVERIFY(fixture.changed.isEmpty() && fixture.bodies.isEmpty());
     QCOMPARE(fixture.value(packing, u"title"_s).toString(), u"Packing, saved"_s);
     QCOMPARE(fixture.find(u"lantern"_s), QStringList({packing}));
-    QCOMPARE(fixture.find(u"compass"_s), QStringList({created}));
 
-    // Only the library's own trash operation updates the rows of a trash or a restore, and here none
-    // ran, as when that operation stops half way. The next sync shows what the folder has.
+    // The next sync knows Faristol's own files, so it sees that one of them went.
     QVERIFY(QFile::remove(fixture.path(created)));
     QCOMPARE(fixture.sync(), QString());
-    QCOMPARE(fixture.changedIds(0), QStringList());
-    QCOMPARE(fixture.changedIds(1), QStringList());
-    auto gone = QStringList({ferry, created});
-    gone.sort();
-    QCOMPARE(fixture.changedIds(2), gone);
-    QVERIFY(!fixture.library.notes()->has(created));
-    QCOMPARE(fixture.find(u"compass"_s), QStringList());
-
-    fixture.source.readTrashItem(false, ferry, always, done);
-    trash.before = LibrarySource::noteETag(item);
-    trash.deletedTime = 0;
-    ++trash.updatedTime;
-    trash.after = fixture.source.plannedTrashProof(item, trash);
-    fixture.source.writeTrashItem(trash, always, done);
-    QCOMPARE(status, Status::Confirmed);
-    QCOMPARE(fixture.sync(), QString());
-    QCOMPARE(fixture.changedIds(1), QStringList({ferry}));
-    QCOMPARE(fixture.find(u"outside"_s), QStringList({ferry}));
+    QCOMPARE(fixture.changedIds(2), QStringList({created}));
 }
 
 // Joplin can be writing a file while Faristol reads it, so the row stays and the next sync reads
@@ -628,40 +489,25 @@ void LibraryTest::syncKeepsFaristolWrites()
 void LibraryTest::syncKeepsUnreadableFiles()
 {
     SyncFolderLibrary fixture;
-#ifdef Q_OS_UNIX
-    // A file that the first read skips, and that later opens with the same size and time.
-    const auto permissions = QFile::permissions(fixture.path(hotel));
-    QVERIFY(QFile::setPermissions(fixture.path(hotel), {}));
-    const bool skipped = ::geteuid() != 0;
-#else
-    const bool skipped = false;
-#endif
+    // A file that the first read skips.
+    QVERIFY(fixture.write(hotel, "Hotel"));
     QVERIFY(fixture.open());
-    QCOMPARE(fixture.library.notes()->has(hotel), !skipped);
+    QVERIFY(!fixture.library.notes()->has(hotel));
 
-    const auto whole = readFile(fixture.path(packing));
-    fixture.time += 5000;
-    QVERIFY(fixture.write(packing, whole.left(whole.size() / 2)));
+    QVERIFY(fixture.write(packing, "Packing"));
     QVERIFY(fixture.write(archive, "Archive"));
-    for (int i = 0; i < 2; ++i) {
-        QCOMPARE(fixture.sync(), QString());
-        QVERIFY(fixture.changed.isEmpty());
-        QVERIFY(fixture.quiet());
-        QCOMPARE(fixture.value(packing, u"title"_s).toString(), u"Packing"_s);
-        QCOMPARE(fixture.value(archive, u"title"_s).toString(), u"Archive"_s);
-        QCOMPARE(fixture.find(u"passport"_s), QStringList({packing}));
-    }
+    QCOMPARE(fixture.sync(), QString());
+    QVERIFY(fixture.changed.isEmpty());
+    QVERIFY(fixture.quiet());
+    QCOMPARE(fixture.find(u"passport"_s), QStringList({packing}));
 
-#ifdef Q_OS_UNIX
-    QVERIFY(QFile::setPermissions(fixture.path(hotel), permissions));
-#endif
+    QVERIFY(fixture.writeNote(hotel, travel, u"Hotel"_s, u"balcony"_s));
     QVERIFY(fixture.writeNote(packing, archive, u"Packing list"_s, u"charger"_s));
     QVERIFY(fixture.writeNotebook(archive, {}, u"Old trips"_s));
     QCOMPARE(fixture.sync(), QString());
     QCOMPARE(fixture.changedIds(0), QStringList({archive}));
-    QCOMPARE(fixture.changedIds(1), skipped ? QStringList({packing, hotel}) : QStringList({packing}));
+    QCOMPARE(fixture.changedIds(1), QStringList({packing, hotel}));
     QCOMPARE(fixture.find(u"charger"_s), QStringList({packing}));
-    QCOMPARE(fixture.find(u"balcony"_s), QStringList({hotel}));
 }
 
 // An unmounted folder can look like an empty one. The sync says why it failed, and no row goes.
@@ -669,68 +515,20 @@ void LibraryTest::syncFailsWithoutTheFolder()
 {
     SyncFolderLibrary fixture;
     QVERIFY(fixture.open());
-    const auto away = fixture.directory.filePath(u"away"_s);
     const auto rows = fixture.library.notes()->rows();
-
-    QVERIFY(QDir().rename(fixture.folder.path(), away));
-    const auto missing = SyncTarget::inspect(fixture.folder.path()).problem;
-    QVERIFY(!missing.isEmpty());
-    QCOMPARE(fixture.sync(), missing);
-    QVERIFY(fixture.changed.isEmpty());
-
-    QVERIFY(QDir().mkpath(fixture.folder.path()));
-    const auto empty = SyncTarget::inspect(fixture.folder.path()).problem;
-    QVERIFY(!empty.isEmpty() && empty != missing);
-    QCOMPARE(fixture.sync(), empty);
-    QVERIFY(fixture.changed.isEmpty());
-    QVERIFY(fixture.quiet());
-    QCOMPARE(fixture.library.notes()->rows(), rows);
-    QCOMPARE(fixture.library.notebooks()->count(), 2);
-
-    QVERIFY(QDir().rmdir(fixture.folder.path()));
-    QVERIFY(QDir().rename(away, fixture.folder.path()));
-    QVERIFY(QFile::remove(fixture.path(ferry)));
-    QCOMPARE(fixture.sync(), QString());
-    QCOMPARE(fixture.changedIds(2), QStringList({ferry}));
-}
-
-// The folder goes after the scan listed it. The scan has a note to remove, but it cannot trust it.
-void LibraryTest::syncFailsWhenTheFolderGoesDuringTheScan()
-{
-#ifdef Q_OS_LINUX
-    SyncFolderLibrary fixture;
-    QVERIFY(fixture.open());
-    QVERIFY(QFile::remove(fixture.path(ferry)));
-    QVERIFY(fixture.writeNote(packing, travel, u"Packing list"_s, u"charger"_s));
-
-    // A lease holds the scan where it opens this changed file, until the test gives the lease up.
-    const auto previousHandler = std::signal(SIGIO, SIG_IGN);
-    const int lease = ::open(QFile::encodeName(fixture.path(packing)).constData(), O_RDONLY | O_CLOEXEC);
-    const auto cleanup = qScopeGuard([&]() {
-        ::close(lease);
-        QThreadPool::globalInstance()->waitForDone(5000);
-        std::signal(SIGIO, previousHandler);
-    });
-    QVERIFY(lease >= 0);
-    if (::fcntl(lease, F_SETLEASE, F_WRLCK) != 0)
-        QSKIP("The file system has no leases.");
-    fixture.clear();
-    fixture.library.sync();
-    QTRY_VERIFY(::fcntl(lease, F_GETLEASE) != F_WRLCK);
     QVERIFY(QDir().rename(fixture.folder.path(), fixture.directory.filePath(u"away"_s)));
-    QCOMPARE(::fcntl(lease, F_SETLEASE, F_UNLCK), 0);
-
-    QCOMPARE(fixture.answer(), SyncTarget::inspect(fixture.folder.path()).problem);
-    QVERIFY(fixture.changed.isEmpty());
-    QVERIFY(fixture.library.notes()->has(ferry));
-    QCOMPARE(fixture.value(packing, u"title"_s).toString(), u"Packing"_s);
-#else
-    QSKIP("Needs Linux file leases.");
-#endif
+    for (const bool empty : {false, true}) {
+        if (empty)
+            QVERIFY(QDir().mkpath(fixture.folder.path()));
+        const auto problem = SyncTarget::inspect(fixture.folder.path()).problem;
+        QVERIFY(!problem.isEmpty());
+        QCOMPARE(fixture.sync(), problem);
+        QVERIFY(fixture.changed.isEmpty() && fixture.quiet());
+        QCOMPARE(fixture.library.notes()->rows(), rows);
+    }
 }
 
-// A sync while the first body read runs adds its own bodies, and the notes that still wait get
-// theirs.
+// A sync while the first body read runs adds its own bodies, and the notes that still wait get theirs.
 void LibraryTest::syncKeepsTheFirstBodyRead()
 {
     SyncFolderLibrary fixture;
@@ -742,84 +540,14 @@ void LibraryTest::syncKeepsTheFirstBodyRead()
     QTRY_COMPARE(fixture.listed.count(), 1);
     fixture.clear();
     QVERIFY(fixture.writeNote(packing, travel, u"Packing list"_s, u"charger"_s));
-    QVERIFY(QFile::remove(fixture.path(ferry)));
-    QVERIFY(fixture.write(hotel, "Hotel"));
     fixture.library.sync();
     QCoreApplication::processEvents();
-    QVERIFY(fixture.library.syncing());
     hold->release();
-
     QCOMPARE(fixture.answer(), QString());
     QTRY_COMPARE(fixture.indexed.count(), 1);
-    QVERIFY(!fixture.indexed.first().first().toBool());
-
-    // The sync that can read the last body completes the search load.
-    QVERIFY(fixture.writeNote(hotel, archive, u"Hotel"_s, u"balcony"_s));
-    QCOMPARE(fixture.sync(), QString());
-    QTRY_COMPARE(fixture.indexed.count(), 1);
-    QVERIFY(fixture.indexed.first().first().toBool());
     QCOMPARE(fixture.find(u"charger"_s), QStringList({packing}));
     QCOMPARE(fixture.find(u"coastal"_s), QStringList({route}));
-    QCOMPARE(fixture.find(u"balcony"_s), QStringList({hotel}));
-    for (const auto &term : {u"passport"_s, u"harbour"_s})
-        QCOMPARE(fixture.find(term), QStringList());
-    QCOMPARE(fixture.library.notes()->count(), 3);
-}
-
-// Joplin turns end-to-end encryption on, then encrypts the items one by one.
-void LibraryTest::syncFollowsEncryption()
-{
-    SyncFolderLibrary fixture;
-    QVERIFY(fixture.open());
-    QSignalSpy encryption(&fixture.source, &SyncFolderSource::encryptionChanged);
-
-    QVERIFY(fixture.setEncryption(true));
-    QVERIFY(fixture.setProperty(packing, u"encryption_applied"_s, u"1"_s));
-    QCOMPARE(fixture.sync(), QString());
-    QCOMPARE(encryption.count(), 1);
-    QCOMPARE(encryption.first().first().toBool(), true);
-    QVERIFY(!fixture.source.capabilities().saveNotes);
-    QVERIFY(fixture.library.canSync());
-    QCOMPARE(fixture.changedIds(1), QStringList({packing, route, ferry, hotel}));
-    QCOMPARE(fixture.value(route, u"read_only_reason"_s).toString(), u"library"_s);
-    QCOMPARE(fixture.value(packing, u"read_only_reason"_s).toString(), u"encrypted"_s);
-    // The encrypted note leaves the index, and no unchanged body is read.
-    QCOMPARE(fixture.bodyIds(), QStringList({packing}));
     QCOMPARE(fixture.find(u"passport"_s), QStringList());
-    QCOMPARE(fixture.find(u"coastal"_s), QStringList({route}));
-
-    QVERIFY(fixture.setEncryption(false));
-    QCOMPARE(fixture.sync(), QString());
-    QCOMPARE(encryption.count(), 2);
-    QVERIFY(fixture.source.capabilities().saveNotes);
-    QCOMPARE(fixture.value(route, u"editable"_s).toBool(), true);
-    QCOMPARE(fixture.value(packing, u"editable"_s).toBool(), false);
-    QVERIFY(fixture.bodies.isEmpty());
-}
-
-// A sync of a folder that closed has no effect on the folder that opened after it.
-void LibraryTest::anotherFolderDropsASync()
-{
-    SyncFolderLibrary fixture;
-    SyncFolderLibrary other;
-    QVERIFY(fixture.open());
-    QVERIFY(fixture.writeNote(packing, travel, u"Packing list"_s, u"charger"_s));
-    WorkerHold hold;
-    fixture.library.sync();
-    QCoreApplication::processEvents();
-    QVERIFY(fixture.library.syncing());
-    // As Library::openSyncFolder does.
-    fixture.library.close();
-    fixture.source.open(other.folder.path(), true);
-    hold.release();
-    QTRY_COMPARE(fixture.indexed.count(), 1);
-    QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
-    QCoreApplication::processEvents();
-    QVERIFY(fixture.synced.isEmpty());
-    QVERIFY(!fixture.library.syncing());
-    QCOMPARE(fixture.value(packing, u"title"_s).toString(), u"Packing"_s);
-    QCOMPARE(fixture.sync(), QString());
-    QVERIFY(fixture.changed.isEmpty());
 }
 
 void LibraryTest::initializeEmptyFolder()

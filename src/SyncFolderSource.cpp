@@ -251,9 +251,8 @@ int skippedFiles(const SyncFolderCache::Entries &entries)
 template<typename Result, typename Read>
 SyncFolderCache::Entries listFiles(const QString &folder, const SyncFolderCache::Entries &known, QPromise<Result> &promise, Read read)
 {
-    const QDir root(folder);
     // Only root files are items. locks/, .resource/, temp/ and other directories are never read.
-    auto infos = root.entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::Name);
+    auto infos = QDir(folder).entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::Name);
     infos.removeIf([](const QFileInfo &info) {
         return !itemFileName().match(info.fileName()).hasMatch();
     });
@@ -273,12 +272,6 @@ SyncFolderCache::Entries listFiles(const QString &folder, const SyncFolderCache:
         const auto entry = known.constFind(id);
         const bool unchanged = entry != known.cend() && entry->type != 0 && entry->size == size && entry->modified == modified;
         current.insert(id, unchanged ? *entry : read(info, id));
-    }
-    // A listing can miss a file, for example while its folder is mounted again. Only a file that is
-    // not there is gone.
-    for (auto entry = known.cbegin(); entry != known.cend(); ++entry) {
-        if (!current.contains(entry.key()) && QFileInfo::exists(root.filePath(entry.key() + u".md"_s)))
-            current.insert(entry.key(), *entry);
     }
     // Qt throttles progress, but always sends the maximum, so the status shows the full count.
     promise.setProgressValue(int(std::min<qsizetype>(count, std::numeric_limits<int>::max())));

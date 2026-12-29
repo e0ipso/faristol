@@ -250,46 +250,29 @@ C.ApplicationWindow {
     // The account that Library is signing in to, as {url, email}, until the server accepts it, or null.
     property var serverAttempt: null
     readonly property bool serverLibrary: librarySource === LibrarySource.Server && !inScratchpad
-    // The open library can load the changes that other programs made (Library.sync), and the Sync
-    // button and menu entry show.
+    // The Sync button and menu entry show.
     readonly property bool syncShown: library.canSync && !inScratchpad && !firstRun
-    // A sync waits while a draft is open, while Faristol loads or saves, and while the sign-in dialog
-    // asks for the password. One that runs already does not count: a new request joins it.
+    // One that runs already does not count: a new request joins it.
     readonly property bool syncReady: !inScratchpad && !editing && !pending && !library.loading && !serverSignIn.visible
     // The user asked for the sync that runs, so the window shows why it fails.
     property bool syncRequested: false
-    // Why the last sync failed. Apart from problem, so that a sync that succeeds clears only this. It
-    // shows until the next sync or until the user goes to another notebook or the shelf. openNote
-    // keeps it, because a notebook opens its first note by itself.
+    // Why the last sync failed, also in problem. The next sync clears only this one.
     property string syncProblem: ""
-    // A sync can fail during a search or beside another problem. The reader itself shows why a note
-    // did not open.
-    readonly property string bannerText: {
-        const shown = noteOpenFailed || searchActive ? "" : problem
-        return shown && syncProblem && shown !== syncProblem ? shown + " " + syncProblem : shown || syncProblem
-    }
     function startSync() {
         if (!syncShown || !syncReady)
             return
-        syncProblem = ""
         syncRequested = true
         library.sync()
     }
     function finishSync(reason) {
-        const requested = syncRequested
-        syncRequested = false
-        if (!reason) {
-            syncProblem = ""
-            return
-        }
-        // onServerConnectionFailed may have shown the same reason, in the sign-in dialog or as problem.
-        if (serverSignIn.visible && serverSignIn.problem === reason)
-            return
-        const shown = problem === reason && !noteOpenFailed
-        if (requested || shown)
-            syncProblem = reason
-        if (shown)
+        const shown = problem === reason
+        if (problem === syncProblem)
             problem = ""
+        // The sign-in dialog may show the same reason already.
+        syncProblem = (syncRequested && !serverSignIn.visible) || shown ? reason : ""
+        if (syncProblem)
+            problem = syncProblem
+        syncRequested = false
     }
     // Not gated on Library.canSync: a sync also goes on with a first listing that stopped.
     function syncServerLibrary() {
@@ -309,6 +292,136 @@ C.ApplicationWindow {
     onActiveChanged: {
         if (active)
             syncServerLibrary()
+    }
+    // Outside changes: the rows already show them, and the functions below bring the open note, the open
+    // notebook and the search along. A sync reports each change once, so its ID waits here until then.
+    property var outsideIds: new Set()
+    // The request that reads the open note again, or 0.
+    property int outsideRequestId: 0
+    // The open note was removed elsewhere while its draft is open.
+    property bool draftNoteRemoved: false
+    // Other operations place the window themselves, so outside changes wait until they end. They also wait
+    // for the end of the sync, which can report a note and its notebook apart.
+    readonly property bool canFollow: !pending && !win.viewLibrary.syncing && !longDraftShow.running
+    onCanFollowChanged: {
+        // The read that runs could answer with an older version than a save, so it starts again later.
+        outsideRequestId = 0
+        if (canFollow)
+            Qt.callLater(followOutsideChanges)
+    }
+    onEditingChanged: {
+        if (!editing)
+            Qt.callLater(followOutsideChanges)
+    }
+    // Takes the lists of Library.itemsChangedElsewhere.
+    function noteOutsideChanges(changed, removed) {
+        const ids = new Set([...changed, ...removed])
+        for (const id of [current?.id, openingNote?.summary.id, notebookFirstNote.note?.id, book?.id]) {
+            if (ids.has(id))
+                outsideIds.add(id)
+        }
+        outsideRequestId = 0
+        if (searchScopeBook && ids.has(searchScopeBook.id))
+            searchScopeBook = bookById(searchScopeBook.id) ?? null
+        // The index runs a shown search again when the notes change, but not when only notebooks do.
+        if (typedQuery)
+            searchRefresh.restart()
+        if (searchActive && searchSelection?.kind === "note" && ids.has(searchSelection.id) && notes.has(searchSelection.id))
+            win.viewLibrary.previewNote(searchSelection.id, ++searchPreviewRequest)
+        Qt.callLater(followOutsideChanges)
+    }
+    function followOutsideChanges() {
+        // The draft of a new note keeps the note and the notebook behind it until it closes.
+        if (!canFollow || creating)
+            return
+        // The open notebook is a copy of its row. showBook would close the open note.
+        if (book && outsideIds.has(book.id) && hasBook(book.id)) {
+            outsideIds.delete(book.id)
+            book = bookById(book.id)
+        }
+        const noteChanged = !!current && outsideIds.has(current.id)
+        const bookRemoved = !!book && outsideIds.has(book.id)
+        if (!noteChanged && (editing || !bookRemoved))
+            return
+        if (current && notes.has(current.id)) {
+            // Reload already offers the current version to a draft in conflict.
+            if (!saveConflicted) {
+                // The rows have no body, so the note is read again. openNote would clear the reader.
+                outsideRequestId = ++noteOpenRequestId
+                win.viewLibrary.loadNote(current.id, outsideRequestId)
+            }
+        } else if (!editing) {
+            leaveRemoved()
+        } else if (saveConflicted || !draftNoteRemoved) {
+            draftNoteRemoved = true
+            saveConflicted = false
+            problem = qsTr("This note was removed while you were editing, so Faristol cannot save it. Your draft stays available. Copy the text that you want to keep.")
+        }
+    }
+    function finishOutsideRead(note) {
+        outsideRequestId = 0
+        if (current?.id !== note.id)
+            return
+        win.viewLibrary.updateNoteSummary(note)
+        win.viewLibrary.recordNote(note)
+        if (!editing)
+            outsideIds.clear()
+        takeNoteVersion(note)
+    }
+    // Takes the current version of the open note.
+    function takeNoteVersion(note) {
+        if (!editing) {
+            showNoteVersion(note)
+            return
+        }
+        // The version that Save compares with stays, and the ID waits until the draft closes.
+        outsideIds.add(note.id)
+        if (creating || pending)
+            return
+        // A note that came back as it was.
+        if (draftNoteRemoved) {
+            draftNoteRemoved = false
+            problem = ""
+        }
+        if (["title", "body", "parent_id", "updated_time"].some(field => note[field] !== current[field])) {
+            saveConflicted = true
+            problem = qsTr("This note changed while you were editing. Reload to see the current version. Your draft stays available.")
+        } else {
+            outsideIds.delete(note.id)
+        }
+    }
+    // Shows another version of the open note, in the notebook that it is in now. Unlike showBook and
+    // showNote, this keeps the scroll position and the focus.
+    function showNoteVersion(note) {
+        const view = readerScroll.contentItem
+        const notebook = bookById(note.parent_id) ?? null
+        keepNotePosition(() => {
+            if (noteOpenFailed) {
+                openingNote = null
+                problem = ""
+            }
+            const moved = book?.id !== notebook?.id
+            if (moved)
+                book = notebook
+            current = note
+            if (moved)
+                toc.currentIndex = sidebarIndex(note.id)
+        }, [readerSections.viewAnchor(false) ?? {top: view.contentY - view.originY}, -1])
+        if (!shown(focusedItem))
+            restoreFocus("reader")
+    }
+    // Closes the open note, or the open notebook without a note, and shows its notebook or the shelf.
+    function leaveRemoved() {
+        const notebook = bookById(book?.id) ?? null
+        const text = !current ? qsTr("The notebook “%1” was removed outside Faristol, so it closed.").arg(label(book))
+            : (book && !notebook ? qsTr("“%1” and its notebook were removed outside Faristol, so the note closed.")
+                                 : qsTr("“%1” was removed outside Faristol, so the note closed.")).arg(current.title || qsTr("Untitled note"))
+        const focusInNote = within(focusedItem, readerScroll)
+        outsideIds.clear()
+        showBook(notebook, false)
+        problem = text
+        if (focusInNote || !shown(focusedItem))
+            restoreFocus("view")
     }
     // See Library.connectServer. Returns why Library refuses the account, and then the open library stays.
     function connectServer(url, email, password) {
@@ -560,8 +673,10 @@ C.ApplicationWindow {
         else
             readerScroll.forceActiveFocus(Qt.OtherFocusReason)
     }
-    // The reader's and the editor's scroll positions, as fractions of their scroll ranges, while a
-    // change of the note column's width lays the note out again; see keepNotePosition().
+    // The reader's and the editor's scroll positions while a change of the note column's width or of
+    // the note lays the note out again; see keepNotePosition(). Each one is a fraction of the scroll
+    // range, -1 for none, or, for the reader only, a part of a long note (NoteSections.viewAnchor) or
+    // {top}, the distance from the top.
     property var notePositions: null
     property int notePositionFrames: 0
     readonly property var noteViews: [readerScroll.contentItem, flickableOf(bodyInput.textArea)]
@@ -584,9 +699,9 @@ C.ApplicationWindow {
             return range > 0 ? (view.contentY - view.originY) / range : -1
         })
     }
-    // Runs `change`, which changes the width of the note column, and keeps the part of the note
-    // that the reader and the editor show: by default the current part, else `positions`. The
-    // layout and the editor's own scrolling settle before the next frames, so the positions are
+    // Runs `change`, which changes the width of the note column or the note, and keeps the part of
+    // the note that the reader and the editor show: by default the current part, else `positions`.
+    // The layout and the editor's own scrolling settle before the next frames, so the positions are
     // applied again after each of the next two frames.
     function keepNotePosition(change, positions = currentNotePositions()) {
         notePositions = positions
@@ -600,14 +715,28 @@ C.ApplicationWindow {
         if (!notePositions)
             return
         noteViews.forEach((view, index) => {
-            const fraction = notePositions[index]
-            if (index === 0 && typeof fraction === "object" && fraction)
-                readerSections.showAnchor(fraction)
-            else if (view && fraction >= 0)
-                view.contentY = view.originY + fraction * Math.max(0, view.contentHeight - view.height)
+            const position = notePositions[index]
+            const range = view ? Math.max(0, view.contentHeight - view.height) : 0
+            if (position?.part !== undefined)
+                readerSections.showAnchor(position)
+            else if (position?.top !== undefined)
+                view.contentY = view.originY + Math.min(position.top, range)
+            else if (view && position >= 0)
+                view.contentY = view.originY + position * range
         })
     }
-    Timer {id:notePositionTimer;interval:1000;onTriggered:win.notePositions=null}
+    // A new version of a long note has no height until its parts are cut.
+    readonly property bool awaitingParts: readerSections.inParts && !readerSections.partSources.length
+    Timer {
+        id:notePositionTimer
+        interval:1000
+        onTriggered: {
+            if (win.awaitingParts)
+                restart()
+            else
+                win.notePositions = null
+        }
+    }
     Connections {
         target:win.notePositions || win.noteView ? win : null
         function onFrameSwapped() {
@@ -616,7 +745,7 @@ C.ApplicationWindow {
                 return
             }
             win.applyNotePositions()
-            if (++win.notePositionFrames >= 2)
+            if (!win.awaitingParts && ++win.notePositionFrames >= 2)
                 win.notePositions = null
         }
     }
@@ -762,10 +891,14 @@ C.ApplicationWindow {
         }
         ++coverRevision
     }
+    // The control that has the focus, or had it before the window became inactive or the control went.
+    property Item focusedItem: null
     // Focus outside the shelf ends the shelf's focus tracking (keepShelfFocus). The list row that
     // has the focus is kept for a trash (focusedList).
     onActiveFocusItemChanged: {
         const focused = activeFocusItem
+        if (focused?.parent && focused !== contentItem)
+            focusedItem = focused
         if (focused && focused !== contentItem && shown(focused) && !within(focused, shelfList))
             shelfList.focusedId = ""
         trackFocusedList(focused)
@@ -1391,6 +1524,12 @@ C.ApplicationWindow {
         win.viewLibrary.previewNote(result.id, searchPreviewRequest)
     }
 
+    function showSearchPreviewNote(note) {
+        searchPreviewLoading = false
+        searchPreviewError = ""
+        searchPreviewNote = note
+    }
+
     function openSearchResult(result) {
         if (!searchActive || editing || pending || !result)
             return
@@ -1438,7 +1577,8 @@ C.ApplicationWindow {
         }
         return html + escape(text.slice(cursor))
     }
-    function showBook(b){
+    // An outside change moves the focus itself, so it calls this without `moveFocus`.
+    function showBook(b, moveFocus = true){
         notebookFirstNote.stop()
         notebookFirstNote.note = null
         const changedBook = book?.id !== b?.id
@@ -1457,7 +1597,7 @@ C.ApplicationWindow {
             shelfList.positionViewAtBeginning()
         if (notebookSidebarDeferred)
             notebookSidebarFrame.restart()
-        else
+        else if (moveFocus)
             restoreFocus("view")
     }
     // A transition that hides the focused control calls this, so keyboard focus lands on a
@@ -1677,7 +1817,6 @@ C.ApplicationWindow {
     }
     function openBook(b,n){
         if(editing||pending||!b)return
-        syncProblem=""
         const changedBook = book?.id !== b.id
         showBook(b)
         // The notebook is shown, so contents holds its notes in order.
@@ -1801,6 +1940,7 @@ C.ApplicationWindow {
     function showNote(n){
         // An attachment link from the previous note no longer opens when its load ends.
         pendingLinkResource=""
+        notePositions=null
         current=n
         readerScroll.contentItem.contentY=0
         // The sidebar's current row follows the open note and takes focus, as before.
@@ -1926,7 +2066,7 @@ C.ApplicationWindow {
         openingNote=null
         book=null;current=null
         closeSearch()
-        problem="";syncProblem=""
+        problem=""
         shelfList.positionViewAtBeginning()
         restoreFocus("view")
     }
@@ -2031,6 +2171,7 @@ C.ApplicationWindow {
     }
     function clearReload() {
         saveConflicted = false
+        draftNoteRemoved = false
         reloadRequestId = 0
         reloadedDraft = null
     }
@@ -2120,6 +2261,8 @@ C.ApplicationWindow {
             problem=qsTr("Joplin confirmed the original save. Your newer edits are still unsaved.")
             return
         }
+        // The save checked the current version, so no earlier outside change is left to read.
+        outsideIds.delete(n.id)
         editing=false;creating=false;problem="";clearReload();readNote(n)
         // readNote() focuses the note's sidebar row. With the sidebar hidden, the reader takes
         // the focus from the closed draft (JOPL-0206).
@@ -2319,6 +2462,8 @@ C.ApplicationWindow {
     }
     function discardDraft(){
         if(creating)win.viewLibrary.discardCreateDraft()
+        // These notices are about the draft.
+        if(saveConflicted||draftNoteRemoved)problem=""
         editing=false;creating=false;clearReload()
         // The editor hides; focus the open note as the Save path does.
         restoreFocus("reader")
@@ -3216,7 +3361,6 @@ C.ApplicationWindow {
             if (serverSignIn.reauthenticating) {
                 serverSignIn.reauthenticating = false
                 win.problem = ""
-                win.syncProblem = ""
             } else if (!win.serverAttempt) {
                 return
             }
@@ -3229,7 +3373,6 @@ C.ApplicationWindow {
         // The library closed, changed or was listed. No syncFinished follows for a sync that ran.
         function onCanSyncChanged() {
             win.syncRequested = false
-            win.syncProblem = ""
         }
         function onServerSignOutFailed(reason) {
             win.problem = reason
@@ -3300,8 +3443,7 @@ C.ApplicationWindow {
         function onNotePreviewReady(requestId, note) {
             if (!win.searchActive || requestId !== win.searchPreviewRequest || note.id !== win.searchSelection?.id)
                 return
-            win.searchPreviewLoading = false
-            win.searchPreviewNote = note
+            win.showSearchPreviewNote(note)
         }
         function onNotePreviewFailed(requestId, reason) {
             if (!win.searchActive || requestId !== win.searchPreviewRequest)
@@ -3317,6 +3459,10 @@ C.ApplicationWindow {
             }
             if (requestId === win.reloadRequestId && win.reloadRequestId) {
                 win.finishReload(note)
+                return
+            }
+            if (requestId === win.outsideRequestId && win.outsideRequestId) {
+                win.finishOutsideRead(note)
                 return
             }
             if (!win.isOpeningNote(requestId))
@@ -3360,6 +3506,9 @@ C.ApplicationWindow {
                 win.problem = reason
                 return
             }
+            // The ID stays in outsideIds, so the note is read again after the next sync.
+            if (requestId === win.outsideRequestId)
+                win.outsideRequestId = 0
             if (!win.isOpeningNote(requestId))
                 return
             const request = win.openingNote
@@ -3390,9 +3539,7 @@ C.ApplicationWindow {
         function onApiNoteChanged(note) {
             if (win.searchActive && win.searchSelection?.kind === "note" && win.searchSelection.id === note.id) {
                 ++win.searchPreviewRequest
-                win.searchPreviewNote = note
-                win.searchPreviewLoading = false
-                win.searchPreviewError = ""
+                win.showSearchPreviewNote(note)
             }
             if (win.current?.id !== note.id)
                 return
@@ -3400,19 +3547,13 @@ C.ApplicationWindow {
             // (afterTrash), so the window does not show the trashed row meanwhile.
             if (note.deleted_time && win.trashingNoteFromWindow(note))
                 return
-            if (win.editing) {
-                if (!win.creating && !win.pending) {
-                    win.saveConflicted = true
-                    win.problem = qsTr("This note changed while you were editing. Reload to see the current version. Your draft stays available.")
-                }
-                return
-            }
-            if (win.book?.id !== note.parent_id && win.hasBook(note.parent_id)) {
-                win.showBook(win.bookById(note.parent_id))
-                win.readNote(note)
-            } else {
-                win.current = note
-            }
+            win.takeNoteVersion(note)
+            // A read that runs could answer with the version before this one.
+            win.outsideRequestId = 0
+            Qt.callLater(win.followOutsideChanges)
+        }
+        function onItemsChangedElsewhere(changed, removed) {
+            win.noteOutsideChanges(changed, removed)
         }
         function onResourceCreated(requestId, resource) {
             if (!win.finishImportImage(requestId, resource))
@@ -5014,7 +5155,7 @@ C.ApplicationWindow {
             }
         }
         Rule {id:toolbarRule}
-        Alert {objectName:"problemBanner";visible:!!win.bannerText&&!connection.visible&&!win.firstRun;text:win.bannerText;Layout.fillWidth:true
+        Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&(!win.searchActive||win.problem===win.syncProblem)&&!win.firstRun;text:win.problem;Layout.fillWidth:true
             actions: [
                 K.Action {
                     objectName:"reloadNote"
@@ -5274,6 +5415,64 @@ C.ApplicationWindow {
                                 // Library's sidebar rows: the list makes and reuses rows near the view only, so a
                                 // notebook with many notes opens and scrolls without a delegate for each (JOPL-0210).
                                 rows:win.notebookSidebarDeferred ? null : win.sidebarRows
+                                // New rows reset the list, which keeps its row number and scrolls to it. So the current
+                                // row goes back to its note or notebook at once, and the view to its rows after the last reset.
+                                property string currentId
+                                property var heldView:null
+                                function rowId(index) {
+                                    const entry = win.sidebarRows.entry(index)
+                                    return entry.note?.id ?? entry.folder?.id ?? ""
+                                }
+                                function holdView() {
+                                    if (!count)
+                                        return
+                                    currentId = rowId(currentIndex)
+                                    if (heldView)
+                                        return
+                                    const rows = []
+                                    for (let index = Math.max(0, indexAt(0, contentY)); index < count && itemAtIndex(index)?.y < contentY + height; ++index)
+                                        rows.push({id: rowId(index), y: itemAtIndex(index).y - contentY})
+                                    heldView = {notebookId: win.sidebarRows.parentId, currentId: currentId, currentIndex: currentIndex, atStart: atYBeginning, rows: rows}
+                                    Qt.callLater(restoreView)
+                                }
+                                function restoreCurrent() {
+                                    const index = win.sidebarIndex(currentId)
+                                    currentId = ""
+                                    if (index >= 0)
+                                        currentIndex = index
+                                }
+                                function restoreView() {
+                                    const held = heldView
+                                    heldView = null
+                                    const current = win.sidebarIndex(held.currentId)
+                                    // Another notebook shows, or the window went to another row.
+                                    if (win.sidebarRows.parentId !== held.notebookId || (current >= 0 && current !== currentIndex))
+                                        return
+                                    // The open note can move because it changed, so the view follows another row.
+                                    const stays = held.rows.filter(row => win.sidebarIndex(row.id) >= 0)
+                                    const anchor = stays.find(row => row.id !== held.currentId) ?? stays[0]
+                                    if (held.atStart || !anchor) {
+                                        positionViewAtBeginning()
+                                    } else {
+                                        const index = win.sidebarIndex(anchor.id)
+                                        positionViewAtIndex(index, ListView.Beginning)
+                                        forceLayout()
+                                        // A list without a size makes no rows.
+                                        contentY = (itemAtIndex(index)?.y ?? 0) - anchor.y
+                                        returnToBounds()
+                                    }
+                                    // A focused row that went gives the focus to the row in its place.
+                                    if (current < 0 && activeFocus)
+                                        win.focusSidebarRowNear(held.currentIndex)
+                                    else
+                                        win.containSidebarRow(currentIndex)
+                                }
+                                Connections {
+                                    target:win.sidebarRows
+                                    function onModelAboutToBeReset() { toc.holdView() }
+                                    // This comes after the list has taken the reset.
+                                    function onRevisionChanged() { toc.restoreCurrent() }
+                                }
                                 // A mouse drag on a row drags the note (JOPL-0189); the wheel and the scroll bar scroll.
                                 acceptedButtons:Qt.NoButton
                                 C.ScrollBar.vertical:C.ScrollBar {id:tocBar;objectName:"sidebarScrollBar"}

@@ -138,6 +138,7 @@ C.ScrollView {
         if (branches.size !== expandedIds.size)
             expandedIds = branches
         cursorId = notebookId
+        view.syncCursor()
         view.forceActiveFocus(Qt.TabFocusReason)
         return true
     }
@@ -309,7 +310,31 @@ C.ScrollView {
         reuseItems: true
         // A mouse drag on a row drags the notebook (issue #100); the wheel and the scroll bar scroll.
         acceptedButtons: Qt.NoButton
-        model: tree.visibleRows
+        // Set `rows`, not `model`. New rows reset the list, which then scrolls to the cursor, so the
+        // first row in view that is still there goes back to its place.
+        property var rows: tree.visibleRows
+        onRowsChanged: {
+            // IDs, because an array read from `model` follows the property to its new rows.
+            const before = (model ?? []).map(row => row.id)
+            const places = new Map(rows.map((row, index) => [row.id, index]))
+            const atStart = atYBeginning
+            let top = Math.max(0, indexAt(0, contentY))
+            const offset = contentY - (itemAtIndex(top)?.y ?? contentY)
+            while (top < before.length && !places.has(before[top]))
+                ++top
+            model = rows
+            if (top >= before.length || !before.includes(tree.cursorId))
+                return
+            if (atStart) {
+                positionViewAtBeginning()
+            } else {
+                positionViewAtIndex(places.get(before[top]), ListView.Beginning)
+                contentY += offset
+                returnToBounds()
+            }
+            if (activeFocus)
+                positionViewAtIndex(currentIndex, ListView.Contain)
+        }
         keyNavigationEnabled: false
         activeFocusOnTab: true
         Accessible.role: Accessible.Tree

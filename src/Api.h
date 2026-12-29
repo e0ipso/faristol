@@ -108,17 +108,12 @@ private:
         ShownRows shown;
         StillCurrent current;
         SyncDone done;
-        // The rows that showed when the sync started, by ID.
-        QHash<QString, QVariantMap> start{};
-        // The IDs of the items that the service holds, and the rows that differ from `start`. A sync
-        // of a large library keeps no second copy of the rows that did not change.
-        QSet<QString> found{};
+        // Every row that the service listed, by ID.
         QHash<QString, QVariantMap> folders{};
         QHash<QString, QVariantMap> notes{};
         // The shown items that Joplin deleted or moved to the Trash.
         QSet<QString> gone{};
-        // The items that Faristol wrote during the sync. What the service sent can be older than the
-        // write, and the write updates the rows itself, so the sync leaves these items alone.
+        // The items that Faristol wrote meanwhile. The lists can be older, so the sync leaves them alone.
         QSet<QString> written{};
         struct Missing {
             bool notebook;
@@ -127,8 +122,6 @@ private:
         // The shown items that still need a read by ID, and how many reads run.
         QList<Missing> missing{};
         int inFlight = 0;
-
-        void add(bool notebook, const QVariantMap &row);
     };
     // A request in the queue or running. RequestQueue::cancel drops it and its answer.
     using CallHandle = RequestQueue::Handle;
@@ -156,12 +149,11 @@ private:
     using RowFound = std::function<void(const QVariantMap &)>;
     void listRows(const Credentials &connection, bool notebooks, int page, StillCurrent current, RowFound add, std::function<void()> listed, Failure failure);
     void listForSync(const std::shared_ptr<LibrarySync> &sync, bool notebooks, std::function<void()> listed);
-    // Looks for shown rows that the service did not list. An item can change page while the list loads
-    // and then be on no page, so its absence proves nothing: readMissing asks for each one by ID.
+    // An item can change page while the list loads and be on no page, so readMissing asks for each shown
+    // row that is missing by its ID.
     void confirmMissing(const std::shared_ptr<LibrarySync> &sync);
     void readMissing(const std::shared_ptr<LibrarySync> &sync);
-    // Compares the rows that differ with the shown `rows`, which can be newer than the start of the
-    // sync, sends the differences and ends the sync.
+    // Compares the listed rows with the shown `rows`, sends the differences and ends the sync.
     void applySync(const std::shared_ptr<LibrarySync> &sync, const NotebookTree &rows);
     bool syncRuns(const std::shared_ptr<LibrarySync> &sync) const;
     void finishSync(const std::shared_ptr<LibrarySync> &sync, const QString &reason);

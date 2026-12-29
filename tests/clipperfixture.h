@@ -5,16 +5,15 @@
 #include <QDateTime>
 #include <QHttpServer>
 #include <QHttpServerRequest>
-#include <QHttpServerResponder>
 #include <QHttpServerResponse>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTcpServer>
 #include <QUrlQuery>
 #include <algorithm>
 #include <functional>
 #include <utility>
-#include <vector>
 
 namespace FaristolTest
 {
@@ -62,20 +61,6 @@ public:
             row.insert(u"user_updated_time"_s, time);
     }
 
-    // Sends the held replies, with the content of the time of the request.
-    void releaseReplies()
-    {
-        heldPaths.clear();
-        heldWrites.clear();
-        for (auto &reply : std::exchange(heldReplies, {}))
-            reply.first.sendResponse(reply.second);
-    }
-
-    qsizetype heldCount() const
-    {
-        return qsizetype(heldReplies.size());
-    }
-
     QHash<QString, QJsonObject> folders;
     QHash<QString, QJsonObject> notes;
     QHash<QString, QJsonObject> resources;
@@ -84,20 +69,19 @@ public:
     bool missLinkConfirmation = false;
     bool refuseLink = false;
     QString unavailableNote;
+    int posts = 0;
+    int links = 0;
+    int mutationRequests = 0;
+    int blobReads = 0;
+    int unavailableNoteReads = 0;
     // Items that the lists leave out, although a read by ID finds them.
     QSet<QString> unlisted;
     // The most items on one page of a list.
     int pageSize = 100;
     // Runs before each GET of an item or a list. A status other than 0 replaces the reply.
     std::function<int(const QUrl &)> onGet;
-    // The paths of the GET requests, and of the writes, whose replies wait for releaseReplies.
-    QSet<QString> heldPaths;
-    QSet<QString> heldWrites;
-    int posts = 0;
-    int links = 0;
-    int mutationRequests = 0;
-    int blobReads = 0;
-    int unavailableNoteReads = 0;
+    // Runs once, after the next list of notes was read and before its reply goes out.
+    std::function<void()> whileListing;
 
 private:
     using HttpStatus = QHttpServerResponse::StatusCode;
@@ -110,7 +94,6 @@ private:
     QHttpServer server;
     QString missGet;
     qint64 time = 1700000000000;
-    std::vector<std::pair<QHttpServerResponder, QHttpServerResponse>> heldReplies;
 
     QJsonObject item(QJsonObject input)
     {
@@ -146,117 +129,89 @@ private:
         return result;
     }
 
-    // One page of a list, in the order of the IDs. Joplin counts the pages from 1.
-    QHttpServerResponse listPage(const QString &collection, const QUrlQuery &query)
-    {
-        const bool includeDeleted = query.queryItemValue(u"include_deleted"_s) == u"1";
-        const auto fields = query.queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
-        const auto &records = items(collection);
-        auto ids = records.keys();
-        ids.removeIf([&](const QString &id) {
-            return unlisted.contains(id)
-                || (collection == u"notes" && (id == unavailableNote || (!includeDeleted && records.value(id).value(deletedKey).toInteger())));
-        });
-        std::sort(ids.begin(), ids.end());
-        const auto first = (std::max(query.queryItemValue(u"page"_s).toInt(), 1) - 1) * pageSize;
-        QJsonArray rows;
-        for (const auto &id : ids.mid(first, pageSize))
-            rows.append(requestedFields(records.value(id), fields));
-        return QHttpServerResponse(QJsonObject{{u"items"_s, rows}, {u"has_more"_s, first + pageSize < ids.size()}});
-    }
-
-    QHttpServerResponse createItem(const QString &collection, const QByteArray &bytes)
-    {
-        ++mutationRequests;
-        auto &records = items(collection);
-        auto row = item(QJsonDocument::fromJson(bytes).object());
-        QByteArray blob;
-        if (collection == u"resources") {
-            const auto begin = bytes.indexOf('{');
-            const auto end = bytes.indexOf('}', begin);
-            row = item(QJsonDocument::fromJson(bytes.mid(begin, end - begin + 1)).object());
-            const auto dataHeader = bytes.indexOf("name=\"data\"");
-            const auto data = bytes.indexOf("\r\n\r\n", dataHeader) + 4;
-            const auto boundary = bytes.first(bytes.indexOf("\r\n"));
-            const QByteArray blobEnd = QByteArray("\r\n") + boundary;
-            blob = bytes.mid(data, bytes.indexOf(blobEnd, data) - data);
-            row.insert(u"size"_s, blob.size());
-            row.insert(u"mime"_s, u"text/plain"_s);
-        }
-        const auto itemId = row.value(itemKey).toString();
-        if (!LibrarySource::validResourceId(itemId) || records.contains(itemId))
-            return QHttpServerResponse(HttpStatus::Conflict);
-        ++posts;
-        records.insert(itemId, row);
-        if (collection == u"resources")
-            blobs.insert(itemId, blob);
-        if (std::exchange(missCreateConfirmation, false))
-            missGet = itemId;
-        return QHttpServerResponse(row);
-    }
-
-    QHttpServerResponse answerItem(const QString &collection, const QString &id, const QHttpServerRequest &request)
-    {
-        if (request.method() != Method::Get)
-            ++mutationRequests;
-        if (request.method() == Method::Get && collection == u"notes" && id == unavailableNote) {
-            ++unavailableNoteReads;
-            return QHttpServerResponse(HttpStatus::ServiceUnavailable);
-        }
-        if (!items(collection).contains(id))
-            return QHttpServerResponse(HttpStatus::NotFound);
-        if (request.method() == Method::Put) {
-            if (std::exchange(refuseLink, false))
-                return QHttpServerResponse(HttpStatus::ServiceUnavailable);
-            ++links;
-            editItem(collection, id, QJsonDocument::fromJson(request.body()).object());
-            if (std::exchange(missLinkConfirmation, false))
-                missGet = id;
-        } else if (missGet == id) {
-            missGet.clear();
-            return QHttpServerResponse(HttpStatus::ServiceUnavailable);
-        }
-        const auto fields = QUrlQuery(request.url()).queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
-        return QHttpServerResponse(requestedFields(items(collection).value(id), fields));
-    }
-
-    void send(const QHttpServerRequest &request, QHttpServerResponder &responder, const std::function<QHttpServerResponse()> &answer)
-    {
-        const bool get = request.method() == Method::Get;
-        const int status = get && onGet ? onGet(request.url()) : 0;
-        auto response = status ? QHttpServerResponse(HttpStatus(status)) : answer();
-        if ((get ? heldPaths : heldWrites).contains(request.url().path()))
-            heldReplies.emplace_back(std::move(responder), std::move(response));
-        else
-            responder.sendResponse(response);
-    }
-
     bool routes()
     {
-        return server.route(u"/ping"_s,
-                            &server,
-                            []() {
-                                return QByteArray("JoplinClipperServer");
-                            })
-            && server.route(u"/<arg>"_s,
-                            &server,
-                            [this](const QString &collection, const QHttpServerRequest &request, QHttpServerResponder &responder) {
-                                send(request, responder, [&]() {
-                                    return request.method() == Method::Get ? listPage(collection, QUrlQuery(request.url()))
-                                                                           : createItem(collection, request.body());
-                                });
-                            })
-            && server.route(u"/<arg>/<arg>"_s,
-                            &server,
-                            [this](const QString &collection, const QString &id, const QHttpServerRequest &request, QHttpServerResponder &responder) {
-                                send(request, responder, [&]() {
-                                    return answerItem(collection, id, request);
-                                });
-                            })
-            && server.route(u"/resources/<arg>/file"_s, &server, [this](const QString &id) {
-                   ++blobReads;
-                   return QHttpServerResponse("application/octet-stream", blobs.value(id));
-               });
+        return server.route(u"/ping"_s, &server, []() {
+            return QByteArray("JoplinClipperServer");
+        }) && server.route(u"/<arg>"_s, &server, [this](const QString &collection, const QHttpServerRequest &request) {
+            auto &records = items(collection);
+            if (request.method() == Method::Get) {
+                QJsonArray rows;
+                const QUrlQuery query(request.url());
+                const bool includeDeleted = query.queryItemValue(u"include_deleted"_s) == u"1";
+                const auto fields = query.queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts);
+                for (const auto &row : std::as_const(records)) {
+                    if (collection == u"notes" && (row.value(itemKey).toString() == unavailableNote || (!includeDeleted && row.value(deletedKey).toInteger())))
+                        continue;
+                    if (!unlisted.contains(row.value(itemKey).toString()))
+                        rows.append(requestedFields(row, fields));
+                }
+                if (const int status = onGet ? onGet(request.url()) : 0)
+                    return QHttpServerResponse(HttpStatus(status));
+                // Joplin counts the pages from 1.
+                const auto first = (std::max(query.queryItemValue(u"page"_s).toInt(), 1) - 1) * pageSize;
+                QJsonArray page;
+                for (auto at = first; at < std::min<qsizetype>(first + pageSize, rows.size()); ++at)
+                    page.append(rows.at(at));
+                if (collection == u"notes" && whileListing)
+                    std::exchange(whileListing, {})();
+                return QHttpServerResponse(QJsonObject{{u"items"_s, page}, {u"has_more"_s, first + pageSize < rows.size()}});
+            }
+            ++mutationRequests;
+            const auto bytes = request.body();
+            auto row = item(QJsonDocument::fromJson(bytes).object());
+            QByteArray blob;
+            if (collection == u"resources") {
+                const auto begin = bytes.indexOf('{');
+                const auto end = bytes.indexOf('}', begin);
+                row = item(QJsonDocument::fromJson(bytes.mid(begin, end - begin + 1)).object());
+                const auto dataHeader = bytes.indexOf("name=\"data\"");
+                const auto data = bytes.indexOf("\r\n\r\n", dataHeader) + 4;
+                const auto boundary = bytes.first(bytes.indexOf("\r\n"));
+                const QByteArray blobEnd = QByteArray("\r\n") + boundary;
+                blob = bytes.mid(data, bytes.indexOf(blobEnd, data) - data);
+                row.insert(u"size"_s, blob.size());
+                row.insert(u"mime"_s, u"text/plain"_s);
+            }
+            const auto itemId = row.value(itemKey).toString();
+            if (!LibrarySource::validResourceId(itemId) || records.contains(itemId))
+                return QHttpServerResponse(HttpStatus::Conflict);
+            ++posts;
+            records.insert(itemId, row);
+            if (collection == u"resources")
+                blobs.insert(itemId, blob);
+            if (std::exchange(missCreateConfirmation, false))
+                missGet = itemId;
+            return QHttpServerResponse(row);
+        }) && server.route(u"/<arg>/<arg>"_s, &server, [this](const QString &collection, const QString &id, const QHttpServerRequest &request) {
+            if (request.method() != Method::Get)
+                ++mutationRequests;
+            if (request.method() == Method::Get && collection == u"notes" && id == unavailableNote) {
+                ++unavailableNoteReads;
+                return QHttpServerResponse(HttpStatus::ServiceUnavailable);
+            }
+            if (const int status = request.method() == Method::Get && onGet ? onGet(request.url()) : 0)
+                return QHttpServerResponse(HttpStatus(status));
+            auto &records = items(collection);
+            auto found = records.find(id);
+            if (found == records.end())
+                return QHttpServerResponse(HttpStatus::NotFound);
+            if (request.method() == Method::Put) {
+                if (std::exchange(refuseLink, false))
+                    return QHttpServerResponse(HttpStatus::ServiceUnavailable);
+                ++links;
+                editItem(collection, id, QJsonDocument::fromJson(request.body()).object());
+                if (std::exchange(missLinkConfirmation, false))
+                    missGet = id;
+            } else if (missGet == id) {
+                missGet.clear();
+                return QHttpServerResponse(HttpStatus::ServiceUnavailable);
+            }
+            return QHttpServerResponse(requestedFields(*found, QUrlQuery(request.url()).queryItemValue(u"fields"_s).split(u',', Qt::SkipEmptyParts)));
+        }) && server.route(u"/resources/<arg>/file"_s, &server, [this](const QString &id) {
+            ++blobReads;
+            return QHttpServerResponse("application/octet-stream", blobs.value(id));
+        });
     }
 };
 } // namespace FaristolTest

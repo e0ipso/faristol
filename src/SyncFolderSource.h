@@ -55,11 +55,9 @@ public:
     void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
     void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
     void readTrashTree(StillCurrent current, NotebookTreeDone done) override;
-    // Reads the folder again on a worker thread, as the check of a cached library does, and writes
-    // nothing in it. The search bodies come from the changed notes only. The reason is
-    // SyncTarget::inspect's when the folder is not a sync target before or after the read; then no
-    // row changes. A file that is not a valid item now, for example because Joplin is writing it, is
-    // no failure: its row stays, and the next sync reads the file again.
+    // Reads the folder again on a worker thread and writes nothing in it. When the folder is not a sync
+    // target before or after the read, no row changes. A file that is not a valid item now keeps its
+    // row, and the next sync reads it again: Joplin can be writing it.
     void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done) override;
     void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
     void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override;
@@ -180,8 +178,7 @@ private:
     // cache file, and stops early when `promise` is canceled. Sends ScanPart results. Reports the
     // number of item files as its progress range and the files read as its value.
     static void scan(const QString &folder, bool canWrite, const QString &cacheFile, QPromise<ScanPart> &promise);
-    // Runs on a worker thread, as scan does, for a library that has the files `known` and shows the
-    // rows `shown`.
+    // Runs on a worker thread, as scan does, for a library with the files `known` and the rows `shown`.
     static SyncResult scanAgain(const QString &folder,
                                 bool canWrite,
                                 const QString &cacheFile,
@@ -198,9 +195,8 @@ private:
     void apply(ScanPart part);
     // Runs on the GUI thread. Applies what a sync read and returns the reason of its failure.
     QString applySync(SyncResult result);
-    // Whether a file is a notebook or a note that shows: not in the trash and not a conflict copy.
+    // Whether a file is a notebook or a note with a row.
     static bool listed(const SyncFolderCache::Entry &entry);
-    // The row of the notebook with the item fields `fields`.
     static QVariantMap folderRow(QVariantMap fields);
     // The rows of the listed notebooks in `items`, by title.
     static QVariantList folderRows(const SyncFolderCache::Entries &items);

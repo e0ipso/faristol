@@ -69,6 +69,13 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
         // pages of a first listing do not.
         if (activeRemote && listed && noteModel.revision() != shownNotes)
             index.notesEdited();
+        // The parts of a first listing and the deletes in the Scratchpad are no outside changes.
+        if (!canSync())
+            return;
+        QStringList changed;
+        for (const auto &row : folders + notes)
+            changed.append(row.toMap().value(u"id"_s).toString());
+        Q_EMIT itemsChangedElsewhere(changed, removed);
     });
     connect(source, &LibrarySource::libraryListed, this, [this, source, indexName, remote]() {
         if (source != active)

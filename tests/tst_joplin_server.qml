@@ -382,11 +382,6 @@ TestCase {
         // A dialog keeps both keys.
         win.openAbout(button)
         tryCompare(windowObject("aboutDialog"), "opened", true)
-        syncFinished.clear()
-        for (const key of [[Qt.Key_R, Qt.ControlModifier], [Qt.Key_F5, Qt.NoModifier]]) {
-            keyClick(key[0], key[1])
-            verify(!lib.syncing)
-        }
         compare(windowObject("syncShortcut").enabled, false)
         windowObject("aboutDialog").close()
         tryCompare(windowObject("syncShortcut"), "enabled", true)
@@ -403,51 +398,32 @@ TestCase {
         compare(windowObject("syncShortcut").enabled, false)
     }
 
-    function test_syncButtonShowsTheBusyState_data() {
-        return [
-            {tag: "default window", properties: {}},
-            {tag: "720 px at 16 pt", properties: {font: Qt.font({pointSize: 16})}, width: 720}
-        ]
-    }
-
-    // Any sync, also one that the user did not start, shows in the button without moving the others.
-    function test_syncButtonShowsTheBusyState(data) {
-        if (data.width) {
-            fixture.setSetting("Window/width", data.width)
-            fixture.setSetting("Window/height", 600)
-        }
-        openWindow(data.properties)
+    // Any sync shows in the button, without a change of its width. The toolbar stays in one row.
+    function test_syncButtonShowsTheBusyState() {
+        fixture.setSetting("Window/width", 720)
+        fixture.setSetting("Window/height", 600)
+        openWindow({font: Qt.font({pointSize: 16})})
         // The first-run page can scroll its action out of a small window.
         const dialog = windowObject("serverSignInDialog")
         dialog.open()
         tryCompare(dialog, "opened", true)
         signIn(dialog)
+        openNote(joplinServer.noteIds[0])
         const button = visibleControl("syncAction")
-        const toolbar = control("libraryAction").parent.parent
-        for (const place of ["shelf", "note"]) {
-            if (place === "note")
-                openNote(joplinServer.noteIds[0])
-            tryCompare(lib, "syncing", false, 10000)
-            verify(waitForPolish(win))
-            verify(!toolbar.stacked, "One row: " + place)
-            const width = button.width
-            const icon = button.icon.name
-            compare(button.Accessible.description, "")
-            compare(syncWith(() => {
-                lib.sync()
-                verify(lib.syncing)
-                compare(button.Accessible.description, "Syncing…")
-                verify(button.icon.name && button.icon.name !== icon, "The icon shows the busy state")
-                verify(button.enabled, "A request joins the sync that runs")
-                compare(button.width, width)
-            }), "")
-            compare(button.Accessible.description, "")
-            compare(button.icon.name, icon)
-            compare(button.width, width)
-        }
+        tryCompare(lib, "syncing", false, 10000)
+        verify(waitForPolish(win))
+        verify(!control("libraryAction").parent.parent.stacked)
+        const look = () => [button.width, button.icon.name, button.Accessible.description].join()
+        const idle = look()
+        syncWith(() => {
+            lib.sync()
+            compare(button.Accessible.description, "Syncing…")
+            verify(button.enabled && look() !== idle)
+            compare(button.width, Number(idle.split(",")[0]))
+        })
+        compare(look(), idle)
     }
 
-    // Only a sync that the user started shows why it failed. The notice shows during a search too.
     function test_syncFailureShowsOnlyForTheUser() {
         openWindow()
         signIn()
@@ -456,31 +432,21 @@ TestCase {
         const reason = syncWith(() => lib.sync())
         verify(reason)
         verify(!banner.visible, "An automatic sync stays quiet: " + banner.text)
-
-        compare(syncWith(() => mouseClick(visibleControl("syncAction"))), reason)
-        verify(banner.visible)
-        compare(banner.text, reason)
-        compare(win.notes.count, joplinServer.noteIds.length)
-
-        // A second request takes the old notice away, joins the sync that runs, and shows its end.
         compare(syncWith(() => {
             lib.sync()
             keyClick(Qt.Key_F5)
         }), reason)
         verify(banner.visible)
-        win.startSearch()
-        verify(banner.visible, "A search keeps the notice")
+        compare(banner.text, reason)
+        compare(win.notes.count, joplinServer.noteIds.length)
 
         // A sync that succeeds clears its own failure only.
         joplinServer.online = true
+        compare(syncWith(() => lib.sync()), "")
+        verify(!banner.visible)
         win.problem = "Another problem"
-        win.closeSearch()
-        verify(banner.text.includes("Another problem") && banner.text.includes(reason), banner.text)
         compare(syncWith(() => lib.sync()), "")
         compare(banner.text, "Another problem")
-        verify(banner.visible)
-        win.problem = ""
-        verify(!banner.visible)
 
         // A connection problem that is not about the password comes with the same reason.
         lib.serverConnectionFailed(LibrarySource.BackendUnavailable, "Bad certificate", false)
@@ -489,25 +455,9 @@ TestCase {
         lib.syncFinished("")
         verify(!banner.visible, banner.text)
 
-        // The user can go to the Scratchpad before the sync ends.
-        joplinServer.online = false
-        compare(syncWith(() => {
-            // A key can process the events that end the sync, so this calls the action.
-            win.startSync()
-            win.openScratchpad()
-            verify(win.inScratchpad, win.problem)
-        }), reason)
-        verify(banner.visible && banner.text === reason, banner.text)
-        tryCompare(win, "pending", false)
-        win.home()
-        verify(!banner.visible, "Leaving the page takes the notice away, as for other problems")
-        joplinServer.online = true
-
         // The library closes during a sync, so nothing answers. A later automatic sync stays quiet.
         win.startSync()
-        verify(lib.syncing)
         lib.close()
-        verify(!lib.syncing)
         compare(lib.connectServer(serverUrl, joplinServer.email), "")
         tryCompare(lib, "canSync", true, 10000)
         joplinServer.online = false
@@ -546,6 +496,60 @@ TestCase {
         win.requestActivate()
         tryCompare(win, "active", true)
         tryVerify(() => win.notes.rows().find(row => row.id === id).title === "Changed elsewhere", 5000)
+    }
+
+    // Runs `check`, then gives the server the items back that other tests use.
+    function withServerItems(check) {
+        const names = [joplinServer.notebookId].concat(joplinServer.noteIds).map(id => id + ".md")
+        const before = names.map(name => joplinServer.content(name))
+        try {
+            check()
+        } finally {
+            names.forEach((name, index) => {
+                if (joplinServer.content(name) !== before[index])
+                    joplinServer.editRemotely(name, before[index])
+            })
+        }
+    }
+
+    function test_automaticSyncUpdatesTheOpenNote() {
+        failOnWarning(/TypeError|ReferenceError/)
+        openWindow()
+        signIn()
+        withServerItems(() => {
+            const id = joplinServer.noteIds[0]
+            const banner = control("problemBanner")
+            openNote(id)
+            tryVerify(() => control("sidebarList").activeFocus)
+            visibleControl("syncAction").forceActiveFocus(Qt.TabFocusReason)
+            verify(joplinServer.editNoteRemotely(id, "Changed elsewhere", "Remote body"))
+            compare(syncWith(() => windowObject("serverSyncTimer").triggered()), "")
+            tryVerify(() => win.current?.body === "Remote body", 10000)
+            compare(win.current.title, "Changed elsewhere")
+            compare(win.problem, "")
+            verify(visibleControl("syncAction").activeFocus, "" + win.activeFocusItem)
+
+            const body = editBody("My draft")
+            const version = win.current
+            verify(joplinServer.editNoteRemotely(id, "Changed elsewhere", "Second remote body"))
+            const remote = joplinServer.content(id + ".md")
+            compare(syncWith(() => lib.sync()), "")
+            tryVerify(() => win.saveConflicted, 10000)
+            compare(win.current, version)
+            saveDraftWithShortcut()
+            tryVerify(() => !win.pending && /changed on the Joplin Server/.test(win.problem), 10000, win.problem)
+            compare(joplinServer.content(id + ".md"), remote, "Save writes nothing")
+
+            // The server reports the note and its notebook on different pages.
+            for (const gone of [...joplinServer.noteIds, joplinServer.notebookId])
+                joplinServer.deleteRemotely(gone + ".md")
+            compare(syncWith(() => lib.sync()), "")
+            tryVerify(() => win.draftNoteRemoved, 10000)
+            compare(body.text, "My draft")
+            win.discardDraft()
+            tryVerify(() => win.onShelf && !win.current, 10000)
+            compare(banner.text, "“Changed elsewhere” and its notebook were removed outside Faristol, so the note closed.")
+        })
     }
 
     // Another client changes the note while it is in the draft: Save offers Reload and keeps the

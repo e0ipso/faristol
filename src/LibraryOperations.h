@@ -34,11 +34,9 @@ public:
     // The active source can sync, and it has listed its library.
     bool canSync() const;
     bool syncing() const;
-    // Loads the changes that other programs made since the library was read, and applies only the
-    // differences to the rows and the search index. A call while a sync runs joins that sync.
-    // syncFinished answers, never before control returns to the event loop, unless the library
-    // closes or changes first; then nothing answers, and syncing is false at once. While canSync is
-    // false, nothing answers either: the call only goes on with a first listing that stopped.
+    // Loads the changes that other programs made, or joins the sync that runs. syncFinished answers
+    // after control returns to the event loop. Nothing answers when the library closes or changes
+    // first, or while canSync is false: then the call only goes on with a first listing that stopped.
     Q_INVOKABLE void sync();
 
     // Sets the title, parent and update time that a loaded note has, when its row differs.
@@ -180,10 +178,8 @@ Q_SIGNALS:
     void libraryListed();
     void canSyncChanged();
     void syncingChanged();
-    // The sync ended; syncing is already false. `reason` is empty, or why the sync could not load
-    // every change. The rows that it could not read again stay. failed does not report it. A
-    // Joplin Server account can first report the same reason through Library::serverConnectionFailed,
-    // which asks for the password when the session ended.
+    // `reason` is empty, or why the sync could not load every change; failed does not report it. A
+    // Joplin Server can first give the same reason through Library::serverConnectionFailed.
     void syncFinished(QString reason);
     // The bodies that the active source read for the search index (see LibrarySource). The
     // window does not keep them (JOPL-0209); a source skips the notes the index holds unchanged.
@@ -200,6 +196,9 @@ Q_SIGNALS:
     void failed(QString reason);
     void desktopSaveFinished(int requestId, QVariantMap note, QString reason, bool conflict);
     void apiNoteChanged(QVariantMap note);
+    // A sync changed the rows of these notes and notebooks. `changed` includes a note of which only the
+    // body changed. Both lists can include an item that Faristol itself wrote or trashed.
+    void itemsChangedElsewhere(QStringList changed, QStringList removed);
 
 protected:
     explicit LibraryOperations(const QString &indexDirectory, QObject *parent);
