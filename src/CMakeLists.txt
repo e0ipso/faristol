@@ -26,6 +26,7 @@ qt_add_library(faristol-library STATIC
     LibraryTrash.cpp
     LibrarySource.cpp LibrarySource.h
     NoteCache.cpp NoteCache.h
+    NotebookMove.cpp NotebookMove.h
     OwnerOnlyFile.cpp OwnerOnlyFile.h
     RemoteSearch.h
     RequestQueue.cpp RequestQueue.h
