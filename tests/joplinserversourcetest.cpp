@@ -747,7 +747,7 @@ private Q_SLOTS:
     }
 
     // The desktop refuses a notebook move out of its share, to another notebook or to the top level,
-    // and a move into a notebook whose trash is not confirmed. A move inside the share lands.
+    // and a move of or into a notebook whose trash is not confirmed. A move inside the share lands.
     void movesASharedNotebookInsideItsShare()
     {
         JoplinServerFixture server;
@@ -778,10 +778,15 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(trashed.count(), 1, timeout);
         QCOMPARE(trashed.first().at(1).toMap().value(u"status"_s).toString(), u"WriteUnconfirmed"_s);
         stored = server.content(itemName(sharedSibling));
-        const auto pending = moveNotebook(library, sharedSibling, sharedChild);
-        QCOMPARE(pending.value(u"status"_s).toString(), u"OperationInProgress"_s);
-        QCOMPARE(pending.value(u"reason"_s).toString(), Library::notebookMoveReason(Status::OperationInProgress));
+        const auto trashedContent = server.content(itemName(sharedChild));
+        // The server already has the source in the trash, but the rows still show it.
+        for (const auto &[id, parent] : {std::pair{sharedSibling, sharedChild}, std::pair{sharedChild, sharedSibling}}) {
+            const auto pending = moveNotebook(library, id, parent);
+            QCOMPARE(pending.value(u"status"_s).toString(), u"OperationInProgress"_s);
+            QCOMPARE(pending.value(u"reason"_s).toString(), Library::notebookMoveReason(Status::OperationInProgress));
+        }
         QCOMPARE(server.content(itemName(sharedSibling)), stored);
+        QCOMPARE(server.content(itemName(sharedChild)), trashedContent);
     }
 
     // The API refuses a note or notebook move out of its share before any upload, and the source

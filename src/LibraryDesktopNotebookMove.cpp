@@ -89,6 +89,11 @@ QString Library::moveNotebook(const QString &notebookId, const QString &parentId
                            parentId.isEmpty() ? tr("The notebook is already at the top level.") : tr("The notebook is already in that notebook."));
         return requestId;
     }
+    // The source can already have the notebook in the trash, and would then report it as missing.
+    if (const auto pending = notebookMovePending(notebookId, parentId); pending != Status::Confirmed) {
+        finishNotebookMove(requestId, request, pending, notebookMoveReason(pending));
+        return requestId;
+    }
     auto read = [self = QPointer(this), libraryId, requestId, request](LibrarySource::WriteResult item) mutable {
         if (!self)
             return;
@@ -106,6 +111,15 @@ QString Library::moveNotebook(const QString &notebookId, const QString &parentId
     return requestId;
 }
 
+LibrarySource::WriteStatus Library::notebookMovePending(const QString &notebookId, const QString &parentId) const
+{
+    auto pending = pendingTrash({}, notebookId, TrashIntersection::WriteTree);
+    if (pending == Status::Confirmed && !parentId.isEmpty())
+        pending = pendingTrash({}, parentId, TrashIntersection::Notebook);
+    // As in changeParent, the move itself has not started.
+    return pending == Status::WriteUnconfirmed ? Status::OperationInProgress : pending;
+}
+
 void Library::changeNotebookParent(quint64 libraryId, const QString &requestId, const NotebookMoveRequest &request, const QByteArray &ifMatch)
 {
     const auto self = QPointer(this);
@@ -114,12 +128,7 @@ void Library::changeNotebookParent(quint64 libraryId, const QString &requestId, 
             return Status::LibraryChanged;
         if (self->syncFolderReadOnly())
             return Status::ReadOnly;
-        // As in changeParent: a trash batch that touches the notebook, its contents or the target is
-        // still running.
-        auto pending = self->pendingTrash({}, id, TrashIntersection::WriteTree);
-        if (pending == Status::Confirmed && !parentId.isEmpty())
-            pending = self->pendingTrash({}, parentId, TrashIntersection::Notebook);
-        return pending == Status::WriteUnconfirmed ? Status::OperationInProgress : pending;
+        return self->notebookMovePending(id, parentId);
     };
     // Why verifyNotebookMove refused the move. One status can have more than one reason.
     const auto refusal = std::make_shared<QString>();

@@ -406,6 +406,9 @@ private:
     // The notebook revision that each moveNotebook request was sent with, by request ID, for this
     // session, as in moveRevisions.
     QHash<QString, QByteArray> notebookMoveRevisions;
+    // OperationInProgress while a trash batch that touches the notebook, its contents or the target is
+    // not settled, or Confirmed.
+    LibrarySource::WriteStatus notebookMovePending(const QString &notebookId, const QString &parentId) const;
     void changeNotebookParent(quint64 libraryId, const QString &requestId, const NotebookMoveRequest &request, const QByteArray &ifMatch);
     // Checks the paths of `notebookIds`, then the rules of the move on a fresh tree. Answers with the
     // status and the reason of a refusal, or an empty reason where notebookMoveReason applies.
