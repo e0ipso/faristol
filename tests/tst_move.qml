@@ -5,8 +5,9 @@ import com.canpicasoft.faristol.library
 import "../src" as Faristol
 
 // Move a note to another notebook (issue #19): the Move… menu items, the Move dialog, drops on the
-// notebook tree, and failures. Move a notebook (issue #100): its Move… menu items and Move dialog. Each library is a disposable sync folder that the harness creates in
-// a temporary directory, never a Joplin profile.
+// notebook tree, and failures. Move a notebook (issue #100): its Move… menu items and Move dialog,
+// and drops on the notebook tree. Each library is a disposable sync folder that the harness creates
+// in a temporary directory, never a Joplin profile.
 TestCase {
     id: test
     name: "Move"
@@ -652,6 +653,115 @@ TestCase {
         verify(!win.book)
         tryVerify(() => !d.visible && win.activeFocusItem?.parent && win.shown(win.activeFocusItem)
                   && win.activeFocusItem !== win.contentItem, 5000, String(win.activeFocusItem))
+    }
+
+    // The drag source of the tree row of the notebook `id`.
+    function notebookDrag(id) {
+        const source = findChild(treeRow(id), "notebookTreeDrag")
+        verify(source, "Tree row " + id + " has a drag source")
+        return source
+    }
+
+    // A notebook dropped on another notebook row moves there. The row highlights only while the drag
+    // is over it. The drag carries only the notebook type and offers only a move.
+    function test_treeDropMovesNotebook() {
+        const path = notebookFolder()
+        openTravel(path)
+        const source = notebookDrag(archive)
+        verify(source.enabled)
+        compare(Object.keys(source.mimeData), ["application/x-faristol-notebook"])
+        compare(source.Drag.supportedActions, Qt.MoveAction)
+        compare(source.Drag.proposedAction, Qt.MoveAction)
+        const row = treeRow(work)
+        verify(hover(row, source), "The row takes the drag")
+        verify(highlighted(row))
+        fixture.leaveDrag(row)
+        verify(!highlighted(row), "Leaving the row clears the highlight")
+        compare(parentOf(path, archive), travel)
+
+        compare(drop(row, source), Qt.MoveAction)
+        verify(!highlighted(row), "The drop clears the highlight")
+        tryVerify(() => parentOf(path, archive) === work && !win.pending, 10000, win.trashProblem)
+        verifyTreeCursor(archive)
+    }
+
+    // A notebook drop on the notebook itself, on a notebook inside it, on its parent or on a shared
+    // notebook is refused without a highlight. So is a drop of data that is not a notebook.
+    function test_treeDropRefusesInvalidNotebookTargets() {
+        const path = notebookFolder()
+        openTravel(path)
+        for (const [id, target] of [[travel, travel], [travel, archive], [archive, travel], [archive, shared]]) {
+            const source = notebookDrag(id), row = treeRow(target)
+            verify(!hover(row, source), id + " on " + target)
+            verify(!highlighted(row))
+            fixture.leaveDrag(row)
+            compare(drop(row, source), Qt.IgnoreAction)
+            verify(!highlighted(row))
+        }
+        for (const data of ["", "{}", "null", JSON.stringify({id: "x"}), JSON.stringify({id: packing})])
+            compare(drop(treeRow(work), {mimeData: {"application/x-faristol-notebook": data}}), Qt.IgnoreAction, data)
+        verify(!win.pending)
+        compare(parentOf(path, archive), travel)
+        compare(parentOf(path, travel), "")
+    }
+
+    // A shared notebook, and any notebook while a draft is open, does not start a drag. The editor
+    // and the tree refuse a notebook drag that is already under way.
+    function test_notebookDragNeedsMovableNotebook() {
+        const path = notebookFolder()
+        openTravel(path)
+        openNote(packing)
+        verify(!notebookDrag(shared).enabled)
+        const source = notebookDrag(archive)
+        verify(source.enabled)
+        win.edit(false)
+        tryVerify(() => win.editing)
+        verify(!source.enabled)
+        let area
+        tryVerify(() => !!(area = findChild(win.contentItem, "markdownEditorArea")) && area.visible)
+        verify(waitForPolish(win))
+        const text = area.text
+        verify(!hover(area, source), "The editor refuses the drag")
+        fixture.leaveDrag(area)
+        compare(drop(area, source), Qt.IgnoreAction)
+        compare(area.text, text)
+        compare(drop(treeRow(work), source), Qt.IgnoreAction)
+        compare(parentOf(path, archive), travel)
+        win.cancelEdit()
+        tryVerify(() => !win.editing)
+    }
+
+    // A mouse drag on a tree row drags the notebook and does not scroll the list or click the row.
+    // The wheel and the scroll bar still scroll the list.
+    function test_mouseDragsNotebookWithoutScrolling() {
+        const path = notebookFolder()
+        for (let i = 0; i < 40; ++i) {
+            const id = ("e" + String(i).padStart(2, "0")).padEnd(32, "0")
+            fixture.writeSyncFile(path, id + ".md", notebook(id, "Extra " + String(i).padStart(2, "0"), {}))
+        }
+        openTravel(path)
+        const list = control("notebookTreeList")
+        tryVerify(() => list.contentHeight > 2 * list.height)
+        list.positionViewAtBeginning()
+        const id = ("e01").padEnd(32, "0")
+        const source = notebookDrag(id), row = treeRow(id)
+        const top = list.contentY, x = row.width / 2, y = row.height / 2
+        mousePress(row, x, y)
+        mouseMove(row, x, y - 30, -1, Qt.LeftButton)
+        mouseMove(row, x, y - 60, -1, Qt.LeftButton)
+        verify(source.dragging, "A move past the drag distance drags the notebook")
+        mouseRelease(row, x, y - 60)
+        tryVerify(() => !source.dragging)
+        wait(50)
+        compare(list.contentY, top)
+        compare(win.book.id, travel, "The drag did not click the row")
+        mouseWheel(list, list.width / 2, list.height / 2, 0, -120)
+        tryVerify(() => list.contentY > top, 5000, "The wheel scrolls the tree")
+        const bar = control("notebookTree").Controls.ScrollBar.vertical
+        tryCompare(bar, "visible", true)
+        const thumb = bar.topPadding + bar.availableHeight * (bar.visualPosition + bar.visualSize / 2)
+        mouseDrag(bar, bar.width / 2, thumb, 0, bar.height - thumb - 1)
+        tryVerify(() => list.atYEnd, 5000, "The scroll bar scrolls the tree")
     }
 
     // Both notebook menus say why a shared notebook cannot move, and a draft or a running change

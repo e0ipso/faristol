@@ -5128,6 +5128,9 @@ C.ApplicationWindow {
                             // A sidebar note dropped on a notebook row moves there, by the Move dialog's rules.
                             canDropNote:(noteId, notebookId) => win.canMoveNoteTo(win.notes.get(noteId), notebookId)
                             onNoteMoveRequested: (noteId, notebookId) => win.moveNote(win.notes.get(noteId), notebookId)
+                            // A notebook row dropped on another row moves into it, by the same rules as its Move dialog.
+                            canDropNotebook:(notebookId, parentId) => win.canMoveNotebookTo(win.bookById(notebookId), parentId)
+                            onNotebookDropped: (notebookId, parentId) => win.moveNotebook(win.bookById(notebookId), parentId)
                             onNotebookActivated: notebookId => win.pickFromSidebar(() => win.openBook(win.bookById(notebookId)))
                             onNewNotebookRequested: notebookId => notebookCreate.choose(notebookId, notebookNavigation.contentItem)
                             onNewNoteRequested: notebookId => win.startNoteInNotebook(notebookId)

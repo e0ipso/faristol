@@ -37,6 +37,9 @@ C.ScrollView {
     // Whether a note dragged from a note list (NoteDragSource) can move into a notebook now:
     // a function (noteId, notebookId) => bool. Without it, the rows refuse note drags.
     property var canDropNote: null
+    // Whether a notebook dragged from another row can move into a notebook now: a function
+    // (notebookId, parentId) => bool. Without it, the rows refuse notebook drags.
+    property var canDropNotebook: null
     readonly property alias navigationFocus: view.activeFocus
     // While another pane owns the selection, such as the open note in the notebook contents, the
     // open notebook gets a quiet tint and bold text in place of the full highlight. The tree's own
@@ -54,6 +57,9 @@ C.ScrollView {
     signal copyIdRequested(string notebookId)
     // A note was dropped on the row of a notebook that canDropNote accepts.
     signal noteMoveRequested(string noteId, string notebookId)
+    // A notebook was dropped on the row of the notebook `parentId`, which canDropNotebook accepts.
+    // The menu's Move… item sends moveNotebookRequested instead, which has no target yet.
+    signal notebookDropped(string notebookId, string parentId)
 
     property var expandedIds: new Set()
     property string cursorId: ""
@@ -167,14 +173,24 @@ C.ScrollView {
         return refreshingIcons ? "" : name
     }
 
-    // The note that the drag or drop `event` carries, {id, title}, when the row of `notebookId`
-    // can take it as a move, or null.
-    function droppableNote(event, notebookId) {
-        const accepts = canDropNote
-        if (typeof accepts !== "function" || !(event.supportedActions & Qt.MoveAction))
+    // Whether the row of the notebook `notebookId` can start a drag of that notebook.
+    function canDragNotebook(notebookId) {
+        const reason = moveReason
+        return canNavigate && canMove && !(typeof reason === "function" && reason(notebookId))
+    }
+
+    // The move that a drop of the drag or drop `event` on the row of `notebookId` makes, as a
+    // function to call, or null when the row cannot take what the event carries.
+    function dropMove(event, notebookId) {
+        if (!(event.supportedActions & Qt.MoveAction))
             return null
-        const note = NoteLink.parse(event.getDataAsString(NoteLink.mimeType))
-        return note && accepts(note.id, notebookId) ? note : null
+        const isNotebook = event.formats.includes(NoteLink.notebookMimeType)
+        const accepts = isNotebook ? canDropNotebook : canDropNote
+        const id = isNotebook ? NoteLink.parseNotebook(event.getDataAsString(NoteLink.notebookMimeType))
+                              : NoteLink.parse(event.getDataAsString(NoteLink.mimeType))?.id
+        if (!id || typeof accepts !== "function" || !accepts(id, notebookId))
+            return null
+        return isNotebook ? () => notebookDropped(id, notebookId) : () => noteMoveRequested(id, notebookId)
     }
 
     function openContextMenu(row, item, x, y, focusReason) {
@@ -291,6 +307,8 @@ C.ScrollView {
         objectName: "notebookTreeList"
         clip: true
         reuseItems: true
+        // A mouse drag on a row drags the notebook (issue #100); the wheel and the scroll bar scroll.
+        acceptedButtons: Qt.NoButton
         model: tree.visibleRows
         keyNavigationEnabled: false
         activeFocusOnTab: true
@@ -338,41 +356,66 @@ C.ScrollView {
             required property int index
             width: view.width
             height: controls.implicitHeight
-            // Whether a note that can move here is dragged over the row.
-            property bool noteDropTarget: false
+            // Whether a note or a notebook that can move here is dragged over the row.
+            property bool dropTarget: false
 
             // A pooled or reused row never keeps the drop state of the drag that it last showed.
-            ListView.onPooled: row.noteDropTarget = false
-            ListView.onReused: row.noteDropTarget = false
+            ListView.onPooled: row.dropTarget = false
+            ListView.onReused: row.dropTarget = false
 
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 onTapped: point => tree.openContextMenu(row.modelData, row, point.position.x, point.position.y, Qt.MouseFocusReason)
             }
 
-            // Takes a note dragged from a note list as a move to this notebook (issue #19). The
-            // editor takes the same drag as a copy (a link), which the drag source proposes.
-            DropArea {
-                objectName: "notebookTreeNoteDrop"
+            // Drags the notebook to another row (issue #100). It sits under the row's controls, so
+            // they get presses first, as with NoteDragSource. It offers only a move.
+            Item {
+                id: notebookDrag
+                objectName: "notebookTreeDrag"
+                readonly property bool dragging: dragHandler.active
+                readonly property var mimeData: NoteLink.notebookMimeData(row.modelData.id)
+
                 anchors.fill: parent
-                keys: [NoteLink.mimeType]
+                z: -1
+                enabled: tree.canDragNotebook(row.modelData.id)
+                Drag.dragType: Drag.Automatic
+                Drag.supportedActions: Qt.MoveAction
+                Drag.proposedAction: Qt.MoveAction
+                Drag.mimeData: notebookDrag.mimeData
+                Drag.active: dragHandler.active
+
+                DragHandler {
+                    id: dragHandler
+                    // The row stays in place; the platform shows the drag.
+                    target: null
+                }
+            }
+
+            // Takes a note dragged from a note list (issue #19) or a notebook dragged from another
+            // row (issue #100) as a move to this notebook. The editor takes the note drag as a copy
+            // (a link), which its source proposes, and refuses the notebook drag.
+            DropArea {
+                objectName: "notebookTreeDrop"
+                anchors.fill: parent
+                keys: [NoteLink.mimeType, NoteLink.notebookMimeType]
                 onEntered: drag => {
-                    row.noteDropTarget = !!tree.droppableNote(drag, row.modelData.id)
-                    if (row.noteDropTarget)
+                    row.dropTarget = !!tree.dropMove(drag, row.modelData.id)
+                    if (row.dropTarget)
                         drag.accept(Qt.MoveAction)
                     else
                         drag.accepted = false
                 }
-                onExited: row.noteDropTarget = false
+                onExited: row.dropTarget = false
                 onDropped: drop => {
-                    row.noteDropTarget = false
-                    const note = tree.droppableNote(drop, row.modelData.id)
-                    if (!note) {
+                    row.dropTarget = false
+                    const move = tree.dropMove(drop, row.modelData.id)
+                    if (!move) {
                         drop.accepted = false
                         return
                     }
                     drop.accept(Qt.MoveAction)
-                    tree.noteMoveRequested(note.id, row.modelData.id)
+                    move()
                 }
             }
 
@@ -453,7 +496,7 @@ C.ScrollView {
                         color: Qt.alpha(K.Theme.highlightColor, 0.2)
                         radius: K.Units.cornerRadius
                     }
-                    // The notebook that a dragged note moves to on a drop, drawn under the label.
+                    // The notebook that a dragged note or notebook moves to on a drop, drawn under the label.
                     Rectangle {
                         objectName: "notebookTreeDropHighlight"
                         x: entry.leftInset
@@ -461,7 +504,7 @@ C.ScrollView {
                         width: entry.width - entry.leftInset - entry.rightInset
                         height: entry.height - entry.topInset - entry.bottomInset
                         z: -1
-                        visible: row.noteDropTarget
+                        visible: row.dropTarget
                         color: Qt.alpha(K.Theme.highlightColor, 0.25)
                         radius: K.Units.cornerRadius
                         border.color: K.Theme.highlightColor
