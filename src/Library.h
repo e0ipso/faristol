@@ -190,6 +190,20 @@ public:
     // The text that tells the person why a rename ended with `status`; empty for Confirmed.
     static QString renameReason(LibrarySource::WriteStatus status);
 
+    // Move notebook: moves the notebook `notebookId` of the open library, with its notes and nested
+    // notebooks, into the notebook `parentId` through the journaled patch pipeline. An empty
+    // `parentId` is the top level. Faristol moves notebooks where it can trash notes (canTrash). It
+    // refuses a move that breaks a rule of NotebookMove, a move to the current parent, and a move
+    // while a trash batch on the notebook, its contents or the target is still running. A retry
+    // passes the `retryKey` of an unconfirmed request; an empty key starts a new request. Returns the
+    // request ID (the key, or a new one) and emits notebookMoveFinished once with it, never before
+    // control returns to the event loop. The result has `ok`, `id`, `title`, `parentId`, `status`
+    // (the WriteStatus key), `reason` (empty on success) and `unconfirmed` (retry with the same key).
+    Q_INVOKABLE QString moveNotebook(const QString &notebookId, const QString &parentId, const QString &retryKey);
+    // The text that tells the person why a notebook move ended with `status`; empty for Confirmed.
+    // A refusal by one of the rules above can have a more exact `reason` than this text.
+    static QString notebookMoveReason(LibrarySource::WriteStatus status);
+
     // The resource `id` of the open library: {state: "loading"}, {state: "ready", kind, title,
     // mime, source} or {state: "failed", title, reason}. `kind` is "image", "video" or "file". An
     // image's source is a data URL. A video or another file is copied, read-only, into a private
@@ -281,6 +295,7 @@ Q_SIGNALS:
     void trashInspected(QString requestId, QVariantMap result);
     void noteMoveFinished(QString requestId, QVariantMap entry);
     void notebookRenameFinished(QString requestId, QVariantMap entry);
+    void notebookMoveFinished(QString requestId, QVariantMap entry);
     void notebookCreateFinished(QString id, QString reason, bool unconfirmed);
     void resourceChanged(QString id);
     void resourceCreated(int requestId, QVariantMap resource);
@@ -382,6 +397,23 @@ private:
     LibrarySource::WriteStatus renameRefusal(const QString &notebookId, const QString &title);
     void changeTitle(quint64 libraryId, const QString &requestId, RenameRequest request, const QByteArray &ifMatch);
     void finishRename(const QString &requestId, const RenameRequest &request, LibrarySource::WriteStatus status, const QString &reason);
+    struct NotebookMoveRequest {
+        QString id;
+        // Empty is the top level.
+        QString parentId;
+        QString title;
+    };
+    // The notebook revision that each moveNotebook request was sent with, by request ID, for this
+    // session, as in moveRevisions.
+    QHash<QString, QByteArray> notebookMoveRevisions;
+    void changeNotebookParent(quint64 libraryId, const QString &requestId, const NotebookMoveRequest &request, const QByteArray &ifMatch);
+    // Checks the paths of `notebookIds`, then the rules of the move on a fresh tree. Answers with the
+    // status and the reason of a refusal, or an empty reason where notebookMoveReason applies.
+    void verifyNotebookMove(quint64 libraryId,
+                            const NotebookMoveRequest &request,
+                            const QStringList &notebookIds,
+                            const std::function<void(LibrarySource::WriteStatus, const QString &)> &done);
+    void finishNotebookMove(const QString &requestId, const NotebookMoveRequest &request, LibrarySource::WriteStatus status, const QString &reason);
     static QVariantMap
     trashInspection(LibrarySource::WriteStatus status, const LibrarySource::NotebookTree &rows, bool notebook, const QString &id, bool sharesEnforced);
 

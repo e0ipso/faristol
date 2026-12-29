@@ -80,6 +80,7 @@ qt_add_library(faristol-desktop-library STATIC
     FaristolApiMutation.h
     Library.cpp Library.h
     LibraryDesktopMove.cpp
+    LibraryDesktopNotebookMove.cpp
     LibraryDesktopRename.cpp
     LibraryDesktopRequests.h
     LibraryDesktopTrash.cpp
