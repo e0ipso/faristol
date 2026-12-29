@@ -70,6 +70,7 @@ network-disconnect
 network-server
 network-workgroup
 overflow-menu
+process-working-symbolic
 remove-link
 search
 sidebar-collapse-left-symbolic

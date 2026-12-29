@@ -250,26 +250,65 @@ C.ApplicationWindow {
     // The account that Library is signing in to, as {url, email}, until the server accepts it, or null.
     property var serverAttempt: null
     readonly property bool serverLibrary: librarySource === LibrarySource.Server && !inScratchpad
-    // Reads the changes of other clients, such as Joplin mobile. It waits while a draft is open, while
-    // Faristol loads or saves, and while the sign-in dialog asks for the password.
-    readonly property bool canRefreshServer: serverLibrary && !editing && !pending && !library.loading && !serverSignIn.visible
-    function refreshServerLibrary() {
-        if (canRefreshServer)
+    // The open library can load the changes that other programs made (Library.sync), and the Sync
+    // button and menu entry show.
+    readonly property bool syncShown: library.canSync && !inScratchpad && !firstRun
+    // A sync waits while a draft is open, while Faristol loads or saves, and while the sign-in dialog
+    // asks for the password. One that runs already does not count: a new request joins it.
+    readonly property bool syncReady: !inScratchpad && !editing && !pending && !library.loading && !serverSignIn.visible
+    // The user asked for the sync that runs, so the window shows why it fails.
+    property bool syncRequested: false
+    // Why the last sync failed. Apart from problem, so that a sync that succeeds clears only this. It
+    // shows until the next sync or until the user goes to another notebook or the shelf. openNote
+    // keeps it, because a notebook opens its first note by itself.
+    property string syncProblem: ""
+    // A sync can fail during a search or beside another problem. The reader itself shows why a note
+    // did not open.
+    readonly property string bannerText: {
+        const shown = noteOpenFailed || searchActive ? "" : problem
+        return shown && syncProblem && shown !== syncProblem ? shown + " " + syncProblem : shown || syncProblem
+    }
+    function startSync() {
+        if (!syncShown || !syncReady)
+            return
+        syncProblem = ""
+        syncRequested = true
+        library.sync()
+    }
+    function finishSync(reason) {
+        const requested = syncRequested
+        syncRequested = false
+        if (!reason) {
+            syncProblem = ""
+            return
+        }
+        // onServerConnectionFailed may have shown the same reason, in the sign-in dialog or as problem.
+        if (serverSignIn.visible && serverSignIn.problem === reason)
+            return
+        const shown = problem === reason && !noteOpenFailed
+        if (requested || shown)
+            syncProblem = reason
+        if (shown)
+            problem = ""
+    }
+    // Not gated on Library.canSync: a sync also goes on with a first listing that stopped.
+    function syncServerLibrary() {
+        if (serverLibrary && syncReady)
             library.sync()
     }
-    // The server library refreshes every minute while the window is active, and when it becomes
+    // The server library syncs every minute while the window is active, and when it becomes
     // active again. An inactive window sends no requests.
     Timer {
-        id: serverRefreshTimer
-        objectName: "serverRefreshTimer"
+        id: serverSyncTimer
+        objectName: "serverSyncTimer"
         interval: 60000
         repeat: true
         running: win.active && win.serverLibrary
-        onTriggered: win.refreshServerLibrary()
+        onTriggered: win.syncServerLibrary()
     }
     onActiveChanged: {
         if (active)
-            refreshServerLibrary()
+            syncServerLibrary()
     }
     // See Library.connectServer. Returns why Library refuses the account, and then the open library stays.
     function connectServer(url, email, password) {
@@ -1638,6 +1677,7 @@ C.ApplicationWindow {
     }
     function openBook(b,n){
         if(editing||pending||!b)return
+        syncProblem=""
         const changedBook = book?.id !== b.id
         showBook(b)
         // The notebook is shown, so contents holds its notes in order.
@@ -1886,7 +1926,7 @@ C.ApplicationWindow {
         openingNote=null
         book=null;current=null
         closeSearch()
-        problem=""
+        problem="";syncProblem=""
         shelfList.positionViewAtBeginning()
         restoreFocus("view")
     }
@@ -3176,11 +3216,20 @@ C.ApplicationWindow {
             if (serverSignIn.reauthenticating) {
                 serverSignIn.reauthenticating = false
                 win.problem = ""
+                win.syncProblem = ""
             } else if (!win.serverAttempt) {
                 return
             }
             win.storeServerAccount()
             serverSignIn.close()
+        }
+        function onSyncFinished(reason) {
+            win.finishSync(reason)
+        }
+        // The library closed, changed or was listed. No syncFinished follows for a sync that ran.
+        function onCanSyncChanged() {
+            win.syncRequested = false
+            win.syncProblem = ""
         }
         function onServerSignOutFailed(reason) {
             win.problem = reason
@@ -3392,7 +3441,17 @@ C.ApplicationWindow {
     Shortcut {id:newShortcut;objectName:"newShortcut";sequence:StandardKey.New;enabled:!!win.book&&!win.editing&&!win.searchActive&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.edit(true)}
     // KDE's standard Configure shortcut (KStandardShortcut::Preferences). Not every platform theme maps StandardKey.Preferences.
     Shortcut {id:configureShortcut;objectName:"configureShortcut";sequence:"Ctrl+Shift+,";enabled:!win.editing&&!win.pending&&!connection.visible&&!serverSignIn.visible&&!discard.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:configure.open()}
-    Shortcut {id:refreshServerShortcut;objectName:"refreshServerShortcut";sequence:StandardKey.Refresh;enabled:win.canRefreshServer&&!connection.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.refreshServerLibrary()}
+    // Ctrl+R and F5 on every platform. nativeText names the first one.
+    Shortcut {
+        id:syncShortcut
+        objectName:"syncShortcut"
+        sequences:["Ctrl+R", "F5"]
+        enabled:win.syncShown && win.syncReady
+            && !discard.visible && !deleteScratch.visible && !trashNotebookDialog.visible && !moveNoteDialog.visible && !moveNotebookDialog.visible && !connection.visible
+            && !importer.visible && !configure.visible && !notebookCreate.visible && !notebookRename.visible && !coverPicker.visible
+            && !apiSettings.visible && !aboutDialog.visible && !mcpConsent.visible
+        onActivated:win.startSync()
+    }
     Shortcut {id:importShortcut;objectName:"importShortcut";sequence:"Ctrl+I";enabled:win.canImport&&!connection.visible&&!importer.visible;onActivated:win.startImport()}
     // F9 shows and hides the sidebar, as for the panels in Dolphin (JOPL-0202).
     Shortcut {id:sidebarShortcut;objectName:"sidebarShortcut";sequence:"F9";enabled:win.noteView&&!win.searchActive&&!discard.visible&&!connection.visible&&!importer.visible&&!configure.visible&&!deleteScratch.visible&&!trashNotebookDialog.visible&&!moveNoteDialog.visible&&!moveNotebookDialog.visible;onActivated:win.toggleSidebar()}
@@ -4723,6 +4782,19 @@ C.ApplicationWindow {
                     icon.name:win.themedIcon("search")
                     onClicked:win.startSearch()
                 }
+                // Shows any sync that runs, by its icon, so that the button keeps its width. It stays
+                // enabled then: the user's request joins that sync (see syncRequested).
+                Action {
+                    objectName:"syncAction"
+                    shrinks:true
+                    shortcut:syncShortcut
+                    visible:win.syncShown && !win.editing
+                    enabled:win.syncReady
+                    text:qsTr("Sync")
+                    icon.name:win.themedIcon(library.syncing ? "process-working-symbolic" : "view-refresh")
+                    Accessible.description:library.syncing ? qsTr("Syncing…") : ""
+                    onClicked:win.startSync()
+                }
                 // The library shelf keeps the connection action, as in the Library design. Inside a
                 // notebook it is in the application menu. The first-run page has its own action.
                 Action {objectName:"connectionAction";shrinks:true;visible:!win.book&&!win.editing&&!win.firstRun;enabled:!win.pending;text:win.connectionText;icon.name:win.themedIcon(win.serviceLibrary?"network-connect":"network-server");onClicked:connection.open()}
@@ -4908,14 +4980,14 @@ C.ApplicationWindow {
                         }
                         C.MenuSeparator {visible:win.serviceLibrary}
                         C.MenuItem {
-                            objectName:"refreshServerAction"
-                            visible:win.serverLibrary
-                            enabled:win.canRefreshServer
-                            text:win.withShortcut(qsTr("Refresh"), refreshServerShortcut)
+                            objectName:"appMenuSync"
+                            visible:win.syncShown
+                            enabled:win.syncReady
+                            text:win.withShortcut(qsTr("Sync"), syncShortcut)
                             icon.name:win.themedIcon("view-refresh")
-                            onTriggered:appMenu.afterClose(() => win.refreshServerLibrary())
+                            onTriggered:appMenu.afterClose(() => win.startSync())
                         }
-                        C.MenuSeparator {visible:win.serverLibrary}
+                        C.MenuSeparator {visible:win.syncShown}
                         C.MenuItem {
                             objectName:"importAction"
                             visible:!win.inScratchpad&&win.canSaveNotes&&win.books.count>0&&!win.editing
@@ -4942,7 +5014,7 @@ C.ApplicationWindow {
             }
         }
         Rule {id:toolbarRule}
-        Alert {objectName:"problemBanner";visible:!!win.problem&&!win.noteOpenFailed&&!connection.visible&&!win.searchActive&&!win.firstRun;text:win.problem;Layout.fillWidth:true
+        Alert {objectName:"problemBanner";visible:!!win.bannerText&&!connection.visible&&!win.firstRun;text:win.bannerText;Layout.fillWidth:true
             actions: [
                 K.Action {
                     objectName:"reloadNote"
