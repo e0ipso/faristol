@@ -25,6 +25,11 @@ C.ScrollView {
     property bool canRename: false
     // Why the notebook `notebookId` cannot be renamed, or "": a function (notebookId) => string.
     property var renameReason: null
+    // Whether the library can move notebooks to another notebook or the top level (issue #100). A
+    // notebook that cannot move keeps the item shown but disabled, with the reason.
+    property bool canMove: false
+    // Why the notebook `notebookId` cannot move, or "": a function (notebookId) => string.
+    property var moveReason: null
     // Whether the menu offers Copy Notebook ID, which copies the ID that the automation API uses
     // (issue #93).
     property bool canCopyId: false
@@ -45,6 +50,7 @@ C.ScrollView {
     signal newNoteRequested(string notebookId)
     signal trashNotebookRequested(string notebookId)
     signal renameNotebookRequested(string notebookId)
+    signal moveNotebookRequested(string notebookId)
     signal copyIdRequested(string notebookId)
     // A note was dropped on the row of a notebook that canDropNote accepts.
     signal noteMoveRequested(string noteId, string notebookId)
@@ -109,6 +115,27 @@ C.ScrollView {
         return true
     }
 
+    // Expands the parents of the notebook `notebookId`, moves the cursor to its row and gives the
+    // tree the keyboard focus. Returns whether the tree has the notebook.
+    function revealNotebook(notebookId) {
+        const target = notebooks.findIndex(row => row.id === notebookId)
+        if (target < 0)
+            return false
+        // The rows are in depth-first order, so a parent is the nearest row above with less depth.
+        const branches = new Set(expandedIds)
+        for (let index = target - 1, depth = notebooks[target].depth; index >= 0 && depth > 0; --index) {
+            if (notebooks[index].depth < depth) {
+                branches.add(notebooks[index].id)
+                depth = notebooks[index].depth
+            }
+        }
+        if (branches.size !== expandedIds.size)
+            expandedIds = branches
+        cursorId = notebookId
+        view.forceActiveFocus(Qt.TabFocusReason)
+        return true
+    }
+
     function activate(row) {
         if (canNavigate && row && row.id !== currentId)
             notebookActivated(row.id)
@@ -151,7 +178,7 @@ C.ScrollView {
     }
 
     function openContextMenu(row, item, x, y, focusReason) {
-        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook || canRename || canTrash || canCopyId))
+        if (!row || !item || !canNavigate || !(canCreateNote || canCreateNotebook || canRename || canMove || canTrash || canCopyId))
             return false
         const point = item.mapToItem(tree, x, y)
         cursorId = row.id
@@ -167,6 +194,10 @@ C.ScrollView {
         property string notebookId
         property var creationAction: null
         readonly property string renameRefusal: typeof tree.renameReason === "function" && notebookId ? tree.renameReason(notebookId) : ""
+        readonly property string moveRefusal: {
+            const reason = tree.moveReason
+            return typeof reason === "function" && notebookId ? reason(notebookId) : ""
+        }
 
         function afterClose(action) {
             if (visible)
@@ -221,7 +252,22 @@ C.ScrollView {
             onTriggered: contextMenu.afterClose(tree.copyIdRequested)
         }
         C.MenuSeparator {
-            visible: tree.canTrash && (tree.canCreateNotebook || tree.canCreateNote || tree.canRename || tree.canCopyId)
+            visible: (tree.canMove || tree.canTrash) && (tree.canCreateNotebook || tree.canCreateNote || tree.canRename || tree.canCopyId)
+        }
+        C.MenuItem {
+            id: moveItem
+            objectName: "treeMoveNotebook"
+            text: qsTr("Move…")
+            icon.name: tree.icon("edit-move")
+            visible: tree.canMove
+            enabled: tree.canNavigate && tree.canMove && !contextMenu.moveRefusal
+            // As for trashItem.
+            HoverHandler { id: moveHover }
+            C.ToolTip.text: contextMenu.moveRefusal
+            C.ToolTip.visible: !!contextMenu.moveRefusal && (moveHover.hovered || moveItem.highlighted)
+            Accessible.name: text
+            Accessible.description: contextMenu.moveRefusal
+            onTriggered: contextMenu.afterClose(tree.moveNotebookRequested)
         }
         C.MenuItem {
             id: trashItem
