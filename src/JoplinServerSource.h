@@ -98,6 +98,10 @@ public:
     // the walks could not read, both answer BackendUnavailable, as a sync folder does.
     void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
     void readTrashTree(StillCurrent current, NotebookTreeDone done) override;
+    // Answers after a delta walk that starts after the call. An item that the walk cannot read gives
+    // the reason too, and the walk still applies the others.
+    void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done) override;
+    void resumeListing() override;
     void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
     // readTrashItem, with ReadOnly for an encrypted or locked item.
     void readTrashMember(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
@@ -206,10 +210,16 @@ private:
     void walkFailed(const std::shared_ptr<Walk> &walk, const Problem &problem);
     void failLoad(const Problem &problem);
     // Calls `done` once a delta walk that starts after this call ends, with nothing, or with the
-    // problem that stopped it. close answers LibraryChanged.
-    void afterNextWalk(std::function<void(const Problem *)> done);
-    // Answers the waiters of the walks up to `walk` with nothing, or every waiter with `problem`.
-    void answerWalkWaiters(const Problem *problem, quint64 walk = 0);
+    // problem that stopped it. close answers LibraryChanged. A `sync` waiter reports the problem
+    // itself, so failed does not, and it gets the items that the walk skipped as a problem too.
+    void afterNextWalk(std::function<void(const Problem *)> done, bool sync = false);
+    // Whether a sync waits for a walk up to `walk`.
+    bool syncWaits(quint64 walk) const;
+    // Answers every waiter with `problem`.
+    void failWalkWaiters(const Problem &problem);
+    // Answers the waiters of the walks up to `walk`. `skipped` tells a sync about the items that the
+    // walk could not read, or is empty.
+    void finishWalkWaiters(quint64 walk, const QString &skipped);
     void readServerTree(bool includeTrash, StillCurrent current, NotebookTreeDone done);
     qint64 knownTime(const QString &id) const;
 
@@ -309,6 +319,7 @@ private:
         // The number of the walk that the waiter wants, or a later one.
         quint64 walk;
         std::function<void(const Problem *)> done;
+        bool sync;
     };
     QList<WalkWaiter> walkWaiters;
     // Items that the walks found but could not read; their rows stay as they were.

@@ -1076,11 +1076,6 @@ QString Library::connectServer(const QString &serverUrl, const QString &email, c
     return server.open(serverUrl, email, password);
 }
 
-void Library::refreshServer()
-{
-    server.refresh();
-}
-
 bool Library::reauthenticateServer(const QString &serverUrl, const QString &email, const QString &password)
 {
     if (serverAccountUrl.isEmpty() || normalizedJoplinServerUrl(serverUrl) != serverAccountUrl || email.trimmed() != serverAccountEmail)

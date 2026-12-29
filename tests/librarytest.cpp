@@ -68,6 +68,27 @@ QMap<QString, QByteArray> folderSnapshot(const QString &path)
         snapshot.insert(name, readFile(dir.filePath(name)));
     return snapshot;
 }
+
+// A source whose sync answers at once, with the rows that the library shows.
+class SyncingSource : public SyncFolderSource
+{
+public:
+    Capabilities capabilities() const override
+    {
+        return {.sync = true};
+    }
+
+    void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done) override
+    {
+        ++syncs;
+        Q_EMIT libraryChanged({}, {QVariantMap{{u"id"_s, u"added"_s}, {u"title"_s, u"Added"_s}}}, {});
+        rows = shown();
+        done(current() ? u"Fixture reason"_s : u"Not current"_s);
+    }
+
+    int syncs = 0;
+    NotebookTree rows;
+};
 }
 
 class LibraryTest : public QObject
@@ -76,6 +97,7 @@ class LibraryTest : public QObject
 
 private Q_SLOTS:
     void browseSearchAndEdit();
+    void syncsTheShownRows();
     void initializeEmptyFolder();
     void initializeRefusesFolderWithEntries_data();
     void initializeRefusesFolderWithEntries();
@@ -181,6 +203,36 @@ void LibraryTest::browseSearchAndEdit()
     QVERIFY(!listener.socket.isListening());
     QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
     QVERIFY(fixture.remove());
+}
+
+// A source can answer at once and read the shown rows as they are at that moment. The answer still
+// comes after sync returns.
+void LibraryTest::syncsTheShownRows()
+{
+    QTemporaryDir index;
+    QVERIFY(index.isValid());
+    SyncingSource source;
+    LibraryOperations library(source, index.path(), u"fixture"_s);
+    QSignalSpy finished(&library, &LibraryOperations::syncFinished);
+    const QVariantMap folder{{u"id"_s, u"folder"_s}, {u"title"_s, u"Notebook"_s}};
+    const QVariantMap note{{u"id"_s, u"note"_s}, {u"title"_s, u"Note"_s}};
+    Q_EMIT source.libraryStarted({folder}, {note});
+    QVERIFY(!library.canSync());
+    library.sync();
+    QTest::qWait(0);
+    QCOMPARE(source.syncs, 0);
+
+    Q_EMIT source.libraryListed();
+    QVERIFY(library.canSync());
+    library.sync();
+    QVERIFY(finished.isEmpty());
+    QVERIFY(library.syncing());
+    QTRY_COMPARE(finished.count(), 1);
+    QCOMPARE(finished.first().first().toString(), u"Fixture reason"_s);
+    QCOMPARE(source.syncs, 1);
+    QCOMPARE(source.rows.folders, library.notebooks()->rows());
+    QCOMPARE(source.rows.notes, library.notes()->rows());
+    QCOMPARE(source.rows.notes.size(), 2);
 }
 
 void LibraryTest::initializeEmptyFolder()

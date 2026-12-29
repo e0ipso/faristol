@@ -286,7 +286,7 @@ TestCase {
         verify(!windowObject("serverSignInDialog").visible)
         compare(connectionFailed.count, 0)
         joplinServer.online = true
-        lib.refreshServer()
+        lib.sync()
         tryVerify(() => !lib.serverOffline, 10000)
         verify(!windowObject("serverSignInDialog").visible)
         compare(connectionFailed.count, 0)

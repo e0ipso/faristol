@@ -31,6 +31,15 @@ public:
     int loadedItems() const;
     int itemCount() const;
     void close();
+    // The active source can sync, and it has listed its library.
+    bool canSync() const;
+    bool syncing() const;
+    // Loads the changes that other programs made since the library was read, and applies only the
+    // differences to the rows and the search index. A call while a sync runs joins that sync.
+    // syncFinished answers, never before control returns to the event loop, unless the library
+    // closes or changes first; then nothing answers, and syncing is false at once. While canSync is
+    // false, nothing answers either: the call only goes on with a first listing that stopped.
+    Q_INVOKABLE void sync();
 
     // Sets the title, parent and update time that a loaded note has, when its row differs.
     Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
@@ -169,6 +178,13 @@ Q_SIGNALS:
     // emits libraryReady with its first rows and this once the rest have arrived; any other
     // library emits it right after libraryReady.
     void libraryListed();
+    void canSyncChanged();
+    void syncingChanged();
+    // The sync ended; syncing is already false. `reason` is empty, or why the sync could not load
+    // every change. The rows that it could not read again stay. failed does not report it. A
+    // Joplin Server account can first report the same reason through Library::serverConnectionFailed,
+    // which asks for the password when the session ended.
+    void syncFinished(QString reason);
     // The bodies that the active source read for the search index (see LibrarySource). The
     // window does not keep them (JOPL-0209); a source skips the notes the index holds unchanged.
     void searchBodiesReady(QVariantMap bodies);
@@ -207,6 +223,9 @@ private:
     RemoteSearch *activeRemote = nullptr;
     quint64 libraryId = 0;
     QByteArray listedIdentity;
+    // The active source has listed every row.
+    bool listed = false;
+    bool syncRunning = false;
     quint64 nextApiOperation = 0;
     struct Mutation {
         quint64 libraryId;
@@ -225,6 +244,9 @@ private:
 
     void activate(LibrarySource *source, RemoteSearch *remote = nullptr);
     void start(LibrarySource *source, RemoteSearch *remote, const QVariantList &folders, const QVariantList &notes);
+    // A library that is not listed, or no longer, also ends its sync.
+    void setListed(bool value);
+    void setSyncing(bool value);
     void reconcileNotes(const QVariantList &updated, const QStringList &removed);
     void openIndex(LibrarySource *source, const QString &name, RemoteSearch *remote, const QVariantList &notes);
     void indexBodies(const QVariantMap &bodies);

@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
+#include <algorithm>
 #include <utility>
 
 using namespace Qt::StringLiterals;
@@ -415,7 +416,11 @@ bool JoplinServerSource::signInAgain(const QString &password)
             connecting = false;
             // The person who typed the password waits for this answer, also after an earlier report.
             reported = true;
+            const auto expected = generation;
             Q_EMIT connectionFailed(problem.status, problem.reason);
+            // A refresh that came during the sign-in started no walk (see refresh).
+            if (expected == generation && !walking)
+                failWalkWaiters(problem);
         });
     return true;
 }
@@ -633,34 +638,48 @@ void JoplinServerSource::failLoad(const Problem &problem)
     // A library listed from the cache stays open while the server cannot be reached.
     if (!goOffline(problem)) {
         connectionProblem(problem);
-        if (expected == generation)
+        if (expected == generation && !syncWaits(walksStarted + 1))
             Q_EMIT failed(problem.reason);
     }
     // No walk follows the problem, so the waiters get it.
     if (expected == generation)
-        answerWalkWaiters(&problem);
+        failWalkWaiters(problem);
 }
 
-void JoplinServerSource::afterNextWalk(std::function<void(const Problem *)> done)
+void JoplinServerSource::afterNextWalk(std::function<void(const Problem *)> done, bool sync)
 {
     // refresh starts the next walk now, or after the walk that runs (refreshAgain), or connects first.
-    walkWaiters.append({walksStarted + 1, std::move(done)});
+    walkWaiters.append({walksStarted + 1, std::move(done), sync});
     refresh();
 }
 
-void JoplinServerSource::answerWalkWaiters(const Problem *problem, quint64 walk)
+bool JoplinServerSource::syncWaits(quint64 walk) const
 {
-    QList<std::function<void(const Problem *)>> ready;
+    return std::any_of(walkWaiters.cbegin(), walkWaiters.cend(), [walk](const WalkWaiter &waiter) {
+        return waiter.sync && waiter.walk <= walk;
+    });
+}
+
+void JoplinServerSource::failWalkWaiters(const Problem &problem)
+{
+    for (const auto &waiter : std::exchange(walkWaiters, {}))
+        waiter.done(&problem);
+}
+
+void JoplinServerSource::finishWalkWaiters(quint64 walk, const QString &skipped)
+{
+    QList<WalkWaiter> ready;
     for (auto waiter = walkWaiters.begin(); waiter != walkWaiters.end();) {
-        if (problem || waiter->walk <= walk) {
-            ready.append(std::move(waiter->done));
+        if (waiter->walk <= walk) {
+            ready.append(std::move(*waiter));
             waiter = walkWaiters.erase(waiter);
         } else {
             ++waiter;
         }
     }
-    for (const auto &done : std::as_const(ready))
-        done(problem);
+    const Problem unread{WriteStatus::BackendUnavailable, skipped};
+    for (const auto &waiter : std::as_const(ready))
+        waiter.done(waiter.sync && !skipped.isEmpty() ? &unread : nullptr);
 }
 
 void JoplinServerSource::readServerTree(bool includeTrash, StillCurrent current, NotebookTreeDone done)
@@ -710,6 +729,21 @@ void JoplinServerSource::readNotebookTree(StillCurrent current, NotebookTreeDone
 void JoplinServerSource::readTrashTree(StillCurrent current, NotebookTreeDone done)
 {
     readServerTree(true, std::move(current), std::move(done));
+}
+
+void JoplinServerSource::syncLibrary(ShownRows, StillCurrent, SyncDone done)
+{
+    afterNextWalk(
+        [done = std::move(done)](const Problem *problem) {
+            done(problem ? problem->reason : QString());
+        },
+        true);
+}
+
+void JoplinServerSource::resumeListing()
+{
+    if (!walking)
+        refresh();
 }
 
 void JoplinServerSource::loadInfo()
@@ -1015,14 +1049,17 @@ void JoplinServerSource::finishWalk(const std::shared_ptr<Walk> &walk)
     }
     if (expected != generation)
         return;
+    QString skipped;
     if (walk->skipped == 1)
-        Q_EMIT failed(tr("Faristol skipped 1 item on the Joplin Server because it is not a valid Joplin item."));
+        skipped = tr("Faristol skipped 1 item on the Joplin Server because it is not a valid Joplin item.");
     else if (walk->skipped > 1)
-        Q_EMIT failed(tr("Faristol skipped %1 items on the Joplin Server because they are not valid Joplin items.").arg(walk->skipped));
+        skipped = tr("Faristol skipped %1 items on the Joplin Server because they are not valid Joplin items.").arg(walk->skipped);
+    if (!skipped.isEmpty() && !syncWaits(walk->serial))
+        Q_EMIT failed(skipped);
     if (expected == generation && std::exchange(refreshAgain, false))
         refresh();
     if (expected == generation)
-        answerWalkWaiters(nullptr, walk->serial);
+        finishWalkWaiters(walk->serial, skipped);
 }
 
 void JoplinServerSource::walkFailed(const std::shared_ptr<Walk> &walk, const Problem &problem)
@@ -1185,7 +1222,7 @@ bool JoplinServerSource::supportsApiWrites() const
 LibrarySource::Capabilities JoplinServerSource::capabilities() const
 {
     const bool canWrite = writable() && !encrypted;
-    return {.saveNotes = canWrite, .createNotebooks = canWrite, .trashNotebooks = canWrite, .openInJoplin = true, .sourceEnforcesShares = true};
+    return {.saveNotes = canWrite, .createNotebooks = canWrite, .trashNotebooks = canWrite, .openInJoplin = true, .sourceEnforcesShares = true, .sync = true};
 }
 
 QByteArray JoplinServerSource::accountDigest(const QString &serverUrl, const QString &email)

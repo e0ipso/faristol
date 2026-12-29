@@ -255,7 +255,7 @@ C.ApplicationWindow {
     readonly property bool canRefreshServer: serverLibrary && !editing && !pending && !library.loading && !serverSignIn.visible
     function refreshServerLibrary() {
         if (canRefreshServer)
-            library.refreshServer()
+            library.sync()
     }
     // The server library refreshes every minute while the window is active, and when it becomes
     // active again. An inactive window sends no requests.

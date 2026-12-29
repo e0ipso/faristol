@@ -21,6 +21,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <memory>
 #include <optional>
 #include <sys/stat.h>
@@ -510,6 +511,190 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!client.notes.contains(ids.at(1)), timeout);
         QCOMPARE(client.bodies.value(ids.at(0)).toMap().value(u"body"_s).toString(), u"Edited body"_s);
         QVERIFY(client.failures.isEmpty());
+    }
+
+    // Sync applies the changes of another client to the open library and answers once, with the
+    // reason when it could not read everything. It never replaces the library.
+    void syncAnswersOnceAndKeepsTheLibrary()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        QTemporaryDir directory;
+        ServerLibrary library(directory);
+        QVERIFY(!library.canSync());
+        QVERIFY(library.load(server.url().toString()));
+        QVERIFY(library.canSync());
+        const auto ids = JoplinServerFixture::noteIds();
+        const auto generation = library.mutationLibraryId();
+        QSignalSpy finished(&library, &LibraryOperations::syncFinished);
+        QSignalSpy ready(&library, &LibraryOperations::libraryReady);
+        QSignalSpy listed(&library, &LibraryOperations::libraryListed);
+        QSignalSpy failures(&library, &LibraryOperations::failed);
+        QSignalSpy refused(&library, &Library::serverConnectionFailed);
+
+        // Nothing changed, so one sync is one delta request. The second request joins the first.
+        const auto requests = server.requestCount();
+        library.sync();
+        library.sync();
+        QVERIFY(library.syncing());
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QVERIFY(!library.syncing());
+        QTest::qWait(100);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished.takeFirst().first().toString(), QString());
+        QCOMPARE(server.requestCount() - requests, 1);
+
+        QVERIFY(server.editNoteRemotely(ids.at(0), u"Edited title"_s, u"Edited body"_s));
+        server.deleteRemotely(itemName(ids.at(1)));
+        library.sync();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QCOMPARE(finished.takeFirst().first().toString(), QString());
+        QCOMPARE(library.notes()->get(ids.at(0)).toMap().value(u"title"_s).toString(), u"Edited title"_s);
+        QVERIFY(!library.notes()->has(ids.at(1)));
+
+        // An item that is not valid keeps its row, and the answer of the sync says so.
+        server.editRemotely(itemName(ids.at(2)), u"Not a Joplin item"_s);
+        library.sync();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QVERIFY(finished.takeFirst().first().toString().contains(u"skipped 1 item"_s));
+        QVERIFY(library.notes()->has(ids.at(2)));
+
+        server.setOnline(false);
+        library.sync();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QVERIFY(finished.takeFirst().first().toString().contains(u"Cannot reach the Joplin Server"_s));
+        QVERIFY(library.serverOffline());
+        QVERIFY(!library.syncing());
+        QVERIFY(library.canSync());
+        QCOMPARE(library.notes()->count(), 2);
+
+        QCOMPARE(library.mutationLibraryId(), generation);
+        QVERIFY(ready.isEmpty());
+        QVERIFY(listed.isEmpty());
+        QVERIFY(failures.isEmpty());
+        QVERIFY(refused.isEmpty());
+    }
+
+    // The answer of a sync belongs to the library that it started in, also when the same source
+    // opens the next library.
+    void syncEndsWithItsLibrary()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        QTemporaryDir directory;
+        ServerLibrary library(directory);
+        QVERIFY(library.load(url));
+        QSignalSpy finished(&library, &LibraryOperations::syncFinished);
+        QSignalSpy listed(&library, &LibraryOperations::libraryListed);
+
+        library.sync();
+        bool syncing = true;
+        // Runs once the source has started the sync, and before the server can answer.
+        QTimer::singleShot(0, &library, [&]() {
+            library.connectServer(url, email, password);
+            syncing = library.syncing() || library.canSync();
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, timeout);
+        QVERIFY(!syncing);
+        QVERIFY(!library.syncing());
+        QTest::qWait(100);
+        QVERIFY(finished.isEmpty());
+
+        library.sync();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QCOMPARE(finished.first().first().toString(), QString());
+
+        library.sync();
+        library.close();
+        QVERIFY(!library.syncing());
+        QTest::qWait(100);
+        QCOMPARE(finished.count(), 1);
+    }
+
+    // An ended session asks for the password through serverConnectionFailed, as each other request
+    // does, and the sync answers too.
+    void syncReportsAnExpiredSession()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        QTemporaryDir directory;
+        ServerLibrary library(directory);
+        library.setServerCredentials(memoryStore(directory.filePath(u"file-store"_s), false));
+        QVERIFY(library.load(server.url().toString()));
+        QSignalSpy finished(&library, &LibraryOperations::syncFinished);
+        QSignalSpy failures(&library, &LibraryOperations::failed);
+        QSignalSpy refused(&library, &Library::serverConnectionFailed);
+
+        server.expireSession();
+        library.sync();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QCOMPARE(refused.count(), 1);
+        QCOMPARE(refused.first().at(0).value<Status>(), Status::AuthenticationRequired);
+        QVERIFY(refused.first().at(2).toBool());
+        QCOMPARE(finished.first().first().toString(), refused.first().at(1).toString());
+        QVERIFY(failures.isEmpty());
+        QCOMPARE(library.notes()->count(), 3);
+        QVERIFY(library.canSync());
+
+        // The library stays, so it syncs again after the new sign-in.
+        QSignalSpy signedIn(&library, &Library::serverSignedIn);
+        QVERIFY(library.reauthenticateServer(server.url().toString(), email, password));
+        QTRY_COMPARE_WITH_TIMEOUT(signedIn.count(), 1, timeout);
+        library.sync();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, timeout);
+        QCOMPARE(finished.last().first().toString(), QString());
+    }
+
+    // A sync that waits for a new sign-in ends when that sign-in fails.
+    void syncEndsWhenTheSignInFails()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        const auto url = server.url().toString();
+        QTemporaryDir directory;
+        auto keyring = std::make_shared<QHash<QString, QByteArray>>();
+        QVERIFY(ServerLibrary(directory, keyring).load(url));
+        server.setOnline(false);
+        ServerLibrary library(directory, keyring);
+        QCOMPARE(library.connectServer(url, email), QString());
+        QTRY_VERIFY_WITH_TIMEOUT(library.serverOffline(), timeout);
+        QVERIFY(library.canSync());
+
+        QSignalSpy finished(&library, &LibraryOperations::syncFinished);
+        QVERIFY(library.reauthenticateServer(url, email, password));
+        library.sync();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, timeout);
+        QVERIFY(!finished.first().first().toString().isEmpty());
+        QVERIFY(!library.syncing());
+    }
+
+    // A first listing that stopped is not a library to sync yet, but the same call goes on with it.
+    void syncGoesOnWithAStoppedListing()
+    {
+        JoplinServerFixture server;
+        QVERIFY(server.start());
+        QTemporaryDir directory;
+        ServerLibrary library(directory);
+        QSignalSpy finished(&library, &LibraryOperations::syncFinished);
+        QSignalSpy listed(&library, &LibraryOperations::libraryListed);
+        QSignalSpy refused(&library, &Library::serverConnectionFailed);
+        const auto stop = connect(&library, &LibraryOperations::libraryReady, &server, [&server]() {
+            server.setOnline(false);
+        });
+        QCOMPARE(library.connectServer(server.url().toString(), email, password), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(refused.count(), 1, timeout);
+        disconnect(stop);
+        QVERIFY(listed.isEmpty());
+        QVERIFY(!library.canSync());
+
+        server.setOnline(true);
+        library.sync();
+        QVERIFY(!library.syncing());
+        QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, timeout);
+        QVERIFY(library.canSync());
+        QCOMPARE(library.notes()->count(), 3);
+        QVERIFY(finished.isEmpty());
     }
 
     // A library that opened online once opens from its cache while the server is gone: rows,
