@@ -3507,8 +3507,12 @@ C.ApplicationWindow {
                 return
             }
             // The ID stays in outsideIds, so the note is read again after the next sync.
-            if (requestId === win.outsideRequestId)
+            if (requestId === win.outsideRequestId) {
                 win.outsideRequestId = 0
+                if (!win.editing)
+                    win.syncProblem = win.problem = reason
+                return
+            }
             if (!win.isOpeningNote(requestId))
                 return
             const request = win.openingNote

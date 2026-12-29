@@ -2589,6 +2589,15 @@ TestCase {
         compare(win.current.title, "Changed title")
         compare(win.book.id, plansId)
 
+        // The note changed, but it cannot be read. The next sync reads it again.
+        fixture.setDetailReply(noteId, 500, "{}")
+        fixture.editStoredNote({title: "Changed later"})
+        compare(syncService(), "")
+        tryVerify(() => banner.visible)
+        fixture.clearDetailReplies()
+        compare(syncService(), "")
+        tryVerify(() => win.current.title === "Changed later" && !banner.visible)
+
         win.edit(false)
         body.text = "My draft"
         const version = win.current
@@ -2606,7 +2615,7 @@ TestCase {
         compare(fixture.requests.filter(request => request.method === "PUT").length, 0, "Save writes nothing")
         win.discardDraft()
         tryVerify(() => !win.current)
-        compare(banner.text, "“Changed title” was removed outside Faristol, so the note closed.")
+        compare(banner.text, "“Changed later” was removed outside Faristol, so the note closed.")
     }
 
     // The reply to an open can be older than the change that a sync reports meanwhile.

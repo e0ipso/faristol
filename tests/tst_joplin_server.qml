@@ -360,7 +360,7 @@ TestCase {
         const button = visibleControl("syncAction")
         compare(button.text, "Sync")
         compare(button.Accessible.name, "Sync")
-        compare(button.Controls.ToolTip.text, "Sync (Ctrl+R)")
+        compare(button.Controls.ToolTip.text, "Sync (" + fixture.nativeShortcut("Ctrl+R") + ")")
         const starts = {
             "button": () => mouseClick(button),
             "Ctrl+R": () => keyClick(Qt.Key_R, Qt.ControlModifier),
