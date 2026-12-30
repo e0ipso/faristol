@@ -1,3 +1,10 @@
+## [0.30.0](https://github.com/e0ipso/faristol/compare/v0.29.0...v0.30.0) (2026-12-30)
+
+### Features
+
+* add a Sync button and Ctrl+R for outside changes in every library ([#103](https://github.com/e0ipso/faristol/issues/103)) ([f390cc9](https://github.com/e0ipso/faristol/commit/f390cc95a75d6e8389e13f30f9554d4bb8077e13))
+* move a notebook into another notebook ([#102](https://github.com/e0ipso/faristol/issues/102)) ([c9d4271](https://github.com/e0ipso/faristol/commit/c9d4271255f810c276f53f42c3bb220e26c64931))
+
 ## [0.29.0](https://github.com/e0ipso/faristol/compare/v0.28.0...v0.29.0) (2026-12-28)
 
 ### Features
