@@ -34,12 +34,12 @@ class MarkdownStyle : public QQuickItem
     Q_PROPERTY(QColor codeBackground MEMBER m_codeBackground NOTIFY styleChanged)
     Q_PROPERTY(QColor codeAccentColor MEMBER m_codeAccentColor NOTIFY styleChanged)
     Q_PROPERTY(QColor codeLabelColor MEMBER m_codeLabelColor NOTIFY styleChanged)
-    // The colour of table outlines and row rules.
+    // The colour of rules and borders, as of attachment cards.
     Q_PROPERTY(QColor ruleColor MEMBER m_ruleColor NOTIFY styleChanged)
     // The font of code blocks, inline code and source text, and of a code block's language label.
     Q_PROPERTY(QFont fixedFont MEMBER m_fixedFont NOTIFY styleChanged)
     Q_PROPERTY(QFont codeLabelFont MEMBER m_codeLabelFont NOTIFY styleChanged)
-    // The space after a paragraph, heading, quote, list or table.
+    // The space after a paragraph, heading, quote or list, and around a table.
     Q_PROPERTY(qreal paragraphSpacing MEMBER m_paragraphSpacing NOTIFY styleChanged)
     // The space between the items of a list.
     Q_PROPERTY(qreal listItemSpacing MEMBER m_listItemSpacing NOTIFY styleChanged)
@@ -52,6 +52,8 @@ class MarkdownStyle : public QQuickItem
     // The fill of a table's header row, and of every other body row.
     Q_PROPERTY(QColor tableHeaderBackground MEMBER m_tableHeaderBackground NOTIFY styleChanged)
     Q_PROPERTY(QColor tableStripeBackground MEMBER m_tableStripeBackground NOTIFY styleChanged)
+    // The colour of a table's outline and of the rules between its body rows.
+    Q_PROPERTY(QColor tableRuleColor MEMBER m_tableRuleColor NOTIFY styleChanged)
     // The colour of the rule under a table's header row.
     Q_PROPERTY(QColor tableHeaderRuleColor MEMBER m_tableHeaderRuleColor NOTIFY styleChanged)
     // The space between a table cell's border and its text: above and below, and at the sides.
@@ -98,6 +100,7 @@ Q_SIGNALS:
     void restyleRequested();
 
 private:
+    qreal tableTopMargin(const QTextTable *table) const;
     void styleCells(QTextTable *table, QList<std::tuple<QTextTable *, int, int, QTextTableCellFormat>> &changes) const;
 
     QColor m_linkColor = QColor(0x29, 0x80, 0xb9);
@@ -107,6 +110,7 @@ private:
     QColor m_ruleColor = QColor(0xbd, 0xc3, 0xc7);
     QColor m_tableHeaderBackground = QColor(0xef, 0xf0, 0xf1);
     QColor m_tableStripeBackground = QColor(0xf7, 0xf7, 0xf7);
+    QColor m_tableRuleColor = QColor(0xde, 0xe1, 0xe3);
     QColor m_tableHeaderRuleColor = QColor(0x7f, 0x8c, 0x8d);
     QFont m_fixedFont;
     QFont m_codeLabelFont;

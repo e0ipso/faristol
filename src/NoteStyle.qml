@@ -30,11 +30,13 @@ MarkdownStyle {
     listIndent: 2 * K.Units.gridUnit
     quoteIndent: K.Units.gridUnit
     // Tables: a filled header row over a stronger rule, faint stripes on every other body row, and
-    // rules between rows only, as KDE list views draw rows.
+    // rules between rows only, as KDE list views draw rows. The rules between rows are fainter than a
+    // K.Separator, so the header's rule stands out.
     tableHeaderBackground: K.Theme.alternateBackgroundColor
     tableStripeBackground: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.alternateBackgroundColor, 0.5)
+    tableRuleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, K.Theme.frameContrast * 2 / 3)
     tableHeaderRuleColor: K.ColorUtils.linearInterpolation(K.Theme.backgroundColor, K.Theme.textColor, 0.4)
-    tableCellPadding: K.Units.smallSpacing + K.Units.smallSpacing / 2
+    tableCellPadding: K.Units.largeSpacing
     tableCellSidePadding: K.Units.largeSpacing + K.Units.smallSpacing
 
     codeInsetLeft: 2 * K.Units.largeSpacing

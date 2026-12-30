@@ -143,6 +143,16 @@ private:
 };
 }
 
+// The space above a table: the bottom margin of the block before it, which Qt does not draw above
+// a table. None at the start of the document, where Qt keeps a hidden empty block before the table.
+qreal MarkdownStyle::tableTopMargin(const QTextTable *table) const
+{
+    const QTextBlock previous = table->document()->findBlock(table->firstPosition() - 1);
+    if (!previous.isValid() || (previous.length() == 1 && !previous.previous().isValid()))
+        return 0;
+    return isCodeBlock(previous) ? m_codeInsetY + m_sectionSpacing : m_paragraphSpacing;
+}
+
 // Collects the cell formats that the table's cells need: padding, and text in the middle of the
 // row, so a short cell lines up with a tall one. Qt Quick draws no cell borders or cell fills, so
 // NoteTableFrames.qml draws the header fill, stripes and rules behind the text from tableFrames().
@@ -247,8 +257,8 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
                 tableChanged |= setIfDifferent(tableFormat, QTextFormat::TableCellPadding, m_tableCellPadding);
                 tableChanged |= setIfDifferent(tableFormat, QTextFormat::TableCellSpacing, 0.0);
                 tableChanged |= setIfDifferent(tableFormat, QTextFormat::TableBorderCollapse, true);
-                tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameTopMargin, 0.0);
-                tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameBottomMargin, m_paragraphSpacing);
+                tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameTopMargin, tableTopMargin(table));
+                tableChanged |= setIfDifferent(tableFormat, QTextFormat::FrameBottomMargin, 0.0);
                 if (tableChanged)
                     tableChanges.append({table, tableFormat});
                 styleCells(table, cellChanges);
@@ -274,6 +284,11 @@ bool MarkdownStyle::apply(QTextDocument *document, bool joinPrevious, int start,
         } else if (sameList(block, next)) {
             bottom = m_listItemSpacing;
         }
+        // Qt draws the bottom margin of the block before a table below the table instead, so that
+        // block gives the gap below, the table's own bottom margin is 0 and tableTopMargin() gives
+        // the gap above.
+        if (!table && next.isValid() && tableOf(next))
+            bottom = m_paragraphSpacing;
         changed |= current.topMargin() != top;
         changed |= current.bottomMargin() != bottom;
         changed |= current.leftMargin() != left;
@@ -390,6 +405,7 @@ QVariantMap MarkdownStyle::presentationOf(QQuickTextDocument *quickDocument, con
         const QTextTableFormat tableFormat = table->format();
         out.insert(u"tableBorder"_s, tableFormat.border());
         out.insert(u"tableCellPadding"_s, tableFormat.cellPadding());
+        out.insert(u"tableTopMargin"_s, tableFormat.topMargin());
         out.insert(u"tableBottomMargin"_s, tableFormat.bottomMargin());
         const QTextTableCell cell = table->cellAt(cursor.position());
         const QTextTableCellFormat cellFormat = cell.format().toTableCellFormat();
