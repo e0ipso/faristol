@@ -70,7 +70,7 @@ Item {
                     height: rule.header ? table.headerRule : 1
                     y: rule.row.y + rule.row.height - table.modelData.y - Math.floor(rule.height / 2)
                     width: table.width
-                    color: rule.header ? frames.noteStyle.tableHeaderRuleColor : frames.noteStyle.ruleColor
+                    color: rule.header ? frames.noteStyle.tableHeaderRuleColor : frames.noteStyle.tableRuleColor
                 }
             }
             Rectangle {
@@ -79,7 +79,7 @@ Item {
                 color: "transparent"
                 radius: table.radius
                 border.width: 1
-                border.color: frames.noteStyle.ruleColor
+                border.color: frames.noteStyle.tableRuleColor
             }
         }
     }

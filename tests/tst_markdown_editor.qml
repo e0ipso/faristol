@@ -1438,6 +1438,83 @@ TestCase {
                 "the table chrome adds nothing to the Markdown")
     }
 
+    // The space between the first line, "Intro", and the first table.
+    function gapAboveTable() {
+        const area = editor.textArea
+        const box = area.positionToRectangle(positionOf("Intro"))
+        return framesIn(area, "tableFrame")[0].y - (box.y - area.topPadding + box.height)
+    }
+
+    // A table has the paragraph gap above and below it, whatever is next to it (issue #104). Qt draws
+    // the bottom margin of the block before a table below the table.
+    function test_tableSpacing_data() {
+        return [
+            {tag: "between paragraphs", before: "Intro\n\n", after: "\n\nEnd"},
+            {tag: "at the start", before: "", after: "\n\nEnd"},
+            {tag: "after a list", before: "- Intro\n\n", after: "\n\nEnd"},
+            {tag: "after a heading", before: "## Intro\n\n", after: "\n\nEnd"},
+            {tag: "after a code block", before: "```\nIntro\n```\n\n", after: "\n\nEnd", code: true},
+            {tag: "before a heading", before: "Intro\n\n", after: "\n\n## End", heading: true},
+        ]
+    }
+    function test_tableSpacing(data) {
+        const style = editor.noteStyle
+        const area = editor.textArea
+        const markdown = data.before + "| Head | Other |\n| --- | --- |\n| one | 1 |" + data.after
+        editor.text = markdown
+        let table = null
+        tryVerify(() => (table = framesIn(area, "tableFrame")[0]) !== undefined, 5000, "one table frame")
+        const gapBelow = () => area.positionToRectangle(positionOf("End")).y - area.topPadding - table.y - table.height
+        if (data.before)
+            tryVerify(() => Math.abs(gapAboveTable() - (data.code ? style.codeInsetY + style.sectionSpacing : style.paragraphSpacing)) < 1,
+                      5000, "the gap above: " + gapAboveTable())
+        else
+            fuzzyCompare(table.y, 0, 0.01, "no gap above a table at the start")
+        tryVerify(() => Math.abs(gapBelow() - (data.heading ? style.sectionSpacing : style.paragraphSpacing)) < 1,
+                  5000, "the gap below: " + gapBelow())
+        compare(editor.text, markdown, "the spacing adds nothing to the Markdown")
+    }
+
+    // Two tables in a row have one paragraph gap between them, and typing above a table at the start
+    // gives it its gap.
+    function test_tableSpacingFollowsEdits() {
+        const style = editor.noteStyle
+        const area = editor.textArea
+        const table = "| A | B |\n| --- | --- |\n| 1 | 2 |"
+        editor.text = table + "\n\n" + table
+        let tables = []
+        tryVerify(() => (tables = framesIn(area, "tableFrame")).length === 2, 5000, "two table frames")
+        fuzzyCompare(tables[1].y - tables[0].y - tables[0].height, style.paragraphSpacing, 0.01)
+        fuzzyCompare(tables[0].y, 0, 0.01)
+        area.insert(0, "Intro")
+        tryVerify(() => Math.abs(gapAboveTable() - style.paragraphSpacing) < 1, 5000,
+                  "the gap above after typing: " + gapAboveTable())
+        compare(editor.text, "Intro\n\n" + table + "\n\n" + table)
+    }
+
+    // Cells have the theme's large spacing above and below their text, and the rules between rows are
+    // fainter than the rule under the header (issue #104).
+    function test_tableRowsAreReadable() {
+        const style = editor.noteStyle
+        const area = editor.textArea
+        editor.text = "| No. | Title |\n| --- | --- |\n| 1 | " + "A long title that wraps. ".repeat(8).trim() + " |\n| 2 | Short |"
+        let table = null
+        tryVerify(() => (table = framesIn(area, "tableFrame")[0]) !== undefined, 5000, "one table frame")
+        const rows = table.modelData.rows
+        for (const [index, text] of [[1, "1"], [2, "Short"]]) {
+            const box = area.positionToRectangle(positionOf(text))
+            const above = box.y - area.topPadding - rows[index].y
+            const below = rows[index].height - above - box.height
+            fuzzyCompare(above, below, 1, text + " is in the middle of its row")
+            verify(above >= Kirigami.Units.largeSpacing - 0.5, text + " has space above it: " + above)
+        }
+        verify(rows[1].height > rows[2].height, "the long title wraps")
+        const contrast = color => Math.abs(color.hslLightness - Kirigami.Theme.backgroundColor.hslLightness)
+        const rowRule = framesIn(table, "tableRowRule")[0].color
+        verify(contrast(rowRule) > 0, "the row rules show")
+        verify(contrast(framesIn(table, "tableHeaderRule")[0].color) > 2 * contrast(rowRule), "the header rule stands out")
+    }
+
     function test_formattingShows() {
         editor.text = "# Title\n\nSome **bold**, *italic*, ~~gone~~, `code` and [a link](https://example.com).\n\n"
             + "- bullet\n\n1. ordered\n\n> quoted\n\n```js\nlet x\n```\n\n| Head | Other |\n| --- | --- |\n| cell | two |"
