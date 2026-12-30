@@ -8,9 +8,11 @@
 #include <QHttpServerResponse>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSet>
 #include <QTcpServer>
 #include <QUrlQuery>
 #include <algorithm>
+#include <functional>
 #include <utility>
 
 namespace FaristolTest
@@ -47,6 +49,18 @@ public:
         items(collection).insert(id, item(std::move(fields)));
     }
 
+    // Changes an item as another program does through Joplin, which gives it a later updated_time.
+    void editItem(const QString &collection, const QString &id, const QJsonObject &fields)
+    {
+        auto &row = items(collection)[id];
+        for (auto it = fields.constBegin(); it != fields.constEnd(); ++it)
+            row.insert(it.key(), it.value());
+        time = std::max(QDateTime::currentMSecsSinceEpoch(), time + 1);
+        row.insert(u"updated_time"_s, time);
+        if (collection == u"folders")
+            row.insert(u"user_updated_time"_s, time);
+    }
+
     QHash<QString, QJsonObject> folders;
     QHash<QString, QJsonObject> notes;
     QHash<QString, QJsonObject> resources;
@@ -60,6 +74,14 @@ public:
     int mutationRequests = 0;
     int blobReads = 0;
     int unavailableNoteReads = 0;
+    // Items that the lists leave out, although a read by ID finds them.
+    QSet<QString> unlisted;
+    // The most items on one page of a list.
+    int pageSize = 100;
+    // Runs before each GET of an item or a list. A status other than 0 replaces the reply.
+    std::function<int(const QUrl &)> onGet;
+    // Runs once, after the next list of notes was read and before its reply goes out.
+    std::function<void()> whileListing;
 
 private:
     using HttpStatus = QHttpServerResponse::StatusCode;
@@ -121,9 +143,19 @@ private:
                 for (const auto &row : std::as_const(records)) {
                     if (collection == u"notes" && (row.value(itemKey).toString() == unavailableNote || (!includeDeleted && row.value(deletedKey).toInteger())))
                         continue;
-                    rows.append(requestedFields(row, fields));
+                    if (!unlisted.contains(row.value(itemKey).toString()))
+                        rows.append(requestedFields(row, fields));
                 }
-                return QHttpServerResponse(QJsonObject{{u"items"_s, rows}, {u"has_more"_s, false}});
+                if (const int status = onGet ? onGet(request.url()) : 0)
+                    return QHttpServerResponse(HttpStatus(status));
+                // Joplin counts the pages from 1.
+                const auto first = (std::max(query.queryItemValue(u"page"_s).toInt(), 1) - 1) * pageSize;
+                QJsonArray page;
+                for (auto at = first; at < std::min<qsizetype>(first + pageSize, rows.size()); ++at)
+                    page.append(rows.at(at));
+                if (collection == u"notes" && whileListing)
+                    std::exchange(whileListing, {})();
+                return QHttpServerResponse(QJsonObject{{u"items"_s, page}, {u"has_more"_s, first + pageSize < rows.size()}});
             }
             ++mutationRequests;
             const auto bytes = request.body();
@@ -158,6 +190,8 @@ private:
                 ++unavailableNoteReads;
                 return QHttpServerResponse(HttpStatus::ServiceUnavailable);
             }
+            if (const int status = request.method() == Method::Get && onGet ? onGet(request.url()) : 0)
+                return QHttpServerResponse(HttpStatus(status));
             auto &records = items(collection);
             auto found = records.find(id);
             if (found == records.end())
@@ -166,13 +200,7 @@ private:
                 if (std::exchange(refuseLink, false))
                     return QHttpServerResponse(HttpStatus::ServiceUnavailable);
                 ++links;
-                const auto edits = QJsonDocument::fromJson(request.body()).object();
-                for (auto it = edits.constBegin(); it != edits.constEnd(); ++it)
-                    found->insert(it.key(), it.value());
-                time = std::max(QDateTime::currentMSecsSinceEpoch(), time + 1);
-                found->insert(u"updated_time"_s, time);
-                if (collection == u"folders")
-                    found->insert(u"user_updated_time"_s, time);
+                editItem(collection, id, QJsonDocument::fromJson(request.body()).object());
                 if (std::exchange(missLinkConfirmation, false))
                     missGet = id;
             } else if (missGet == id) {

@@ -37,8 +37,9 @@ const QStringList noteListFields{u"id"_s,
                                  u"share_id"_s};
 // A /search result needs its body only for the excerpt (JOPL-0213).
 const auto searchFields = u"id,parent_id,title,body,markup_language,encryption_applied,is_locked,deleted_time"_s;
-// The note pages that load at once, which leaves room for opening notes and searching.
-constexpr int notePagesAtOnce = 2;
+// The requests of a listing or a sync that run at once, which leaves room for opening notes and
+// searching.
+constexpr int backgroundRequests = 2;
 // Joplin returns at most 100 rows per page; a search page is the window's page of results.
 constexpr int searchPageSize = 50;
 
@@ -81,6 +82,17 @@ QVariantMap noteForReader(const QJsonObject &note, bool allowMissingParent = fal
     result.insert(u"editable"_s, reason.isEmpty());
     result.insert(u"read_only_reason"_s, reason);
     return result;
+}
+
+// Whether a row from the service must replace the shown one: a field that the service sent differs,
+// and the row is not older. A shown row can have more fields, as after a save.
+bool replacesRow(const QVariantMap &found, const QVariantMap &shown)
+{
+    const auto version = u"updated_time"_s;
+    return found.value(version).toLongLong() >= shown.value(version).toLongLong()
+        && std::any_of(found.constKeyValueBegin(), found.constKeyValueEnd(), [&shown](const auto &field) {
+               return shown.value(field.first) != field.second;
+           });
 }
 
 QHttpMultiPart *
@@ -150,9 +162,19 @@ void Api::connectLibrary(QString secret, int selectedPort, QString draftFolder, 
             return;
         }
         // The notebooks come first and show at once; the notes follow page by page (JOPL-0213).
-        listFolders(
-            [this, library](QVariantList folders) {
-                verifyDraft(library, folders);
+        const auto folders = std::make_shared<QVariantList>();
+        listRows(
+            library->credentials,
+            true,
+            1,
+            [this, library]() {
+                return connectingLibrary == library;
+            },
+            [folders](const QVariantMap &row) {
+                folders->append(row);
+            },
+            [this, library, folders]() {
+                verifyDraft(library, *folders);
             },
             [this, library](QString reason) {
                 connectingLibrary.reset();
@@ -172,8 +194,18 @@ Api::CallHandle Api::request(const Credentials &connection,
 {
     auto req = serviceRequest(connection, path, fields, page, query);
     req.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
-    const auto body = method == "GET" ? QByteArray() : QJsonDocument(data).toJson(QJsonDocument::Compact);
-    return requests.send(req, method, body, [this, done, onFailure](QNetworkReply *reply) {
+    const bool writes = method != "GET";
+    const auto body = writes ? QJsonDocument(data).toJson(QJsonDocument::Compact) : QByteArray();
+    // The item that this request writes: the last part of the path, or the planned ID of a new item.
+    const auto written = writes ? data.value(u"id"_s).toString(path.section(u'/', -1)) : QString();
+    if (writes)
+        writing.insert(written);
+    return requests.send(req, method, body, [this, done, onFailure, writes, written](QNetworkReply *reply) {
+        if (writes) {
+            writing.remove(written);
+            if (librarySync)
+                librarySync->written.insert(written);
+        }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto doc = QJsonDocument::fromJson(reply->readAll());
         if (reply->error() || status / 100 != 2 || !doc.isObject()) {
@@ -540,33 +572,17 @@ void Api::requestFailed(int status)
 {
     Q_EMIT failed(requestFailureMessage(status));
 }
-void Api::listFolders(RowsReady ready, Failure failure)
+void Api::listRows(const Credentials &connection, bool notebooks, int page, StillCurrent current, RowFound add, std::function<void()> listed, Failure failure)
 {
-    pages(connectingLibrary, true, 1, std::make_shared<QVariantList>(), std::move(ready), std::move(failure));
-}
-void Api::listNotes(RowsReady ready, Failure failure)
-{
-    pages(connectingLibrary, false, 1, std::make_shared<QVariantList>(), std::move(ready), std::move(failure));
-}
-void Api::pages(const std::shared_ptr<LibraryLoad> &library,
-                bool fetchingFolders,
-                int page,
-                std::shared_ptr<QVariantList> rows,
-                RowsReady ready,
-                Failure failure)
-{
-    if (!library)
-        return;
-    const QString fields = fetchingFolders ? notebookFields : noteListFields.join(u',');
     request(
-        library->credentials,
-        fetchingFolders ? u"folders"_s : u"notes"_s,
-        fields,
+        connection,
+        notebooks ? u"folders"_s : u"notes"_s,
+        notebooks ? notebookFields : noteListFields.join(u','),
         page,
         "GET",
         {},
-        [this, library, fetchingFolders, page, rows, ready, failure](QJsonObject obj) {
-            if (connectingLibrary != library)
+        [this, connection, notebooks, page, current, add, listed, failure](QJsonObject obj) {
+            if (!current())
                 return;
             if (!obj[u"items"_s].isArray() || !obj[u"has_more"_s].isBool()) {
                 failure(tr("Unexpected response from the Joplin service."));
@@ -577,18 +593,145 @@ void Api::pages(const std::shared_ptr<LibraryLoad> &library,
                 if (row[u"deleted_time"_s].toInteger())
                     continue;
                 row.remove(u"body"_s);
-                rows->append(row.toVariantMap());
+                add(row.toVariantMap());
             }
             if (obj[u"has_more"_s].toBool())
-                pages(library, fetchingFolders, page + 1, rows, ready, failure);
+                listRows(connection, notebooks, page + 1, current, add, listed, failure);
             else
-                ready(*rows);
+                listed();
         },
-        [this, library, failure](int status) {
-            if (connectingLibrary != library)
-                return;
-            failure(requestFailureMessage(status));
+        [current, failure](int status) {
+            if (current())
+                failure(requestFailureMessage(status));
         });
+}
+void Api::syncLibrary(ShownRows shown, StillCurrent current, SyncDone done)
+{
+    const auto sync = std::make_shared<LibrarySync>(LibrarySync{.shown = std::move(shown), .current = std::move(current), .done = std::move(done)});
+    librarySync = sync;
+    listForSync(sync, true, [this, sync]() {
+        listForSync(sync, false, [this, sync]() {
+            confirmMissing(sync);
+        });
+    });
+}
+void Api::listForSync(const std::shared_ptr<LibrarySync> &sync, bool notebooks, std::function<void()> listed)
+{
+    listRows(
+        credentials,
+        notebooks,
+        1,
+        [this, sync]() {
+            return syncRuns(sync);
+        },
+        [sync, notebooks](const QVariantMap &row) {
+            // A row that is on two pages changed page in between, so the later one is newer.
+            (notebooks ? sync->folders : sync->notes).insert(row.value(u"id"_s).toString(), row);
+        },
+        std::move(listed),
+        [this, sync](const QString &reason) {
+            finishSync(sync, reason);
+        });
+}
+void Api::confirmMissing(const std::shared_ptr<LibrarySync> &sync)
+{
+    sync->written.unite(writing);
+    const auto rows = sync->shown();
+    for (const bool notebook : {true, false}) {
+        for (const auto &row : notebook ? rows.folders : rows.notes) {
+            const auto id = row.toMap().value(u"id"_s).toString();
+            if (!(notebook ? sync->folders : sync->notes).contains(id) && !sync->gone.contains(id) && !sync->written.contains(id))
+                sync->missing.append({notebook, id});
+        }
+    }
+    if (sync->missing.isEmpty())
+        applySync(sync, rows);
+    else
+        readMissing(sync);
+}
+void Api::readMissing(const std::shared_ptr<LibrarySync> &sync)
+{
+    if (sync->missing.isEmpty() && !sync->inFlight) {
+        // The rows can change during these reads.
+        confirmMissing(sync);
+        return;
+    }
+    while (sync->inFlight < backgroundRequests && !sync->missing.isEmpty()) {
+        const auto [notebook, id] = sync->missing.takeLast();
+        ++sync->inFlight;
+        request(
+            credentials,
+            (notebook ? u"folders/"_s : u"notes/"_s) + id,
+            notebook ? notebookFields : noteListFields.join(u','),
+            0,
+            "GET",
+            {},
+            [this, sync, notebook, id](QJsonObject row) {
+                if (!syncRuns(sync))
+                    return;
+                if (row.value(u"id"_s).toString() != id || !row.value(u"title"_s).isString() || !row.value(u"parent_id"_s).isString()) {
+                    finishSync(sync, tr("Unexpected response from the Joplin service."));
+                    return;
+                }
+                --sync->inFlight;
+                if (row.value(u"deleted_time"_s).toInteger())
+                    sync->gone.insert(id);
+                else
+                    (notebook ? sync->folders : sync->notes).insert(id, row.toVariantMap());
+                readMissing(sync);
+            },
+            [this, sync, id](int status) {
+                if (!syncRuns(sync))
+                    return;
+                if (status != 404) {
+                    finishSync(sync, requestFailureMessage(status));
+                    return;
+                }
+                --sync->inFlight;
+                sync->gone.insert(id);
+                readMissing(sync);
+            });
+    }
+}
+void Api::applySync(const std::shared_ptr<LibrarySync> &sync, const NotebookTree &rows)
+{
+    for (const auto &id : std::as_const(sync->written)) {
+        sync->folders.remove(id);
+        sync->notes.remove(id);
+        sync->gone.remove(id);
+    }
+    QStringList removed;
+    // Takes the rows that the library shows out of `listed`, so the ones that stay are new.
+    const auto changes = [&sync, &removed](QHash<QString, QVariantMap> &listed, const QVariantList &shown) {
+        QVariantList changed;
+        for (const auto &value : shown) {
+            const auto row = value.toMap();
+            const auto id = row.value(u"id"_s).toString();
+            const auto found = listed.take(id);
+            if (!found.isEmpty() && replacesRow(found, row))
+                changed.append(found);
+            if (sync->gone.contains(id))
+                removed.append(id);
+        }
+        for (const auto &row : std::as_const(listed))
+            changed.append(row);
+        return changed;
+    };
+    const auto folders = changes(sync->folders, rows.folders);
+    const auto notes = changes(sync->notes, rows.notes);
+    if (!folders.isEmpty() || !notes.isEmpty() || !removed.isEmpty())
+        Q_EMIT libraryChanged(folders, notes, removed);
+    if (syncRuns(sync))
+        finishSync(sync, {});
+}
+bool Api::syncRuns(const std::shared_ptr<LibrarySync> &sync) const
+{
+    return librarySync == sync && sync->current();
+}
+void Api::finishSync(const std::shared_ptr<LibrarySync> &sync, const QString &reason)
+{
+    librarySync.reset();
+    sync->done(reason);
 }
 void Api::verifyDraft(const std::shared_ptr<LibraryLoad> &library, const QVariantList &folders)
 {
@@ -654,7 +797,7 @@ void Api::activateLibrary(const LibraryLoad &library, const QVariantList &folder
 }
 void Api::loadNotePages(const std::shared_ptr<NotesLoad> &load)
 {
-    while (notesLoad == load && load->inFlight < notePagesAtOnce && (!load->lastPage || load->nextPage <= load->lastPage)) {
+    while (notesLoad == load && load->inFlight < backgroundRequests && (!load->lastPage || load->nextPage <= load->lastPage)) {
         const int page = load->nextPage++;
         ++load->inFlight;
         request(
@@ -692,6 +835,7 @@ void Api::loadNotePages(const std::shared_ptr<NotesLoad> &load)
                     // page fails leaves the open library as it was.
                     credentials = load->credentials;
                     ++libraryRevision;
+                    librarySync.reset();
                     cancelRemoteSearch(0);
                     cancelRemoteSearch(1);
                     Q_EMIT libraryStarted(std::exchange(load->folders, {}), rows);
@@ -954,7 +1098,7 @@ LibrarySource::Kind Api::kind() const
 
 LibrarySource::Capabilities Api::capabilities() const
 {
-    return {.saveNotes = true, .createNotebooks = true, .trashNotebooks = false, .openInJoplin = true};
+    return {.saveNotes = true, .createNotebooks = true, .trashNotebooks = false, .openInJoplin = true, .sync = true};
 }
 
 QByteArray Api::mutationIdentity() const
@@ -1603,6 +1747,7 @@ void Api::disconnectLibrary()
         notesLoad.reset();
         Q_EMIT loadProgress(false, 0, 0);
     }
+    librarySync.reset();
     cancelRemoteSearch(0);
     cancelRemoteSearch(1);
     submittedCreate = {};

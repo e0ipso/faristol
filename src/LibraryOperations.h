@@ -31,6 +31,13 @@ public:
     int loadedItems() const;
     int itemCount() const;
     void close();
+    // The active source can sync, and it has listed its library.
+    bool canSync() const;
+    bool syncing() const;
+    // Loads the changes that other programs made, or joins the sync that runs. syncFinished answers
+    // after control returns to the event loop. Nothing answers when the library closes or changes
+    // first, or while canSync is false: then the call only goes on with a first listing that stopped.
+    Q_INVOKABLE void sync();
 
     // Sets the title, parent and update time that a loaded note has, when its row differs.
     Q_INVOKABLE void updateNoteSummary(const QVariantMap &note);
@@ -169,6 +176,11 @@ Q_SIGNALS:
     // emits libraryReady with its first rows and this once the rest have arrived; any other
     // library emits it right after libraryReady.
     void libraryListed();
+    void canSyncChanged();
+    void syncingChanged();
+    // `reason` is empty, or why the sync could not load every change; failed does not report it. A
+    // Joplin Server can first give the same reason through Library::serverConnectionFailed.
+    void syncFinished(QString reason);
     // The bodies that the active source read for the search index (see LibrarySource). The
     // window does not keep them (JOPL-0209); a source skips the notes the index holds unchanged.
     void searchBodiesReady(QVariantMap bodies);
@@ -184,6 +196,9 @@ Q_SIGNALS:
     void failed(QString reason);
     void desktopSaveFinished(int requestId, QVariantMap note, QString reason, bool conflict);
     void apiNoteChanged(QVariantMap note);
+    // A sync changed the rows of these notes and notebooks. `changed` includes a note of which only the
+    // body changed. Both lists can include an item that Faristol itself wrote or trashed.
+    void itemsChangedElsewhere(QStringList changed, QStringList removed);
 
 protected:
     explicit LibraryOperations(const QString &indexDirectory, QObject *parent);
@@ -207,6 +222,9 @@ private:
     RemoteSearch *activeRemote = nullptr;
     quint64 libraryId = 0;
     QByteArray listedIdentity;
+    // The active source has listed every row.
+    bool listed = false;
+    bool syncRunning = false;
     quint64 nextApiOperation = 0;
     struct Mutation {
         quint64 libraryId;
@@ -225,6 +243,9 @@ private:
 
     void activate(LibrarySource *source, RemoteSearch *remote = nullptr);
     void start(LibrarySource *source, RemoteSearch *remote, const QVariantList &folders, const QVariantList &notes);
+    // A library that is not listed, or no longer, also ends its sync.
+    void setListed(bool value);
+    void setSyncing(bool value);
     void reconcileNotes(const QVariantList &updated, const QStringList &removed);
     void openIndex(LibrarySource *source, const QString &name, RemoteSearch *remote, const QVariantList &notes);
     void indexBodies(const QVariantMap &bodies);

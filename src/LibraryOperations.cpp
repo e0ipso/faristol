@@ -44,6 +44,7 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
         // unchanged ones.
         openIndex(source, indexName(), remote, notes);
         listedIdentity = source->mutationIdentity();
+        setListed(true);
         Q_EMIT libraryReady(folders, notes);
         Q_EMIT libraryListed();
     });
@@ -56,6 +57,7 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
     connect(source, &LibrarySource::libraryChanged, this, [this, source](const QVariantList &folders, const QVariantList &notes, const QStringList &removed) {
         if (source != active)
             return;
+        const int shownNotes = noteModel.revision();
         notebookModel.upsertRows(folders);
         noteModel.upsertRows(notes);
         if (!removed.isEmpty()) {
@@ -63,12 +65,24 @@ void LibraryOperations::attachSource(LibrarySource *source, std::function<QStrin
             noteModel.remove(removed);
             index.remove(removed);
         }
+        // The service searches its own notes, so a sync that changed them can change its results. The
+        // pages of a first listing do not.
+        if (activeRemote && listed && noteModel.revision() != shownNotes)
+            index.notesEdited();
+        // The parts of a first listing and the deletes in the Scratchpad are no outside changes.
+        if (!canSync())
+            return;
+        QStringList changed;
+        for (const auto &row : folders + notes)
+            changed.append(row.toMap().value(u"id"_s).toString());
+        Q_EMIT itemsChangedElsewhere(changed, removed);
     });
     connect(source, &LibrarySource::libraryListed, this, [this, source, indexName, remote]() {
         if (source != active)
             return;
         openIndex(source, indexName(), remote, noteModel.rows());
         listedIdentity = source->mutationIdentity();
+        setListed(true);
         Q_EMIT libraryListed();
     });
     connect(source, &LibrarySource::failed, this, [this, source](const QString &reason) {
@@ -140,6 +154,7 @@ void LibraryOperations::start(LibrarySource *source, RemoteSearch *remote, const
     if (active == source)
         ++libraryId;
     activate(source, remote);
+    setListed(false);
     notebookModel.reset(folders);
     noteModel.reset(notes);
     // Remote search keeps no local index.
@@ -270,6 +285,7 @@ void LibraryOperations::activate(LibrarySource *source, RemoteSearch *remote)
     active = source;
     activeRemote = remote;
     index.setRemote(remote);
+    setListed(false);
     // With no library open, no rows show. A library that becomes active sets its rows next.
     if (!source) {
         index.close();
@@ -291,6 +307,63 @@ LibrarySource *LibraryOperations::activeSource() const
 void LibraryOperations::close()
 {
     activate(nullptr);
+}
+
+bool LibraryOperations::canSync() const
+{
+    return active && listed && active->capabilities().sync;
+}
+
+bool LibraryOperations::syncing() const
+{
+    return syncRunning;
+}
+
+void LibraryOperations::setListed(bool value)
+{
+    if (!value)
+        setSyncing(false);
+    if (std::exchange(listed, value) != value)
+        Q_EMIT canSyncChanged();
+}
+
+void LibraryOperations::setSyncing(bool value)
+{
+    if (std::exchange(syncRunning, value) != value)
+        Q_EMIT syncingChanged();
+}
+
+void LibraryOperations::sync()
+{
+    if (!active || syncRunning)
+        return;
+    if (!listed) {
+        active->resumeListing();
+        return;
+    }
+    if (!canSync())
+        return;
+    const LibrarySource::StillCurrent current = [self = QPointer<LibraryOperations>(this), expected = libraryId]() {
+        return self && self->mutationLibraryId() == expected;
+    };
+    setSyncing(true);
+    // A source may answer at once, so it starts after control returns to the caller.
+    QTimer::singleShot(0, this, [this, current]() {
+        if (!current())
+            return;
+        active->syncLibrary(
+            [this]() {
+                return LibrarySource::NotebookTree{notebookModel.rows(), noteModel.rows()};
+            },
+            current,
+            [this, current](const QString &reason) {
+                if (!current())
+                    return;
+                setSyncing(false);
+                if (current())
+                    Q_EMIT syncFinished(reason);
+            });
+    });
 }
 
 bool LibraryOperations::loading() const

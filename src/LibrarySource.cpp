@@ -28,6 +28,15 @@ void LibrarySource::readTrashTree(StillCurrent, NotebookTreeDone done)
     done(WriteStatus::BackendUnavailable, {});
 }
 
+void LibrarySource::syncLibrary(ShownRows, StillCurrent, SyncDone done)
+{
+    done(tr("Faristol cannot sync this library."));
+}
+
+void LibrarySource::resumeListing()
+{
+}
+
 void LibrarySource::readTrashItem(bool, const QString &, StillCurrent, WriteDone done)
 {
     done({WriteStatus::BackendUnavailable, {}, {}});

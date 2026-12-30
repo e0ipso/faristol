@@ -100,12 +100,14 @@ private:
 
     Kind kind;
     std::vector<Row> entries;
-    QHash<QString, int> positions;
+    // The row of each ID, for rowsById. Many removals in a row build it once, when something reads it.
+    mutable QHash<QString, int> positions;
+    mutable bool positionsStale = false;
     QHash<QString, int> children;
     QCollator collator;
     int changes = 0;
 
     Row makeRow(const QVariantMap &data) const;
-    void reindex();
+    const QHash<QString, int> &rowsById() const;
     void changed(bool counted);
 };

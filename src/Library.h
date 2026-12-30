@@ -51,6 +51,9 @@ class Library : public LibraryOperations
     // How many items the read has done, and of how many; itemCount is 0 while it is not known.
     Q_PROPERTY(int loadedItems READ loadedItems NOTIFY loadingChanged)
     Q_PROPERTY(int itemCount READ itemCount NOTIFY loadingChanged)
+    // The open library can load outside changes (sync), and a sync runs.
+    Q_PROPERTY(bool canSync READ canSync NOTIFY canSyncChanged)
+    Q_PROPERTY(bool syncing READ syncing NOTIFY syncingChanged)
     // The open library's rows, in the source's order.
     Q_PROPERTY(LibraryModel *notes READ notes CONSTANT)
     Q_PROPERTY(LibraryModel *notebooks READ notebooks CONSTANT)
@@ -125,8 +128,6 @@ public:
     // session. Returns why Faristol refuses the address or the email, and the open library stays.
     // Otherwise it closes the open library; the rows or serverConnectionFailed follow.
     Q_INVOKABLE QString connectServer(const QString &serverUrl, const QString &email, const QString &password = QString());
-    // Applies the changes that the open Joplin Server account has had since its last read.
-    Q_INVOKABLE void refreshServer();
     // Signs in again to the account that connectServer last opened and keeps its rows, so the open
     // note and a draft stay (see JoplinServerSource::signInAgain). serverSignedIn or
     // serverConnectionFailed follows. Returns false, and does nothing, for another account, when no

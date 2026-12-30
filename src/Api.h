@@ -2,8 +2,10 @@
 #include "LibrarySource.h"
 #include "RemoteSearch.h"
 #include "RequestQueue.h"
+#include <QHash>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QSet>
 #include <array>
 #include <memory>
 
@@ -36,6 +38,9 @@ public:
     void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done) override;
     void readNotebookTree(StillCurrent current, NotebookTreeDone done) override;
     void readTrashTree(StillCurrent current, NotebookTreeDone done) override;
+    // Lists every notebook and note again, reads by ID the shown rows that the lists lack, and then
+    // applies the differences in one step.
+    void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done) override;
     void readTrashItem(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
     void readTrashMember(bool notebook, const QString &id, StillCurrent current, WriteDone done) override;
     void writeTrashItem(const TrashStep &step, StillCurrent current, WriteDone done) override;
@@ -74,8 +79,6 @@ public:
     static constexpr int maxRequests = 4;
 
 protected:
-    void listFolders(RowsReady ready, Failure failure) override;
-    void listNotes(RowsReady ready, Failure failure) override;
     void searchBodies(QVariantList notes) override;
 
 private:
@@ -100,6 +103,26 @@ private:
         QVariantList folders;
         bool started = false;
     };
+    // One sync: what it found so far, and what it must leave alone.
+    struct LibrarySync {
+        ShownRows shown;
+        StillCurrent current;
+        SyncDone done;
+        // Every row that the service listed, by ID.
+        QHash<QString, QVariantMap> folders{};
+        QHash<QString, QVariantMap> notes{};
+        // The shown items that Joplin deleted or moved to the Trash.
+        QSet<QString> gone{};
+        // The items that Faristol wrote meanwhile. The lists can be older, so the sync leaves them alone.
+        QSet<QString> written{};
+        struct Missing {
+            bool notebook;
+            QString id;
+        };
+        // The shown items that still need a read by ID, and how many reads run.
+        QList<Missing> missing{};
+        int inFlight = 0;
+    };
     // A request in the queue or running. RequestQueue::cancel drops it and its answer.
     using CallHandle = RequestQueue::Handle;
 
@@ -110,6 +133,9 @@ private:
     quint64 libraryRevision = 0;
     std::shared_ptr<LibraryLoad> connectingLibrary;
     std::shared_ptr<NotesLoad> notesLoad;
+    std::shared_ptr<LibrarySync> librarySync;
+    // The IDs of the notes and notebooks whose write waits for its reply.
+    QSet<QString> writing;
     // The requests that wait for a free place, and the ones running.
     RequestQueue requests{network, maxRequests};
     // The running /search requests of each search channel.
@@ -118,8 +144,19 @@ private:
     void createNote(const QString &folder, QJsonObject draft, StillCurrent current, WriteDone done);
     void storePlannedResource(PlannedCreate plan, bool confirmOnly, StillCurrent current, WriteDone done);
     void verifyResourceBytes(const Credentials &connection, const PlannedCreate &plan, QVariantMap metadata, StillCurrent current, WriteDone done);
-    void
-    pages(const std::shared_ptr<LibraryLoad> &library, bool fetchingFolders, int page, std::shared_ptr<QVariantList> rows, RowsReady ready, Failure failure);
+    // Gives `add` every notebook or note that is not in the Trash, page by page, and then calls
+    // `listed`. Nothing answers once `current` is false.
+    using RowFound = std::function<void(const QVariantMap &)>;
+    void listRows(const Credentials &connection, bool notebooks, int page, StillCurrent current, RowFound add, std::function<void()> listed, Failure failure);
+    void listForSync(const std::shared_ptr<LibrarySync> &sync, bool notebooks, std::function<void()> listed);
+    // An item can change page while the list loads and be on no page, so readMissing asks for each shown
+    // row that is missing by its ID.
+    void confirmMissing(const std::shared_ptr<LibrarySync> &sync);
+    void readMissing(const std::shared_ptr<LibrarySync> &sync);
+    // Compares the listed rows with the shown `rows`, sends the differences and ends the sync.
+    void applySync(const std::shared_ptr<LibrarySync> &sync, const NotebookTree &rows);
+    bool syncRuns(const std::shared_ptr<LibrarySync> &sync) const;
+    void finishSync(const std::shared_ptr<LibrarySync> &sync, const QString &reason);
     void readTreePage(bool includeTrash, bool folders, int page, std::shared_ptr<NotebookTree> tree, StillCurrent current, NotebookTreeDone done);
     void readApiTree(bool includeTrash, StillCurrent current, NotebookTreeDone done);
     void readApiNotebook(const QString &id, bool includeTrash, StillCurrent current, WriteDone done);

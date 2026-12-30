@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -68,6 +69,196 @@ QMap<QString, QByteArray> folderSnapshot(const QString &path)
         snapshot.insert(name, readFile(dir.filePath(name)));
     return snapshot;
 }
+
+// Keeps the worker threads busy, so a job that starts now runs after release.
+class WorkerHold
+{
+public:
+    WorkerHold()
+        : held(QThreadPool::globalInstance()->maxThreadCount())
+    {
+        for (int i = 0; i < held; ++i)
+            QThreadPool::globalInstance()->start([gate = gate]() {
+                gate->acquire();
+            });
+    }
+
+    ~WorkerHold()
+    {
+        release();
+    }
+
+    void release()
+    {
+        gate->release(std::exchange(held, 0));
+    }
+
+private:
+    std::shared_ptr<QSemaphore> gate = std::make_shared<QSemaphore>();
+    int held;
+};
+
+QString itemIdOf(char digit)
+{
+    return QString(32, QLatin1Char(digit));
+}
+
+const auto travel = itemIdOf('a');
+const auto archive = itemIdOf('b');
+const auto packing = itemIdOf('1');
+const auto route = itemIdOf('2');
+const auto ferry = itemIdOf('3');
+const auto hotel = itemIdOf('4');
+
+// A sync folder with two notebooks and four notes, open in a library as Faristol's window opens it.
+// The test changes the files as Joplin does.
+struct SyncFolderLibrary {
+    QTemporaryDir directory;
+    const QDir folder{directory.filePath(u"sync"_s)};
+    SyncFolderSource source;
+    LibraryOperations library{source, directory.filePath(u"search"_s), u"fixture"_s};
+    QSignalSpy indexed{&library, &LibraryOperations::searchLoadFinished};
+    QSignalSpy synced{&library, &LibraryOperations::syncFinished};
+    QSignalSpy changed{&source, &LibrarySource::libraryChanged};
+    QSignalSpy bodies{&source, &LibrarySource::searchBodiesReady};
+    QSignalSpy listed{&source, &LibrarySource::libraryListed};
+    QSignalSpy failed{&source, &LibrarySource::failed};
+    qint64 time = 1700000000000;
+
+    SyncFolderLibrary()
+    {
+        QDir().mkpath(folder.path());
+        writeFile(folder.filePath(u"info.json"_s), R"({"version":3,"e2ee":{"value":false}})");
+        writeNotebook(travel, {}, u"Travel"_s);
+        writeNotebook(archive, travel, u"Archive"_s);
+        writeNote(packing, travel, u"Packing"_s, u"passport"_s);
+        writeNote(route, travel, u"Route"_s, u"coastal"_s);
+        writeNote(ferry, archive, u"Ferry"_s, u"harbour"_s);
+        writeNote(hotel, archive, u"Hotel"_s, u"balcony"_s);
+    }
+
+    QString path(const QString &id) const
+    {
+        return folder.filePath(id + u".md"_s);
+    }
+
+    // Writes an item file with a later time, in the file and on it.
+    bool write(const QString &id, const QByteArray &content)
+    {
+        QFile file(path(id));
+        return writeFile(path(id), content) && file.open(QIODevice::ReadWrite)
+            && file.setFileTime(QDateTime::fromMSecsSinceEpoch(time), QFileDevice::FileModificationTime);
+    }
+
+    bool writeNote(const QString &id, const QString &parent, const QString &title, const QString &body)
+    {
+        return write(id, JoplinItemCodec::newNoteContent(id, parent, title, body, time += 5000, {}));
+    }
+
+    bool writeNotebook(const QString &id, const QString &parent, const QString &title)
+    {
+        return write(id, JoplinItemCodec::newFolderContent(id, parent, title, time += 5000, {}));
+    }
+
+    // Sets a property of an item, as Joplin does when it trashes or encrypts the item.
+    bool setProperty(const QString &id, const QString &key, const QString &value)
+    {
+        auto item = JoplinItemCodec::splitItem(readFile(path(id)));
+        if (!item)
+            return false;
+        JoplinItemCodec::setItemProperty(item->properties, key, value);
+        JoplinItemCodec::setItemProperty(item->properties, u"updated_time"_s, JoplinItemCodec::joplinTime(time += 5000));
+        return write(id, JoplinItemCodec::serializeItem(*item));
+    }
+
+    void clear()
+    {
+        for (auto *spy : {&indexed, &synced, &changed, &bodies, &listed, &failed})
+            spy->clear();
+    }
+
+    // Opens the folder and waits for the index.
+    bool open()
+    {
+        source.open(folder.path(), true);
+        const bool ready = indexed.wait();
+        clear();
+        return ready;
+    }
+
+    // Syncs, and gives the reason or "no answer".
+    QString sync()
+    {
+        clear();
+        library.sync();
+        return answer();
+    }
+
+    QString answer()
+    {
+        return synced.isEmpty() && !synced.wait() ? u"no answer"_s : synced.first().first().toString();
+    }
+
+    // A sync neither lists the library again nor reports its failure through failed.
+    bool quiet() const
+    {
+        return listed.isEmpty() && failed.isEmpty();
+    }
+
+    // The rows and the removed IDs of the one libraryChanged since the last sync started, sorted.
+    QStringList changedIds(int argument) const
+    {
+        QStringList ids;
+        if (changed.count() != 1)
+            return {u"%1 libraryChanged"_s.arg(changed.count())};
+        if (argument == 2)
+            ids = changed.first().at(2).toStringList();
+        for (const auto &row : argument < 2 ? changed.first().at(argument).toList() : QVariantList())
+            ids.append(row.toMap().value(u"id"_s).toString());
+        ids.sort();
+        return ids;
+    }
+
+    QStringList bodyIds() const
+    {
+        QStringList ids;
+        for (const auto &batch : bodies)
+            ids.append(batch.first().toMap().keys());
+        ids.sort();
+        return ids;
+    }
+
+    QVariant value(const QString &id, const QString &key)
+    {
+        const auto *rows = library.notebooks()->has(id) ? library.notebooks() : library.notes();
+        return rows->get(id).toMap().value(key);
+    }
+
+    // The notes whose title or body holds `term`, from the index.
+    QStringList find(const QString &term)
+    {
+        bool flushed = false;
+        library.searchIndex()->flush([&flushed]() {
+            flushed = true;
+        });
+        QSignalSpy results(library.searchIndex(), &SearchIndex::resultsReady);
+        if (!QTest::qWaitFor([&flushed]() {
+                return flushed;
+            }))
+            return {u"no flush"_s};
+        const auto generation = library.searchIndex()->search(term, 10, SearchIndex::Workspace);
+        QStringList ids;
+        const bool found = QTest::qWaitFor([&]() {
+            return !results.isEmpty() && results.last().first().toInt() == generation;
+        });
+        if (!found)
+            return {u"no results"_s};
+        for (const auto &hit : results.last().at(2).toList())
+            ids.append(hit.toMap().value(u"id"_s).toString());
+        ids.sort();
+        return ids;
+    }
+};
 }
 
 class LibraryTest : public QObject
@@ -76,6 +267,12 @@ class LibraryTest : public QObject
 
 private Q_SLOTS:
     void browseSearchAndEdit();
+    void removesManyRows();
+    void syncAppliesFolderChanges();
+    void syncKeepsFaristolWrites();
+    void syncKeepsUnreadableFiles();
+    void syncFailsWithoutTheFolder();
+    void syncKeepsTheFirstBodyRead();
     void initializeEmptyFolder();
     void initializeRefusesFolderWithEntries_data();
     void initializeRefusesFolderWithEntries();
@@ -85,6 +282,26 @@ private Q_SLOTS:
     void initializeRefusesInvalidPaths();
     void initializeRefusesInitializedFolder();
 };
+
+// Neighbours leave together, and a view that reads the model between two steps gets the right rows.
+void LibraryTest::removesManyRows()
+{
+    LibraryModel model(LibraryModel::Kind::Notes);
+    QVariantList rows;
+    for (int i = 0; i < 8; ++i)
+        rows.append(QVariantMap{{u"id"_s, QString::number(i)}, {u"parent_id"_s, u"a"_s}});
+    model.reset(rows);
+    QList<std::pair<int, int>> steps;
+    connect(&model, &QAbstractItemModel::rowsRemoved, this, [&](const QModelIndex &, int first, int last) {
+        steps.append({first, last});
+        QCOMPARE(model.at(model.rowOf(u"7"_s)).value(u"id"_s).toString(), u"7"_s);
+    });
+    model.remove({u"1"_s, u"5"_s, u"2"_s, u"5"_s, u"missing"_s});
+    QCOMPARE(steps, (QList<std::pair<int, int>>{{5, 5}, {1, 2}}));
+    QCOMPARE(model.rowOf(u"3"_s), 1);
+    QVERIFY(!model.has(u"5"_s));
+    QCOMPARE(model.childCount(u"a"_s), 5);
+}
 
 void LibraryTest::browseSearchAndEdit()
 {
@@ -181,6 +398,156 @@ void LibraryTest::browseSearchAndEdit()
     QVERIFY(!listener.socket.isListening());
     QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
     QVERIFY(fixture.remove());
+}
+
+// One sync shows what another program did to the folder, reads only those bodies, and writes nothing.
+void LibraryTest::syncAppliesFolderChanges()
+{
+    SyncFolderLibrary fixture;
+    QVERIFY(fixture.open());
+    const auto plans = itemIdOf('c');
+    const auto museum = itemIdOf('5');
+    const auto oldTrash = itemIdOf('6');
+    QVERIFY(fixture.writeNotebook(plans, {}, u"Plans"_s));
+    QVERIFY(fixture.writeNotebook(archive, {}, u"Old trips"_s));
+    QVERIFY(fixture.writeNote(museum, plans, u"Museum"_s, u"tickets"_s));
+    QVERIFY(fixture.writeNote(packing, plans, u"Packing list"_s, u"charger"_s));
+    QVERIFY(fixture.setProperty(route, u"deleted_time"_s, u"1700000000000"_s));
+    QVERIFY(QFile::remove(fixture.path(ferry)));
+    QVERIFY(fixture.setProperty(hotel, u"encryption_applied"_s, u"1"_s));
+    // A note that was made and trashed since the last read has no row.
+    QVERIFY(fixture.writeNote(oldTrash, travel, u"Trashed"_s, u"tickets"_s));
+    QVERIFY(fixture.setProperty(oldTrash, u"deleted_time"_s, u"1700000000000"_s));
+    const auto before = folderSnapshot(fixture.folder.path());
+
+    QCOMPARE(fixture.sync(), QString());
+    QCOMPARE(fixture.changedIds(0), QStringList({archive, plans}));
+    QCOMPARE(fixture.changedIds(1), QStringList({packing, hotel, museum}));
+    QCOMPARE(fixture.changedIds(2), QStringList({route, ferry}));
+    QCOMPARE(fixture.value(archive, u"title"_s).toString(), u"Old trips"_s);
+    QCOMPARE(fixture.value(archive, u"parent_id"_s).toString(), QString());
+    QCOMPARE(fixture.value(packing, u"title"_s).toString(), u"Packing list"_s);
+    QCOMPARE(fixture.value(packing, u"parent_id"_s).toString(), plans);
+    QCOMPARE(fixture.bodyIds(), QStringList({packing, hotel, museum}));
+    QCOMPARE(fixture.find(u"tickets"_s), QStringList({museum}));
+    for (const auto &term : {u"passport"_s, u"coastal"_s, u"harbour"_s, u"balcony"_s})
+        QCOMPARE(fixture.find(term), QStringList());
+    QVERIFY(fixture.quiet());
+    QCOMPARE(folderSnapshot(fixture.folder.path()), before);
+
+    // A trashed notebook goes, and a restored note comes back.
+    QVERIFY(fixture.setProperty(plans, u"deleted_time"_s, u"1700000000000"_s));
+    QVERIFY(fixture.setProperty(route, u"deleted_time"_s, u"0"_s));
+    QCOMPARE(fixture.sync(), QString());
+    QCOMPARE(fixture.changedIds(1), QStringList({route}));
+    QCOMPARE(fixture.changedIds(2), QStringList({plans}));
+
+    QCOMPARE(fixture.sync(), QString());
+    QVERIFY(fixture.changed.isEmpty());
+}
+
+// A scan that read the files before Faristol wrote them must not undo the writes.
+void LibraryTest::syncKeepsFaristolWrites()
+{
+    SyncFolderLibrary fixture;
+    QVERIFY(fixture.open());
+    QVERIFY(fixture.writeNote(packing, travel, u"Packing, outside"_s, u"outside"_s));
+    WorkerHold hold;
+    fixture.clear();
+    fixture.library.sync();
+    QCoreApplication::processEvents();
+    // The scan ends here, but its result waits for the event loop.
+    hold.release();
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+    QVariantMap item;
+    fixture.source.readNoteForWrite(
+        packing,
+        []() {
+            return true;
+        },
+        [&item](const LibrarySource::WriteResult &result) {
+            item = result.note;
+        });
+    QSignalSpy saved(&fixture.library, &LibraryOperations::saved);
+    fixture.library.saveNote(travel, item, {{u"title"_s, u"Packing, saved"_s}, {u"body"_s, u"lantern"_s}});
+    fixture.library.saveNote(travel, {}, {{u"title"_s, u"Created"_s}, {u"body"_s, u"compass"_s}});
+    QCOMPARE(saved.count(), 2);
+    const auto created = saved.at(1).first().toMap().value(u"id"_s).toString();
+    QCOMPARE(fixture.answer(), QString());
+    QVERIFY(fixture.changed.isEmpty() && fixture.bodies.isEmpty());
+    QCOMPARE(fixture.value(packing, u"title"_s).toString(), u"Packing, saved"_s);
+    QCOMPARE(fixture.find(u"lantern"_s), QStringList({packing}));
+
+    // The next sync knows Faristol's own files, so it sees that one of them went.
+    QVERIFY(QFile::remove(fixture.path(created)));
+    QCOMPARE(fixture.sync(), QString());
+    QCOMPARE(fixture.changedIds(2), QStringList({created}));
+}
+
+// Joplin can be writing a file while Faristol reads it, so the row stays and the next sync reads
+// the file again. Such a file does not make the sync fail.
+void LibraryTest::syncKeepsUnreadableFiles()
+{
+    SyncFolderLibrary fixture;
+    // A file that the first read skips.
+    QVERIFY(fixture.write(hotel, "Hotel"));
+    QVERIFY(fixture.open());
+    QVERIFY(!fixture.library.notes()->has(hotel));
+
+    QVERIFY(fixture.write(packing, "Packing"));
+    QVERIFY(fixture.write(archive, "Archive"));
+    QCOMPARE(fixture.sync(), QString());
+    QVERIFY(fixture.changed.isEmpty());
+    QVERIFY(fixture.quiet());
+    QCOMPARE(fixture.find(u"passport"_s), QStringList({packing}));
+
+    QVERIFY(fixture.writeNote(hotel, travel, u"Hotel"_s, u"balcony"_s));
+    QVERIFY(fixture.writeNote(packing, archive, u"Packing list"_s, u"charger"_s));
+    QVERIFY(fixture.writeNotebook(archive, {}, u"Old trips"_s));
+    QCOMPARE(fixture.sync(), QString());
+    QCOMPARE(fixture.changedIds(0), QStringList({archive}));
+    QCOMPARE(fixture.changedIds(1), QStringList({packing, hotel}));
+    QCOMPARE(fixture.find(u"charger"_s), QStringList({packing}));
+}
+
+// An unmounted folder can look like an empty one. The sync says why it failed, and no row goes.
+void LibraryTest::syncFailsWithoutTheFolder()
+{
+    SyncFolderLibrary fixture;
+    QVERIFY(fixture.open());
+    const auto rows = fixture.library.notes()->rows();
+    QVERIFY(QDir().rename(fixture.folder.path(), fixture.directory.filePath(u"away"_s)));
+    for (const bool empty : {false, true}) {
+        if (empty)
+            QVERIFY(QDir().mkpath(fixture.folder.path()));
+        const auto problem = SyncTarget::inspect(fixture.folder.path()).problem;
+        QVERIFY(!problem.isEmpty());
+        QCOMPARE(fixture.sync(), problem);
+        QVERIFY(fixture.changed.isEmpty() && fixture.quiet());
+        QCOMPARE(fixture.library.notes()->rows(), rows);
+    }
+}
+
+// A sync while the first body read runs adds its own bodies, and the notes that still wait get theirs.
+void LibraryTest::syncKeepsTheFirstBodyRead()
+{
+    SyncFolderLibrary fixture;
+    std::optional<WorkerHold> hold;
+    connect(&fixture.library, &LibraryOperations::libraryListed, this, [&hold]() {
+        hold.emplace();
+    });
+    fixture.source.open(fixture.folder.path(), true);
+    QTRY_COMPARE(fixture.listed.count(), 1);
+    fixture.clear();
+    QVERIFY(fixture.writeNote(packing, travel, u"Packing list"_s, u"charger"_s));
+    fixture.library.sync();
+    QCoreApplication::processEvents();
+    hold->release();
+    QCOMPARE(fixture.answer(), QString());
+    QTRY_COMPARE(fixture.indexed.count(), 1);
+    QCOMPARE(fixture.find(u"charger"_s), QStringList({packing}));
+    QCOMPARE(fixture.find(u"coastal"_s), QStringList({route}));
+    QCOMPARE(fixture.find(u"passport"_s), QStringList());
 }
 
 void LibraryTest::initializeEmptyFolder()

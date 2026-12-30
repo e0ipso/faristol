@@ -49,6 +49,8 @@ public:
         // The source enforces share permissions itself: its server decides whether a share member
         // may write. So an item in a share (a non-empty share_id) is not read-only here.
         bool sourceEnforcesShares = false;
+        // Load the changes that other programs made since the library was read (syncLibrary).
+        bool sync = false;
     };
     virtual Capabilities capabilities() const;
 
@@ -120,6 +122,16 @@ public:
     virtual void readNotebookForWrite(const QString &id, StillCurrent current, WriteDone done);
     virtual void readNotebookTree(StillCurrent current, NotebookTreeDone done);
     virtual void readTrashTree(StillCurrent current, NotebookTreeDone done);
+    // Gives an empty reason, or why the sync could not load every change.
+    using SyncDone = std::function<void(QString)>;
+    // Copies the rows that the library shows at the call. Call it only while `current` is true.
+    using ShownRows = std::function<NotebookTree()>;
+    // Reads a listed library again, sends only the differences through libraryChanged and
+    // searchBodiesReady, and then calls `done` once. It emits none of libraryReady, libraryStarted,
+    // libraryListed, loadProgress and failed, and never runs twice at once.
+    virtual void syncLibrary(ShownRows shown, StillCurrent current, SyncDone done);
+    // Goes on with a first listing that stopped before libraryListed, if the source can.
+    virtual void resumeListing();
     struct TrashStep {
         bool notebook;
         QString id;

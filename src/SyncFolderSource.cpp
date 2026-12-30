@@ -1,7 +1,6 @@
 #include "SyncFolderSource.h"
 #include "JoplinItemCodec.h"
 #include "SearchIndex.h"
-#include "SyncFolderCache.h"
 #include "SyncTarget.h"
 #include <QBuffer>
 #include <QCollator>
@@ -83,23 +82,6 @@ std::optional<QByteArray> readItemFile(const QFileInfo &info)
     if (content.size() > maxItemSize)
         return std::nullopt;
     return content;
-}
-
-QVariantList sortedFolders(const QHash<QString, QVariantMap> &folders)
-{
-    QVariantList rows;
-    for (const auto &folder : folders) {
-        if (!flag(folder, u"deleted_time"_s))
-            rows.append(folder);
-    }
-    QCollator collator;
-    std::sort(rows.begin(), rows.end(), [&collator](const QVariant &a, const QVariant &b) {
-        const auto left = a.toMap();
-        const auto right = b.toMap();
-        const auto order = collator.compare(left.value(u"title"_s).toString(), right.value(u"title"_s).toString());
-        return order ? order < 0 : left.value(u"id"_s).toString() < right.value(u"id"_s).toString();
-    });
-    return rows;
 }
 }
 
@@ -217,18 +199,22 @@ void SyncFolderSource::close()
         searching->deleteLater();
         searching = nullptr;
     }
+    if (syncing) {
+        // The canceled read still answers.
+        syncing->cancel();
+        syncing = nullptr;
+    }
     // A resource delete that has not removed a file yet stops; its answer is false.
     for (auto *watcher : std::as_const(deleting))
         watcher->cancel();
     searchFailed.clear();
     writtenDuringSearch.clear();
+    writtenDuringScan.clear();
     opened.clear();
     path.clear();
     writable = false;
     unconfirmedCreate.clear();
-    folders.clear();
-    notes.clear();
-    skipped = 0;
+    files.clear();
 }
 
 namespace
@@ -236,38 +222,20 @@ namespace
 // A cold read sends what it found at most this often, so the shelf fills while it reads.
 constexpr qint64 foundInterval = 100;
 
-// The cache entry of the item file `info`, parsed again.
-SyncFolderCache::Entry readEntry(const QFileInfo &info, const QString &id)
+// The cache entry of the item file `info`, which holds `item`, or is not a valid item.
+SyncFolderCache::Entry fileEntry(const QFileInfo &info, std::optional<SyncFolderSource::Item> item)
 {
     SyncFolderCache::Entry entry{info.size(), info.lastModified().toMSecsSinceEpoch(), 0, {}};
-    auto item = readItemMetadata(info, id);
     if (!item)
         return entry;
     entry.type = item->type;
     // Encrypted data never reaches QML, so the cache does not keep it either.
     if (item->type == folderType || item->type == noteType) {
         entry.fields = std::move(item->fields);
+        entry.fields.remove(u"body"_s);
         entry.fields.remove(cipherText);
     }
     return entry;
-}
-
-// Adds the notebook or note of `entry` to `part`. Returns false for any other file.
-template<typename Part>
-bool addEntry(Part &part, const QString &id, const SyncFolderCache::Entry &entry)
-{
-    if (entry.type == folderType) {
-        auto row = entry.fields;
-        if (flag(row, u"encryption_applied"_s))
-            row.insert(u"title"_s, SyncFolderSource::tr("Encrypted notebook"));
-        part.folders.insert(id, row);
-        return true;
-    }
-    if (entry.type == noteType) {
-        part.notes.insert(id, entry.fields);
-        return true;
-    }
-    return false;
 }
 
 int skippedFiles(const SyncFolderCache::Entries &entries)
@@ -276,106 +244,143 @@ int skippedFiles(const SyncFolderCache::Entries &entries)
         return entry.type == 0;
     }));
 }
+
+// The item files that are in `folder` now. A file with the size and modification time that it has
+// in `known` keeps that entry. `read` gives the entry of any other file, and of a file that was not
+// a valid item. Reports its progress to `promise`, and stops early when that is canceled.
+template<typename Result, typename Read>
+SyncFolderCache::Entries listFiles(const QString &folder, const SyncFolderCache::Entries &known, QPromise<Result> &promise, Read read)
+{
+    // Only root files are items. locks/, .resource/, temp/ and other directories are never read.
+    auto infos = QDir(folder).entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::Name);
+    infos.removeIf([](const QFileInfo &info) {
+        return !itemFileName().match(info.fileName()).hasMatch();
+    });
+    promise.setProgressRange(0, int(std::min<qsizetype>(infos.size(), std::numeric_limits<int>::max())));
+    SyncFolderCache::Entries current;
+    current.reserve(infos.size());
+    int count = 0;
+    for (const auto &info : std::as_const(infos)) {
+        if (promise.isCanceled())
+            return current;
+        promise.setProgressValue(int(std::min<qsizetype>(count++, std::numeric_limits<int>::max())));
+        const auto id = info.fileName().chopped(3);
+        // `info` keeps the size and time that it gives first. They come before the read, so a file
+        // that changes during the read is read again next time.
+        const auto size = info.size();
+        const auto modified = info.lastModified().toMSecsSinceEpoch();
+        const auto entry = known.constFind(id);
+        const bool unchanged = entry != known.cend() && entry->type != 0 && entry->size == size && entry->modified == modified;
+        current.insert(id, unchanged ? *entry : read(info, id));
+    }
+    // Qt throttles progress, but always sends the maximum, so the status shows the full count.
+    promise.setProgressValue(int(std::min<qsizetype>(count, std::numeric_limits<int>::max())));
+    return current;
 }
 
-void SyncFolderSource::listPart(ScanPart &part, bool canWrite)
+// The next start opens from the cache. A cache that cannot be written only makes it slower.
+void writeCache(const QString &file, const QString &folder, const SyncFolderCache::Entries &entries)
 {
-    part.hidden = part.removed;
-    part.folderRows = sortedFolders(part.folders);
-    for (auto folder = part.folders.cbegin(); folder != part.folders.cend(); ++folder) {
-        if (flag(*folder, u"deleted_time"_s))
-            part.hidden.append(folder.key());
+    if (!file.isEmpty() && !SyncFolderCache::write(file, folder, entries))
+        qWarning("Sync folder: the metadata cache could not be written");
+}
+}
+
+SyncFolderSource::ScanPart
+SyncFolderSource::difference(const SyncFolderCache::Entries &known, const SyncFolderCache::Entries &current, const QStringList &shown, bool canWrite)
+{
+    ScanPart part;
+    for (auto entry = current.cbegin(); entry != current.cend(); ++entry) {
+        const auto before = known.constFind(entry.key());
+        if (before == known.cend() || *before != *entry)
+            part.files.insert(entry.key(), *entry);
     }
-    part.noteRows = noteRows(part.notes, canWrite);
-    for (auto note = part.notes.cbegin(); note != part.notes.cend(); ++note) {
-        if (!listedJoplinNote(*note))
-            part.hidden.append(note.key());
+    for (auto entry = known.cbegin(); entry != known.cend(); ++entry) {
+        if (!current.contains(entry.key()))
+            part.gone.append(entry.key());
     }
+    for (const auto &id : shown) {
+        const auto entry = current.constFind(id);
+        if (entry == current.cend() || !listed(*entry))
+            part.hidden.append(id);
+    }
+    part.folderRows = folderRows(part.files);
+    part.noteRows = noteRows(part.files, canWrite);
+    part.skipped = skippedFiles(current);
+    return part;
 }
 
 void SyncFolderSource::scan(const QString &folder, bool canWrite, const QString &cacheFile, QPromise<ScanPart> &promise)
 {
     const auto cached = SyncFolderCache::read(cacheFile, folder);
+    const auto known = cached.value_or(SyncFolderCache::Entries());
+    // The files in the parts that the scan sent.
+    auto sent = known;
     if (cached) {
-        ScanPart part;
+        auto part = difference({}, known, {}, canWrite);
         part.kind = ScanPart::Kind::Cached;
-        for (auto entry = cached->cbegin(); entry != cached->cend(); ++entry)
-            addEntry(part, entry.key(), *entry);
-        part.skipped = skippedFiles(*cached);
-        listPart(part, canWrite);
         promise.addResult(std::move(part));
     }
-    // Only root files are items. locks/, .resource/, temp/ and other directories are never read.
-    auto entries = QDir(folder).entryInfoList(QDir::Files | QDir::System | QDir::Hidden, QDir::Name);
-    entries.removeIf([](const QFileInfo &entry) {
-        return !itemFileName().match(entry.fileName()).hasMatch();
+    SyncFolderCache::Entries found;
+    bool foundRows = false;
+    QElapsedTimer interval;
+    interval.start();
+    const auto current = listFiles(folder, known, promise, [&](const QFileInfo &info, const QString &id) {
+        const auto entry = fileEntry(info, readItemMetadata(info, id));
+        if (!cached) {
+            found.insert(id, entry);
+            foundRows = foundRows || entry.type == folderType || entry.type == noteType;
+            if (foundRows && interval.elapsed() >= foundInterval) {
+                promise.addResult(difference({}, found, {}, canWrite));
+                sent.insert(std::exchange(found, {}));
+                foundRows = false;
+                interval.restart();
+            }
+        }
+        return entry;
     });
-    promise.setProgressRange(0, int(std::min<qsizetype>(entries.size(), std::numeric_limits<int>::max())));
-    SyncFolderCache::Entries current;
-    current.reserve(entries.size());
-    ScanPart found;
-    QElapsedTimer sent;
-    sent.start();
-    int read = 0;
-    for (const auto &info : std::as_const(entries)) {
-        if (promise.isCanceled())
-            return;
-        promise.setProgressValue(int(std::min<qsizetype>(read++, std::numeric_limits<int>::max())));
-        const auto id = info.fileName().chopped(3);
-        // A file with the cached size and modification time has the cached metadata.
-        const auto known = cached ? cached->constFind(id) : SyncFolderCache::Entries::const_iterator();
-        if (cached && known != cached->cend() && known->size == info.size() && known->modified == info.lastModified().toMSecsSinceEpoch()) {
-            current.insert(id, *known);
-            continue;
-        }
-        const auto entry = readEntry(info, id);
-        current.insert(id, entry);
-        // A cached item that is no longer a notebook or a note leaves the library.
-        if (!addEntry(found, id, entry) && cached && cached->contains(id))
-            found.removed.append(id);
-        if (!cached && sent.elapsed() >= foundInterval && (!found.folders.isEmpty() || !found.notes.isEmpty())) {
-            listPart(found, canWrite);
-            promise.addResult(std::exchange(found, {}));
-            sent.restart();
-        }
-    }
     if (promise.isCanceled())
         return;
-    // Qt throttles progress, but always sends the maximum, so the status shows the full count.
-    promise.setProgressValue(int(std::min<qsizetype>(read, std::numeric_limits<int>::max())));
-    if (cached) {
-        for (auto entry = cached->cbegin(); entry != cached->cend(); ++entry) {
-            if (!current.contains(entry.key()))
-                found.removed.append(entry.key());
-        }
+    QStringList shown;
+    for (auto entry = sent.cbegin(); entry != sent.cend(); ++entry) {
+        if (listed(*entry))
+            shown.append(entry.key());
     }
-    found.kind = ScanPart::Kind::Done;
-    found.skipped = skippedFiles(current);
-    const bool changed = !cached || *cached != current;
-    listPart(found, canWrite);
-    promise.addResult(std::move(found));
-    // The next start opens from the cache. A cache that cannot be written only makes it slower.
-    if (changed && !cacheFile.isEmpty() && !SyncFolderCache::write(cacheFile, folder, current))
-        qWarning("Sync folder: the metadata cache could not be written");
+    auto part = difference(sent, current, shown, canWrite);
+    part.kind = ScanPart::Kind::Done;
+    promise.addResult(std::move(part));
+    if (!cached || known != current)
+        writeCache(cacheFile, folder, current);
 }
 
-void SyncFolderSource::apply(const ScanPart &part)
+void SyncFolderSource::keep(ScanPart &part)
 {
-    // The worker listed the rows, so the GUI thread only keeps the items and passes the rows on.
-    for (const auto &id : part.removed) {
-        folders.remove(id);
-        notes.remove(id);
+    if (!writtenDuringScan.isEmpty()) {
+        const auto written = [this](const QString &id) {
+            return writtenDuringScan.contains(id);
+        };
+        const auto writtenRow = [&written](const QVariant &row) {
+            return written(row.toMap().value(u"id"_s).toString());
+        };
+        part.files.removeIf([&written](const auto &entry) {
+            return written(entry.key());
+        });
+        part.gone.removeIf(written);
+        part.folderRows.removeIf(writtenRow);
+        part.noteRows.removeIf(writtenRow);
+        part.hidden.removeIf(written);
+    }
+    files.insert(part.files);
+    for (const auto &id : std::as_const(part.gone)) {
+        files.remove(id);
         opened.remove(id);
     }
-    folders.insert(part.folders);
-    for (auto note = part.notes.cbegin(); note != part.notes.cend(); ++note) {
-        notes.insert(note.key(), *note);
-        if (part.kind != ScanPart::Kind::Cached)
-            opened.remove(note.key());
-    }
-    const auto &folderRows = part.folderRows;
-    const auto &noteRowList = part.noteRows;
-    const auto &removed = part.hidden;
+}
+
+void SyncFolderSource::apply(ScanPart part)
+{
+    // The worker listed the rows, so the GUI thread only keeps the items and passes the rows on.
+    keep(part);
 
     if (part.kind == ScanPart::Kind::Cached) {
         // The cached library shows at once; the check runs without progress (JOPL-0211).
@@ -386,55 +391,171 @@ void SyncFolderSource::apply(const ScanPart &part)
     const auto expected = generation;
     if (!started) {
         started = true;
-        Q_EMIT libraryStarted(folderRows, noteRowList);
-    } else if (!folderRows.isEmpty() || !noteRowList.isEmpty() || !removed.isEmpty()) {
-        Q_EMIT libraryChanged(folderRows, noteRowList, removed);
+        Q_EMIT libraryStarted(part.folderRows, part.noteRows);
+    } else if (!part.folderRows.isEmpty() || !part.noteRows.isEmpty() || !part.hidden.isEmpty()) {
+        Q_EMIT libraryChanged(part.folderRows, part.noteRows, part.hidden);
     }
     if (part.kind != ScanPart::Kind::Done || expected != generation)
         return;
 
     reading = nullptr;
-    skipped = part.skipped;
     if (!checking)
         Q_EMIT loadProgress(false, 0, 0);
     checking = false;
-    const auto count = skipped;
     Q_EMIT libraryListed();
     // The body read needs only the IDs; sorting every row here would block the window.
     QStringList ids;
-    ids.reserve(notes.size());
-    for (auto note = notes.cbegin(); note != notes.cend(); ++note) {
-        if (listedJoplinNote(*note) && !flag(*note, u"encryption_applied"_s) && !flag(*note, u"is_locked"_s))
-            ids.append(note.key());
+    ids.reserve(files.size());
+    for (auto entry = files.cbegin(); entry != files.cend(); ++entry) {
+        if (entry->type == noteType && listed(*entry) && !flag(entry->fields, u"encryption_applied"_s) && !flag(entry->fields, u"is_locked"_s))
+            ids.append(entry.key());
     }
     readSearchBodies(ids);
-    if (count == 1)
+    if (part.skipped == 1)
         Q_EMIT failed(tr("Faristol skipped 1 file in the sync folder because it is not a valid Joplin item."));
-    else if (count > 1)
-        Q_EMIT failed(tr("Faristol skipped %1 files in the sync folder because they are not valid Joplin items.").arg(count));
+    else if (part.skipped > 1)
+        Q_EMIT failed(tr("Faristol skipped %1 files in the sync folder because they are not valid Joplin items.").arg(part.skipped));
 }
 
-void SyncFolderSource::listFolders(RowsReady ready, Failure)
+void SyncFolderSource::syncLibrary(ShownRows shown, StillCurrent, SyncDone done)
 {
-    ready(sortedFolders(folders));
+    auto promise = std::make_shared<QPromise<SyncResult>>();
+    promise->start();
+    auto *watcher = new QFutureWatcher<SyncResult>(this);
+    syncing = watcher;
+    writtenDuringScan.clear();
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, done, expected = generation]() {
+        watcher->deleteLater();
+        done(expected == generation ? applySync(watcher->result()) : tr("The sync folder closed before the sync ended."));
+    });
+    watcher->setFuture(promise->future());
+    // The worker gets copies of what it compares with, never this object.
+    QThreadPool::globalInstance()->start(
+        [promise, folder = path, canWrite = writable, cacheFile = SyncFolderCache::fileFor(cacheDirectory, path), known = files, rows = shown()]() mutable {
+            promise->addResult(scanAgain(folder, canWrite, cacheFile, std::move(known), rows, *promise));
+            promise->finish();
+        });
 }
 
-void SyncFolderSource::listNotes(RowsReady ready, Failure)
+SyncFolderSource::SyncResult SyncFolderSource::scanAgain(const QString &folder,
+                                                         bool canWrite,
+                                                         const QString &cacheFile,
+                                                         SyncFolderCache::Entries known,
+                                                         const NotebookTree &shown,
+                                                         QPromise<SyncResult> &promise)
 {
-    ready(noteRows(notes, writable));
+    if (const auto problem = SyncTarget::inspect(folder).problem; !problem.isEmpty())
+        return {problem, {}, false, {}};
+    QStringList shownIds;
+    shownIds.reserve(shown.folders.size() + shown.notes.size());
+    for (const auto &rows : {shown.folders, shown.notes}) {
+        for (const auto &row : rows)
+            shownIds.append(row.toMap().value(u"id"_s).toString());
+    }
+    // An item without its row, as after a restore from the trash that stopped half way, is new.
+    known.removeIf([ids = QSet<QString>(shownIds.cbegin(), shownIds.cend())](const auto &entry) {
+        return listed(*entry) && !ids.contains(entry.key());
+    });
+
+    SyncResult result;
+    const auto current = listFiles(folder, known, promise, [&](const QFileInfo &info, const QString &id) {
+        const auto content = readItemFile(info);
+        auto item = content ? parseItem(*content, id) : std::nullopt;
+        // Joplin can be writing the file, so the item stays as it was. Its old stamp makes the next
+        // sync read the file again.
+        if (const auto before = known.constFind(id); !item && before != known.cend())
+            return *before;
+        if (item && item->type == noteType && listedJoplinNote(item->fields))
+            result.bodies.insert(id, bodyEntry(item->fields, indexStamp(info)));
+        return fileEntry(info, std::move(item));
+    });
+    // A folder that went while the worker read it looks empty or partly read.
+    const auto status = SyncTarget::inspect(folder);
+    if (!status.problem.isEmpty())
+        return {status.problem, {}, false, {}};
+    if (promise.isCanceled())
+        return {};
+    result.canWrite = !status.encrypted;
+    result.part = difference(known, current, shownIds, result.canWrite);
+    // Every note row says whether Faristol can edit the note.
+    if (result.canWrite != canWrite)
+        result.part.noteRows = noteRows(current, result.canWrite);
+    if (known != current)
+        writeCache(cacheFile, folder, current);
+    return result;
 }
 
-QVariantList SyncFolderSource::noteRows(const QHash<QString, QVariantMap> &items, bool canWrite)
+QString SyncFolderSource::applySync(SyncResult result)
+{
+    syncing = nullptr;
+    if (!result.problem.isEmpty())
+        return result.problem;
+    auto &part = result.part;
+    keep(part);
+    for (const auto &id : std::as_const(writtenDuringScan))
+        result.bodies.remove(id);
+    // The search body read may have an older version of these notes, or could not read them.
+    QSet<QString> synced(result.bodies.keyBegin(), result.bodies.keyEnd());
+    synced.unite(QSet<QString>(part.hidden.cbegin(), part.hidden.cend()));
+    if (searching)
+        writtenDuringSearch.unite(synced);
+    const bool incomplete = !searchFailed.isEmpty();
+    searchFailed.removeIf([&synced](const QString &id) {
+        return synced.contains(id);
+    });
+
+    // A receiver may open another library; then this sync is over.
+    const auto expected = generation;
+    if (writable != result.canWrite) {
+        writable = result.canWrite;
+        Q_EMIT encryptionChanged(!writable);
+    }
+    if (expected == generation && (!part.folderRows.isEmpty() || !part.noteRows.isEmpty() || !part.hidden.isEmpty()))
+        Q_EMIT libraryChanged(part.folderRows, part.noteRows, part.hidden);
+    if (expected == generation && !result.bodies.isEmpty())
+        Q_EMIT searchBodiesReady(result.bodies);
+    if (expected == generation && incomplete && searchFailed.isEmpty() && !searching)
+        Q_EMIT searchLoadFinished(true);
+    return {};
+}
+
+bool SyncFolderSource::listed(const SyncFolderCache::Entry &entry)
+{
+    return entry.type == folderType ? !flag(entry.fields, u"deleted_time"_s) : entry.type == noteType && listedJoplinNote(entry.fields);
+}
+
+QVariantMap SyncFolderSource::folderRow(QVariantMap fields)
+{
+    if (flag(fields, u"encryption_applied"_s))
+        fields.insert(u"title"_s, tr("Encrypted notebook"));
+    return fields;
+}
+
+QVariantList SyncFolderSource::folderRows(const SyncFolderCache::Entries &items)
+{
+    QVariantList rows;
+    for (const auto &item : items) {
+        if (item.type == folderType && listed(item))
+            rows.append(folderRow(item.fields));
+    }
+    QCollator collator;
+    std::sort(rows.begin(), rows.end(), [&collator](const QVariant &a, const QVariant &b) {
+        const auto left = a.toMap();
+        const auto right = b.toMap();
+        const auto order = collator.compare(left.value(u"title"_s).toString(), right.value(u"title"_s).toString());
+        return order ? order < 0 : left.value(u"id"_s).toString() < right.value(u"id"_s).toString();
+    });
+    return rows;
+}
+
+QVariantList SyncFolderSource::noteRows(const SyncFolderCache::Entries &items, bool canWrite)
 {
     // Trashed notes and conflict copies stay out of notebooks, as in Joplin Desktop. Both can
     // still be opened by ID.
     QVariantList rows;
-    for (const auto &note : items) {
-        if (!listedJoplinNote(note))
-            continue;
-        auto row = joplinNoteForReader(note, canWrite);
-        row.remove(u"body"_s);
-        rows.append(row);
+    for (const auto &item : items) {
+        if (item.type == noteType && listed(item))
+            rows.append(joplinNoteForReader(item.fields, canWrite));
     }
     std::sort(rows.begin(), rows.end(), [](const QVariant &a, const QVariant &b) {
         const auto left = a.toMap();
@@ -446,17 +567,15 @@ QVariantList SyncFolderSource::noteRows(const QHash<QString, QVariantMap> &items
     return rows;
 }
 
-void SyncFolderSource::searchBodies(QVariantList rows)
+QVariantMap SyncFolderSource::bodyEntry(const QVariantMap &fields, const QString &stamp)
 {
-    // The bodies are read on a worker thread, a batch at a time, and only the window keeps them
-    // (JOPL-0208). Notes whose rows say they have no readable body are not read.
-    QStringList ids;
-    for (const auto &row : std::as_const(rows)) {
-        const auto note = row.toMap();
-        if (!flag(note, u"encryption_applied"_s) && !flag(note, u"is_locked"_s) && !flag(note, u"deleted_time"_s))
-            ids.append(note.value(u"id"_s).toString());
-    }
-    readSearchBodies(ids);
+    // Whether Faristol can write to the folder does not change the body.
+    const auto note = joplinNoteForReader(fields, true);
+    if (!note.contains(u"body"_s) || flag(note, u"deleted_time"_s))
+        return {};
+    auto entry = searchBodyEntry(note);
+    entry.insert(u"stamp"_s, stamp);
+    return entry;
 }
 
 void SyncFolderSource::readSearchBodies(const QStringList &ids)
@@ -488,14 +607,13 @@ void SyncFolderSource::readSearchBodies(const QStringList &ids)
         Q_EMIT searchLoadFinished(searchFailed.isEmpty());
     });
     watcher->setFuture(promise->future());
-    QThreadPool::globalInstance()->start([promise, batches, ids, folder = path, canWrite = writable, known = indexedStamps]() {
-        readBodies(folder, canWrite, ids, known, *batches, *promise);
+    QThreadPool::globalInstance()->start([promise, batches, ids, folder = path, known = indexedStamps]() {
+        readBodies(folder, ids, known, *batches, *promise);
         promise->finish();
     });
 }
 
 void SyncFolderSource::readBodies(const QString &folder,
-                                  bool canWrite,
                                   const QStringList &ids,
                                   const std::shared_ptr<const IndexStamps> &known,
                                   BodyBatches &batches,
@@ -524,12 +642,9 @@ void SyncFolderSource::readBodies(const QString &folder,
                 // readable on a retry.
                 (info.exists() || info.isSymLink() ? batches.failed : batches.removed).append(id);
             } else {
-                const auto note = joplinNoteForReader(item->fields, canWrite);
-                if (note.contains(u"body"_s) && !flag(note, u"deleted_time"_s)) {
-                    auto entry = searchBodyEntry(note);
-                    entry.insert(u"stamp"_s, noteStamp);
+                const auto entry = bodyEntry(item->fields, noteStamp);
+                if (!entry.isEmpty())
                     batches.bodies.insert(id, entry);
-                }
             }
         }
         promise.setProgressValue(int(std::min<qsizetype>(++read, std::numeric_limits<int>::max())));
@@ -565,7 +680,7 @@ void SyncFolderSource::emitSearchBatch(BodyBatches &batches)
     }
     if (!removed.isEmpty()) {
         for (const auto &id : std::as_const(removed)) {
-            notes.remove(id);
+            files.remove(id);
             opened.remove(id);
         }
         Q_EMIT searchNotesReconciled({}, removed);
@@ -685,12 +800,12 @@ void SyncFolderSource::previewNote(QString id, int requestId)
 
 void SyncFolderSource::loadNotebook(QString id, int requestId)
 {
-    const auto found = folders.constFind(id);
-    if (found == folders.cend() || flag(*found, u"deleted_time"_s)) {
+    const auto found = files.constFind(id);
+    if (found == files.cend() || found->type != folderType || !listed(*found)) {
         Q_EMIT notebookResolved(requestId, {}, tr("Could not load this note’s notebook from the sync folder."));
         return;
     }
-    Q_EMIT notebookResolved(requestId, *found, {});
+    Q_EMIT notebookResolved(requestId, folderRow(found->fields), {});
 }
 
 std::optional<SyncFolderSource::ItemFile> SyncFolderSource::readTarget(const QString &id) const
@@ -738,7 +853,7 @@ LibrarySource::Kind SyncFolderSource::kind() const
 
 LibrarySource::Capabilities SyncFolderSource::capabilities() const
 {
-    return {.saveNotes = writable, .createNotebooks = writable, .trashNotebooks = writable, .openInJoplin = true};
+    return {.saveNotes = writable, .createNotebooks = writable, .trashNotebooks = writable, .openInJoplin = true, .sync = true};
 }
 
 QString SyncFolderSource::noteFilePath(const QString &id) const
@@ -997,7 +1112,7 @@ SyncFolderSource::WriteResult SyncFolderSource::storePlannedItem(const PlannedCr
                 && (notebook ? !flag(fields, u"is_shared"_s) && !flag(fields, u"is_locked"_s)
                              : forReader(fields).value(u"editable"_s).toBool() && fields.value(u"body"_s).toString() == plan.body);
             if (matches)
-                return acceptStoredItem(plan.id, existing->item);
+                return acceptStoredItem(existing->file, plan.id, existing->item);
         }
         return {WriteStatus::RecoveryRequired, {}, tr("The planned item ID is occupied by a different sync item.")};
     }
@@ -1220,20 +1335,18 @@ SyncFolderSource::commitItem(const QString &id, const QByteArray &content, const
             {},
             tr("Faristol could not confirm the save in the sync folder. Your draft stays available. Check the note in Joplin Desktop before you save again.")};
     }
-    return acceptStoredItem(id, *item);
+    return acceptStoredItem(result, id, *item);
 }
 
-SyncFolderSource::WriteResult SyncFolderSource::acceptStoredItem(const QString &id, const Item &item)
+SyncFolderSource::WriteResult SyncFolderSource::acceptStoredItem(const QFileInfo &file, const QString &id, const Item &item)
 {
-    if (item.type == folderType) {
-        folders.insert(id, item.fields);
-        return {WriteStatus::Confirmed, item.fields, {}};
-    }
     // The library keeps only metadata; the next open reads the saved file again.
-    auto fields = item.fields;
-    fields.remove(u"body"_s);
-    notes.insert(id, fields);
+    files.insert(id, fileEntry(file, item));
     opened.remove(id);
+    if (reading || syncing)
+        writtenDuringScan.insert(id);
+    if (item.type == folderType)
+        return {WriteStatus::Confirmed, item.fields, {}};
     if (searching)
         writtenDuringSearch.insert(id);
     return {WriteStatus::Confirmed, forReader(item.fields), {}};
@@ -1395,7 +1508,12 @@ void SyncFolderSource::deleteUnlinkedResource(QString id, QString earlierNote)
             Q_EMIT resourceDeleted(id, deleted);
         });
         watcher->setFuture(promise->future());
-        QThreadPool::globalInstance()->start([promise, folder = path, canWrite = writable, id, unconfirmed, noteIds = notes.keys()]() {
+        QStringList noteIds;
+        for (auto entry = files.cbegin(); entry != files.cend(); ++entry) {
+            if (entry->type == noteType)
+                noteIds.append(entry.key());
+        }
+        QThreadPool::globalInstance()->start([promise, folder = path, canWrite = writable, id, unconfirmed, noteIds]() {
             promise->addResult(removeResource(folder, canWrite, id, unconfirmed, noteIds, *promise));
             promise->finish();
         });

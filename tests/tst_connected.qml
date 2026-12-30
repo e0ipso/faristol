@@ -37,6 +37,7 @@ TestCase {
     // Reports the pixel size that a font renders at, for a point-sized or a pixel-sized font.
     Text { id: fontProbe; visible: false; text: "M" }
     FontMetrics { id: bodyMetrics }
+    SignalSpy { id: synced; target: test.lib; signalName: "syncFinished" }
 
     // Each window starts from the default size: a size stored by an earlier test would change the layout.
     function init() {
@@ -2548,6 +2549,89 @@ TestCase {
         compare(win.current.body, "My draft")
         compare(fixture.storedNote().body, "My draft")
         compare(fixture.requests.filter(request => request.method === "PUT").length, 1)
+    }
+
+    function syncService() {
+        tryCompare(lib, "canSync", true)
+        synced.clear()
+        lib.sync()
+        tryCompare(synced, "count", 1)
+        return synced.signalArguments[0][0]
+    }
+    readonly property string plansId: "33333333333333333333333333333333"
+    readonly property string secondId: "44444444444444444444444444444444"
+    // Opens the fixture notebook, with a second note, on the note `id`.
+    function openForSync(id) {
+        failOnWarning(/TypeError|ReferenceError/)
+        resetFixture("Original Markdown")
+        fixture.setNotebookList([{id: folderId, title: "Fixture notebook", parent_id: ""}, {id: plansId, title: "Plans", parent_id: ""}])
+        fixture.setSecondNote({
+            id: secondId, parent_id: folderId, title: "Second note", body: "Second body", updated_time: detailTime + 1,
+            markup_language: 1, encryption_applied: 0, is_locked: 0, is_todo: 0, deleted_time: 0, share_id: ""
+        })
+        connectFixture()
+        tryCompare(lib, "canSync", true)
+        win.openNoteInNotebook(win.notes.get(id))
+        tryVerify(() => !win.pending && win.current?.id === id)
+    }
+    function removeStoredNote() {
+        fixture.listStoredNote(false)
+        fixture.setDetailReply(noteId, 404, '{"error":"Note not found"}')
+    }
+
+    function test_syncUpdatesTheOpenNote() {
+        openForSync(noteId)
+        const banner = findChild(win.contentItem, "problemBanner")
+        const body = findChild(win.contentItem, "draftBody")
+        fixture.editStoredNote({title: "Changed title", body: "Changed in Joplin", parent_id: plansId})
+        compare(syncService(), "")
+        tryVerify(() => win.current?.body === "Changed in Joplin")
+        compare(win.current.title, "Changed title")
+        compare(win.book.id, plansId)
+
+        // The note changed, but it cannot be read. The next sync reads it again.
+        fixture.setDetailReply(noteId, 500, "{}")
+        fixture.editStoredNote({title: "Changed later"})
+        compare(syncService(), "")
+        tryVerify(() => banner.visible)
+        fixture.clearDetailReplies()
+        compare(syncService(), "")
+        tryVerify(() => win.current.title === "Changed later" && !banner.visible)
+
+        win.edit(false)
+        body.text = "My draft"
+        const version = win.current
+        fixture.editStoredNote({body: "Changed again"})
+        compare(syncService(), "")
+        tryVerify(() => win.saveConflicted)
+        compare(win.current, version)
+        win.save()
+        tryVerify(() => !win.pending && /changed in Joplin/.test(win.problem), 5000, win.problem)
+        removeStoredNote()
+        compare(syncService(), "")
+        tryVerify(() => win.draftNoteRemoved)
+        verify(win.editing)
+        compare(body.text, "My draft")
+        compare(fixture.requests.filter(request => request.method === "PUT").length, 0, "Save writes nothing")
+        win.discardDraft()
+        tryVerify(() => !win.current)
+        compare(banner.text, "“Changed later” was removed outside Faristol, so the note closed.")
+    }
+
+    // The reply to an open can be older than the change that a sync reports meanwhile.
+    function test_syncDuringAnOpen() {
+        openForSync(secondId)
+        fixture.holdNoteDetails(noteId)
+        win.openNoteInNotebook(win.notes.get(noteId))
+        tryCompare(fixture, "heldDetailCount", 1)
+        fixture.editStoredNote({title: "Changed title", body: "Changed in Joplin"})
+        compare(syncService(), "")
+        verify(win.pending && !win.current)
+        fixture.releaseNoteDetails(false)
+        tryVerify(() => win.current?.body === "Changed in Joplin")
+        compare(win.current.title, "Changed title")
+        compare(win.notes.get(noteId).title, "Changed title")
+        compare(win.problem, "")
     }
 
     function visibleArtwork(title) {
