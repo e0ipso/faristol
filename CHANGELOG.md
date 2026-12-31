@@ -1,3 +1,9 @@
+## [0.30.1](https://github.com/e0ipso/faristol/compare/v0.30.0...v0.30.1) (2026-12-31)
+
+### Bug Fixes
+
+* give tables even spacing and more readable rows ([#105](https://github.com/e0ipso/faristol/issues/105)) ([8155cff](https://github.com/e0ipso/faristol/commit/8155cffe008caafb37f31b3a525fad582ba41e81)), closes [#104](https://github.com/e0ipso/faristol/issues/104)
+
 ## [0.30.0](https://github.com/e0ipso/faristol/compare/v0.29.0...v0.30.0) (2026-12-30)
 
 ### Features
